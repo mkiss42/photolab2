@@ -163,6 +163,21 @@ final class PhotoSelfTest {
         let lv1 = loop.render("{headline}", rec: ["XMP-photoshop:Headline": "old"], path: tpath, seq: 1)
         check("T-PHOTO-53", "field references use the template's values (chains), a loop stops at the picture's own value and is reported",
               hv == "Ann, Bob in Springfield!" && lv1 == "A B old" && loop.loops().count == 1, "\(hv) | \(lv1) | \(loop.loops())")
+        var pm = tt
+        pm.seqWidth = 4
+        let pm1 = pm.render("{fbas:0,3}|{filenamebase:-4}|{filename:0,-4}|{city:0:UC}|{monthname} {day0}, {year4} {dow}|{seqn}|{frame}|{caption:0:tr: /_}|{make}|{sup1}",
+                            rec: trec, path: tpath, seq: 12)
+        check("T-PHOTO-55", "Photo Mechanic's variables, short forms and changes ({fbas:0,3}, {x:-4}, {x:0,-4}, UC, tr, dates, {seqn} digits)",
+              pm1 == "_AB|1234|_ABC1234|SPRINGFIELD|November 26, 2026 Thursday|0012|1234|Ann,_Bob_in_Springfield|NIKON CORPORATION|", pm1)
+        var rr = RenameRule()
+        rr.mode = .variables
+        let rtext = "{datesort}_{city}/{sup1}_{seqn}"
+        rr.template = rtext
+        var rt = MetaTemplate()
+        rt.seqWidth = 3
+        rr.render = { p, i in rt.render(rtext, rec: trec, path: p, seq: 1 + i) }
+        let rn = rr.apply(to: "_ABC1234.NEF", index: 4, isFolder: false, path: tpath)
+        check("T-PHOTO-56", "Batch Rename with variables: worked out per file, \"/\" made \"-\", extension kept", rn == "20261126_Springfield-_005.NEF", rn)
         let j1 = tt.value(.keywords, template: "boat, Dock", mode: .append, rec: trec, path: tpath, seq: 1)
         let j2 = tt.value(.city, template: "", mode: .append, rec: trec, path: tpath, seq: 1)
         let j3 = tt.value(.city, template: "", mode: .replace, rec: trec, path: tpath, seq: 1)
@@ -410,6 +425,8 @@ final class PhotoSelfTest {
             nv.set[.keywords] = "n1, n\u{00E8}2"
             nv.set[.contactCity] = "Lyon"
             nv.set[.lcCity] = "Paris"
+            nv.set[.lsCity] = "Rome"
+            nv.set[.lsCountryCode] = "ITA"
             nv.set[.dateCreated] = "2026-11-26"
             nv.set[.copyrightMarked] = "True"
             nv.set[.category] = "category"

@@ -1,5 +1,36 @@
 # Changes
 
+## 1.0.0-alpha.20 — one picture in Edit Metadata, Photo Mechanic's variables everywhere
+
+- Edit Metadata (I) works on one picture: opening it with several selected keeps only the first one
+  selected; the fields show that picture's own metadata. Selecting several later: it shows the first
+  (the title says so).
+- Every text and list field has Replace / Prepend / Append (lists: Replace / Append), as in PhotoLab 1.
+  The choice counts for values that come from elsewhere - carried, pasted, or from a template; what you
+  type over the picture's own value is written as it stands. The choices are remembered.
+- Apply Template (menu under the buttons): the Metadata Template (Cmd-I) or one of its presets, written
+  to this picture with its Replace / Prepend / Append and variables; Edit > Undo takes it back.
+- Synchronize location info (Edit Metadata and the Template): typing a sublocation, city, state,
+  country or country code fills the same field in the other two location blocks.
+- New fields: Location Shown (sublocation, city, state, country, ISO code) and the ISO country code of
+  Location Created, as in Photo Mechanic.
+- Variables, with Photo Mechanic's names and short forms, in Edit Metadata, the Template and Batch
+  Rename ("Variables" mode): {filenamebase} {seqn} {datesort} {year4} {monthname} {make} {model}
+  {lenstype} {iso} {serialnum} {byline} {city} {citytaken} {suppcat1}... and its changes
+  {filenamebase:0,3} {filenamebase:-4} {city:0:UC} {caption:0:tr: /_}. A "Variables" button puts one
+  where the cursor is. {seqn} takes its digits from the start number (001 = 3 digits). Field variables
+  use the template's value first, else the file's.
+- Photo Self-Test T-PHOTO-55, T-PHOTO-56.
+
+Test checklist (5 minutes):
+[ ] 1  Select 3 pictures, press I: only the first stays selected; its caption, keywords etc. are shown.
+[ ] 2  Tick Synchronize location info, type a city in Location Created: the other two City fields fill.
+[ ] 3  Cmd-I: Headline "{filenamebase} {monthname} {day0}", tick it; in Edit Metadata choose Apply
+       Template > Metadata Template: the headline is the file's name and capture date.
+[ ] 4  Keywords "extra" with Append in the Template; Apply Template in Edit Metadata: added, not replaced.
+[ ] 5  Batch Rename > Variables: "{datesort}_{seqn}", start 001: the preview shows 20261126_001...
+[ ] 6  Variables button: a variable goes in where the cursor is.
+
 ## 1.0.0-alpha.19 — Metadata Template like PhotoLab 1's stationery
 
 - Metadata Template (Cmd-I): every field has "How": Replace (as before; empty = cleared), Prepend or

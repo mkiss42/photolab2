@@ -5,7 +5,7 @@ import AppKit
 import CoreServices
 
 enum App {
-    static let version = "1.0.0-alpha.19"
+    static let version = "1.0.0-alpha.20"
     static var files: AppFiles!
     static var log: Log!
     static var ops: FileOperations!

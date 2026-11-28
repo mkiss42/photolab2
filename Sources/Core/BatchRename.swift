@@ -5,8 +5,8 @@
 import Foundation
 
 enum RenameMode: Int {
-    case replace = 0, addText, format, changeCase
-    static let titles = ["Replace Text", "Add Text", "Format (name + number)", "Change Case"]
+    case replace = 0, addText, format, changeCase, variables
+    static let titles = ["Replace Text", "Add Text", "Format (name + number)", "Change Case", "Variables ({datesort}_{seqn}...)"]
 }
 
 enum CaseChange: Int {
@@ -38,10 +38,14 @@ struct RenameRule {
     var caseChange = CaseChange.lower
     // Extension (all modes)
     var extensionCase = ExtensionCase.keep
+    // PhotoLab: variables - the new name (without extension) worked out for each file
+    // (path, index in the batch) -> name; nil = not known yet (the name stays).
+    var template = ""
+    var render: ((String, Int) -> String?)? = nil
 
     /// New name for `name`, the `index`-th item (0-based) of the batch. The extension is kept apart
     /// (folders have none), so rules change the name part only.
-    func apply(to name: String, index: Int, isFolder: Bool) -> String {
+    func apply(to name: String, index: Int, isFolder: Bool, path: String = "") -> String {
         // The extension as written in the name (fileExtension gives it lowercased).
         let extLen = isFolder ? 0 : Paths.fileExtension(name).count
         let ext = extLen == 0 ? "" : String(name.suffix(extLen))
@@ -59,6 +63,14 @@ struct RenameRule {
             if n.count < digits { n = String(repeating: "0", count: digits - n.count) + n }
             let b = baseName.isEmpty ? base : baseName
             base = numberFirst ? n + separator + b : b + separator + n
+        case .variables:
+            if !template.isEmpty, let r = render?(path, index) {
+                // A name can't hold "/" or ":" (PhotoLab 1's sanitize_component); new lines go too.
+                var n = r.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
+                n = n.components(separatedBy: .newlines).joined(separator: " ").trimmingCharacters(in: .whitespaces)
+                while n.hasPrefix(".") { n.removeFirst() }
+                if !n.isEmpty { base = n }
+            }
         case .changeCase:
             switch caseChange {
             case .lower: base = base.lowercased()
@@ -100,7 +112,7 @@ struct RenamePlan {
         var plan = RenamePlan()
         for (i, p) in paths.enumerated() {
             let old = Paths.lastComponent(p)
-            plan.items.append(RenamePlanItem(path: p, oldName: old, newName: rule.apply(to: old, index: i, isFolder: isFolder(p)), problem: nil))
+            plan.items.append(RenamePlanItem(path: p, oldName: old, newName: rule.apply(to: old, index: i, isFolder: isFolder(p), path: p), problem: nil))
         }
         // Per folder: names leaving (the batch's old names) and names arriving.
         var byDir: [String: [Int]] = [:]

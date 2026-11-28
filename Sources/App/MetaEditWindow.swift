@@ -16,7 +16,7 @@
 
 import AppKit
 
-final class MetaEditWindow: NSWindowController, NSWindowDelegate, NSTextFieldDelegate {
+final class MetaEditWindow: NSWindowController, NSWindowDelegate, NSTextFieldDelegate, NSMenuDelegate {
     static var shared: MetaEditWindow?
 
     private weak var pane: BrowserPane?
@@ -38,7 +38,12 @@ final class MetaEditWindow: NSWindowController, NSWindowDelegate, NSTextFieldDel
     private var recByImage: [String: [String: Any]] = [:]
 
     private let ratingPopup = NSPopUpButton(frame: .zero, pullsDown: false)
-    private let addKeywords = NSButton(checkboxWithTitle: "Add to the keywords already there", target: nil, action: nil)
+    /// Replace / Prepend / Append for each field that can join (texts and lists).
+    private var modes: [MetaField: NSPopUpButton] = [:]
+    /// Fields whose value came from elsewhere (pasted, a template): their join mode counts.
+    private var stamped = Set<MetaField>()
+    private let syncLocation = NSButton(checkboxWithTitle: "Synchronize location info", target: nil, action: nil)
+    private let templatePopup = NSPopUpButton(frame: .zero, pullsDown: true)
     private let canvas = PreviewCanvas(frame: NSRect(x: 0, y: 0, width: 520, height: 420))
     private let status = NSTextField(labelWithString: "")
     private var metaButtons: [NSButton] = []
@@ -57,6 +62,9 @@ final class MetaEditWindow: NSWindowController, NSWindowDelegate, NSTextFieldDel
         shared = w
         if w.window?.isVisible != true { w.seedCarry = true }
         w.pane = pane
+        // One picture at a time: a multiple selection becomes its first picture.
+        let sel = pane.selectedPicturePaths
+        if sel.count > 1 { pane.selectSinglePicture(sel[0]) }
         w.showWindow(nil)
         w.window?.makeKeyAndOrderFront(nil)
         w.loadSelection()
@@ -65,7 +73,7 @@ final class MetaEditWindow: NSWindowController, NSWindowDelegate, NSTextFieldDel
     /// The pane's selection settled (BrowserPane): follow it.
     static func selectionChanged(in pane: BrowserPane) {
         guard let w = shared, w.window?.isVisible == true, w.pane === pane else { return }
-        let now = w.pane?.selectedPicturePaths ?? []
+        let now = Array((w.pane?.selectedPicturePaths ?? []).prefix(1))
         if now == w.paths { return }
         if !w.editorMoving && w.isDirty {
             w.status.stringValue = "Unsaved changes to the previous picture were not written."
@@ -121,8 +129,8 @@ final class MetaEditWindow: NSWindowController, NSWindowDelegate, NSTextFieldDel
         return b
     }
 
-    private func row(_ tick: NSView, _ title: String, _ v: NSView) -> NSView {
-        let s = NSStackView(views: [tick, label(title), v])
+    private func row(_ tick: NSView, _ title: String, _ v: NSView, _ extra: NSView? = nil) -> NSView {
+        let s = NSStackView(views: [tick, label(title), v] + (extra.map { [$0] } ?? []))
         s.orientation = .horizontal
         s.alignment = .firstBaseline
         s.spacing = 6
@@ -156,6 +164,11 @@ final class MetaEditWindow: NSWindowController, NSWindowDelegate, NSTextFieldDel
                                           "\u{2605}\u{2605}\u{2605}\u{2605}", "\u{2605}\u{2605}\u{2605}\u{2605}\u{2605}"])
         formViews.append(ratingPopup)
         rows.append(row(carryTick(nil), "Rating", ratingPopup))
+        syncLocation.target = self
+        syncLocation.action = #selector(syncChanged(_:))
+        syncLocation.state = UserDefaults.standard.bool(forKey: "syncLocationInfo") ? .on : .off
+        syncLocation.toolTip = "On: typing a sublocation, city, state, country or country code fills the same field in the other two location blocks (IPTC Core, Location Created, Location Shown)."
+        rows.append(row(carryTick(nil), "", syncLocation))
         for g in MetaField.groups {
             let h = NSTextField(labelWithString: g.title)
             h.font = NSFont.boldSystemFont(ofSize: 12)
@@ -175,17 +188,14 @@ final class MetaEditWindow: NSWindowController, NSWindowDelegate, NSTextFieldDel
                         t.delegate = self
                         supp.parts.append(t)
                         formViews.append(t)
-                        rows.append(row(carryTick(i == 0 ? .suppCategories : nil), "SuppCat \(i + 1)", t))
+                        rows.append(row(carryTick(i == 0 ? .suppCategories : nil), "SuppCat \(i + 1)", t,
+                                        i == 0 ? modePopup(.suppCategories) : nil))
                     }
                     continue
                 }
                 let t = textField(f)
                 fields[f] = t
-                rows.append(row(carryTick(f), f.label, t))
-                if f == .keywords {
-                    formViews.append(addKeywords)
-                    rows.append(row(carryTick(nil), "", addKeywords))
-                }
+                rows.append(row(carryTick(f), f.label, t, f == .dateCreated || f == .copyrightMarked ? nil : modePopup(f)))
             }
         }
         let form = NSStackView(views: rows)
@@ -251,7 +261,14 @@ final class MetaEditWindow: NSWindowController, NSWindowDelegate, NSTextFieldDel
         close.keyEquivalent = "\u{1b}"
         close.bezelStyle = .rounded
         let r2s = line(r2 + [close])
-        let right = NSStackView(views: [canvas, line(r0), line(r1), r2s, status])
+        // Apply Template: the Metadata Template (Cmd-I) or a preset, written to this picture.
+        templatePopup.addItem(withTitle: "Apply Template")
+        templatePopup.toolTip = "Writes the ticked fields of the Metadata Template, or of a preset, to this picture (with their Replace / Prepend / Append and variables). The fields show what was written; Edit > Undo takes it back."
+        templatePopup.menu?.delegate = self
+        metaButtons.append(templatePopup)
+        let vars = VariablesMenu.button()
+        let r3 = line([templatePopup, vars])
+        let right = NSStackView(views: [canvas, line(r0), line(r1), r2s, r3, status])
         right.orientation = .vertical
         right.alignment = .leading
         right.spacing = 6
@@ -351,7 +368,9 @@ final class MetaEditWindow: NSWindowController, NSWindowDelegate, NSTextFieldDel
 
     private func loadSelection() {
         guard let pane = pane else { return }
-        let now = pane.selectedPicturePaths
+        // One picture: the first of the selection (the window says when more are selected).
+        let selected = pane.selectedPicturePaths
+        let now = Array(selected.prefix(1))
         paths = now
         gen += 1
         let g = gen
@@ -361,6 +380,7 @@ final class MetaEditWindow: NSWindowController, NSWindowDelegate, NSTextFieldDel
         for b in metaButtons { b.isEnabled = canEdit }
         quickText.isEnabled = canEdit
         let seeding = seedCarry
+        stamped = stamped.filter { carry[$0]?.state == .on }
         for (f, t) in fields where seeding || carry[f]?.state != .on {
             t.stringValue = ""
             t.placeholderString = f == .dateCreated ? "YYYY-MM-DD" : (f == .copyrightMarked ? "True or False" : nil)
@@ -374,7 +394,8 @@ final class MetaEditWindow: NSWindowController, NSWindowDelegate, NSTextFieldDel
             status.stringValue = "Select a picture in the window behind."
             return
         }
-        window?.title = now.count == 1 ? "Edit Metadata \u{2013} \(Paths.lastComponent(first))" : "Edit Metadata \u{2013} \(now.count) pictures"
+        window?.title = "Edit Metadata \u{2013} \(Paths.lastComponent(first))"
+            + (selected.count > 1 ? "  (the first of \(selected.count) selected)" : "")
         showPicture(first, gen: g)
         if now.contains(where: { MetaPending.shared.contains($0) }) {
             // Reading now would race the write still going on: read when it is done.
@@ -465,66 +486,90 @@ final class MetaEditWindow: NSWindowController, NSWindowDelegate, NSTextFieldDel
 
     // MARK: Changes and writing
 
-    private var isDirty: Bool { return !change().isEmpty }
+    private var isDirty: Bool {
+        if ratingPopup.indexOfSelectedItem >= 1 && ratingPopup.indexOfSelectedItem != initialRating { return true }
+        return MetaField.all.contains { f in (fields[f]?.stringValue ?? "") != (initial[f] ?? "") }
+    }
 
-    private func change() -> MetaChange {
-        var c = MetaChange()
-        let r = ratingPopup.indexOfSelectedItem
-        if r >= 1 && r != initialRating { c.rating = r - 1 }
-        for f in MetaField.all {
-            guard let t = fields[f] else { continue }
-            let now = t.stringValue
-            if now == (initial[f] ?? "") { continue }
-            if f == .keywords && addKeywords.state == .on {
-                c.addKeywords = MetaPlan.listValues(now)
-            } else {
-                c.set[f] = now
-            }
-        }
-        return c
+    /// How a changed field is written: its Replace / Prepend / Append choice counts for values that came
+    /// from elsewhere - carried, pasted or from a template; a value typed over the picture's own is
+    /// written as it stands.
+    private func joinMode(_ f: MetaField) -> MetaTemplate.Mode {
+        return carry[f]?.state == .on || stamped.contains(f) ? modeOf(f) : .replace
     }
 
     @discardableResult
     private func apply() -> Bool {
-        guard canEdit, let pane = pane, !paths.isEmpty else { return false }
+        guard canEdit, let pane = pane, let p = paths.first else { return false }
         mergeQuick()
-        let c = change()
+        var c = MetaChange()
+        let r = ratingPopup.indexOfSelectedItem
+        if r >= 1 && r != initialRating { c.rating = r - 1 }
+        var pending: [(MetaField, String, MetaTemplate.Mode)] = []
         for f in MetaField.all {
-            if let v = c.set[f], let p = f.problem(v) {
-                status.stringValue = p
-                let focus = (fields[f] as? SuppCategoriesField)?.parts.first ?? fields[f]
-                focus.map { window?.makeFirstResponder($0) }
-                return false
+            guard let t = fields[f] else { continue }
+            let now = t.stringValue
+            if now == (initial[f] ?? "") { continue }
+            let m = joinMode(f)
+            if m == .replace && !MetaTemplate.hasToken(now) {
+                if let pr = f.problem(now) {
+                    status.stringValue = pr
+                    let focus = (t as? SuppCategoriesField)?.parts.first ?? t
+                    window?.makeFirstResponder(focus)
+                    return false
+                }
+                c.set[f] = now
+            } else {
+                pending.append((f, now, m))
             }
         }
-        if c.isEmpty {
+        if c.isEmpty && pending.isEmpty {
             status.stringValue = "No changes."
             return false
         }
-        if c.set.values.contains(where: { MetaTemplate.hasToken($0) }) {
-            // PhotoLab P19: {tokens} worked out for each picture ({seq} in the order of the selection).
-            var typed: [MetaField: String] = [:]
-            for (f, t) in fields where !t.stringValue.isEmpty { typed[f] = t.stringValue }
-            let tmpl = MetaTemplate(typed: typed, now: Date())
-            var items: [(image: String, change: MetaChange)] = []
-            for (i, p) in paths.enumerated() {
-                var ci = c
-                let rec = recByImage[p] ?? [:]
-                for (f, v) in c.set where MetaTemplate.hasToken(v) {
-                    ci.set[f] = tmpl.render(v, rec: rec, path: p, seq: i + 1, visiting: [f])
-                }
-                items.append((image: p, change: ci))
-            }
-            pane.applyMetadataPerPicture(items, title: "Edit metadata", background: true)
-        } else {
-            pane.applyMetadata(paths, c, title: "Edit metadata", background: true)
-        }
-        writing.formUnion(paths)
         // Clean now, so Apply twice or going back and forth doesn't write again.
-        for f in c.set.keys { initial[f] = fields[f]?.stringValue ?? "" }
-        if !c.addKeywords.isEmpty { initial[.keywords] = fields[.keywords]?.stringValue ?? "" }
-        if c.rating != nil { initialRating = ratingPopup.indexOfSelectedItem }
-        status.stringValue = "Writing\u{2026} (\(c.describe))"
+        for f in MetaField.all { initial[f] = fields[f]?.stringValue ?? "" }
+        if c.rating != nil { initialRating = r }
+        writing.insert(p)
+        if pending.isEmpty {
+            pane.applyMetadata([p], c, title: "Edit metadata", background: true)
+            status.stringValue = "Writing\u{2026} (\(c.describe))"
+            return true
+        }
+        // Variables and Prepend / Append: worked out from this picture's values (camera and capture
+        // details read now, only when a value has a variable).
+        var typed: [MetaField: String] = [:]
+        for (f, t) in fields where !t.stringValue.isEmpty { typed[f] = t.stringValue }
+        var tmpl = MetaTemplate(typed: typed, now: Date())
+        tmpl.colorNames = Prefs.colorClassNames
+        let rec0 = recByImage[p] ?? [:]
+        let texts = pending.map { $0.1 }
+        status.stringValue = "Working out the variables\u{2026}"
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let rec = TemplateReads.withExtras(rec0, image: p, texts: texts)
+            var cc = c
+            var problem: String? = nil
+            for (f, v, m) in pending {
+                guard let out = tmpl.value(f, template: v, mode: m, rec: rec, path: p, seq: 1) else { continue }
+                if problem == nil, let pr = f.problem(out) { problem = pr }
+                cc.set[f] = out
+            }
+            DispatchQueue.main.async {
+                guard let s = self else { return }
+                if let pr = problem {
+                    s.writing.remove(p)
+                    s.status.stringValue = Paths.lastComponent(p) + ": " + pr + " Nothing was written."
+                    return
+                }
+                if cc.isEmpty {
+                    s.writing.remove(p)
+                    s.status.stringValue = "No changes (" + Paths.lastComponent(p) + " already has these values)."
+                    return
+                }
+                s.pane?.applyMetadata([p], cc, title: "Edit metadata", background: true)
+                if s.paths.first == p { s.status.stringValue = "Writing\u{2026} (\(cc.describe))" }
+            }
+        }
         return true
     }
 
@@ -578,7 +623,10 @@ final class MetaEditWindow: NSWindowController, NSWindowDelegate, NSTextFieldDel
 
     @objc private func pasteValues(_ sender: Any?) {
         guard canEdit, let c = clipboard else { return }
-        for (f, v) in c.values { fields[f]?.stringValue = v }
+        for (f, v) in c.values where fields[f]?.stringValue != v {
+            fields[f]?.stringValue = v
+            stamped.insert(f)
+        }
         if c.rating >= 1 { ratingPopup.selectItem(at: c.rating) }
         status.stringValue = "Pasted (written with the next Apply)."
     }
@@ -588,6 +636,91 @@ final class MetaEditWindow: NSWindowController, NSWindowDelegate, NSTextFieldDel
     }
 
     @objc private func closeWindow(_ sender: Any?) { close() }
+
+    // MARK: Join modes, location sync, templates
+
+    private func modePopup(_ f: MetaField) -> NSPopUpButton {
+        let p = NSPopUpButton(frame: .zero, pullsDown: false)
+        p.controlSize = .small
+        p.font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
+        p.addItems(withTitles: f.isList ? ["Replace", "Append"] : ["Replace", "Prepend", "Append"])
+        p.toolTip = (f.isList ? "Append: the values are added to the picture's (only the ones not there yet). "
+                              : "Prepend / Append: the value goes before / after the picture's own text. ")
+            + "Counts for carried, pasted and template values; a value you type over the picture's own is written as it stands."
+        p.target = self
+        p.action = #selector(modeChanged(_:))
+        let saved = UserDefaults.standard.dictionary(forKey: "metaEditorModes") as? [String: String] ?? [:]
+        if let m = saved[f.rawValue], let i = ["replace", "prepend", "append"].firstIndex(of: m) {
+            let t = ["Replace", "Prepend", "Append"][i]
+            if p.indexOfItem(withTitle: t) >= 0 { p.selectItem(withTitle: t) }
+        }
+        modes[f] = p
+        formViews.append(p)
+        return p
+    }
+
+    private func modeOf(_ f: MetaField) -> MetaTemplate.Mode {
+        guard let t = modes[f]?.titleOfSelectedItem else { return .replace }
+        return MetaTemplate.Mode(rawValue: t.lowercased()) ?? .replace
+    }
+
+    private func setMode(_ f: MetaField, _ m: MetaTemplate.Mode) {
+        guard let p = modes[f] else { return }
+        let t = m.rawValue.prefix(1).uppercased() + m.rawValue.dropFirst()
+        if p.indexOfItem(withTitle: t) >= 0 { p.selectItem(withTitle: t) } else { p.selectItem(at: 0) }
+    }
+
+    @objc private func modeChanged(_ sender: Any?) {
+        var m: [String: String] = [:]
+        for f in modes.keys where modeOf(f) != .replace { m[f.rawValue] = modeOf(f).rawValue }
+        UserDefaults.standard.set(m, forKey: "metaEditorModes")
+    }
+
+    @objc private func syncChanged(_ sender: Any?) {
+        UserDefaults.standard.set(syncLocation.state == .on, forKey: "syncLocationInfo")
+    }
+
+    /// Typing in a location field fills its twins in the other two location blocks.
+    func controlTextDidChange(_ obj: Notification) {
+        guard syncLocation.state == .on, let t = obj.object as? NSTextField,
+            let f = fields.first(where: { $0.value === t })?.key else { return }
+        for twin in f.locationTwins { fields[twin]?.stringValue = t.stringValue }
+    }
+
+    // The Apply Template menu: the template and the presets, read when it opens.
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        guard menu === templatePopup.menu else { return }
+        menu.removeAllItems()
+        menu.addItem(withTitle: "Apply Template", action: nil, keyEquivalent: "")
+        let it = NSMenuItem(title: "Metadata Template (Cmd-I)", action: #selector(applyTemplate(_:)), keyEquivalent: "")
+        it.target = self
+        menu.addItem(it)
+        let presets = (UserDefaults.standard.dictionary(forKey: "metadataPresets") ?? [:]).keys.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+        if !presets.isEmpty { menu.addItem(NSMenuItem.separator()) }
+        for n in presets {
+            let p = NSMenuItem(title: n, action: #selector(applyTemplate(_:)), keyEquivalent: "")
+            p.target = self
+            p.representedObject = n
+            menu.addItem(p)
+        }
+    }
+
+    @objc private func applyTemplate(_ sender: NSMenuItem) {
+        guard canEdit else { return }
+        let t = TemplateSnapshot.load(preset: sender.representedObject as? String)
+        if t.ticked.isEmpty && t.rating < 1 {
+            status.stringValue = "That template has no ticked fields."
+            return
+        }
+        for f in MetaField.all where t.ticked.contains(f) {
+            fields[f]?.stringValue = t.values[f] ?? ""
+            setMode(f, t.modes[f] ?? .replace)
+            stamped.insert(f)
+        }
+        if t.rating >= 1 { ratingPopup.selectItem(at: t.rating) }
+        if !apply() { return }
+        status.stringValue = "Template written\u{2026}"
+    }
 
     // MARK: Focus kept while moving on (PhotoLab 1)
 

@@ -31,6 +31,7 @@ final class MetadataEditorWindow: NSWindowController, NSWindowDelegate, NSTextFi
     private var modes: [MetaField: NSPopUpButton] = [:]
     private let presetPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     private let seqField = NSTextField(string: "1")
+    private let syncLocation = NSButton(checkboxWithTitle: "Synchronize location info", target: nil, action: nil)
     var applyItems: (([(image: String, change: MetaChange)], @escaping (BatchReport) -> Void) -> Void)?
 
     init(mode: Mode, paths: [String], pathsNow: @escaping () -> [String], apply: @escaping ([String], MetaChange, @escaping (BatchReport) -> Void) -> Void) {
@@ -192,8 +193,13 @@ final class MetadataEditorWindow: NSWindowController, NSWindowDelegate, NSTextFi
             let tokens = NSTextField(labelWithString: "Tokens (hover for the list)")
             tokens.textColor = NSColor.secondaryLabelColor
             tokens.toolTip = MetadataEditorWindow.tokenHelp
+            seqField.toolTip = "{seqn} is this number for the first picture, then one more for each (in the order of the selection). Its digits: 0001 gives 0001, 0002..."
+            syncLocation.target = self
+            syncLocation.action = #selector(syncChanged(_:))
+            syncLocation.state = UserDefaults.standard.bool(forKey: "syncLocationInfo") ? .on : .off
+            syncLocation.toolTip = "On: typing a sublocation, city, state, country or country code fills (and ticks) the same field in the other two location blocks."
             let bar = NSStackView(views: [NSTextField(labelWithString: "Preset:"), presetPopup, save, del,
-                                          NSTextField(labelWithString: "   {seq} starts at"), seqField, tokens])
+                                          NSTextField(labelWithString: "   {seqn} starts at"), seqField, VariablesMenu.button(), tokens, syncLocation])
             bar.orientation = .horizontal
             bar.spacing = 8
             rows.append(bar)
@@ -404,7 +410,8 @@ final class MetadataEditorWindow: NSWindowController, NSWindowDelegate, NSTextFi
         addKeywords.state = saved.addKeywords ? .on : .off
         let savedModes = UserDefaults.standard.dictionary(forKey: "metadataTemplateModes") as? [String: String] ?? [:]
         for (f, p) in modes { setMode(p, MetaTemplate.Mode(rawValue: savedModes[f.rawValue] ?? "") ?? (f == .keywords && saved.addKeywords ? .append : .replace)) }
-        seqField.stringValue = String(UserDefaults.standard.object(forKey: "metadataTemplateSeq") as? Int ?? 1)
+        seqField.stringValue = UserDefaults.standard.string(forKey: "metadataTemplateSeqText")
+            ?? String(UserDefaults.standard.object(forKey: "metadataTemplateSeq") as? Int ?? 1)
         status.stringValue = App.ops.metadataTool == nil ? "ExifTool is not available: nothing can be written."
             : "Tick the fields to write, then select pictures and Apply to Selected."
         applyButton.isEnabled = App.ops.metadataTool != nil
@@ -421,6 +428,7 @@ final class MetadataEditorWindow: NSWindowController, NSWindowDelegate, NSTextFi
         Prefs.metadataTemplate = (values, ticked, ratingPopup.indexOfSelectedItem, modeOf(.keywords) == .append)
         UserDefaults.standard.set(currentModes(), forKey: "metadataTemplateModes")
         UserDefaults.standard.set(Int(seqField.stringValue) ?? 1, forKey: "metadataTemplateSeq")
+        UserDefaults.standard.set(seqField.stringValue, forKey: "metadataTemplateSeqText")
     }
 
     // MARK: PhotoLab P19 - merge modes, presets, per-picture values
@@ -481,7 +489,12 @@ final class MetadataEditorWindow: NSWindowController, NSWindowDelegate, NSTextFi
         guard let applyItems = applyItems else { return }
         var typed: [MetaField: String] = [:]
         for f in MetaField.all { if let v = fields[f]?.stringValue, !v.isEmpty { typed[f] = v } }
-        let tmpl = MetaTemplate(typed: typed, now: Date())
+        var tmpl = MetaTemplate(typed: typed, now: Date())
+        let seqText = seqField.stringValue.trimmingCharacters(in: .whitespaces)
+        tmpl.seqStart = Int(seqText) ?? 1
+        tmpl.seqWidth = seqText.hasPrefix("0") ? seqText.count : 0
+        tmpl.total = targets.count
+        tmpl.colorNames = Prefs.colorClassNames
         let ticked: [(MetaField, String, MetaTemplate.Mode)] = MetaField.all.compactMap { f in
             guard ticks[f]?.state == .on, let t = fields[f] else { return nil }
             return (f, t.stringValue, modeOf(f))
@@ -489,16 +502,16 @@ final class MetadataEditorWindow: NSWindowController, NSWindowDelegate, NSTextFi
         let r = ratingPopup.indexOfSelectedItem
         let start = Int(seqField.stringValue.trimmingCharacters(in: .whitespaces)) ?? 1
         let loops = tmpl.loops()
+        let texts = ticked.map { $0.1 } + Array(typed.values)
         saveTemplate()
         applyButton.isEnabled = false
         status.stringValue = "Reading the pictures' metadata\u{2026}"
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let files = targets.map { MetaPlan.currentFile(for: $0).file }
-            let recs = App.ops.readMetadataValues(files)
+            let recs = TemplateReads.records(targets, texts: texts)
             var items: [(image: String, change: MetaChange)] = []
             var problem: String? = nil
             for (i, p) in targets.enumerated() {
-                let rec = recs[files[i]] ?? [:]
+                let rec = recs[p] ?? [:]
                 var c = MetaChange()
                 if r >= 1 { c.rating = r - 1 }
                 for (f, v, m) in ticked {
@@ -610,7 +623,17 @@ final class MetadataEditorWindow: NSWindowController, NSWindowDelegate, NSTextFi
         let suppPart = (fields[.suppCategories] as? SuppCategoriesField)?.parts.contains { $0 === t } ?? false
         guard let f = suppPart ? MetaField.suppCategories : fields.first(where: { $0.value === t })?.key else { return }
         ticks[f]?.state = .on
+        if syncLocation.state == .on {
+            for twin in f.locationTwins {
+                fields[twin]?.stringValue = t.stringValue
+                ticks[twin]?.state = .on
+            }
+        }
         saveTemplate()
+    }
+
+    @objc private func syncChanged(_ sender: Any?) {
+        UserDefaults.standard.set(syncLocation.state == .on, forKey: "syncLocationInfo")
     }
 
     @objc private func templateEdited(_ sender: Any?) {

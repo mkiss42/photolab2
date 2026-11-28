@@ -445,12 +445,16 @@ extension BrowserPane {
         let i = cur.flatMap { c in pics.firstIndex { $0.path == c } } ?? (delta > 0 ? -1 : pics.count)
         let n = i + delta
         guard n >= 0 && n < pics.count else { return false }
-        let p = pics[n].path
+        selectSinglePicture(pics[n].path)
+        return true
+    }
+
+    /// PhotoLab: only this picture selected (list and thumbnails), scrolled into view.
+    func selectSinglePicture(_ p: String) {
         if viewMode != "list" { grid.setSelection(paths: [p]) }
         syncingSelection = true
         list.select(paths: [p], scroll: true)
         syncingSelection = false
-        return true
     }
 
     var selectedPictures: [FileEntry] {

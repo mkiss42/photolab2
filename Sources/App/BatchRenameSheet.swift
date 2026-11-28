@@ -27,6 +27,12 @@ final class BatchRenameSheet: NSResponder, NSTableViewDataSource, NSTableViewDel
     private let sepField = NSTextField(string: "_")
     private let numberFirst = NSButton(checkboxWithTitle: "Number before the name", target: nil, action: nil)
     private let casePopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    // PhotoLab: rename with variables (Photo Mechanic's), from each file's metadata and camera details.
+    private let varField = NSTextField(string: "")
+    private let varStart = NSTextField(string: "1")
+    private var varRecs: [String: [String: Any]] = [:]
+    private var varTags: [String]? = nil
+    private var varReading = false
     private var modeRows: [[NSView]] = []
     private let table = NSTableView()
     private let summary = NSTextField(labelWithString: "")
@@ -81,11 +87,17 @@ final class BatchRenameSheet: NSResponder, NSTableViewDataSource, NSTableViewDel
         digitsPopup.selectItem(at: 2)
         casePopup.addItems(withTitles: CaseChange.titles)
         baseField.placeholderString = "empty = keep each original name"
-        for f in [findField, replaceField, addField, baseField, startField, sepField] {
+        varField.placeholderString = "e.g. {datesort}_{suppcat1}_{seqn}"
+        varField.stringValue = UserDefaults.standard.string(forKey: "renameVariables") ?? "{filenamebase}"
+        varStart.stringValue = UserDefaults.standard.string(forKey: "renameVariablesStart") ?? "1"
+        varStart.toolTip = "{seqn} for the first item, then one more for each. Its digits: 001 gives 001, 002..."
+        varField.toolTip = "The new name without its extension (the extension stays). Variables are worked out for each file; \"/\" and \":\" become \"-\"."
+        for f in [findField, replaceField, addField, baseField, startField, sepField, varField, varStart] {
             f.delegate = self
             f.translatesAutoresizingMaskIntoConstraints = false
         }
-        for f in [findField, replaceField, addField, baseField] { f.widthAnchor.constraint(equalToConstant: 260).isActive = true }
+        for f in [findField, replaceField, addField, baseField, varField] { f.widthAnchor.constraint(equalToConstant: 260).isActive = true }
+        varStart.widthAnchor.constraint(equalToConstant: 60).isActive = true
         startField.widthAnchor.constraint(equalToConstant: 60).isActive = true
         sepField.widthAnchor.constraint(equalToConstant: 40).isActive = true
         for c in [modePopup, extPopup, addWhere, digitsPopup, casePopup] as [NSPopUpButton] {
@@ -102,7 +114,9 @@ final class BatchRenameSheet: NSResponder, NSTableViewDataSource, NSTableViewDel
                                     row([label("Start at:"), startField, digitsPopup, NSTextField(labelWithString: "Separator:"), sepField]),
                                     row([label(""), numberFirst])]
         let caseRows: [NSView] = [row([label("Make names:"), casePopup])]
-        modeRows = [replaceRows, addRows, formatRows, caseRows]
+        let varRows: [NSView] = [row([label("Name:"), varField, VariablesMenu.button()]),
+                                 row([label("{seqn} starts at:"), varStart])]
+        modeRows = [replaceRows, addRows, formatRows, caseRows, varRows]
 
         let cols: [(String, String, CGFloat)] = [("old", "Now", 230), ("new", "Becomes", 230), ("note", "", 140)]
         for (id, t, w) in cols {
@@ -174,6 +188,19 @@ final class BatchRenameSheet: NSResponder, NSTableViewDataSource, NSTableViewDel
         r.numberFirst = numberFirst.state == .on
         r.caseChange = CaseChange(rawValue: max(0, casePopup.indexOfSelectedItem)) ?? .lower
         r.extensionCase = ExtensionCase(rawValue: max(0, extPopup.indexOfSelectedItem)) ?? .keep
+        if r.mode == .variables {
+            r.template = varField.stringValue
+            let startText = varStart.stringValue.trimmingCharacters(in: .whitespaces)
+            var t = MetaTemplate()
+            t.seqStart = Int(startText) ?? 1
+            t.seqWidth = startText.hasPrefix("0") ? startText.count : 0
+            t.total = entries.count
+            t.colorNames = Prefs.colorClassNames
+            let recs = varRecs
+            let template = varField.stringValue
+            let ready = !varReading || !MetaTemplate.hasToken(template)
+            r.render = { path, i in ready ? t.render(template, rec: recs[path] ?? [:], path: path, seq: t.seqStart + i) : nil }
+        }
         return r
     }
 
@@ -184,7 +211,35 @@ final class BatchRenameSheet: NSResponder, NSTableViewDataSource, NSTableViewDel
         return names
     }
 
+    /// Variables mode: each file's metadata and camera details, read once in the background (again only
+    /// when a new {Group:Tag} variable needs a tag not read yet).
+    private func readVariablesIfNeeded() {
+        guard modePopup.indexOfSelectedItem == RenameMode.variables.rawValue, MetaTemplate.hasToken(varField.stringValue) else { return }
+        let tags = MetaTemplate.extraTags([varField.stringValue])
+        if let have = varTags, Set(tags).isSubset(of: Set(have)) { return }
+        if varReading { return }
+        varReading = true
+        varTags = tags
+        let files = entries.filter { !$0.isFolderLike }.map { $0.path }
+        let text = varField.stringValue
+        summary.stringValue = "Reading the files' details for the variables\u{2026}"
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let recs = TemplateReads.records(files, texts: [text])
+            DispatchQueue.main.async {
+                guard let s = self else { return }
+                s.varRecs = recs
+                s.varReading = false
+                s.update()
+            }
+        }
+    }
+
     private func update() {
+        if modePopup.indexOfSelectedItem == RenameMode.variables.rawValue {
+            UserDefaults.standard.set(varField.stringValue, forKey: "renameVariables")
+            UserDefaults.standard.set(varStart.stringValue, forKey: "renameVariablesStart")
+            readVariablesIfNeeded()
+        }
         let folders = Set(entries.filter { $0.isFolderLike }.map { $0.path })
         plan = RenamePlan.make(paths: entries.map { $0.path }, isFolder: { folders.contains($0) }, rule: rule,
                                existing: { [weak self] d in self?.existing(d) ?? [] })
@@ -193,9 +248,10 @@ final class BatchRenameSheet: NSResponder, NSTableViewDataSource, NSTableViewDel
         var t = "\(plan.changes) will be renamed"
         if unchanged > 0 { t += " \u{00B7} \(unchanged) unchanged" }
         if plan.problems > 0 { t += " \u{00B7} \(plan.problems) problem\(plan.problems == 1 ? "" : "s") (fix them to continue)" }
+        if varReading { t = "Reading the files' details for the variables\u{2026}" }
         summary.stringValue = t
         summary.textColor = plan.problems > 0 ? NSColor.systemRed : NSColor.secondaryLabelColor
-        renameButton.isEnabled = plan.canRun
+        renameButton.isEnabled = plan.canRun && !varReading
     }
 
     @objc private func changed(_ sender: Any?) {

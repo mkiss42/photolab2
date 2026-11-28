@@ -22,13 +22,16 @@ enum MetaField: String {
     case category, suppCategories, captionWriter, dateCreated, copyrightURL, copyrightMarked, usageTerms,
          countryCode, personsShown, featuredOrg,
          contactAddress, contactCity, contactState, contactZip, contactCountry, contactPhone, contactEmail,
-         lcSublocation, lcCity, lcState, lcCountry
+         lcSublocation, lcCity, lcState, lcCountry,
+         // PhotoLab: IPTC Extension Location Shown, and the ISO codes of both locations (Photo Mechanic).
+         lcCountryCode, lsSublocation, lsCity, lsState, lsCountry, lsCountryCode
 
     static let all: [MetaField] = [.headline, .caption, .captionWriter, .keywords, .category, .suppCategories,
                                    .title, .event, .personsShown, .featuredOrg, .instructions, .jobID, .dateCreated,
                                    .creator, .credit, .source, .copyright, .copyrightMarked, .copyrightURL, .usageTerms,
                                    .location, .city, .state, .country, .countryCode,
-                                   .lcSublocation, .lcCity, .lcState, .lcCountry,
+                                   .lcSublocation, .lcCity, .lcState, .lcCountry, .lcCountryCode,
+                                   .lsSublocation, .lsCity, .lsState, .lsCountry, .lsCountryCode,
                                    .contactAddress, .contactCity, .contactState, .contactZip, .contactCountry, .contactPhone, .contactEmail]
 
     /// Fields Find and Replace works in (not the date or the True/False field: a replaced text there
@@ -40,8 +43,9 @@ enum MetaField: String {
         ("Description", 0, [.caption, .captionWriter, .headline, .keywords, .category, .suppCategories, .title, .event,
                             .personsShown, .featuredOrg, .instructions, .jobID, .dateCreated]),
         ("Photographer and copyright", 1, [.creator, .credit, .source, .copyright, .copyrightMarked, .copyrightURL, .usageTerms]),
-        ("Location (shown)", 1, [.location, .city, .state, .country, .countryCode]),
-        ("Location created", 0, [.lcSublocation, .lcCity, .lcState, .lcCountry]),
+        ("Location (IPTC Core)", 1, [.location, .city, .state, .country, .countryCode]),
+        ("Location Created (where it was taken)", 0, [.lcSublocation, .lcCity, .lcState, .lcCountry, .lcCountryCode]),
+        ("Location Shown", 0, [.lsSublocation, .lsCity, .lsState, .lsCountry, .lsCountryCode]),
         ("Photographer contact", 1, [.contactAddress, .contactCity, .contactState, .contactZip, .contactCountry, .contactPhone, .contactEmail]),
     ]
 
@@ -83,6 +87,11 @@ enum MetaField: String {
         case .lcCity: return "City"
         case .lcState: return "State / Province"
         case .lcCountry: return "Country"
+        case .lcCountryCode, .lsCountryCode: return "ISO Country Code"
+        case .lsSublocation: return "Sublocation"
+        case .lsCity: return "City"
+        case .lsState: return "State / Province"
+        case .lsCountry: return "Country"
         }
     }
 
@@ -90,7 +99,8 @@ enum MetaField: String {
     var fullLabel: String {
         switch self {
         case .contactAddress, .contactCity, .contactState, .contactZip, .contactCountry, .contactPhone, .contactEmail: return "Contact " + label
-        case .lcSublocation, .lcCity, .lcState, .lcCountry: return "Location Created " + label
+        case .lcSublocation, .lcCity, .lcState, .lcCountry, .lcCountryCode: return "Location Created " + label
+        case .lsSublocation, .lsCity, .lsState, .lsCountry, .lsCountryCode: return "Location Shown " + label
         default: return label
         }
     }
@@ -134,6 +144,12 @@ enum MetaField: String {
         case .lcCity: return "XMP-iptcExt:LocationCreatedCity"
         case .lcState: return "XMP-iptcExt:LocationCreatedProvinceState"
         case .lcCountry: return "XMP-iptcExt:LocationCreatedCountryName"
+        case .lcCountryCode: return "XMP-iptcExt:LocationCreatedCountryCode"
+        case .lsSublocation: return "XMP-iptcExt:LocationShownSublocation"
+        case .lsCity: return "XMP-iptcExt:LocationShownCity"
+        case .lsState: return "XMP-iptcExt:LocationShownProvinceState"
+        case .lsCountry: return "XMP-iptcExt:LocationShownCountryName"
+        case .lsCountryCode: return "XMP-iptcExt:LocationShownCountryCode"
         }
     }
 
@@ -161,6 +177,21 @@ enum MetaField: String {
         case .countryCode: return "IPTC:Country-PrimaryLocationCode"
         default: return nil
         }
+    }
+
+    /// PhotoLab: "Synchronize location info" - the same place in the three location blocks
+    /// (IPTC Core, Location Created, Location Shown): each row is one value.
+    static let locationRows: [[MetaField]] = [
+        [.location, .lcSublocation, .lsSublocation],
+        [.city, .lcCity, .lsCity],
+        [.state, .lcState, .lsState],
+        [.country, .lcCountry, .lsCountry],
+        [.countryCode, .lcCountryCode, .lsCountryCode],
+    ]
+    /// The other fields that hold the same place as `f` (empty: not a location field).
+    var locationTwins: [MetaField] {
+        guard let r = MetaField.locationRows.first(where: { $0.contains(self) }) else { return [] }
+        return r.filter { $0 != self }
     }
 
     /// Lists (several values).
@@ -211,7 +242,7 @@ enum MetaField: String {
         case .headline, .instructions: return 256
         case .copyright: return 128
         case .title, .keywords, .country: return 64
-        case .category, .countryCode: return 3
+        case .category, .countryCode, .lcCountryCode, .lsCountryCode: return 3
         case .dateCreated: return 8
         default: return 32
         }

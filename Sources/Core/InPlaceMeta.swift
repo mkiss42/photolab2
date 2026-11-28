@@ -224,12 +224,14 @@ enum XMPEditor {
     static let nsExt = "http://iptc.org/std/Iptc4xmpExt/2008-02-29/"
     static let contactInfo = Parent(ns: nsCore, prefix: "Iptc4xmpCore", local: "CreatorContactInfo", inBag: false)
     static let locationCreated = Parent(ns: nsExt, prefix: "Iptc4xmpExt", local: "LocationCreated", inBag: true)
+    static let locationShown = Parent(ns: nsExt, prefix: "Iptc4xmpExt", local: "LocationShown", inBag: true)
 
     static func prop(_ f: MetaField) -> Prop {
         func ps(_ l: String, _ k: Kind = .simple) -> Prop { return Prop(ns: nsPS, prefix: "photoshop", local: l, kind: k) }
         func core(_ l: String) -> Prop { return Prop(ns: nsCore, prefix: "Iptc4xmpCore", local: l, kind: .simple) }
         func contact(_ l: String) -> Prop { return Prop(ns: nsCore, prefix: "Iptc4xmpCore", local: l, kind: .simple, parent: contactInfo) }
         func lc(_ l: String) -> Prop { return Prop(ns: nsExt, prefix: "Iptc4xmpExt", local: l, kind: .simple, parent: locationCreated) }
+        func ls(_ l: String) -> Prop { return Prop(ns: nsExt, prefix: "Iptc4xmpExt", local: l, kind: .simple, parent: locationShown) }
         switch f {
         case .caption: return Prop(ns: nsDC, prefix: "dc", local: "description", kind: .alt)
         case .title: return Prop(ns: nsDC, prefix: "dc", local: "title", kind: .alt)
@@ -267,6 +269,12 @@ enum XMPEditor {
         case .lcCity: return lc("City")
         case .lcState: return lc("ProvinceState")
         case .lcCountry: return lc("CountryName")
+        case .lcCountryCode: return lc("CountryCode")
+        case .lsSublocation: return ls("Sublocation")
+        case .lsCity: return ls("City")
+        case .lsState: return ls("ProvinceState")
+        case .lsCountry: return ls("CountryName")
+        case .lsCountryCode: return ls("CountryCode")
         }
     }
     static let rating = Prop(ns: "http://ns.adobe.com/xap/1.0/", prefix: "xmp", local: "Rating", kind: .simple)
@@ -451,7 +459,7 @@ enum XMPEditor {
         }
         var out: [String: Any] = [:]
         var structs: [String: [String: [String]]] = [:]      // parent key -> its fields ([:] = none there)
-        for p in [contactInfo, locationCreated] {
+        for p in [contactInfo, locationCreated, locationShown] {
             guard let occ = clean(p.ns, p.local) else { return nil }
             guard let o = occ.first else { structs[key(p.ns, p.local)] = [:]; continue }
             guard case .element(let e, let se) = o else { return nil }
@@ -559,7 +567,7 @@ enum XMPEditor {
             first.children.append(.element(el))
         }
         // Structure fields (0.18.13): changed where the structure is; the structure made when it isn't there.
-        for par in [contactInfo, locationCreated] {
+        for par in [contactInfo, locationCreated, locationShown] {
             let mine = changes.filter { $0.0.parent.map { $0.ns == par.ns && $0.local == par.local } ?? false }
             if mine.isEmpty { continue }
             let anyValue = mine.contains { !$0.1.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }.isEmpty }
