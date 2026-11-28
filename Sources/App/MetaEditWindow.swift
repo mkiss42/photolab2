@@ -599,7 +599,3 @@ final class MetaEditWindow: NSWindowController, NSWindowDelegate, NSTextFieldDel
         canvas.clear()
     }
 }
-
-private final class FlippedView: NSView {
-    override var isFlipped: Bool { return true }
-}
