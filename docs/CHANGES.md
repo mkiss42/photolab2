@@ -1,5 +1,31 @@
 # Changes
 
+## 1.0.0-alpha.21 — Ingest
+
+- File > Ingest... (Cmd-G, as in Photo Mechanic): copies a memory card (found by its DCIM folder) or any
+  folder into the lab.
+  - "Copy to" a destination, and optionally "Also copy to" a backup place.
+  - "Into a folder named": variables, e.g. {datesort}_{suppcat1}; "/" makes sub-folders. {seqn} there is
+    this run's number (one per ingest; 001, then 002 next time).
+  - "Rename the files": e.g. {datesort}_{seqn}; {seqn} is the shot number (RAW, JPEG and sidecar of one
+    shot share it, and their names stay together). Empty or off: the names stay.
+  - Metadata: none, the Metadata Template or a preset, written to the copies (with its variables and
+    Replace / Prepend / Append). {suppcat1} etc. in the folder and file names use the template's values.
+  - Skip shots ingested before (kept in PhotoLab's own folder - nothing is ever written to the card).
+  - Pictures only; Eject the card when everything was copied.
+  - An example of where the first shot goes, before you start. A log, a progress bar, Stop.
+- Every copy is checked; a name already taken gets "_1" for the whole shot (nothing is overwritten);
+  a shot not completely copied is not marked as ingested.
+- Photo Self-Test T-PHOTO-57.
+
+Test checklist (5 minutes):
+[ ] 1  Insert a card, Cmd-G: the card is chosen, "N shots, X GB" shown.
+[ ] 2  Folder "{datesort}_{seqn}" with 001, rename "{datesort}_{seqn}" with 0001: the example line
+       shows the path; Ingest; Open the Folder: the shots are there, RAW + JPEG with the same names.
+[ ] 3  Ingest again: "N shots ingested before", nothing copied twice.
+[ ] 4  Choose the Metadata Template with a caption: the copies have it.
+[ ] 5  Eject ticked: the card is ejected after a clean run.
+
 ## 1.0.0-alpha.20 — one picture in Edit Metadata, Photo Mechanic's variables everywhere
 
 - Edit Metadata (I) works on one picture: opening it with several selected keeps only the first one

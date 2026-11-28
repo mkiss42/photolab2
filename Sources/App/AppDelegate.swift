@@ -483,6 +483,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return NSApp.keyWindow?.windowController as? BrowserWindowController
     }
 
+    /// PhotoLab: File > Ingest... (Cmd-G, as in Photo Mechanic).
+    @objc func showIngest(_ sender: Any?) {
+        IngestWindow.show()
+    }
+
     @objc func newWindowCommand(_ sender: Any?) {
         newWindow(path: keyController?.currentPath ?? Prefs.startPath)
     }
@@ -784,6 +789,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         file.addItem(item("Make Contact Sheet\u{2026}", #selector(BrowserPane.makeContactSheet(_:)), ""))
         file.addItem(item("Edit Metadata (key: I)", #selector(BrowserPane.editMetadata(_:)), ""))
         file.addItem(item("Metadata Template\u{2026}", #selector(BrowserPane.metadataTemplate(_:)), "i"))
+        file.addItem(item("Ingest\u{2026}", #selector(showIngest(_:)), "g", [.command], target: self))
         file.addItem(item("Compare Folders\u{2026}", #selector(BrowserPane.compareFolders(_:)), "k", [.command, .control]))
         file.addItem(item("Find Duplicates\u{2026}", #selector(BrowserPane.findDuplicates(_:)), ""))
         file.addItem(item("Rename\u{2026}", #selector(BrowserPane.renameSelected(_:)), ""))

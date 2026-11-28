@@ -336,6 +336,40 @@ final class PhotoSelfTest {
             // of a Find that is running at the same time (e.g. while you build), which made T-PHOTO-30
             // count them as left behind.
             ops.journal = OperationJournal(files: AppFiles(supportDir: p("notes"), cachesDir: files.cachesDir, logsDir: files.logsDir))
+            // 57 PhotoLab: ingest - folder and names from variables, shots kept together, "ingested before"
+            // skipped, a taken name gives the whole shot "_1", the card left as it was.
+            do {
+                let card = p("card/DCIM/100TEST"), dst = p("ingest-dest")
+                try? ops.ensureFolders(card)
+                try? ops.ensureFolders(dst)
+                files.writeData(jpeg, to: Paths.join(card, "DSC_0001.JPG"))
+                _ = files.writeText("<x:xmpmeta xmlns:x='adobe:ns:meta/'/>", to: Paths.join(card, "DSC_0001.XMP"))
+                files.writeData(jpeg, to: Paths.join(card, "DSC_0002.JPG"))
+                var ist = IngestSettings()
+                ist.source = p("card/DCIM")
+                ist.destination = dst
+                ist.folderTemplate = "{folder}_{seqn}"
+                ist.runSeqText = "07"
+                ist.renameTemplate = "{datesort}_{seqn}"
+                ist.shotSeqText = "001"
+                let ij = IngestJournal(files: AppFiles(supportDir: p("ijournal"), cachesDir: files.cachesDir, logsDir: files.logsDir))
+                let shotsI = IngestPlan.shots(IngestEngine.scan(ist.source), onlyPictures: false)
+                let prims = shotsI.map { $0.primary.path }
+                let recsI = tool.read(MetaTemplate.extraTags([ist.folderTemplate, ist.renameTemplate]), files: prims)
+                let r1 = IngestEngine(settings: ist, ops: ops, journal: ij).run(shots: shotsI, cardID: "TESTCARD", records: recsI)
+                let land = Paths.join(dst, "100TEST_07")
+                let ok1 = r1.copied == 2 && Sys.exists(Paths.join(land, "20261121_001.JPG")) && Sys.exists(Paths.join(land, "20261121_001.XMP"))
+                    && Sys.exists(Paths.join(land, "20261121_002.JPG")) && r1.nextShotSeq == "003" && r1.nextRunSeq == "08"
+                let r2 = IngestEngine(settings: ist, ops: ops, journal: ij).run(shots: shotsI, cardID: "TESTCARD", records: recsI)
+                ist.skipIngested = false
+                let r3 = IngestEngine(settings: ist, ops: ops, journal: ij).run(shots: shotsI, cardID: "TESTCARD", records: recsI)
+                let ok3 = r3.copied == 2 && Sys.exists(Paths.join(land, "20261121_001_1.JPG")) && Sys.exists(Paths.join(land, "20261121_001_1.XMP"))
+                let cardLeft = IngestEngine.scan(ist.source).count == 3
+                check("T-PHOTO-57", "ingest: folder/names from variables, RAW+sidecar together, ingested-before skipped, taken name -> _1, card untouched",
+                      ok1 && r2.copied == 0 && r2.skipped == 2 && ok3 && cardLeft && r1.failures.isEmpty,
+                      "r1 \(r1.copied) \(r1.nextRunSeq) \(r1.nextShotSeq) \(r1.failures) r2 \(r2.copied)/\(r2.skipped) r3 \(r3.copied) card \(cardLeft) "
+                        + ((try? FileManager.default.contentsOfDirectory(atPath: land))?.sorted().joined(separator: ",") ?? "-"))
+            }
             let rate = p("rate.jpg")
             files.writeData(jpeg, to: rate)
             try? platform.setTagNames(rate, ["Red"])

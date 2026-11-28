@@ -429,6 +429,30 @@ final class FileOperations {
         throw FileOpError.refused("Could not find a free folder name in \(dir).")
     }
 
+    /// PhotoLab ingest: the folder `path` and the folders above it, made where they are missing; an
+    /// existing folder is used as it is (nothing in it is touched). Fails if a FILE has one of the names.
+    func ensureFolders(_ path: String) throws {
+        var missing: [String] = []
+        var p = path
+        var isDir: ObjCBool = false
+        while !p.isEmpty && p != "/" {
+            if FileManager.default.fileExists(atPath: p, isDirectory: &isDir) {
+                if !isDir.boolValue { throw FileOpError.refused("\(p) is a file, not a folder.") }
+                break
+            }
+            missing.append(p)
+            p = Paths.parent(p)
+        }
+        for d in missing.reversed() {
+            var err: Int32 = 0
+            if FileOperations.makeDirectory(d, &err) {
+                log("NEWFOLDER \(d)")
+            } else if err != EEXIST {
+                throw FileOpError.system("New Folder", err, d)
+            }
+        }
+    }
+
     // MARK: - Trash
 
     func trash(_ paths: [String]) -> BatchReport {
