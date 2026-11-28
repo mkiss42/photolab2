@@ -1,5 +1,28 @@
 # Changes
 
+## 1.0.0-alpha.19 — Metadata Template like PhotoLab 1's stationery
+
+- Metadata Template (Cmd-I): every field has "How": Replace (as before; empty = cleared), Prepend or
+  Append (added before / after the picture's own text; empty = no change). List fields (Keywords,
+  Creator, Persons Shown, Featured Org., Supplemental Categories): Replace or Append (only values not
+  there yet). The old "add keywords" box is now Keywords > Append.
+- Named presets: Save Preset..., choose one in the Preset menu to recall it, Delete Preset.
+- Tokens in values, worked out for each picture (hover "Tokens" for the list): {filename},
+  {filenamebase}, {folder}, {folder-1}, {date}, {datesort}, {time}, {seq} / {seq:4} (start number next
+  to the presets), {=seq+100}, {pathto:Job}, {pathfrom:...}, {IPTC:City} or any tag, {filename[0:5]},
+  and the fields: {persons}, {tags}, {city}, {suppcat1}, {caption}, {headline}... A field token uses
+  what is typed in the template first, else the picture's own value. Fields that refer to each other in
+  a loop are named in the status line; the picture's own value closes the loop.
+- Edit Metadata (I): tokens work there too ({filename} in a carried caption gives each picture its own).
+- Photo Self-Test T-PHOTO-52..54 (tokens, field references and loops, how values join).
+
+Test checklist (4 minutes):
+[ ] 1  Cmd-I: Caption "{persons} at {city}", Persons Shown "Ann", tick both; Apply to Selected on two
+       pictures with different cities: each caption names its own city.
+[ ] 2  Headline "{filenamebase}-{seq:3}", tick, start 5: the two get ...-005 and ...-006.
+[ ] 3  Keywords "extra", Append: added to each picture's keywords, the old ones kept.
+[ ] 4  Save Preset "Test", Clear Template, choose "Test" in the menu: everything is back.
+
 ## 1.0.0-alpha.18 — Edit Metadata like PhotoLab 1
 
 - I (Edit Metadata) opens PhotoLab 1's editor: the fields on the left (Find's fields, in Photo

@@ -26,6 +26,12 @@ final class MetadataEditorWindow: NSWindowController, NSWindowDelegate, NSTextFi
     private let addKeywords = NSButton(checkboxWithTitle: "Add these keywords to the ones already there (instead of replacing them)", target: nil, action: nil)
     private let status = NSTextField(wrappingLabelWithString: "Reading the current metadata\u{2026}")
     private let applyButton = NSButton(title: "Apply", target: nil, action: nil)
+    // PhotoLab P19 (PhotoLab 1's stationery): how each ticked field joins the picture's own value,
+    // named presets, {seq} start; per-picture values (tokens, append / prepend) go through applyItems.
+    private var modes: [MetaField: NSPopUpButton] = [:]
+    private let presetPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let seqField = NSTextField(string: "1")
+    var applyItems: (([(image: String, change: MetaChange)], @escaping (BatchReport) -> Void) -> Void)?
 
     init(mode: Mode, paths: [String], pathsNow: @escaping () -> [String], apply: @escaping ([String], MetaChange, @escaping (BatchReport) -> Void) -> Void) {
         self.mode = mode
@@ -112,7 +118,7 @@ final class MetadataEditorWindow: NSWindowController, NSWindowDelegate, NSTextFi
                     space.widthAnchor.constraint(equalToConstant: 18).isActive = true
                     tickOrSpace = space
                 }
-                let pair = NSStackView(views: [tickOrSpace, t])
+                let pair = NSStackView(views: [tickOrSpace, t] + (i == 0 ? [modePopup(.suppCategories)] : []))
                 pair.orientation = .horizontal
                 pair.spacing = 4
                 pair.alignment = .firstBaseline
@@ -150,7 +156,7 @@ final class MetadataEditorWindow: NSWindowController, NSWindowDelegate, NSTextFi
                     tick.toolTip = "Ticked: this field is written to the pictures (empty: the field is cleared). Unticked: left as it is."
                     ticks[f] = tick
                     t.delegate = self
-                    let pair = NSStackView(views: [tick, t])
+                    let pair = NSStackView(views: [tick, t] + (f == .dateCreated || f == .copyrightMarked ? [] : [modePopup(f)]))
                     pair.orientation = .horizontal
                     pair.spacing = 4
                     pair.alignment = .firstBaseline
@@ -158,7 +164,7 @@ final class MetadataEditorWindow: NSWindowController, NSWindowDelegate, NSTextFi
                 } else {
                     columns[g.column].append(row(f.label, t))
                 }
-                if f == .keywords { columns[g.column].append(row("", addKeywords)) }
+                if f == .keywords && mode != .template { columns[g.column].append(row("", addKeywords)) }
             }
         }
         let colViews: [NSView] = columns.map { views in
@@ -172,6 +178,27 @@ final class MetadataEditorWindow: NSWindowController, NSWindowDelegate, NSTextFi
         twoCols.orientation = .horizontal
         twoCols.alignment = .top
         twoCols.spacing = 24
+        if mode == .template {
+            // PhotoLab P19: named presets and the {seq} start, above the fields.
+            presetPopup.target = self
+            presetPopup.action = #selector(presetChosen(_:))
+            let save = NSButton(title: "Save Preset\u{2026}", target: self, action: #selector(savePreset(_:)))
+            let del = NSButton(title: "Delete Preset", target: self, action: #selector(deletePreset(_:)))
+            for b in [save, del] { b.bezelStyle = .rounded }
+            seqField.translatesAutoresizingMaskIntoConstraints = false
+            seqField.widthAnchor.constraint(equalToConstant: 60).isActive = true
+            seqField.toolTip = "{seq} is this number for the first picture, then one more for each picture (in the order of the selection)."
+            seqField.delegate = self
+            let tokens = NSTextField(labelWithString: "Tokens (hover for the list)")
+            tokens.textColor = NSColor.secondaryLabelColor
+            tokens.toolTip = MetadataEditorWindow.tokenHelp
+            let bar = NSStackView(views: [NSTextField(labelWithString: "Preset:"), presetPopup, save, del,
+                                          NSTextField(labelWithString: "   {seq} starts at"), seqField, tokens])
+            bar.orientation = .horizontal
+            bar.spacing = 8
+            rows.append(bar)
+            refreshPresets()
+        }
         rows.append(twoCols)
         status.textColor = NSColor.secondaryLabelColor
         status.translatesAutoresizingMaskIntoConstraints = false
@@ -308,6 +335,10 @@ final class MetadataEditorWindow: NSWindowController, NSWindowDelegate, NSTextFi
             status.stringValue = "Select the pictures to write to first (in the window behind)."
             return
         }
+        if mode == .template && needsPerPicture() && applyItems != nil {
+            applyPerPicture(targets)
+            return
+        }
         let c = change()
         // 0.18.13: a date or True/False that can't be written is said here, before anything is written.
         for f in MetaField.all {
@@ -353,7 +384,7 @@ final class MetadataEditorWindow: NSWindowController, NSWindowDelegate, NSTextFi
         if r >= 1 { c.rating = r - 1 }
         for f in MetaField.all {
             guard let t = fields[f], ticks[f]?.state == .on else { continue }
-            if f == .keywords && addKeywords.state == .on {
+            if f == .keywords && modeOf(.keywords) == .append {
                 let k = MetaPlan.listValues(t.stringValue)
                 if !k.isEmpty { c.addKeywords = k }
             } else {
@@ -371,6 +402,9 @@ final class MetadataEditorWindow: NSWindowController, NSWindowDelegate, NSTextFi
         }
         ratingPopup.selectItem(at: max(0, min(ratingPopup.numberOfItems - 1, saved.rating)))
         addKeywords.state = saved.addKeywords ? .on : .off
+        let savedModes = UserDefaults.standard.dictionary(forKey: "metadataTemplateModes") as? [String: String] ?? [:]
+        for (f, p) in modes { setMode(p, MetaTemplate.Mode(rawValue: savedModes[f.rawValue] ?? "") ?? (f == .keywords && saved.addKeywords ? .append : .replace)) }
+        seqField.stringValue = String(UserDefaults.standard.object(forKey: "metadataTemplateSeq") as? Int ?? 1)
         status.stringValue = App.ops.metadataTool == nil ? "ExifTool is not available: nothing can be written."
             : "Tick the fields to write, then select pictures and Apply to Selected."
         applyButton.isEnabled = App.ops.metadataTool != nil
@@ -384,7 +418,183 @@ final class MetadataEditorWindow: NSWindowController, NSWindowDelegate, NSTextFi
             if let v = fields[f]?.stringValue, !v.isEmpty { values[f.rawValue] = v }
             if ticks[f]?.state == .on { ticked.append(f.rawValue) }
         }
-        Prefs.metadataTemplate = (values, ticked, ratingPopup.indexOfSelectedItem, addKeywords.state == .on)
+        Prefs.metadataTemplate = (values, ticked, ratingPopup.indexOfSelectedItem, modeOf(.keywords) == .append)
+        UserDefaults.standard.set(currentModes(), forKey: "metadataTemplateModes")
+        UserDefaults.standard.set(Int(seqField.stringValue) ?? 1, forKey: "metadataTemplateSeq")
+    }
+
+    // MARK: PhotoLab P19 - merge modes, presets, per-picture values
+
+    static let tokenHelp = """
+    Values may hold tokens, worked out for each picture:
+    {filename} {filenamebase} {extension} {folder} {folder-1} {folder-2} {path}
+    {pathfrom:/Volumes/Share} {pathto:Job}
+    {date} {datesort} {time} (taken)  {datenow} {timenow}
+    {seq} {seq:4} (0001)  {=seq+100}  {uuid} {uuidshort} {random} {prefix}
+    {IPTC:City} or any ExifTool tag  {filename[0:5]} (a part)
+    Fields: {tags} {persons} {category} {location} {city} {suppcat1} {suppcat2} {suppcat3}
+    {headline} {caption} {creator} {copyright} {event} {jobid}... - the value typed here,
+    else the picture's own.
+    """
+
+    private func modePopup(_ f: MetaField) -> NSView {
+        let p = NSPopUpButton(frame: .zero, pullsDown: false)
+        p.controlSize = .small
+        p.font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
+        p.addItems(withTitles: f.isList ? ["Replace", "Append"] : ["Replace", "Prepend", "Append"])
+        p.toolTip = f.isList ? "Replace: the list becomes this one (empty: cleared). Append: these values are added to the picture's (only the ones not there yet)."
+            : "Replace: this value (empty: cleared). Prepend / Append: added before / after the picture's own text (empty: nothing changes)."
+        p.target = self
+        p.action = #selector(templateEdited(_:))
+        modes[f] = p
+        return p
+    }
+
+    private func modeOf(_ f: MetaField) -> MetaTemplate.Mode {
+        guard let p = modes[f], let t = p.titleOfSelectedItem else { return .replace }
+        return MetaTemplate.Mode(rawValue: t.lowercased()) ?? .replace
+    }
+
+    private func setMode(_ p: NSPopUpButton, _ m: MetaTemplate.Mode) {
+        let t = m.rawValue.prefix(1).uppercased() + m.rawValue.dropFirst()
+        if p.indexOfItem(withTitle: t) >= 0 { p.selectItem(withTitle: t) } else { p.selectItem(at: 0) }
+    }
+
+    private func currentModes() -> [String: String] {
+        var m: [String: String] = [:]
+        for f in modes.keys where modeOf(f) != .replace { m[f.rawValue] = modeOf(f).rawValue }
+        return m
+    }
+
+    /// Ticked fields that need each picture's own values (tokens, prepend / append other than keywords).
+    private func needsPerPicture() -> Bool {
+        for f in MetaField.all where ticks[f]?.state == .on {
+            let v = fields[f]?.stringValue ?? ""
+            if MetaTemplate.hasToken(v) { return true }
+            let m = modeOf(f)
+            if m != .replace && !(f == .keywords && m == .append) { return true }
+        }
+        return false
+    }
+
+    private func applyPerPicture(_ targets: [String]) {
+        guard let applyItems = applyItems else { return }
+        var typed: [MetaField: String] = [:]
+        for f in MetaField.all { if let v = fields[f]?.stringValue, !v.isEmpty { typed[f] = v } }
+        let tmpl = MetaTemplate(typed: typed, now: Date())
+        let ticked: [(MetaField, String, MetaTemplate.Mode)] = MetaField.all.compactMap { f in
+            guard ticks[f]?.state == .on, let t = fields[f] else { return nil }
+            return (f, t.stringValue, modeOf(f))
+        }
+        let r = ratingPopup.indexOfSelectedItem
+        let start = Int(seqField.stringValue.trimmingCharacters(in: .whitespaces)) ?? 1
+        let loops = tmpl.loops()
+        saveTemplate()
+        applyButton.isEnabled = false
+        status.stringValue = "Reading the pictures' metadata\u{2026}"
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let files = targets.map { MetaPlan.currentFile(for: $0).file }
+            let recs = App.ops.readMetadataValues(files)
+            var items: [(image: String, change: MetaChange)] = []
+            var problem: String? = nil
+            for (i, p) in targets.enumerated() {
+                let rec = recs[files[i]] ?? [:]
+                var c = MetaChange()
+                if r >= 1 { c.rating = r - 1 }
+                for (f, v, m) in ticked {
+                    guard let out = tmpl.value(f, template: v, mode: m, rec: rec, path: p, seq: start + i) else { continue }
+                    if problem == nil, let pr = f.problem(out) { problem = Paths.lastComponent(p) + ": " + pr }
+                    c.set[f] = out
+                }
+                if !c.isEmpty { items.append((p, c)) }
+            }
+            DispatchQueue.main.async {
+                guard let s = self else { return }
+                s.applyButton.isEnabled = true
+                if let pr = problem { s.status.stringValue = pr + " Nothing was written."; return }
+                if items.isEmpty { s.status.stringValue = "Nothing to change: the pictures already have these values."; return }
+                let note = loops.isEmpty ? "" : " Note: " + loops.map { $0.map { $0.label }.joined(separator: " \u{2192} ") }.joined(separator: "; ")
+                    + " refer to each other; the picture's own value was used where the loop closes."
+                s.status.stringValue = "Writing and checking \(items.count) picture\(items.count == 1 ? "" : "s")\u{2026}" + note
+                applyItems(items) { [weak s] rep in
+                    guard let s = s else { return }
+                    s.status.stringValue = (rep.failed.isEmpty ? "Written to \(rep.done.count) picture\(rep.done.count == 1 ? "" : "s") and checked."
+                        : "\(rep.done.count) written, \(rep.failed.count) not written (see the report).") + note
+                }
+            }
+        }
+    }
+
+    private static let presetsKey = "metadataPresets"
+
+    private func refreshPresets(select: String? = nil) {
+        let all = UserDefaults.standard.dictionary(forKey: MetadataEditorWindow.presetsKey) ?? [:]
+        presetPopup.removeAllItems()
+        presetPopup.addItem(withTitle: all.isEmpty ? "(no presets yet)" : "Choose a preset\u{2026}")
+        for n in all.keys.sorted(by: { $0.localizedStandardCompare($1) == .orderedAscending }) { presetPopup.addItem(withTitle: n) }
+        if let s = select, presetPopup.indexOfItem(withTitle: s) > 0 { presetPopup.selectItem(withTitle: s) }
+    }
+
+    @objc private func presetChosen(_ sender: Any?) {
+        guard presetPopup.indexOfSelectedItem > 0, let name = presetPopup.titleOfSelectedItem,
+            let p = (UserDefaults.standard.dictionary(forKey: MetadataEditorWindow.presetsKey) ?? [:])[name] as? [String: Any] else { return }
+        let values = p["values"] as? [String: String] ?? [:]
+        let ticked = Set(p["ticked"] as? [String] ?? [])
+        let pm = p["modes"] as? [String: String] ?? [:]
+        for f in MetaField.all {
+            fields[f]?.stringValue = values[f.rawValue] ?? ""
+            ticks[f]?.state = ticked.contains(f.rawValue) ? .on : .off
+        }
+        for (f, pop) in modes { setMode(pop, MetaTemplate.Mode(rawValue: pm[f.rawValue] ?? "") ?? .replace) }
+        ratingPopup.selectItem(at: max(0, min(ratingPopup.numberOfItems - 1, p["rating"] as? Int ?? 0)))
+        seqField.stringValue = String(p["seq"] as? Int ?? 1)
+        saveTemplate()
+        status.stringValue = "Preset \u{201C}\(name)\u{201D} recalled."
+    }
+
+    @objc private func savePreset(_ sender: Any?) {
+        let a = NSAlert()
+        a.messageText = "Save the template as a preset"
+        a.informativeText = "Name of the preset (a preset with the same name is replaced):"
+        let tf = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+        if presetPopup.indexOfSelectedItem > 0 { tf.stringValue = presetPopup.titleOfSelectedItem ?? "" }
+        a.accessoryView = tf
+        a.addButton(withTitle: "Save")
+        a.addButton(withTitle: "Cancel")
+        a.window.initialFirstResponder = tf
+        guard a.runModal() == .alertFirstButtonReturn else { return }
+        let name = tf.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return }
+        var values: [String: String] = [:]
+        var ticked: [String] = []
+        for f in MetaField.all {
+            if let v = fields[f]?.stringValue, !v.isEmpty { values[f.rawValue] = v }
+            if ticks[f]?.state == .on { ticked.append(f.rawValue) }
+        }
+        var all = UserDefaults.standard.dictionary(forKey: MetadataEditorWindow.presetsKey) ?? [:]
+        all[name] = ["values": values, "ticked": ticked, "modes": currentModes(), "rating": ratingPopup.indexOfSelectedItem,
+                     "seq": Int(seqField.stringValue) ?? 1] as [String: Any]
+        UserDefaults.standard.set(all, forKey: MetadataEditorWindow.presetsKey)
+        refreshPresets(select: name)
+        status.stringValue = "Preset \u{201C}\(name)\u{201D} saved."
+    }
+
+    @objc private func deletePreset(_ sender: Any?) {
+        guard presetPopup.indexOfSelectedItem > 0, let name = presetPopup.titleOfSelectedItem else {
+            status.stringValue = "Choose the preset to delete first."
+            return
+        }
+        let a = NSAlert()
+        a.messageText = "Delete the preset \u{201C}\(name)\u{201D}?"
+        a.informativeText = "Only the preset is deleted; the template and the pictures stay as they are."
+        a.addButton(withTitle: "Delete")
+        a.addButton(withTitle: "Cancel")
+        guard a.runModal() == .alertFirstButtonReturn else { return }
+        var all = UserDefaults.standard.dictionary(forKey: MetadataEditorWindow.presetsKey) ?? [:]
+        all.removeValue(forKey: name)
+        UserDefaults.standard.set(all, forKey: MetadataEditorWindow.presetsKey)
+        refreshPresets()
+        status.stringValue = "Preset \u{201C}\(name)\u{201D} deleted."
     }
 
     /// Typing in a field ticks it; every change is kept at once.
@@ -453,6 +663,8 @@ final class MetadataEditorWindow: NSWindowController, NSWindowDelegate, NSTextFi
 
     @objc private func clearTemplate(_ sender: Any?) {
         for f in MetaField.all { fields[f]?.stringValue = ""; ticks[f]?.state = .off }
+        for p in modes.values { p.selectItem(at: 0) }
+        seqField.stringValue = "1"
         ratingPopup.selectItem(at: 0)
         addKeywords.state = .off
         saveTemplate()

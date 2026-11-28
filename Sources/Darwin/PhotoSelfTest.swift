@@ -146,6 +146,32 @@ final class PhotoSelfTest {
               sm1 == "Ann, Bob, Cy" && sm2 == "Ann at the lake, Cy" && sm3 == "Cy" && sm4 == "new",
               "\(sm1) | \(sm2) | \(sm3) | \(sm4)")
 
+        // 52-54 PhotoLab P19: template tokens, field references, joining with the picture's values.
+        let trec: [String: Any] = ["XMP-dc:Subject": ["Lake", "Boat"], "XMP-photoshop:City": "Springfield",
+                                   "ExifIFD:DateTimeOriginal": "2026:11:26 14:30:05", "IFD0:Make": "NIKON CORPORATION"]
+        let tpath = "/Volumes/Share/Job/Raws/_ABC1234.NEF"
+        var tt = MetaTemplate()
+        tt.typed = [.personsShown: "Ann, Bob", .caption: "{persons} in {city}", .headline: "{caption}!"]
+        let tk1 = tt.render("{filenamebase}_{seq:4}_{datesort} {time} {folder} {folder-1} {extension}", rec: trec, path: tpath, seq: 7)
+        let tk2 = tt.render("{EXIF:Make[0:5]} {=seq*10+1} {pathto:Job} {pathfrom:/Volumes/Share} {nothing}", rec: trec, path: tpath, seq: 3)
+        check("T-PHOTO-52", "template tokens: names, folders, dates, {seq:4}, slices, sums, paths, ExifTool tags; unknown kept",
+              tk1 == "_ABC1234_0007_20261126 14:30:05 Raws Job NEF"
+                && tk2 == "NIKON 31 /Volumes/Share/Job Job/Raws/_ABC1234.NEF {nothing}", "\(tk1) | \(tk2)")
+        let hv = tt.render("{headline}", rec: trec, path: tpath, seq: 1)
+        var loop = MetaTemplate()
+        loop.typed = [.headline: "A {caption}", .caption: "B {headline}"]
+        let lv1 = loop.render("{headline}", rec: ["XMP-photoshop:Headline": "old"], path: tpath, seq: 1)
+        check("T-PHOTO-53", "field references use the template's values (chains), a loop stops at the picture's own value and is reported",
+              hv == "Ann, Bob in Springfield!" && lv1 == "A B old" && loop.loops().count == 1, "\(hv) | \(lv1) | \(loop.loops())")
+        let j1 = tt.value(.keywords, template: "boat, Dock", mode: .append, rec: trec, path: tpath, seq: 1)
+        let j2 = tt.value(.city, template: "", mode: .append, rec: trec, path: tpath, seq: 1)
+        let j3 = tt.value(.city, template: "", mode: .replace, rec: trec, path: tpath, seq: 1)
+        let j4 = tt.value(.city, template: "North", mode: .prepend, rec: trec, path: tpath, seq: 1)
+        let j5 = tt.value(.city, template: "Springfield", mode: .replace, rec: trec, path: tpath, seq: 1)
+        check("T-PHOTO-54", "joining: list append adds only new values; empty append = no change; empty replace clears; prepend; same value = no write",
+              j1 == "Lake, Boat, Dock" && j2 == nil && j3 == "" && j4 == "North Springfield" && j5 == nil,
+              "\(String(describing: j1)) | \(String(describing: j2)) | \(String(describing: j3)) | \(String(describing: j4)) | \(String(describing: j5))")
+
         // 45 PhotoLab: xmp:Label follows the colour class (ColorClass is the master).
         var lc = MetaChange()
         lc.colorClass = 4

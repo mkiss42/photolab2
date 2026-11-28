@@ -532,6 +532,10 @@ extension BrowserPane {
             guard let s = self else { done(BatchReport()); return }
             s.applyMetadata(targets, change, title: "Metadata template", done: done)
         }
+        w.applyItems = { [weak self] items, done in
+            guard let s = self else { done(BatchReport()); return }
+            s.applyMetadataPerPicture(items, title: "Metadata template", done: done)
+        }
         w.showWindow(nil)
         w.window?.makeKeyAndOrderFront(nil)
     }
@@ -562,6 +566,36 @@ extension BrowserPane {
             return
         }
         applyMetadata(items: all.map { (image: $0, change: c) }, title: title, done: done)
+    }
+
+    /// PhotoLab P19: a different change per picture (template tokens, append / prepend), each picture's
+    /// set members and hidden JPEG twin getting its change. background: the background writer (ring, Undo).
+    func applyMetadataPerPicture(_ items: [(image: String, change: MetaChange)], title: String, background: Bool = false,
+                                 done: ((BatchReport) -> Void)? = nil) {
+        var byFolder: [String: [String]] = [:]
+        let twins = viewMode == "photo" && Prefs.hideJPEGTwins && Prefs.twinsShareMetadata
+        if twins { for e in list.rootEntries where e.kind == .file { byFolder[Paths.parent(e.path), default: []].append(e.name) } }
+        var all: [(image: String, change: MetaChange)] = []
+        var seen = Set<String>()
+        for it in items {
+            var paths = [it.image]
+            if list.groupSets {
+                for m in list.setMembers(of: it.image) where m.path != it.image && !PhotoFormats.isSidecar(m.name) && PhotoFormats.isImage(m.name) {
+                    paths.append(m.path)
+                }
+            }
+            if twins { paths += RawTwins.twins(of: [it.image]) { d in byFolder[d] ?? [] } }
+            for p in paths where !seen.contains(p) {
+                seen.insert(p)
+                all.append((image: p, change: it.change))
+            }
+        }
+        if background && App.ops.metadataTool != nil {
+            MetaPending.shared.add(all.map { $0.image })
+            BackgroundMetaWriter.shared.enqueue(all, title: title, pane: self)
+            return
+        }
+        applyMetadata(items: all, title: title, done: done)
     }
 
     /// 0.18: a different change per picture (Find & Replace).

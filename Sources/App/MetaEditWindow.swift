@@ -34,6 +34,8 @@ final class MetaEditWindow: NSWindowController, NSWindowDelegate, NSTextFieldDel
     private var focusRestore: (field: NSTextField, cursor: Int, value: String)?
     private var writing = Set<String>()
     private var waitingForWrite = false
+    /// Each picture's values as read (for {tokens} in what you type).
+    private var recByImage: [String: [String: Any]] = [:]
 
     private let ratingPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     private let addKeywords = NSButton(checkboxWithTitle: "Add to the keywords already there", target: nil, action: nil)
@@ -392,9 +394,12 @@ final class MetaEditWindow: NSWindowController, NSWindowDelegate, NSTextFieldDel
             let files = images.map { MetaPlan.currentFile(for: $0).file }
             let recs = files.isEmpty ? [:] : App.ops.readMetadataValues(files)
             let all = files.map { recs[$0] ?? [:] }
+            var byImage: [String: [String: Any]] = [:]
+            for (k, img) in images.enumerated() { byImage[img] = all[k] }
             let unsupported = targets.count - targets.filter { if case .unsupported = $0.kind { return false }; return true }.count
             DispatchQueue.main.async {
                 guard let s = self, s.gen == g else { return }
+                s.recByImage = byImage
                 s.fill(all, unsupported: unsupported)
             }
         }
@@ -496,7 +501,24 @@ final class MetaEditWindow: NSWindowController, NSWindowDelegate, NSTextFieldDel
             status.stringValue = "No changes."
             return false
         }
-        pane.applyMetadata(paths, c, title: "Edit metadata", background: true)
+        if c.set.values.contains(where: { MetaTemplate.hasToken($0) }) {
+            // PhotoLab P19: {tokens} worked out for each picture ({seq} in the order of the selection).
+            var typed: [MetaField: String] = [:]
+            for (f, t) in fields where !t.stringValue.isEmpty { typed[f] = t.stringValue }
+            let tmpl = MetaTemplate(typed: typed, now: Date())
+            var items: [(image: String, change: MetaChange)] = []
+            for (i, p) in paths.enumerated() {
+                var ci = c
+                let rec = recByImage[p] ?? [:]
+                for (f, v) in c.set where MetaTemplate.hasToken(v) {
+                    ci.set[f] = tmpl.render(v, rec: rec, path: p, seq: i + 1, visiting: [f])
+                }
+                items.append((image: p, change: ci))
+            }
+            pane.applyMetadataPerPicture(items, title: "Edit metadata", background: true)
+        } else {
+            pane.applyMetadata(paths, c, title: "Edit metadata", background: true)
+        }
         writing.formUnion(paths)
         // Clean now, so Apply twice or going back and forth doesn't write again.
         for f in c.set.keys { initial[f] = fields[f]?.stringValue ?? "" }
