@@ -430,6 +430,12 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         rows.append(twinMetaCheck)
         rows.append(note("Photography Mode (plain thumbnails show every file): a JPEG with a RAW of the same name in the same folder is hidden; the RAW shows the badge. Copying, moving, dragging, Move to Trash and Delete go to both. Folders with JPEGs only show them as always. The two boxes are separate: each view has its own."))
 
+        // PhotoLab P18: which Edit Metadata window I opens.
+        let meCheck = NSButton(checkboxWithTitle: "Edit Metadata (I): PhotoLab's editor - follows the selection, with the picture, carry fields and the smart field", target: self, action: #selector(metaEditorChanged(_:)))
+        meCheck.state = Prefs.photoLabMetaEditor ? .on : .off
+        rows.append(meCheck)
+        rows.append(note("Off: Find's editor (a form for the selected pictures, closed after Apply). The Metadata Template (Cmd-I) is the same either way."))
+
         // PhotoLab P17: what the contact sheet shows under each picture (PhotoLab 1's "extra rows").
         let rowsHead = NSTextField(labelWithString: "Contact sheet rows under each picture (Photography mode, up to 4)")
         rowsHead.font = NSFont.boldSystemFont(ofSize: NSFont.systemFontSize)
@@ -690,6 +696,11 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         for w in (NSApp.delegate as? AppDelegate)?.windowControllers ?? [] {
             for p in w.panes { p.applySetsSetting() }
         }
+    }
+
+    @objc private func metaEditorChanged(_ sender: NSButton) {
+        Prefs.photoLabMetaEditor = sender.state == .on
+        App.log.info("Photography: PhotoLab metadata editor \(Prefs.photoLabMetaEditor ? "ON" : "OFF")")
     }
 
     @objc private func twinChanged(_ sender: NSButton) {

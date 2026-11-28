@@ -546,6 +546,7 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
             s.updateStatus()
             s.updateInspector()
             if !s.syncingSelection && s.viewMode != "list" { s.grid.setSelection(paths: s.list.selectedPaths()) }
+            MetaEditWindow.selectionChanged(in: s)
         }
         list.onRootsChanged = { [weak self] in self?.refreshGrid() }
         list.onOpen = { [weak self] e in self?.openClicked(e) }

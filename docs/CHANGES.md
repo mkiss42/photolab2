@@ -1,5 +1,36 @@
 # Changes
 
+## 1.0.0-alpha.18 — Edit Metadata like PhotoLab 1
+
+- I (Edit Metadata) opens PhotoLab 1's editor: the fields on the left (Find's fields, in Photo
+  Mechanic's order, Supplemental Categories as SuppCat 1 / 2 / 3), the picture on the right (wheel or
+  pinch to zoom, drag to pan, double-click = fit / 100%), and the smart field at the bottom.
+- The window follows the selection: click another picture behind it, or use Prev / Next (Page Up /
+  Page Down), and it shows that picture's values. It stays open.
+- Apply (Cmd-S) writes only the fields you changed, in the background (the ring on the thumbnail;
+  Edit > Undo works). Apply ▶ (Cmd-Return) writes and goes to the next picture; ◀ Apply
+  (Cmd-Shift-Return) to the previous one. "Saved ✓" when the write is done.
+- Carry ticks (left of each field): a ticked field keeps its value when you move on and is written to
+  every picture that doesn't have it yet. The ticks are kept between sessions.
+- Copy / Paste (Cmd-Shift-C / V) copy the values shown into another picture's fields (written with
+  the next Apply). Push ▶ (Cmd-Shift-P) = Apply, Copy, Next, Paste.
+- The smart field: type names (or any values), tick the fields they go into in "Fields", choose Append
+  or Set. At every Apply they go into those fields (lists: only the ones not there yet). It stays as it
+  is while you move on.
+- Typing in a field and moving on keeps the cursor in the same field on the next picture.
+- Several pictures selected: shared values shown, the others say "different" and are left alone.
+- Settings > Photography: a box to go back to Find's editor. The Metadata Template (Cmd-I) is unchanged.
+- Photo Self-Test T-PHOTO-51 (the smart field's merging).
+
+Test checklist (5 minutes):
+[ ] 1  Select a picture, press I: fields left, picture right, smart field at the bottom.
+[ ] 2  Type a caption, Cmd-Return: next picture shown; the ring on the first thumbnail, then
+       "Saved ✓"; go back (Page Up): the caption is there.
+[ ] 3  Tick carry next to Copyright, type one, Apply ▶ three times: all three have it.
+[ ] 4  Smart field: "Ann, Bob", tick Keywords and Persons Shown, Append; Apply ▶: both fields
+       have the names, without doubles.
+[ ] 5  Click another picture in the window behind: the editor follows.
+
 ## 1.0.0-alpha.17 — FTP keeps its connection open
 
 - FTP: PhotoLab now logs in once and keeps the connection open while the pane shows the server.

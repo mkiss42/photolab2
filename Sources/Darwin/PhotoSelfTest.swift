@@ -137,6 +137,15 @@ final class PhotoSelfTest {
                 && MetaPlan.xmpDate("not a date") == nil,
               "\(byDate) \(byFile) \(tie) \(String(describing: dA)) \(String(describing: dB)) \(String(describing: dC))")
 
+        // 51 PhotoLab P18: the editor's smart field.
+        let sm1 = MetaPlan.smartMerge("Ann, Bob", "bob; Cy", list: true, set: false)
+        let sm2 = MetaPlan.smartMerge("Ann at the lake", "ann, Cy", list: false, set: false)
+        let sm3 = MetaPlan.smartMerge("", "Cy", list: false, set: false)
+        let sm4 = MetaPlan.smartMerge("old", "new", list: true, set: true)
+        check("T-PHOTO-51", "smart field: lists add only new values, texts append what is missing, Set replaces",
+              sm1 == "Ann, Bob, Cy" && sm2 == "Ann at the lake, Cy" && sm3 == "Cy" && sm4 == "new",
+              "\(sm1) | \(sm2) | \(sm3) | \(sm4)")
+
         // 45 PhotoLab: xmp:Label follows the colour class (ColorClass is the master).
         var lc = MetaChange()
         lc.colorClass = 4

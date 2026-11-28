@@ -425,6 +425,34 @@ final class OutlineOverlay: NSView {
 
 extension BrowserPane {
     /// The selected pictures (writing always needs an explicit selection - never "everything shown").
+    /// PhotoLab: the selected pictures, one per set row (the editor's pictures; writes add the members).
+    var selectedPicturePaths: [String] {
+        return list.selectedRowEntries().filter { $0.kind == .file && PhotoFormats.isImage($0.name) && !PhotoFormats.isSidecar($0.name) }.map { $0.path }
+    }
+
+    /// PhotoLab: select the next / previous picture in the order shown (the editor's Prev / Next).
+    @discardableResult
+    func stepPicture(_ delta: Int) -> Bool {
+        let order: [FileEntry]
+        if viewMode == "list" {
+            order = (0..<list.table.numberOfRows).compactMap { (list.table.item(atRow: $0) as? FileNode)?.entry }
+        } else {
+            order = grid.entries
+        }
+        let pics = order.filter { $0.kind == .file && PhotoFormats.isImage($0.name) && !PhotoFormats.isSidecar($0.name) }
+        guard !pics.isEmpty else { return false }
+        let cur = viewMode == "list" ? list.selectedRowEntries().first?.path : grid.selectedPaths.first
+        let i = cur.flatMap { c in pics.firstIndex { $0.path == c } } ?? (delta > 0 ? -1 : pics.count)
+        let n = i + delta
+        guard n >= 0 && n < pics.count else { return false }
+        let p = pics[n].path
+        if viewMode != "list" { grid.setSelection(paths: [p]) }
+        syncingSelection = true
+        list.select(paths: [p], scroll: true)
+        syncingSelection = false
+        return true
+    }
+
     var selectedPictures: [FileEntry] {
         return list.selectedEntries().filter { $0.kind == .file && PhotoFormats.isImage($0.name) && !PhotoFormats.isSidecar($0.name) }
     }
@@ -477,6 +505,11 @@ extension BrowserPane {
         if pics.isEmpty {
             NSSound.beep()
             photoBar.status.stringValue = "Select the pictures to edit first"
+            return
+        }
+        // PhotoLab: PhotoLab 1's editor (follows the selection, carry fields, smart field, Apply+Next).
+        if Prefs.photoLabMetaEditor {
+            MetaEditWindow.show(for: self)
             return
         }
         metadataEditor?.close()

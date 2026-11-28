@@ -482,6 +482,24 @@ enum MetaPlan {
     }
 
     /// Split a typed list ("a, b; c") into values.
+    /// PhotoLab P18 (PhotoLab 1's Quick Edit): the smart field's value merged into a field.
+    /// Set: replaced. List fields: the values not there yet are added (case-insensitive), order kept.
+    /// Text fields: each value not already in the text is added after ", ".
+    static func smartMerge(_ cur: String, _ raw: String, list: Bool, set: Bool) -> String {
+        if set { return raw }
+        let toks = listValues(raw)
+        if list {
+            var out = listValues(cur)
+            for t in toks where !out.contains(where: { $0.lowercased() == t.lowercased() }) { out.append(t) }
+            return out.joined(separator: ", ")
+        }
+        var out = cur
+        for t in (toks.isEmpty ? [raw] : toks) where !t.isEmpty && !out.lowercased().contains(t.lowercased()) {
+            out = out.trimmingCharacters(in: .whitespaces).isEmpty ? t : out + ", " + t
+        }
+        return out
+    }
+
     static func listValues(_ s: String) -> [String] {
         return s.split(whereSeparator: { $0 == "," || $0 == ";" || $0 == "\n" })
             .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }

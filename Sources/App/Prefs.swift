@@ -367,6 +367,11 @@ enum Prefs {
         set { d.set(newValue, forKey: "hideJPEGTwins") }
     }
     /// ... and the hidden JPEG gets the same stars, labels and metadata (default on).
+    /// PhotoLab P18: I opens PhotoLab 1's editor (MetaEditWindow); off: Find's.
+    static var photoLabMetaEditor: Bool {
+        get { return d.object(forKey: "photoLabMetaEditor") as? Bool ?? true }
+        set { d.set(newValue, forKey: "photoLabMetaEditor") }
+    }
     static var twinsShareMetadata: Bool {
         get { return d.object(forKey: "twinsShareMetadata") as? Bool ?? true }
         set { d.set(newValue, forKey: "twinsShareMetadata") }
