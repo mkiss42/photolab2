@@ -18,6 +18,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         StatusMenu.shared = StatusMenu()   // PhotoLab: the menu bar icon
         Archives.setup()                   // 1.0.0-alpha.22: Find Anything's indexes in the sidebar (read-only)
         IngestManager.shared.startWatching() // PhotoLab: Auto-ingest when a card is inserted (if it is on)
+        Faces.shared.registerHotKey()        // PhotoLab P22: Identify from Screen, Ctrl-Option-Cmd-F
         _ = App.launched
         // 0.17.1: keep what happened if Find ever stops unexpectedly; offer last time's report.
         let pending = Paths.join(App.files.logsDir, "crash-pending.txt")
@@ -960,6 +961,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         win.addItem(delWS)
         win.addItem(NSMenuItem.separator())
         win.addItem(item("Bring All to Front", #selector(NSApplication.arrangeInFront(_:)), ""))
+        addSubmenu(main, "Faces", Faces.shared.menu())   // PhotoLab P22
         addSubmenu(main, "Window", win)
         NSApp.windowsMenu = win
 

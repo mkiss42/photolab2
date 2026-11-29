@@ -1,5 +1,37 @@
 # Changes
 
+## 1.0.0-alpha.27 — Faces 1: the face engine, Identify from Screen, the face database
+
+- PhotoLab finds and recognises faces itself (no Python): InsightFace buffalo_l, the same models and
+  steps as the face tool, through onnxruntime (bundled; 1.8.1 on Intel incl. 10.13, 1.16.3 on Apple
+  Silicon). The models are not bundled: Faces > Face Models Folder... (the face tool's buffalo_l
+  folder; it needs det_10g.onnx and w600k_r50.onnx).
+- Faces > Identify from Screen (Ctrl-Option-Cmd-F, also when PhotoLab is in the background): drag over
+  any part of the screen; a floating panel shows each face with its name (or Unknown), how close it
+  is, and the next closest person. Copy Names copies the names, left to right. On 10.15+ macOS asks
+  once to allow Screen Recording for PhotoLab.
+- Name... on a face stores it for that person, so they are known from then on (a new person if the
+  name is new). Every stored face keeps where it came from, who added it and when.
+- Faces > Identify Faces in Picture... does the same with a picture file.
+- The face database is PhotoLab's own (Application Support/PhotoLab/Faces). Import Face Database...
+  takes a road database or the migration tool's file (changes already here are left out); Export
+  Face Database... writes one for the road or to merge back home.
+- tools/facedb_migrate/migrate.py: the one-time migration of the face tool's database (its road
+  SQLite file or the home SQL server) to a .plfaces file to import, plus a SQL file for the home
+  server. It only reads the face tool's data; running it again gives the same ids.
+- Matching uses the face tool's tuned distance (0.64).
+- Face Self-Test (--facetest) in CI: the database always; the engine on InsightFace's test picture.
+
+Test checklist (5 minutes; 10.13 Intel and an Apple Silicon Mac):
+[ ] 1  Faces > Face Models Folder...: choose the face tool's buffalo_l folder. Face Database Info
+       says the engine's version and that the models are there.
+[ ] 2  Run the migration tool on a copy of the road database (in the face tool's Python):
+       python3 migrate.py --sqlite /path/to/fdb.sqlite --out Faces.plfaces
+       Faces > Import Face Database...: the people and faces counts match the face tool's.
+[ ] 3  Ctrl-Option-Cmd-F over a picture of known people (any app): their names, left to right.
+[ ] 4  Name... an unknown face; Identify again: the name is there.
+[ ] 5  Apple Silicon: the same faces and names as on the Intel Mac (the face tool's trouble there).
+
 ## 1.0.0-alpha.26 — Archives status in the sidebar, folders open in place, view keys, Up stops at Archives
 
 - Sidebar: "Archives (Hosted)" in light grey with a green dot while this Mac shares its Archives;

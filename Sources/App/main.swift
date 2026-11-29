@@ -39,6 +39,18 @@ if arguments.contains("--searchtest") {
     exit(t.failed == 0 ? 0 : 1)
 }
 
+if let i = arguments.index(of: "--facetest") {
+    App.start()
+    let m = i + 2 < arguments.count ? arguments[i + 1] : nil
+    let pic = i + 2 < arguments.count ? arguments[i + 2] : nil
+    let t = FaceSelfTest(files: App.files)
+    let text = t.run(models: m, picture: pic, appVersion: App.version)
+    App.files.writeText(text, to: Paths.join(App.files.logsDir, "facetest-\(Ascii.fileStamp()).txt"))
+    App.log.flush()
+    print(text, terminator: "")
+    exit(t.failed == 0 ? 0 : 1)
+}
+
 if let i = arguments.index(of: "--ftptest") {
     App.start()
     let addr = i + 1 < arguments.count ? arguments[i + 1] : "127.0.0.1:2121"

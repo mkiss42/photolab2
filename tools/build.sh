@@ -71,6 +71,14 @@ if [ "$EMBED_SWIFT_RUNTIME" = 1 ]; then
   RPATH_FLAGS=(-Xlinker -rpath -Xlinker @executable_path/../Frameworks)
 fi
 CLANG="$(xcrun -f clang)"
+# PhotoLab P22: the face engine's runtime (tools/fetch_onnxruntime.sh). Without it the app is built
+# with a stub engine (no faces) - never a failed build.
+ORT=Vendor/onnxruntime
+if [ -f "$ORT/include/onnxruntime_c_api.h" ] && [ -f "$ORT/x86_64/libonnxruntime.dylib" ] && [ -f "$ORT/arm64/libonnxruntime.dylib" ]; then
+  HAVE_ORT=1; note "face engine: onnxruntime $(basename "$(readlink "$ORT/x86_64/libonnxruntime.dylib")") (x86_64), $(basename "$(readlink "$ORT/arm64/libonnxruntime.dylib")") (arm64)"
+else
+  HAVE_ORT=0; note "WARN face engine: onnxruntime not in Vendor/onnxruntime (run tools/fetch_onnxruntime.sh) - built without faces"
+fi
 for pair in "x86_64:$TARGET_X86_64" "arm64:$TARGET_ARM64"; do
   ARCH="${pair%%:*}"; TARGET="${pair#*:}"
   # 1.0.0-alpha.22 Archives: PhotoLab's own SQLite (Find Anything's indexes use FTS5 trigram tables,
@@ -83,8 +91,18 @@ for pair in "x86_64:$TARGET_X86_64" "arm64:$TARGET_ARM64"; do
   else
     fail "E-BUILD-2" "SQLite (C) did not compile ($ARCH)"
   fi
+  ORT_LINK=()
+  if [ "$HAVE_ORT" = 1 ]; then
+    "$CLANG" -c -O2 -target "$TARGET" -isysroot "$SDK" -Wall -I "$ORT/include" Vendor/ORTGlue/ort_glue.c -o "$OBJ/ortglue-$ARCH.o" >> "$RAW" 2>&1 \
+      || fail "E-BUILD-2" "face engine glue (C) did not compile ($ARCH)"
+    ORT_LINK=(-Xlinker -L"$ORT/$ARCH" -Xlinker -lonnxruntime -Xlinker -rpath -Xlinker @executable_path/../Frameworks)
+  else
+    "$CLANG" -c -O2 -target "$TARGET" -isysroot "$SDK" -Wall -DPL_NO_ORT Vendor/ORTGlue/ort_glue.c -o "$OBJ/ortglue-$ARCH.o" >> "$RAW" 2>&1 \
+      || fail "E-BUILD-2" "face engine stub (C) did not compile ($ARCH)"
+  fi
   if "$SWIFTC" -O -wmo -swift-version 5 -module-name PhotoLab \
       -sdk "$SDK" -target "$TARGET" -I Vendor/SQLite -Xlinker "$OBJ/sqlite3-$ARCH.o" \
+      -I Vendor/ORTGlue -Xlinker "$OBJ/ortglue-$ARCH.o" ${ORT_LINK[@]+"${ORT_LINK[@]}"} \
       -framework AppKit -framework Quartz -framework NetFS -framework QuickLook -framework AVKit \
       ${RPATH_FLAGS[@]+"${RPATH_FLAGS[@]}"} \
       "${SOURCES[@]}" -o "$OBJ/PhotoLab-$ARCH" >> "$RAW" 2>&1; then
@@ -150,6 +168,16 @@ if [ "$EMBED_SWIFT_RUNTIME" = 1 ]; then
   fi
 fi
 
+# PhotoLab P22: onnxruntime next to the Swift runtime (each slice of the app loads its own).
+if [ "$HAVE_ORT" = 1 ]; then
+  for A in x86_64 arm64; do
+    N="$(basename "$(readlink "$ORT/$A/libonnxruntime.dylib")")"
+    cp "$ORT/$A/$N" "$APP/Contents/Frameworks/$N" || fail "E-BUILD-3" "onnxruntime ($A) could not be bundled"
+  done
+  cp "$ORT/LICENSE.txt" "$APP/Contents/Resources/onnxruntime-LICENSE.txt" 2>/dev/null || true
+  note "face engine: onnxruntime bundled (models are not: Settings > Faces)"
+fi
+
 # ExifTool (Perl, run by /usr/bin/perl): metadata reading/writing (Find's ExifToolServer).
 if [ -f Resources/exiftool/exiftool ] && cp -R Resources/exiftool "$APP/Contents/Resources/exiftool"; then
   note "ExifTool bundled: $(/usr/bin/perl "$APP/Contents/Resources/exiftool/exiftool" -config "" -ver 2>&1 | head -1)"
@@ -203,6 +231,17 @@ if [ "$WITH_SELFTEST" = 1 ]; then
         fail "E-BUILD-8" "$T failed ($R)"
       fi
     done
+  done
+  # PhotoLab P22: the face database always; the engine too when CI gives the models and a picture.
+  for R in "${RUNNERS[@]}"; do
+    ST="$BUILD/facetest-$R.txt"
+    FA=(--facetest)
+    if [ -n "${PHOTOLAB_FACE_MODELS:-}" ] && [ -n "${PHOTOLAB_FACE_PICTURE:-}" ]; then FA+=("$PHOTOLAB_FACE_MODELS" "$PHOTOLAB_FACE_PICTURE"); fi
+    if [ "$R" = native ]; then "$EXE" "${FA[@]}" > "$ST" 2>&1; else arch -x86_64 "$EXE" "${FA[@]}" > "$ST" 2>&1; fi
+    RC=$?
+    note "[$R] facetest rc=$RC $(grep -E 'PASSED|FAILED' "$ST" | tail -n 1)"
+    grep -E '^(FAIL|SKIP|E-)' "$ST" | head -n 20 | while IFS= read -r l; do note "[$R]   $l"; done
+    if [ $RC -ne 0 ]; then tail -n 40 "$ST" >> "$RAW"; fail "E-BUILD-13" "face self-test failed ($R)"; fi
   done
   # PhotoLab: the kept-open FTP connection, against a local test server when CI started one.
   if [ -n "${PHOTOLAB_FTP_TEST:-}" ]; then

@@ -17,10 +17,10 @@ for arch in x86_64 arm64; do
   mkdir -p "$OUT/obj/lib-$arch"
   cp "$LIB" "$OUT/obj/lib-$arch/$NAME"
   ln -sf "$NAME" "$OUT/obj/lib-$arch/libonnxruntime.dylib"
-  xcrun clang -c "$HERE/ort_glue.c" -arch "$arch" -mmacosx-version-min="$MIN" -I "$X/include" -O2 -Wall \
+  xcrun clang -c "$HERE/../../Vendor/ORTGlue/ort_glue.c" -arch "$arch" -mmacosx-version-min="$MIN" -I "$X/include" -O2 -Wall \
     -o "$OUT/obj/glue-$arch.o"
   xcrun swiftc -O -swift-version 5 -target "$arch-apple-macos$MIN" "$HERE/main.swift" "$OUT/obj/glue-$arch.o" \
-    -import-objc-header "$HERE/ort_glue.h" -L "$OUT/obj/lib-$arch" -lonnxruntime \
+    -import-objc-header "$HERE/../../Vendor/ORTGlue/ort_glue.h" -L "$OUT/obj/lib-$arch" -lonnxruntime \
     -Xlinker -rpath -Xlinker @executable_path/lib -o "$OUT/obj/facespike-$arch"
   LIBS+=("$OUT/obj/lib-$arch/$NAME")
 done

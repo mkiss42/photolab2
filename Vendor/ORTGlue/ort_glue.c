@@ -1,5 +1,17 @@
-// ort_glue.c  (PhotoLab P22 spike) - see ort_glue.h.
+// ort_glue.c  (PhotoLab P22) - see ort_glue.h.
+// Built with -DPL_NO_ORT when onnxruntime is not there (tools/fetch_onnxruntime.sh not run): every
+// call then says "no engine" and PhotoLab works without faces.
 #include "ort_glue.h"
+#ifdef PL_NO_ORT
+#include <stdio.h>
+const char *pl_ort_version(void) { return 0; }
+void *pl_ort_open(const char *path, int threads, char *err, int errlen) { (void)path; (void)threads; if (err && errlen > 0) snprintf(err, (size_t)errlen, "this build has no face engine (onnxruntime)"); return 0; }
+int pl_ort_input_count(void *s) { (void)s; return 0; }
+int pl_ort_output_count(void *s) { (void)s; return 0; }
+int pl_ort_run(void *s, const float *i, const int64_t *sh, int nd, float **o, int64_t *z, int m, char *err, int errlen) { (void)s; (void)i; (void)sh; (void)nd; (void)o; (void)z; (void)m; if (err && errlen > 0) snprintf(err, (size_t)errlen, "no face engine"); return -1; }
+void pl_ort_free(float *p) { (void)p; }
+void pl_ort_close(void *s) { (void)s; }
+#else
 #include "onnxruntime_c_api.h"
 #include <stdlib.h>
 #include <string.h>
@@ -121,3 +133,4 @@ void pl_ort_close(void *p) {
     api->ReleaseSession(s->session);
     free(s);
 }
+#endif
