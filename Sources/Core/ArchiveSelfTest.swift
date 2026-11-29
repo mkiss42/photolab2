@@ -212,6 +212,47 @@ final class ArchiveSelfTest {
         check("T-ARCH-13", "a hidden index is neither listed nor searched",
               cat.listing(ArchiveCatalog.root)?.entries.count == 2 && names("ferrari") == ["ferrari.psd"])
         cat.configure(sources: cat.sources, hidden: [])
+        // alpha.25 server mode: this PhotoLab shares, and reads its own share back as "another Mac".
+        let srv = ArchiveServer.shared
+        srv.serverName = "Test Mac"
+        srv.serverId = "SELFTEST"
+        let keepOwn = cat.ownServerId
+        cat.ownServerId = ""
+        if srv.start(port: 0) {
+            cat.setRemotes([(host: "127.0.0.1", port: srv.port, name: "Test Mac"), (host: "127.0.0.1", port: 1, name: "asleep")])
+            let rootR = cat.listing(ArchiveCatalog.root)?.entries ?? []
+            let mac = rootR.first { $0.name == "On Test Mac" }
+            check("T-ARCH-16", "server mode: a sharing Mac shows up as its own group, one that does not answer is left out",
+                  mac != nil && rootR.count == 4, rootR.map { $0.name }.joined(separator: ", "))
+            let shared = mac.flatMap { cat.listing($0.path)?.entries } ?? []
+            let ra = shared.first { $0.name == "Archive A" }
+            let rjobs = ra.flatMap { cat.listing($0.path + "/2026 Jobs")?.entries } ?? []
+            let rnef = rjobs.first { $0.name == "DSC_0001.NEF" }
+            // Thumbnails come over the network only off the main thread (as the thumbnail views ask).
+            let onMain = rnef.flatMap { ArchiveThumbs.data($0.path) }
+            var offMain: Data?
+            let got = DispatchSemaphore(value: 0)
+            DispatchQueue.global().async { offMain = rnef.flatMap { ArchiveThumbs.data($0.path) }; got.signal() }
+            _ = got.wait(timeout: .now() + 10)
+            check("T-ARCH-17", "server mode: browsing over the network gives the same folders, sizes and thumbnails (never fetched on the main thread)",
+                  Set(shared.map { $0.name }) == ["Archive A", "Old Share", "Drive C"]
+                    && rjobs.map { $0.name } == jobs.map { $0.name } && rnef?.size == 50_000_000
+                    && onMain == nil && offMain == jpegHead + Data("J1".utf8),
+                  rjobs.map { $0.name }.joined(separator: ", ") + " main=\(onMain != nil) off=\(offMain != nil)")
+            let remoteNef = Set(cat.search("type:nef", scope: mac?.path ?? "", content: true).entries.map { $0.name })
+            let both = cat.search("type:nef", scope: ArchiveCatalog.root, content: true).entries
+            check("T-ARCH-18", "server mode: the sharing Mac does the search; the top of Archives searches here and there",
+                  remoteNef == ["DSC_0001.NEF", "DSC_0002.NEF", "C_0001.NEF", "c_0002.nef"] && both.count == 8, "\(remoteNef) \(both.count)")
+            let r0 = cat.remotes.first { $0.port == srv.port }
+            check("T-ARCH-19", "server mode: read-only - unknown requests and indexes are refused",
+                  r0?.get("list", [("key", "nope"), ("rel", "")], timeout: 3)?.0 == 404 && r0?.get("delete", timeout: 3)?.0 == 404)
+            srv.stop()
+            cat.setRemotes([])
+        } else {
+            check("T-ARCH-16", "server mode: test server started", false)
+        }
+        cat.ownServerId = keepOwn
+
         var refused = false
         if let db = try? ArchiveDB(path: paths.a) {
             do { try db.exec("DELETE FROM files") } catch { refused = true }

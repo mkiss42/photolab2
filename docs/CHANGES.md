@@ -1,5 +1,33 @@
 # Changes
 
+## 1.0.0-alpha.25 — Archives server mode: share your indexes with the office
+
+- A small tick box on the Archives row of the sidebar shares this Mac's Archives with the other
+  PhotoLabs on the office network. Their Archives then show a group "On <your Mac>" with your
+  indexes inside: they browse, search (Find Anything's words too) and see the saved thumbnails as
+  if the indexes were theirs - but the searching and browsing happen on your Mac and only the result
+  lists (and the thumbnails of the pictures on their screen, a few KB each) cross the network. One
+  index per drive for everyone, nothing copied, nothing to keep in sync. Read-only, as always.
+- Other Macs sharing are found by themselves on the same part of the network (Bonjour). One on
+  another subnet: Manage Indexes > Shared Macs... and type its name (e.g. office-imac.local).
+- Only the indexes your Mac shows are shared (an index unticked in Manage Indexes is not), and only
+  your own (not the ones you see from other Macs). Your Mac must be awake with PhotoLab open.
+- Double-clicking a file in another Mac's index opens it here when the same share/drive is connected
+  on this Mac; otherwise PhotoLab says which one to connect.
+- macOS may ask once whether PhotoLab may accept incoming network connections (and, on newer macOS,
+  find devices on the local network): allow both. Unsigned builds may ask again after an update.
+- Network port 51843 (another free one if it is taken). Logs say how many requests, never names.
+- Self-test T-ARCH-16..19: a share read back over the network matches the indexes exactly.
+
+Test checklist (5 minutes; your iMac sharing + one other Mac with PhotoLab):
+[ ] 1  Your iMac: tick the box next to Archives (allow the network question if asked).
+[ ] 2  The other Mac: Archives shows "On <your iMac>" (within a few seconds; click Refresh if not).
+[ ] 3  Open it: your indexes; open a drive and a few folders, Cmd-2: thumbnails appear.
+[ ] 4  Search at the top of Archives on the other Mac: results from your indexes (and its own, if any).
+[ ] 5  Untick the box on your iMac, Refresh on the other Mac: the group is gone; tick again: back.
+[ ] 6  If the other Mac is on another subnet: Manage Indexes > Shared Macs..., type your iMac's
+       .local name, Save: the group appears.
+
 ## 1.0.0-alpha.24 — Manage Indexes without the wait; docking windows; Show in Enclosing Folder
 
 - Manage Indexes: adding or removing an index no longer reopens all of them (indexes still listed keep

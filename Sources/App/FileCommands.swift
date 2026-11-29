@@ -167,11 +167,11 @@ extension BrowserPane {
         for f in files0 {
             guard ArchiveCatalog.isArchive(f.path) else { files.append(f); continue }
             let cat = ArchiveCatalog.shared
-            if let real = cat.realPath(f.path), let (ix, _) = cat.resolve(f.path), cat.isOnline(ix) {
+            if let real = cat.connectedRealPath(f.path) {      // alpha.25: also for another Mac's index
                 files.append(FileEntry(name: f.name, path: real, kind: f.kind, size: f.size, modified: f.modified, created: f.created,
                                        isHidden: false, linkToDirectory: false, device: 0, inode: 0, permissions: f.permissions))
             } else {
-                offline.append(cat.resolve(f.path)?.0.name ?? "its drive")
+                offline.append(cat.driveName(f.path))
             }
         }
         if !offline.isEmpty {

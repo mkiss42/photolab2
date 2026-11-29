@@ -46,6 +46,7 @@ enum Archives {
         }
         cat.configure(sources: savedSources, hidden: savedHidden)
         FileListController.virtualSource = source
+        ArchiveSharing.shared.start()      // alpha.25: other Macs sharing theirs; share this one's if ticked
         // Read the lists once in the background, so the first visit is instant.
         queue.async {
             let all = cat.all()
@@ -65,6 +66,16 @@ enum Archives {
         savedHidden = hidden
         ArchiveCatalog.shared.configure(sources: sources, hidden: hidden)
         reloadPanes()
+    }
+
+    /// alpha.25: a Mac started or stopped sharing - refresh panes showing the top of Archives.
+    static func reloadRoots() {
+        for w in NSApp.windows {
+            guard let c = w.windowController as? BrowserWindowController else { continue }
+            for p in c.panes where p.currentPath == ArchiveCatalog.root && p.list.virtualFolder {
+                p.list.reload(showHidden: false)
+            }
+        }
     }
 
     static func reloadPanes() {
@@ -226,12 +237,14 @@ final class ManageIndexesWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         addLib.toolTip = "A Find Anything data folder (with settings.json and indexes) - e.g. one copied from another Mac. Its indexes are read where they are."
         let addFile = NSButton(title: "Add Index File\u{2026}", target: self, action: #selector(addFile(_:)))
         addFile.toolTip = "An index exported from Find Anything (.saindex, thumbnails included) or a copied index (.sqlite3). Read where it is, never imported or changed."
+        let macs = NSButton(title: "Shared Macs\u{2026}", target: self, action: #selector(sharedMacs(_:)))
+        macs.toolTip = "Macs that share their Archives are found by themselves on the same network. A Mac on another part of the network (another subnet) can be typed in by name here, e.g. office-imac.local"
         removeButton.target = self
         removeButton.action = #selector(remove(_:))
         removeButton.toolTip = "Take the selected index's source off PhotoLab's list (nothing is deleted)"
         let done = NSButton(title: "Done", target: self, action: #selector(done(_:)))
         done.keyEquivalent = "\r"
-        for b in [addLib, addFile, removeButton, done] { b.bezelStyle = .rounded; b.translatesAutoresizingMaskIntoConstraints = false; content.addSubview(b) }
+        for b in [addLib, addFile, removeButton, macs, done] { b.bezelStyle = .rounded; b.translatesAutoresizingMaskIntoConstraints = false; content.addSubview(b) }
         content.addSubview(title)
         content.addSubview(scroll)
         content.addSubview(note)
@@ -252,6 +265,8 @@ final class ManageIndexesWindow: NSObject, NSTableViewDataSource, NSTableViewDel
             addFile.leadingAnchor.constraint(equalTo: addLib.trailingAnchor, constant: 8),
             removeButton.centerYAnchor.constraint(equalTo: addLib.centerYAnchor),
             removeButton.leadingAnchor.constraint(equalTo: addFile.trailingAnchor, constant: 8),
+            macs.centerYAnchor.constraint(equalTo: addLib.centerYAnchor),
+            macs.trailingAnchor.constraint(equalTo: done.leadingAnchor, constant: -8),
             done.centerYAnchor.constraint(equalTo: addLib.centerYAnchor),
             done.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -12),
             done.widthAnchor.constraint(greaterThanOrEqualToConstant: 80),
@@ -416,6 +431,25 @@ final class ManageIndexesWindow: NSObject, NSTableViewDataSource, NSTableViewDel
         }
         sources.removeAll { $0 == src }
         reload()
+    }
+
+    /// alpha.25: Macs on another subnet, typed in by name (the others are found by themselves).
+    @objc private func sharedMacs(_ sender: Any?) {
+        let a = NSAlert()
+        a.messageText = "Shared Macs on other parts of the network"
+        a.informativeText = "Macs sharing their Archives on this part of the network show up by themselves (\"On <Mac>\" in Archives). For a Mac elsewhere on the office network, type its name, e.g. office-imac.local - several separated by commas."
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 320, height: 24))
+        field.stringValue = ArchiveSharing.shared.typedMacs.joined(separator: ", ")
+        field.placeholderString = "office-imac.local"
+        a.accessoryView = field
+        a.addButton(withTitle: "Save")
+        a.addButton(withTitle: "Cancel")
+        a.beginSheetModal(for: panel) { r in
+            guard r == .alertFirstButtonReturn else { return }
+            let names = field.stringValue.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty && !$0.contains(" ") && !$0.contains("/") }
+            ArchiveSharing.shared.typedMacs = names
+            App.log.info("Archives: \(names.count) Mac(s) typed in")
+        }
     }
 
     @objc private func done(_ sender: Any?) {

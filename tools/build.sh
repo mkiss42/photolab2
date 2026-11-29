@@ -130,6 +130,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <key>LSItemContentTypes</key><array><string>public.folder</string><string>public.item</string></array>
   </dict></array>
   <key>NSAppleEventsUsageDescription</key><string>PhotoLab asks Finder to show Get Info windows.</string>
+  <key>NSLocalNetworkUsageDescription</key><string>PhotoLab finds the other Macs sharing their Archives (Find Anything indexes) on the office network, and shares this Mac's when you tick the box next to Archives.</string>
+  <key>NSBonjourServices</key><array><string>_photolab-arch._tcp</string></array>
   <key>NSPrincipalClass</key><string>NSApplication</string>
   <key>NSSupportsAutomaticGraphicsSwitching</key><true/>
 </dict>

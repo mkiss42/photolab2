@@ -383,8 +383,15 @@ final class SidebarController: NSObject, NSTableViewDataSource, NSTableViewDeleg
             return v
         case .place(let title, let path, let section):
             let ejectable = (section == "dev" || section == "net") && Volumes.isEjectable(path)
-            let id = itemID(ejectable ? "sbVolume" : "sbPlace")
+            let id = itemID(section == "arc" ? "sbArchives" : (ejectable ? "sbVolume" : "sbPlace"))
             let v = (tableView.makeView(withIdentifier: id, owner: nil) as? ThemedCellView) ?? ThemedCellView.make(identifier: id, withIcon: true)
+            if section == "arc" {
+                // 1.0.0-alpha.25: the tick box shares this Mac's Archives with the other PhotoLabs on the network.
+                let b = v.accessory as? NSButton ?? NSButton(checkboxWithTitle: "", target: ArchiveSharing.shared, action: #selector(ArchiveSharing.toggleFromSidebar(_:)))
+                b.state = ArchiveSharing.shared.isOn ? .on : .off
+                b.toolTip = ArchiveSharing.shared.tooltip
+                v.accessory = b
+            }
             if ejectable {
                 let b = v.accessory as? EjectButton ?? EjectButton(sidebar: self)
                 b.path = path

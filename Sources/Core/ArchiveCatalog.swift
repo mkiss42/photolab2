@@ -32,14 +32,15 @@ struct ArchiveSource: Equatable {
 
 /// Thumbnails for virtual archive paths (filled as listings are made; read by ImageMeta).
 enum ArchiveThumbs {
-    private struct Ref { let key: String; let id: Int; let size: Int64; let mtime: Double }
+    /// `server`: the shared Mac's key ("@..."), or "" for this Mac's own indexes.
+    private struct Ref { let server: String; let key: String; let id: Int; let size: Int64; let mtime: Double }
     private static let lock = NSLock()
     private static var refs: [String: Ref] = [:]
 
-    static func register(_ path: String, key: String, id: Int, size: Int64, mtime: Double) {
+    static func register(_ path: String, server: String = "", key: String, id: Int, size: Int64, mtime: Double) {
         lock.lock(); defer { lock.unlock() }
         if refs.count > 300_000 { refs.removeAll() }
-        refs[path] = Ref(key: key, id: id, size: size, mtime: mtime)
+        refs[path] = Ref(server: server, key: key, id: id, size: size, mtime: mtime)
     }
 
     /// The stored JPEG for a virtual archive path, or nil (any other path: nil at once).
@@ -48,7 +49,14 @@ enum ArchiveThumbs {
         lock.lock()
         let r = refs[path]
         lock.unlock()
-        guard let ref = r, let ix = ArchiveCatalog.shared.index(key: ref.key) else { return nil }
+        guard let ref = r else { return nil }
+        if !ref.server.isEmpty {
+            // alpha.25: from the Mac that shares the index (a few KB, kept in memory).
+            // Never waits on the network on the main thread: there, only what is already here.
+            return ArchiveCatalog.shared.remote(ref.server)?.thumbnail(ref.key, id: ref.id, size: ref.size, mtime: ref.mtime,
+                                                                      fetch: !Thread.isMainThread)
+        }
+        guard let ix = ArchiveCatalog.shared.index(key: ref.key) else { return nil }
         return ix.thumbnail(ref.id, size: ref.size, mtime: ref.mtime)
     }
 }
@@ -75,6 +83,70 @@ final class ArchiveCatalog {
     private var problems_: [String] = []
     private var loaded = false
     private var stamp = ""                    // settings.json dates of the libraries when loaded
+    private var remotes_: [String: ArchiveRemote] = [:]     // alpha.25: other Macs sharing their Archives
+
+    // MARK: Shared Archives of other Macs (alpha.25)
+
+    /// The other Macs found on the network (or typed in). Existing ones keep their caches.
+    func setRemotes(_ list: [(host: String, port: Int, name: String)]) {
+        lock.lock(); defer { lock.unlock() }
+        var next: [String: ArchiveRemote] = [:]
+        for r in list {
+            let probe = ArchiveRemote(host: r.host, port: r.port, name: r.name)
+            next[probe.key] = remotes_[probe.key] ?? probe
+        }
+        remotes_ = next
+    }
+
+    func remote(_ key: String) -> ArchiveRemote? {
+        lock.lock(); defer { lock.unlock() }
+        return remotes_[key]
+    }
+
+    var remotes: [ArchiveRemote] {
+        lock.lock(); defer { lock.unlock() }
+        return remotes_.values.sorted { $0.key < $1.key }
+    }
+
+    /// This Mac's own share id (its own share is never listed as another Mac's).
+    var ownServerId = ""
+
+    /// Asks every known Mac for its list (in parallel, a few seconds at most); returns the ones that
+    /// answered and are not this Mac. Off the main thread.
+    func reachableRemotes() -> [ArchiveRemote] {
+        let all = remotes
+        var ok = [Bool](repeating: false, count: all.count)
+        let l = NSLock()
+        DispatchQueue.concurrentPerform(iterations: all.count) { i in
+            let r = all[i].refresh()
+            l.lock(); ok[i] = r; l.unlock()
+        }
+        var seen = Set<String>()
+        return all.enumerated().compactMap { i, r in
+            guard ok[i], r.serverId != ownServerId || ownServerId.isEmpty else { return nil }
+            // The same Mac found twice (two addresses): once.
+            let id = r.serverId.isEmpty ? r.key : r.serverId
+            return seen.insert(id).inserted ? r : nil
+        }
+    }
+
+    /// (Mac, index key or "", folder) of a path inside another Mac's shared Archives.
+    func resolveRemote(_ path: String) -> (ArchiveRemote, String, String)? {
+        guard path.hasPrefix(ArchiveCatalog.root + "/@") else { return nil }
+        let rest = String(path.dropFirst(ArchiveCatalog.root.count + 1))
+        let parts = rest.split(separator: "/", maxSplits: 2, omittingEmptySubsequences: false).map(String.init)
+        guard let r = remote(parts[0]) else { return nil }
+        return (r, parts.count > 1 ? parts[1] : "", parts.count > 2 ? parts[2] : "")
+    }
+
+    func remotePath(_ r: ArchiveRemote, _ ikey: String = "", _ rel: String = "") -> String {
+        var p = ArchiveCatalog.root + "/" + r.key
+        if !ikey.isEmpty { p += "/" + ikey }
+        if !rel.isEmpty { p += "/" + rel }
+        return p
+    }
+
+    static func remoteTitle(_ r: ArchiveRemote) -> String { return "On " + r.name }
 
     var sources: [ArchiveSource] { lock.lock(); defer { lock.unlock() }; return sources_ }
     var hidden: Set<String> { lock.lock(); defer { lock.unlock() }; return hidden_ }
@@ -228,9 +300,30 @@ final class ArchiveCatalog {
     }
 
     /// The file or folder on its drive (whether or not the drive is connected now).
+    /// For another Mac's index: where that Mac indexed it (the same share may be connected here too).
     func realPath(_ path: String) -> String? {
+        if let (r, ikey, rel) = resolveRemote(path) {
+            guard let ri = r.index(ikey), !ri.root.isEmpty else { return nil }
+            return rel.isEmpty ? ri.root : Paths.join(ri.root, rel)
+        }
         guard let (ix, rel) = resolve(path), !ix.rootPath.isEmpty else { return nil }
         return rel.isEmpty ? ix.rootPath : Paths.join(ix.rootPath, rel)
+    }
+
+    /// The real place, only when its drive / share is connected to this Mac (else nil).
+    func connectedRealPath(_ path: String) -> String? {
+        if let (r, ikey, _) = resolveRemote(path) {
+            guard let ri = r.index(ikey), !ri.root.isEmpty, isConnected(ri.root) else { return nil }
+            return realPath(path)
+        }
+        guard let (ix, _) = resolve(path), isOnline(ix) else { return nil }
+        return realPath(path)
+    }
+
+    /// The drive's name as indexed (for messages).
+    func driveName(_ path: String) -> String {
+        if let (r, ikey, _) = resolveRemote(path) { return r.index(ikey)?.name ?? r.name }
+        return resolve(path)?.0.name ?? "its drive"
     }
 
     func isOnline(_ ix: ArchiveIndex) -> Bool {
@@ -240,6 +333,17 @@ final class ArchiveCatalog {
     /// "Archives / Drive name / folder / sub" as crumbs for the path bar (each a virtual path).
     func crumbs(_ path: String) -> [(name: String, path: String)] {
         var out: [(name: String, path: String)] = [(ArchiveCatalog.title, ArchiveCatalog.root)]
+        if let (r, ikey, rel) = resolveRemote(path) {
+            out.append((ArchiveCatalog.remoteTitle(r), remotePath(r)))
+            if ikey.isEmpty { return out }
+            out.append((r.index(ikey)?.name ?? ikey, remotePath(r, ikey)))
+            var acc = ""
+            for part in rel.split(separator: "/") where !part.isEmpty {
+                acc = Arch.joinRel(acc, String(part))
+                out.append((String(part), remotePath(r, ikey, acc)))
+            }
+            return out
+        }
         guard let (ix, rel) = resolve(path) else { return out }
         out.append((ix.name, virtualPath(ix, "")))
         var acc = ""
@@ -293,15 +397,21 @@ final class ArchiveCatalog {
         guard ArchiveCatalog.isArchive(path) else { return nil }
         if path == ArchiveCatalog.root {
             let list = visible()
-            let es = list.map { ix -> FileEntry in
+            var es = list.map { ix -> FileEntry in
                 entry(ix.name, virtualPath(ix, ""), folder: true, size: -1, mtime: ix.lastScan ?? 0)
             }
+            let macs = reachableRemotes()
+            for r in macs { es.append(entry(ArchiveCatalog.remoteTitle(r), remotePath(r), folder: true, size: -1, mtime: 0)) }
             let online = list.filter { isOnline($0) }.count
-            let status = list.isEmpty
+            var parts: [String] = []
+            if !list.isEmpty { parts.append("\(list.count) index\(list.count == 1 ? "" : "es") (\(online) connected now)") }
+            if !macs.isEmpty { parts.append("\(macs.count) other Mac\(macs.count == 1 ? "" : "s") sharing theirs") }
+            let status = parts.isEmpty
                 ? "No indexes yet: click Manage Indexes to add Find Anything's indexes"
-                : "\(list.count) index\(list.count == 1 ? "" : "es") (\(online) connected now) \u{00B7} read-only, from Find Anything"
+                : parts.joined(separator: " \u{00B7} ") + " \u{00B7} read-only, from Find Anything"
             return (es, status)
         }
+        if let (r, ikey, rel) = resolveRemote(path) { return remoteListing(r, ikey, rel) }
         guard let (ix, rel) = resolve(path) else { return ([], "This index is not in the list any more (Manage Indexes)") }
         guard let b = (try? ix.browse(rel)) ?? nil else {
             if ix.openError != nil { return ([], "\(ix.name): the index could not be opened") }
@@ -322,16 +432,45 @@ final class ArchiveCatalog {
         var status = ""
     }
 
-    /// Search `query` (Find Anything's query language) in the indexes under `scope`
-    /// (the root = every shown index; inside an index = that index, below that folder).
-    func search(_ query: String, scope: String, content: Bool, limit: Int = 2000) -> SearchOut {
+    // MARK: Another Mac's folders (alpha.25)
+
+    private func remoteEntries(_ r: ArchiveRemote, _ ikey: String, _ rows: [ArchiveFileRow]) -> [FileEntry] {
+        return rows.map { row in
+            let p = remotePath(r, ikey, row.relPath)
+            if !row.isFolder { ArchiveThumbs.register(p, server: r.key, key: ikey, id: row.id, size: row.size, mtime: row.mtime) }
+            return entry(row.name, p, folder: row.isFolder, size: row.size, mtime: row.mtime)
+        }
+    }
+
+    private func remoteListing(_ r: ArchiveRemote, _ ikey: String, _ rel: String) -> (entries: [FileEntry], status: String) {
+        if ikey.isEmpty {
+            guard r.refresh(force: true) else { return ([], "\(r.name) is not answering (asleep, PhotoLab closed, or sharing turned off)") }
+            let es = r.cachedIndexes.map { entry($0.name, remotePath(r, $0.key), folder: true, size: -1, mtime: $0.scan) }
+            return (es, "\(es.count) index\(es.count == 1 ? "" : "es") shared by \(r.name) \u{00B7} searched on that Mac \u{00B7} read-only")
+        }
+        if r.index(ikey) == nil { r.refresh(force: true) }
+        guard let res = r.list(ikey, rel) else { return ([], "\(r.name) is not answering, or this folder is not in its index") }
+        let ri = r.index(ikey)
+        var status = "\(res.total) item\(res.total == 1 ? "" : "s")"
+        if res.total > res.rows.count { status += " (first \(res.rows.count) shown)" }
+        status += " \u{00B7} \(ri?.name ?? "index") on \(r.name)"
+        if let root = ri?.root, !root.isEmpty { status += isConnected(root) ? " \u{00B7} connected here too" : " \u{00B7} not connected here" }
+        status += " \u{00B7} indexed \(ArchiveCatalog.dateText(ri?.scan))"
+        return (remoteEntries(r, ikey, res.rows), status)
+    }
+
+    // MARK: Search (Find Anything 2.1.0 SearchEngine.run, all or one index)
+
+    /// This Mac's own matches (the shared Mac answers other Macs with these): (index, row) pairs.
+    func searchRows(_ query: String, scope: String, content: Bool, localOnly: Bool, limit: Int = 2000)
+        -> (rows: [(ArchiveIndex, ArchiveFileRow)], status: String, total: Int, exact: Bool, ms: Int) {
         let t0 = ArchiveIndex.mono()
         let pq = ArchiveQuery.parse(query)
-        var out = SearchOut()
-        if pq.isEmpty { out.status = "Nothing to search for"; return out }
+        if pq.isEmpty { return ([], "Nothing to search for", 0, true, 0) }
         var targets = visible()
         var under = ""
         if let (ix, rel) = resolve(scope) { targets = [ix]; under = rel }
+        else if scope != ArchiveCatalog.root { targets = [] }
         let want = under.isEmpty ? limit : limit * 5
         let deadline = ArchiveIndex.mono() + 2.0
         var per = [Int: ArchiveSearchResult]()
@@ -342,7 +481,7 @@ final class ArchiveCatalog {
                 ?? ArchiveSearchResult(rows: [], total: 0, more: false, mode: "error", contentIds: [])
             plock.lock(); per[i] = r; plock.unlock()
         }
-        var merged: [(ArchiveNameKey, FileEntry)] = []
+        var merged: [(ArchiveNameKey, ArchiveIndex, ArchiveFileRow)] = []
         var exact = true, total = 0, more = false
         for (i, ix) in targets.enumerated() {
             guard let r = per[i] else { continue }
@@ -350,19 +489,67 @@ final class ArchiveCatalog {
             if !under.isEmpty { rows = rows.filter { $0.dir == under || $0.dir.hasPrefix(under + "/") } }
             if under.isEmpty { if let t = r.total { total += t } else { exact = false } } else { exact = false }
             more = more || r.more
-            for e in entries(ix, rows) { merged.append((ArchiveNameKey(e.name), e)) }
+            for row in rows { merged.append((ArchiveNameKey(row.name), ix, row)) }
+        }
+        merged.sort { $0.0 < $1.0 }
+        let shown = min(limit, merged.count)
+        let ms = Int((ArchiveIndex.mono() - t0) * 1000)
+        var status: String
+        if exact && !more { status = "\(total) match\(total == 1 ? "" : "es")" }
+        else { status = "\(shown)\(more || merged.count > limit ? "+" : "") matches" }
+        if shown < merged.count || (exact && total > shown) { status += " (first \(shown) shown)" }
+        status += " in \(targets.count == 1 ? targets[0].name : "\(targets.count) indexes")"
+        return (Array(merged.prefix(limit).map { ($0.1, $0.2) }), status, exact && !more ? total : shown, exact && !more, ms)
+    }
+
+    /// Search `query` (Find Anything's query language) under `scope`: the top of Archives = this Mac's
+    /// indexes and every other Mac sharing (each searches its own); inside an index or another Mac's
+    /// group = only there. Off the main thread.
+    func search(_ query: String, scope: String, content: Bool, limit: Int = 2000) -> SearchOut {
+        let t0 = ArchiveIndex.mono()
+        var out = SearchOut()
+        if ArchiveQuery.parse(query).isEmpty { out.status = "Nothing to search for"; return out }
+        var parts: [String] = []
+        var merged: [(ArchiveNameKey, FileEntry)] = []
+        // Other Macs: the whole top of Archives, or one Mac / one of its indexes.
+        var macs: [(ArchiveRemote, String, String)] = []
+        if scope == ArchiveCatalog.root { macs = reachableRemotes().map { ($0, "", "") } }
+        else if let rr = resolveRemote(scope) { macs = [rr] }
+        var answers = [Int: (rows: [(String, ArchiveFileRow)], status: String)?]()
+        let alock = NSLock()
+        let remoteWork = DispatchGroup()
+        for (i, m) in macs.enumerated() {
+            remoteWork.enter()
+            DispatchQueue.global(qos: .userInitiated).async {
+                let a = m.0.search(query, ikey: m.1, rel: m.2, content: content)
+                alock.lock(); answers[i] = a; alock.unlock()
+                remoteWork.leave()
+            }
+        }
+        // This Mac's own indexes meanwhile.
+        if resolveRemote(scope) == nil {
+            let mine = searchRows(query, scope: scope, content: content, localOnly: true, limit: limit)
+            for (ix, row) in mine.rows {
+                let e = entries(ix, [row])[0]
+                merged.append((ArchiveNameKey(e.name), e))
+            }
+            if !visible().isEmpty || scope != ArchiveCatalog.root { parts.append(mine.status) }
+        }
+        _ = remoteWork.wait(timeout: .now() + 25)
+        for (i, m) in macs.enumerated() {
+            alock.lock(); let a = answers[i] ?? nil; alock.unlock()
+            guard let ans = a else { parts.append("\(m.0.name): no answer"); continue }
+            for (ikey, row) in ans.rows {
+                let e = remoteEntries(m.0, ikey, [row])[0]
+                merged.append((ArchiveNameKey(e.name), e))
+            }
+            parts.append("\(m.0.name): " + ans.status)
         }
         merged.sort { $0.0 < $1.0 }
         out.entries = Array(merged.prefix(limit).map { $0.1 })
-        let shown = out.entries.count
         let ms = Int((ArchiveIndex.mono() - t0) * 1000)
-        if exact && !more {
-            out.status = "\(total) match\(total == 1 ? "" : "es")"
-        } else {
-            out.status = "\(shown)\(more || merged.count > limit ? "+" : "") matches"
-        }
-        if shown < merged.count || (exact && total > shown) { out.status += " (first \(shown) shown)" }
-        out.status += " in \(targets.count == 1 ? targets[0].name : "\(targets.count) indexes") \u{00B7} \(ms) ms"
+        out.status = (macs.isEmpty ? parts.joined() : parts.joined(separator: " \u{00B7} ")) + " \u{00B7} \(ms) ms"
+        if merged.count > limit { out.status = "first \(limit) shown \u{00B7} " + out.status }
         return out
     }
 }
