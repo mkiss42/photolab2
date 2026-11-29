@@ -175,7 +175,7 @@ if [ "$HAVE_ORT" = 1 ]; then
     cp "$ORT/$ORT_ARCH/$ORT_NAME" "$APP/Contents/Frameworks/$ORT_NAME" || fail "E-BUILD-3" "onnxruntime ($ORT_ARCH) could not be bundled"
   done
   cp "$ORT/LICENSE.txt" "$APP/Contents/Resources/onnxruntime-LICENSE.txt" 2>/dev/null || true
-  note "face engine: onnxruntime bundled (models are not: Settings > Faces)"
+  note "face engine: onnxruntime bundled (models are not: Faces > Face Models Folder)"
 fi
 
 # ExifTool (Perl, run by /usr/bin/perl): metadata reading/writing (Find's ExifToolServer).
