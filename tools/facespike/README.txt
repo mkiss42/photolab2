@@ -7,6 +7,7 @@ On each test Mac (10.13 Intel, an Intel 11+, Apple Silicon):
   1. Copy this folder to the Mac (keep lib/ next to facespike).
   2. In Terminal, in this folder:
        xattr -dr com.apple.quarantine .
+       chmod +x facespike
        ./facespike --version
        ./facespike --models /path/to/buffalo_l --image /path/to/a/picture.jpg > out.txt
   3. Retype from out.txt: the "onnxruntime" version, the number of faces ("box" appears once
