@@ -1,0 +1,72 @@
+name: facespike
+# PLAN.md P22: the face engine spike - Swift + onnxruntime C API against the Python reference.
+on:
+  push:
+    paths: ['tools/facespike/**', '.github/workflows/facespike.yml']
+  workflow_dispatch:
+
+jobs:
+  spike:
+    runs-on: macos-15
+    timeout-minutes: 40
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select Xcode 26
+        run: |
+          X=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -n 1)
+          [ -n "$X" ] && sudo xcode-select -s "$X/Contents/Developer"
+          xcrun swiftc --version
+      - name: onnxruntime packages
+        run: |
+          set -e
+          mkdir -p ort && cd ort
+          echo "== v1.8.1 assets"; gh release view v1.8.1 -R microsoft/onnxruntime --json assets --jq '.assets[].name' | grep -i osx || true
+          X64=$(gh release view v1.8.1 -R microsoft/onnxruntime --json assets --jq '.assets[].name' | grep -iE 'osx-(x64|x86_64|universal2)-1\.8\.1\.tgz$' | head -n 1)
+          if [ -z "$X64" ]; then
+            for v in 1.8.0 1.8.2 1.9.0; do
+              X64=$(gh release view v$v -R microsoft/onnxruntime --json assets --jq '.assets[].name' | grep -iE 'osx-(x64|x86_64|universal2)-[0-9.]+\.tgz$' | head -n 1 || true)
+              [ -n "$X64" ] && XV=$v && break
+            done
+          else XV=1.8.1; fi
+          echo "x86_64 package: $XV $X64"
+          gh release download v$XV -R microsoft/onnxruntime -p "$X64"
+          AV=1.16.3
+          A64=$(gh release view v$AV -R microsoft/onnxruntime --json assets --jq '.assets[].name' | grep -iE 'osx-arm64-[0-9.]+\.tgz$' | head -n 1)
+          echo "arm64 package: $AV $A64"
+          gh release download v$AV -R microsoft/onnxruntime -p "$A64"
+          mkdir x64 arm64
+          tar xzf "$X64" -C x64 --strip-components 1
+          tar xzf "$A64" -C arm64 --strip-components 1
+          ls x64/lib arm64/lib
+      - name: Models and test picture (InsightFace's own)
+        run: |
+          set -e
+          mkdir -p data && cd data
+          curl -sSLf -o buffalo_l.zip https://github.com/deepinsight/insightface/releases/download/v0.7/buffalo_l.zip
+          unzip -q buffalo_l.zip -d buffalo_l
+          curl -sSLf -o t1.jpg https://raw.githubusercontent.com/deepinsight/insightface/master/python-package/insightface/data/images/t1.jpg
+      - name: Build
+        run: tools/facespike/build.sh ort/x64 ort/arm64 build/facespike
+      - name: Run (arm64 native, x86_64 under Rosetta)
+        run: |
+          set -e
+          cd build/facespike
+          ./facespike --version
+          arch -x86_64 ./facespike --version
+          ./facespike --models ../../data/buffalo_l --image ../../data/t1.jpg > ../swift-arm64.json
+          arch -x86_64 ./facespike --models ../../data/buffalo_l --image ../../data/t1.jpg > ../swift-x86_64.json
+          python3 -c "import json;[print(f, json.load(open('../'+f))['onnxruntime'], json.load(open('../'+f))['seconds']) for f in ['swift-arm64.json','swift-x86_64.json']]"
+      - name: Python reference and comparison
+        run: |
+          set -e
+          python3 -m venv venv && . venv/bin/activate
+          pip install -q onnxruntime opencv-python-headless scikit-image pillow numpy
+          python3 tools/facespike/reference.py --models data/buffalo_l --image data/t1.jpg --pipeline facetool > build/ref.json
+          python3 tools/facespike/compare.py build/ref.json build/swift-arm64.json
+          python3 tools/facespike/compare.py build/ref.json build/swift-x86_64.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: facespike
+          path: build/facespike
