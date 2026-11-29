@@ -170,9 +170,9 @@ fi
 
 # PhotoLab P22: onnxruntime next to the Swift runtime (each slice of the app loads its own).
 if [ "$HAVE_ORT" = 1 ]; then
-  for A in x86_64 arm64; do
-    N="$(basename "$(readlink "$ORT/$A/libonnxruntime.dylib")")"
-    cp "$ORT/$A/$N" "$APP/Contents/Frameworks/$N" || fail "E-BUILD-3" "onnxruntime ($A) could not be bundled"
+  for ORT_ARCH in x86_64 arm64; do
+    ORT_NAME="$(basename "$(readlink "$ORT/$ORT_ARCH/libonnxruntime.dylib")")"
+    cp "$ORT/$ORT_ARCH/$ORT_NAME" "$APP/Contents/Frameworks/$ORT_NAME" || fail "E-BUILD-3" "onnxruntime ($ORT_ARCH) could not be bundled"
   done
   cp "$ORT/LICENSE.txt" "$APP/Contents/Resources/onnxruntime-LICENSE.txt" 2>/dev/null || true
   note "face engine: onnxruntime bundled (models are not: Settings > Faces)"
