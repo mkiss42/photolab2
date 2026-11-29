@@ -1194,17 +1194,40 @@ final class ThumbnailGrid: NSView {
         case 124: move(1, extend: flags.contains(.shift)); return
         case 126:
             if flags.contains(.command) { onGoUp?(); return }
+            if keepsRange(flags) { scrollRows(-1); return }
             move(-columns, extend: flags.contains(.shift)); return
         case 125:
             if flags.contains(.command) {
                 if let i = selection.first { onOpen?(entries[i]) }
                 return
             }
+            if keepsRange(flags) { scrollRows(1); return }
             move(columns, extend: flags.contains(.shift)); return
         default:
             break
         }
         super.keyDown(with: event)
+    }
+
+    /// alpha.31 (user): with several thumbnails selected, Up / Down (no Shift) scroll the view a row
+    /// and keep the selection; Shift-Up / Shift-Down still change it.
+    private func keepsRange(_ flags: NSEvent.ModifierFlags) -> Bool {
+        return selection.count > 1 && !flags.contains(.shift) && !flags.contains(.command)
+    }
+
+    /// Scroll by whole rows of thumbnails (negative: up), aligned to the rows, the selection unchanged.
+    private func scrollRows(_ n: Int) {
+        guard let sv = enclosingScrollView else { return }
+        let clip = sv.contentView
+        let rowH = cellHeight + pad
+        let vis = clip.bounds
+        let maxY = max(0, bounds.height - vis.height)
+        let firstRow = Int((vis.minY / rowH).rounded())
+        let y = min(maxY, max(0, CGFloat(firstRow + n) * rowH))
+        if y == vis.minY { return }
+        clip.setBoundsOrigin(NSPoint(x: vis.minX, y: y))
+        sv.reflectScrolledClipView(clip)
+        needsDisplay = true
     }
 
     private func move(_ d: Int, extend: Bool) {

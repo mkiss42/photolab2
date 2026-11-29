@@ -7,13 +7,17 @@
   done; then the stars and labels of every picture were read again. Now the moved items leave the
   pane (and any other pane showing them) as soon as the move is done; the folder is still read again
   in the background, and the stars and labels already read are kept.
+- Thumbnails and Photography mode: with several pictures selected, Up / Down scroll the view a row
+  and keep the selection (Shift-Up / Shift-Down still change it; one picture selected: as before).
 
 Test checklist (5 minutes; the share):
 [ ] 1  About PhotoLab says 1.0.0-alpha.31.
 [ ] 2  Pane A Photography mode on a big folder on the share, pane B list view. Drag 4 pictures onto a
        closed folder in B: they leave A at once, the stars on the rest stay, the folder in B stays closed.
 [ ] 3  The same with 30, and with RAW+JPEG pairs / XMP sidecars: all of them go, at once.
-[ ] 4  If it is still slow: the log lines starting DROP-T (no file names in them).
+[ ] 4  Select 10 thumbnails, press Down and Up a few times: the view moves a row, the 10 stay selected.
+       Shift-Down adds a row to the selection.
+[ ] 5  If a move is still slow: the log lines starting DROP-T (no file names in them).
 
 ## 1.0.0-alpha.30 — About shows the right version; drop timings in the log
 
