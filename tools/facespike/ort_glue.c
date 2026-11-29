@@ -16,6 +16,9 @@ typedef struct {
     char **outNames; size_t nOut;
 } PLSession;
 
+/// A status we can only drop (it is released).
+static void ignore(OrtStatus *st) { if (st) api->ReleaseStatus(st); }
+
 static int fail(OrtStatus *st, char *err, int errlen) {
     if (!st) return 0;
     if (err && errlen > 0) snprintf(err, (size_t)errlen, "%s", api->GetErrorMessage(st));
@@ -42,25 +45,25 @@ void *pl_ort_open(const char *path, int threads, char *err, int errlen) {
     if (setup(err, errlen) != 0) return NULL;
     OrtSessionOptions *o = NULL;
     if (fail(api->CreateSessionOptions(&o), err, errlen)) return NULL;
-    if (threads > 0) api->SetIntraOpNumThreads(o, threads);
-    api->SetSessionGraphOptimizationLevel(o, ORT_ENABLE_ALL);
+    if (threads > 0) ignore(api->SetIntraOpNumThreads(o, threads));
+    ignore(api->SetSessionGraphOptimizationLevel(o, ORT_ENABLE_ALL));
     PLSession *s = calloc(1, sizeof(PLSession));
     OrtStatus *st = api->CreateSession(env, path, o, &s->session);
     api->ReleaseSessionOptions(o);
     if (fail(st, err, errlen)) { free(s); return NULL; }
     OrtAllocator *al = NULL;
-    api->GetAllocatorWithDefaultOptions(&al);
-    api->SessionGetInputCount(s->session, &s->nIn);
-    api->SessionGetOutputCount(s->session, &s->nOut);
+    ignore(api->GetAllocatorWithDefaultOptions(&al));
+    ignore(api->SessionGetInputCount(s->session, &s->nIn));
+    ignore(api->SessionGetOutputCount(s->session, &s->nOut));
     s->inNames = calloc(s->nIn, sizeof(char *));
     s->outNames = calloc(s->nOut, sizeof(char *));
     for (size_t i = 0; i < s->nIn; i++) {
-        char *n = NULL; api->SessionGetInputName(s->session, i, al, &n);
-        s->inNames[i] = strdup(n ? n : ""); if (n) api->AllocatorFree(al, n);
+        char *n = NULL; ignore(api->SessionGetInputName(s->session, i, al, &n));
+        s->inNames[i] = strdup(n ? n : ""); if (n) ignore(api->AllocatorFree(al, n));
     }
     for (size_t i = 0; i < s->nOut; i++) {
-        char *n = NULL; api->SessionGetOutputName(s->session, i, al, &n);
-        s->outNames[i] = strdup(n ? n : ""); if (n) api->AllocatorFree(al, n);
+        char *n = NULL; ignore(api->SessionGetOutputName(s->session, i, al, &n));
+        s->outNames[i] = strdup(n ? n : ""); if (n) ignore(api->AllocatorFree(al, n));
     }
     return s;
 }
@@ -92,7 +95,7 @@ int pl_ort_run(void *p, const float *input, const int64_t *shape, int ndim,
         float *d = NULL; size_t elems = 0;
         OrtTensorTypeAndShapeInfo *info = NULL;
         if (api->GetTensorMutableData(ov[i], (void **)&d) == NULL && api->GetTensorTypeAndShape(ov[i], &info) == NULL) {
-            api->GetTensorShapeElementCount(info, &elems);
+            ignore(api->GetTensorShapeElementCount(info, &elems));
             api->ReleaseTensorTypeAndShapeInfo(info);
             outs[i] = malloc(elems * sizeof(float));
             memcpy(outs[i], d, elems * sizeof(float));

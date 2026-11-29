@@ -53,10 +53,13 @@ jobs:
           ./facespike --models ../../data/buffalo_l --image ../../data/t1.jpg > ../swift-arm64.json
           arch -x86_64 ./facespike --models ../../data/buffalo_l --image ../../data/t1.jpg > ../swift-x86_64.json
           python3 -c "import json;[print(f, json.load(open('../'+f))['onnxruntime'], json.load(open('../'+f))['seconds']) for f in ['swift-arm64.json','swift-x86_64.json']]"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
       - name: Python reference and comparison
         run: |
           set -e
-          python3 -m venv venv && . venv/bin/activate
+          python -m venv venv && . venv/bin/activate
           pip install -q onnxruntime opencv-python-headless scikit-image pillow numpy
           python3 tools/facespike/reference.py --models data/buffalo_l --image data/t1.jpg --pipeline facetool > build/ref.json
           python3 tools/facespike/compare.py build/ref.json build/swift-arm64.json
@@ -65,3 +68,8 @@ jobs:
         with:
           name: facespike
           path: build/facespike
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: facespike-results
+          path: build/*.json
