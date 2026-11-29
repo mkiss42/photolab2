@@ -1,5 +1,20 @@
 # Changes
 
+## 1.0.0-alpha.31 — moved pictures leave Photography mode at once
+
+- Moving pictures out of a Photography-mode pane still took seconds (user, alpha.28): after the move
+  the pane read its whole folder from the share again, and the moved pictures stayed until that was
+  done; then the stars and labels of every picture were read again. Now the moved items leave the
+  pane (and any other pane showing them) as soon as the move is done; the folder is still read again
+  in the background, and the stars and labels already read are kept.
+
+Test checklist (5 minutes; the share):
+[ ] 1  About PhotoLab says 1.0.0-alpha.31.
+[ ] 2  Pane A Photography mode on a big folder on the share, pane B list view. Drag 4 pictures onto a
+       closed folder in B: they leave A at once, the stars on the rest stay, the folder in B stays closed.
+[ ] 3  The same with 30, and with RAW+JPEG pairs / XMP sidecars: all of them go, at once.
+[ ] 4  If it is still slow: the log lines starting DROP-T (no file names in them).
+
 ## 1.0.0-alpha.30 — About shows the right version; drop timings in the log
 
 - About PhotoLab (and the logs) said alpha.27 in alpha.28: the version shown is written in the code

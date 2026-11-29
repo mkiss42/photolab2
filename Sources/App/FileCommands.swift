@@ -816,6 +816,9 @@ extension BrowserPane {
             r.notes.append(contentsOf: sidecarNotes)
             if let u = r.undo { s.registerUndo(u) }
             App.log.info("DROP-T done: \(r.done.count) moved/copied at \(Int(Date().timeIntervalSince(t0) * 1000)) ms")
+            if move && !r.done.isEmpty {
+                NotificationCenter.default.post(name: .findItemsMoved, object: s, userInfo: ["paths": r.done.map { $0.from }])
+            }
             s.refreshList(select: r.done.map { $0.to })
             s.showReport(move ? "Move" : "Copy", r)
             then?(r)

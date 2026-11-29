@@ -12,6 +12,9 @@ import AppKit
 extension Notification.Name {
     /// userInfo["folders"]: [String] folders whose contents changed (panes showing them reload).
     static let findFoldersChanged = Notification.Name("FindFoldersChanged")
+    /// alpha.31: items were moved away (userInfo "paths": where they were). Panes showing them take
+    /// them off at once; the reload that follows reads the folder again.
+    static let findItemsMoved = Notification.Name("FindItemsMoved")
 }
 
 enum FileDrag {

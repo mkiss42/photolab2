@@ -830,6 +830,26 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
         }
     }
 
+    /// alpha.31: take moved-away items off the list (and the thumbnails) at once, without reading the
+    /// folder - on a share that reload takes seconds, and the moved pictures stayed until it was done.
+    /// Returns how many rows went. A set row goes only when all of its members went.
+    @discardableResult
+    func dropMoved(_ gone: Set<String>) -> Int {
+        if resultsMode || virtualFolder || gone.isEmpty { return 0 }
+        let isGone: (FileNode) -> Bool = { n in
+            gone.contains(n.entry.path) && !n.members.contains(where: { !gone.contains($0.path) })
+        }
+        let removed = roots.filter(isGone)
+        if removed.isEmpty { return 0 }
+        let sel = selectedPaths().filter { !gone.contains($0) }
+        retire(removed)
+        roots = roots.filter { !isGone($0) }
+        table.reloadData()
+        select(paths: sel, scroll: false)
+        onRowsChanged?()
+        return removed.count
+    }
+
     /// alpha.28: of these paths, the ones that show without opening a folder (top level, or in a
     /// folder that is open now) - so selecting moved items never opens their folder.
     func shownWithoutOpening(_ paths: [String]) -> [String] {

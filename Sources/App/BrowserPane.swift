@@ -592,6 +592,16 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
                 s.refreshList(select: s.list.selectedPaths())
             }
         })
+        // alpha.31: moved items leave the pane that shows them at once (its reload follows).
+        observers.append(nc.addObserver(forName: .findItemsMoved, object: nil, queue: .main) { [weak self] n in
+            guard let s = self, let paths = n.userInfo?["paths"] as? [String] else { return }
+            // The stars and labels already read stay (they are kept per picture) - not read again.
+            let before = s.keepFactsOnReload
+            s.keepFactsOnReload = true
+            let k = s.list.dropMoved(Set(paths))
+            if k == 0 { s.keepFactsOnReload = before }
+            if k > 0 { App.log.info("DROP-T \(k) moved item(s) taken off a pane at once") }
+        })
         observers.append(nc.addObserver(forName: .findThemeChanged, object: nil, queue: .main) { [weak self] _ in
             self?.applyTheme()
         })
