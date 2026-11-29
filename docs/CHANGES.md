@@ -1,5 +1,33 @@
 # Changes
 
+## 1.0.0-alpha.23 — Ingest: several cards, presets, auto-ingest, status panel, erase
+
+- Ingest (Cmd-G) lists every card (and added folders) with a tick: tick several and each is ingested at
+  the same time, as in Photo Mechanic. Cards ingested together share the folder number ({seqn} in the
+  folder name, so they land in the same folder) and one shot counter (no number used twice).
+- Ingest presets: Save Preset... / choose one / Delete Preset (the {seqn} numbers are not part of a
+  preset: they go on from ingest to ingest).
+- Auto-ingest: starts by itself when a card is inserted, with these settings or a chosen preset.
+- Ingest Status (Window > Ingest Status, Cmd-Option-G; opens by itself): a floating panel with each
+  running ingest (progress bar, the file, Stop) and the finished ones (shots copied, every problem,
+  whether the card was erased or ejected, Open the Folder). Kept between launches; Clear Finished.
+- Erase the card when everything was copied and checked (off; turning it on asks you first). Only when
+  every file went to every place and was checked, every metadata write worked, nothing was stopped and
+  the card is still there; each file only if it is unchanged and its copies exist. Any problem: nothing
+  is erased and Ingest Status says why. Shots ingested before stay on the card.
+- Caption: Return makes a new line (Edit Metadata and the Template). Keywords and Persons Shown are
+  taller and wrap.
+- {featuredorg} (also {featuredorgname}) in the variables and the Variables menu.
+- Photo Self-Test T-PHOTO-58 (erase; safety).
+
+Test checklist (5 minutes):
+[ ] 1  Two cards in: Cmd-G lists both, ticked; Ingest: Ingest Status shows two progress bars; both
+       land in the same folder, numbered without doubles.
+[ ] 2  Stop one: it stops, the panel says how many were copied; the card was not erased.
+[ ] 3  Save Preset "Test"; tick Auto-ingest with "preset Test"; insert a card: it starts by itself.
+[ ] 4  Tick Erase (confirm); ingest a card: the panel says the card was erased; the copies are there.
+[ ] 5  Clear Finished empties the list. Edit Metadata: Return in Caption gives a new line.
+
 ## 1.0.0-alpha.22 — Archives: Find Anything's indexes in the sidebar (read-only)
 
 - **Archives** (new row at the top of the sidebar): every drive and folder indexed by Find Anything,

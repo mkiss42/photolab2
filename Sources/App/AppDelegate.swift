@@ -17,6 +17,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         App.start()
         StatusMenu.shared = StatusMenu()   // PhotoLab: the menu bar icon
         Archives.setup()                   // 1.0.0-alpha.22: Find Anything's indexes in the sidebar (read-only)
+        IngestManager.shared.startWatching() // PhotoLab: Auto-ingest when a card is inserted (if it is on)
         _ = App.launched
         // 0.17.1: keep what happened if Find ever stops unexpectedly; offer last time's report.
         let pending = Paths.join(App.files.logsDir, "crash-pending.txt")
@@ -489,6 +490,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         IngestWindow.show()
     }
 
+    @objc func showIngestStatus(_ sender: Any?) {
+        IngestStatusWindow.show()
+    }
+
     @objc func newWindowCommand(_ sender: Any?) {
         newWindow(path: keyController?.currentPath ?? Prefs.startPath)
     }
@@ -920,6 +925,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         qItem.submenu = quarters
         win.addItem(qItem)
         win.addItem(item("New Pane", #selector(BrowserPane.openNewPane(_:)), "2", [.command, .control]))
+        win.addItem(item("Ingest Status", #selector(showIngestStatus(_:)), "g", [.command, .option], target: self))
         win.addItem(item("Close Pane", #selector(BrowserPane.closePaneCommand(_:)), "w", [.command, .control]))
         win.addItem(item("Arrange Panes Side by Side", #selector(BrowserWindowController.arrangePanesSideBySide(_:)), ""))
         win.addItem(item("Arrange Panes Stacked", #selector(BrowserWindowController.arrangePanesStacked(_:)), ""))

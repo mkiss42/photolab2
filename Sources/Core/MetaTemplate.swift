@@ -73,7 +73,7 @@ struct MetaTemplate {
         add(.title, "title", "titl", "object", "objt", "slug")
         add(.jobID, "jobid", "transref", "tref")
         add(.usageTerms, "usage", "usag")
-        add(.featuredOrg, "featuredorg", "org")
+        add(.featuredOrg, "featuredorg", "featuredorgname", "featuredorganization", "org", "forg")
         add(.contactAddress, "contactaddress", "ciad")
         add(.contactCity, "contactcity", "cicy")
         add(.contactState, "contactstate", "cist")
@@ -123,7 +123,8 @@ struct MetaTemplate {
         ("Description", [("Caption", "{caption}"), ("Headline", "{headline}"), ("Title (Object Name)", "{title}"),
                          ("Keywords", "{keywords}"), ("Persons Shown", "{persons}"), ("Event", "{event}"), ("Category", "{category}"),
                          ("Supplemental Category 1", "{suppcat1}"), ("Supplemental Category 2", "{suppcat2}"),
-                         ("Supplemental Category 3", "{suppcat3}"), ("Job ID", "{jobid}"), ("Special Instructions", "{instructions}")]),
+                         ("Supplemental Category 3", "{suppcat3}"), ("Job ID", "{jobid}"), ("Special Instructions", "{instructions}"),
+                         ("Featured Organization", "{featuredorg}")]),
         ("Photographer", [("Creator / Photographer", "{byline}"), ("Credit", "{credit}"), ("Source", "{source}"), ("Copyright", "{copyright}")]),
         ("Location", [("Sublocation", "{location}"), ("City", "{city}"), ("State / Province", "{state}"), ("Country", "{country}"),
                       ("Country code", "{countrycode}"), ("Sublocation taken", "{locationtaken}"), ("City taken", "{citytaken}"),

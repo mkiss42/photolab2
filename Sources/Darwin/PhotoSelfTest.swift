@@ -370,6 +370,39 @@ final class PhotoSelfTest {
                       "r1 \(r1.copied) \(r1.nextRunSeq) \(r1.nextShotSeq) \(r1.failures) r2 \(r2.copied)/\(r2.skipped) r3 \(r3.copied) card \(cardLeft) "
                         + ((try? FileManager.default.contentsOfDirectory(atPath: land))?.sorted().joined(separator: ",") ?? "-"))
             }
+            // 58 PhotoLab: erase the card only after a run where everything worked.
+            do {
+                let card2 = p("card2/DCIM/100ER"), card3 = p("card3/DCIM/100BAD"), dst2 = p("ingest-dest2")
+                try? ops.ensureFolders(card2)
+                try? ops.ensureFolders(card3)
+                try? ops.ensureFolders(dst2)
+                files.writeData(jpeg, to: Paths.join(card2, "E_0001.JPG"))
+                _ = files.writeText("<x:xmpmeta xmlns:x='adobe:ns:meta/'/>", to: Paths.join(card2, "E_0001.XMP"))
+                files.writeData(jpeg, to: Paths.join(card3, "B_0001.JPG"))
+                // A FILE where card3's folder must go: that ingest fails, so card3 must not be erased.
+                _ = files.writeText("in the way", to: Paths.join(dst2, "100BAD"))
+                var es = IngestSettings()
+                es.destination = dst2
+                es.folderTemplate = "{folder}"
+                es.eraseCard = true
+                es.skipIngested = false
+                let ej = IngestJournal(files: AppFiles(supportDir: p("ijournal2"), cachesDir: files.cachesDir, logsDir: files.logsDir))
+                es.source = p("card2/DCIM")
+                let rOK = IngestEngine(settings: es, ops: ops, journal: ej).run(shots: IngestPlan.shots(IngestEngine.scan(es.source), onlyPictures: false), cardID: "C2", records: [:])
+                let erasedOK = IngestEngine.scan(es.source).isEmpty && Sys.exists(Paths.join(dst2, "100ER/E_0001.JPG"))
+                    && Sys.exists(Paths.join(dst2, "100ER/E_0001.XMP")) && rOK.erased == 2
+                es.source = p("card3/DCIM")
+                let rBad = IngestEngine(settings: es, ops: ops, journal: ej).run(shots: IngestPlan.shots(IngestEngine.scan(es.source), onlyPictures: false), cardID: "C3", records: [:])
+                let keptBad = IngestEngine.scan(es.source).count == 1 && rBad.erased == 0 && rBad.eraseNote.contains("NOT erased")
+                // And the erase itself refuses a file that is not the one copied.
+                let other = Paths.join(card3, "B_0001.JPG")
+                var e0: Int32 = 0
+                let sz = Sys.lstatInfo(other, &e0)?.size ?? 0
+                let refused = ops.eraseIngested([(other, sz + 1, 0, [other])]).done.isEmpty && Sys.exists(other)
+                check("T-PHOTO-58", "erase after ingest: only after a run where everything was copied; a failed run leaves the card as it is; a changed file is never erased",
+                      erasedOK && keptBad && refused,
+                      "ok \(erasedOK) (\(rOK.erased), \(rOK.eraseNote)) bad \(keptBad) (\(rBad.eraseNote)) refused \(refused)", safety: true)
+            }
             let rate = p("rate.jpg")
             files.writeData(jpeg, to: rate)
             try? platform.setTagNames(rate, ["Red"])

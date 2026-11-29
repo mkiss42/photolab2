@@ -138,11 +138,13 @@ final class MetadataEditorWindow: NSWindowController, NSWindowDelegate, NSTextFi
                 let t = NSTextField(string: "")
                 t.translatesAutoresizingMaskIntoConstraints = false
                 t.widthAnchor.constraint(equalToConstant: 330).isActive = true
-                if f == .caption {
-                    t.heightAnchor.constraint(equalToConstant: 66).isActive = true
+                if f == .caption || f == .keywords || f == .personsShown {
+                    // PhotoLab: caption, keywords and persons taller, wrapping (Return = a new line in the caption).
+                    t.heightAnchor.constraint(equalToConstant: f == .caption ? 66 : 44).isActive = true
                     t.usesSingleLineMode = false
                     t.cell?.wraps = true
                     t.cell?.isScrollable = false
+                    t.lineBreakMode = .byWordWrapping
                 }
                 if f.isList { t.toolTip = "Several values: separate them with commas or semicolons" }
                 if f == .dateCreated { t.placeholderString = "YYYY-MM-DD"; t.toolTip = "The date the picture was taken, e.g. 2026-11-26 (a time may follow: 2026-11-26 14:30:00)" }
@@ -634,6 +636,15 @@ final class MetadataEditorWindow: NSWindowController, NSWindowDelegate, NSTextFi
 
     @objc private func syncChanged(_ sender: Any?) {
         UserDefaults.standard.set(syncLocation.state == .on, forKey: "syncLocationInfo")
+    }
+
+    /// Return in the caption makes a new line (Photo Mechanic); elsewhere it ends the field as usual.
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        if commandSelector == #selector(NSResponder.insertNewline(_:)), control === fields[.caption] {
+            textView.insertNewlineIgnoringFieldEditor(nil)
+            return true
+        }
+        return false
     }
 
     @objc private func templateEdited(_ sender: Any?) {

@@ -453,6 +453,39 @@ final class FileOperations {
         }
     }
 
+    /// PhotoLab ingest: erase a card's files after they were copied and checked. Permanent (a card's
+    /// Trash would keep the space taken) - called only after an ingest where everything worked, with the
+    /// setting the user confirmed. Each file only if it is still the same (size, date to 2 s) and each of
+    /// its copies is there; anything else stays on the card. Folders stay.
+    func eraseIngested(_ items: [(path: String, size: Int64, mtime: Int, copies: [String])]) -> BatchReport {
+        var r = BatchReport()
+        for it in items {
+            var e: Int32 = 0
+            guard let st = Sys.lstatInfo(it.path, &e), st.isRegular else {
+                r.failed.append((it.path, FileOpError.refused("it is not on the card any more")))
+                continue
+            }
+            if st.size != it.size || abs(Int(st.modified) - it.mtime) > 2 {
+                r.failed.append((it.path, FileOpError.refused("it changed after it was copied")))
+                continue
+            }
+            if it.copies.isEmpty || it.copies.contains(where: { c in Sys.lstatInfo(c, &e) == nil }) {
+                r.failed.append((it.path, FileOpError.refused("a copy of it is missing")))
+                continue
+            }
+            do {
+                try platform.deletePermanently(it.path)
+                log("ERASE \(it.path) copies=\(it.copies.count)")
+                r.done.append((it.path, ""))
+            } catch let fe as FileOpError {
+                r.failed.append((it.path, fe))
+            } catch {
+                r.failed.append((it.path, FileOpError.refused("\(error)")))
+            }
+        }
+        return r
+    }
+
     // MARK: - Trash
 
     func trash(_ paths: [String]) -> BatchReport {

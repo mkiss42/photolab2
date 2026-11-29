@@ -1,14 +1,20 @@
 // IngestWindow.swift  (PhotoLab, after PhotoLab 1's ingest_dialog.py and Photo Mechanic's Ingest)
-// File > Ingest... (Cmd-G): a memory card (or any folder) copied into the lab - destination folder and
-// new names from variables, the metadata template written to the copies, an optional backup copy,
-// shots already ingested skipped, the card ejected at the end. The work is IngestEngine (Core).
+// File > Ingest... (Cmd-G): what to ingest and how. Tick one card or several (or folders): each becomes
+// its own ingest, running at the same time, shown in the Ingest Status panel (IngestManager does the
+// work). Presets keep a set of these settings; Auto-ingest starts by itself when a card is inserted.
 
 import AppKit
 
 final class IngestWindow: NSWindowController, NSWindowDelegate, NSTextFieldDelegate, NSMenuDelegate {
     static var shared: IngestWindow?
 
-    private let sourcePopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let sourceStack = NSStackView()
+    private var sourceChecks: [(path: String, check: NSButton)] = []
+    private var sourcesKnown = Set<String>()
+    private var folderSources: [String] = []
+    private var scans: [String: String] = [:]        // source -> "312 shots, 14 GB"
+    private var firstShot: [String: IngestShot] = [:]
+    private let presetPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     private let destField = NSTextField(string: "")
     private let secondCheck = NSButton(checkboxWithTitle: "Also copy to:", target: nil, action: nil)
     private let secondField = NSTextField(string: "")
@@ -22,19 +28,15 @@ final class IngestWindow: NSWindowController, NSWindowDelegate, NSTextFieldDeleg
     private let skipCheck = NSButton(checkboxWithTitle: "Skip shots ingested before (from this card)", target: nil, action: nil)
     private let picturesCheck = NSButton(checkboxWithTitle: "Pictures only (with their sidecars and sound notes)", target: nil, action: nil)
     private let ejectCheck = NSButton(checkboxWithTitle: "Eject the card when everything was copied", target: nil, action: nil)
-    private let summary = NSTextField(labelWithString: "")
+    private let eraseCheck = NSButton(checkboxWithTitle: "Erase the card when everything was copied and checked", target: nil, action: nil)
+    private let autoCheck = NSButton(checkboxWithTitle: "Auto-ingest: start by itself when a card is inserted, with:", target: nil, action: nil)
+    private let autoPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     private let example = NSTextField(labelWithString: "")
-    private let bar = NSProgressIndicator()
-    private let logView = NSTextView()
-    private var ingestButton: NSButton!
-    private var openButton: NSButton!
-    private var sources: [String] = []
-    private var source = ""
-    private var shots: [IngestShot] = []
+    private let message = NSTextField(labelWithString: "")
     private var exampleRec: [String: Any] = [:]
-    private var engine: IngestEngine?
-    private var lastFolder = ""
+    private var exampleFor = ""
     private var scanGen = 0
+    private let d = UserDefaults.standard
 
     static func show() {
         let w = shared ?? IngestWindow()
@@ -45,24 +47,26 @@ final class IngestWindow: NSWindowController, NSWindowDelegate, NSTextFieldDeleg
     }
 
     init() {
-        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 700),
+        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 780, height: 640),
                          styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         w.title = "Ingest"
         w.isReleasedWhenClosed = false
-        w.minSize = NSSize(width: 680, height: 560)
+        w.minSize = NSSize(width: 700, height: 520)
         super.init(window: w)
         w.delegate = self
         build()
-        load()
+        load(IngestManager.shared.currentForm)
         if !w.setFrameUsingName("PhotoLabIngest") { w.center() }
         w.setFrameAutosaveName("PhotoLabIngest")
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(volumesChanged(_:)), name: NSWorkspace.didMountNotification, object: nil)
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(volumesChanged(_:)), name: NSWorkspace.didUnmountNotification, object: nil)
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
     // MARK: Building
 
-    private func label(_ s: String, _ w: CGFloat = 130) -> NSTextField {
+    private func label(_ s: String, _ w: CGFloat = 110) -> NSTextField {
         let l = NSTextField(labelWithString: s)
         l.alignment = .right
         l.translatesAutoresizingMaskIntoConstraints = false
@@ -84,7 +88,7 @@ final class IngestWindow: NSWindowController, NSWindowDelegate, NSTextFieldDeleg
         f.delegate = self
     }
 
-    private func choose(_ title: String, _ sel: Selector) -> NSButton {
+    private func button(_ title: String, _ sel: Selector) -> NSButton {
         let b = NSButton(title: title, target: self, action: sel)
         b.bezelStyle = .rounded
         return b
@@ -92,44 +96,54 @@ final class IngestWindow: NSWindowController, NSWindowDelegate, NSTextFieldDeleg
 
     private func build() {
         guard let content = window?.contentView else { return }
-        sourcePopup.target = self
-        sourcePopup.action = #selector(sourceChosen(_:))
         for f in [destField, secondField, folderField, renameField] { wide(f) }
         for f in [runSeqField, shotSeqField] { wide(f, 60) }
         destField.placeholderString = "/Volumes/Share/Jobs"
         secondField.placeholderString = "a backup place (another disk)"
         folderField.placeholderString = "{datesort}_{suppcat1}"
         renameField.placeholderString = "{datesort}_{seqn}"
-        runSeqField.toolTip = "{seqn} in the folder name: this run's number (one per ingest), one more next time. Its digits: 001 gives 001."
-        shotSeqField.toolTip = "{seqn} in the file names: the first shot's number, then one more per shot (RAW and JPEG of one shot share it)."
-        folderField.toolTip = "Variables are worked out from each shot (and from the metadata template's values: {suppcat1} is the template's when it has one). \"/\" makes sub-folders."
-        renameField.toolTip = "The new name without extension (each file keeps its own). Empty: the names stay. \"/\" makes sub-folders."
-        for c in [secondCheck, folderCheck, renameCheck, skipCheck, picturesCheck, ejectCheck] {
+        runSeqField.toolTip = "{seqn} in the folder name: this ingest's number (cards ingested together share it), one more next time. Its digits: 001 gives 001."
+        shotSeqField.toolTip = "{seqn} in the file names: the next shot's number, one more per shot (RAW and JPEG of one shot share it; cards ingested together never use a number twice)."
+        folderField.toolTip = "Variables are worked out from each shot (and the metadata template's values: {suppcat1} is the template's when it has one). \"/\" makes sub-folders."
+        renameField.toolTip = "The new name without extension (each file keeps its own). Off: the names stay. \"/\" makes sub-folders."
+        eraseCheck.toolTip = "Only when every file of the card was copied (to both places) and checked, every metadata write worked, nothing was stopped and the card is still there. Any problem: the card stays as it is and Ingest Status says why. Files are deleted permanently."
+        for c in [secondCheck, folderCheck, renameCheck, skipCheck, picturesCheck, ejectCheck, autoCheck] {
             c.target = self
             c.action = #selector(changed(_:))
         }
-        metaPopup.target = self
-        metaPopup.action = #selector(changed(_:))
+        eraseCheck.target = self
+        eraseCheck.action = #selector(eraseToggled(_:))
+        for p in [metaPopup, autoPopup] {
+            p.target = self
+            p.action = #selector(changed(_:))
+        }
         metaPopup.menu?.delegate = self
-        summary.textColor = NSColor.secondaryLabelColor
+        presetPopup.target = self
+        presetPopup.action = #selector(presetChosen(_:))
+        sourceStack.orientation = .vertical
+        sourceStack.alignment = .leading
+        sourceStack.spacing = 4
         example.textColor = NSColor.secondaryLabelColor
         example.lineBreakMode = .byTruncatingMiddle
         example.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        summary.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        message.textColor = NSColor.systemRed
 
         let rows: [NSView] = [
-            row([label("Copy from:"), sourcePopup, choose("Choose Folder\u{2026}", #selector(chooseSource(_:)))]),
-            row([label(""), summary]),
-            row([label("Copy to:"), destField, choose("Choose\u{2026}", #selector(chooseDest(_:)))]),
-            row([label(""), secondCheck, secondField, choose("Choose\u{2026}", #selector(chooseSecond(_:)))]),
+            row([label("Preset:"), presetPopup, button("Save Preset\u{2026}", #selector(savePreset(_:))), button("Delete Preset", #selector(deletePreset(_:)))]),
+            row([label("Copy from:"), sourceStack]),
+            row([label(""), button("Add Folder\u{2026}", #selector(chooseSource(_:)))]),
+            row([label("Copy to:"), destField, button("Choose\u{2026}", #selector(chooseDest(_:)))]),
+            row([label(""), secondCheck, secondField, button("Choose\u{2026}", #selector(chooseSecond(_:)))]),
             row([label(""), folderCheck, folderField, VariablesMenu.button()]),
-            row([label(""), NSTextField(labelWithString: "{seqn} in the folder name (this run's number):"), runSeqField]),
+            row([label(""), NSTextField(labelWithString: "{seqn} in the folder name (this ingest's number):"), runSeqField]),
             row([label(""), renameCheck, renameField, VariablesMenu.button()]),
-            row([label(""), NSTextField(labelWithString: "{seqn} in the file names starts at:"), shotSeqField]),
+            row([label(""), NSTextField(labelWithString: "{seqn} in the file names, next shot:"), shotSeqField]),
             row([label("Metadata:"), metaPopup]),
             row([label(""), skipCheck]),
             row([label(""), picturesCheck]),
             row([label(""), ejectCheck]),
+            row([label(""), eraseCheck]),
+            row([label(""), autoCheck, autoPopup]),
             row([label("Example:"), example]),
         ]
         let form = NSStackView(views: rows)
@@ -137,35 +151,20 @@ final class IngestWindow: NSWindowController, NSWindowDelegate, NSTextFieldDeleg
         form.alignment = .leading
         form.spacing = 8
 
-        bar.style = .bar
-        bar.isIndeterminate = false
-        bar.minValue = 0
-        bar.maxValue = 1
-        logView.isEditable = false
-        logView.font = NSFont.userFixedPitchFont(ofSize: 10) ?? NSFont.systemFont(ofSize: 10)
-        logView.textContainerInset = NSSize(width: 4, height: 4)
-        let scroll = NSScrollView()
-        scroll.hasVerticalScroller = true
-        scroll.borderType = .bezelBorder
-        scroll.documentView = logView
-        logView.autoresizingMask = [.width]
-        logView.isVerticallyResizable = true
-
-        ingestButton = NSButton(title: "Ingest", target: self, action: #selector(ingest(_:)))
-        ingestButton.bezelStyle = .rounded
-        ingestButton.keyEquivalent = "\r"
-        openButton = NSButton(title: "Open the Folder", target: self, action: #selector(openFolder(_:)))
-        openButton.bezelStyle = .rounded
-        openButton.isEnabled = false
-        let close = NSButton(title: "Close", target: self, action: #selector(closeOrStop(_:)))
+        let ingest = NSButton(title: "Ingest", target: self, action: #selector(ingest(_:)))
+        ingest.bezelStyle = .rounded
+        ingest.keyEquivalent = "\r"
+        let status = NSButton(title: "Ingest Status", target: self, action: #selector(showStatus(_:)))
+        status.bezelStyle = .rounded
+        let close = NSButton(title: "Close", target: self, action: #selector(closeWindow(_:)))
         close.bezelStyle = .rounded
         close.keyEquivalent = "\u{1b}"
-        let spacer = NSView()
-        spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        let buttons = NSStackView(views: [openButton, spacer, close, ingestButton])
+        message.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        message.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        let buttons = NSStackView(views: [status, message, close, ingest])
         buttons.orientation = .horizontal
 
-        for v in [form, bar, scroll, buttons] as [NSView] {
+        for v in [form, buttons] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             content.addSubview(v)
         }
@@ -173,76 +172,128 @@ final class IngestWindow: NSWindowController, NSWindowDelegate, NSTextFieldDeleg
             form.topAnchor.constraint(equalTo: content.topAnchor, constant: 14),
             form.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 10),
             form.trailingAnchor.constraint(lessThanOrEqualTo: content.trailingAnchor, constant: -14),
-            bar.topAnchor.constraint(equalTo: form.bottomAnchor, constant: 12),
-            bar.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 16),
-            bar.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -16),
-            scroll.topAnchor.constraint(equalTo: bar.bottomAnchor, constant: 8),
-            scroll.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 16),
-            scroll.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -16),
-            scroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 90),
-            buttons.topAnchor.constraint(equalTo: scroll.bottomAnchor, constant: 10),
+            buttons.topAnchor.constraint(greaterThanOrEqualTo: form.bottomAnchor, constant: 14),
             buttons.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 16),
             buttons.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -16),
             buttons.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -14),
         ])
     }
 
-    // MARK: Settings kept
+    // MARK: The form
 
-    private let d = UserDefaults.standard
+    private var form: [String: Any] {
+        return ["dest": destField.stringValue, "second": secondField.stringValue, "secondOn": secondCheck.state == .on,
+                "folder": folderField.stringValue, "folderOn": folderCheck.state == .on,
+                "rename": renameField.stringValue, "renameOn": renameCheck.state == .on,
+                "skip": skipCheck.state == .on, "pictures": picturesCheck.state == .on, "eject": ejectCheck.state == .on,
+                "erase": eraseCheck.state == .on, "meta": metaChoice]
+    }
 
-    private func load() {
-        destField.stringValue = d.string(forKey: "ingest.dest") ?? ""
-        secondField.stringValue = d.string(forKey: "ingest.second") ?? ""
-        secondCheck.state = d.bool(forKey: "ingest.secondOn") ? .on : .off
-        folderField.stringValue = d.string(forKey: "ingest.folder") ?? "{datesort}"
-        folderCheck.state = (d.object(forKey: "ingest.folderOn") as? Bool ?? true) ? .on : .off
+    private var metaChoice: String {
+        let i = metaPopup.indexOfSelectedItem
+        if i <= 0 { return "" }
+        return i == 1 ? IngestManager.templateName : (metaPopup.titleOfSelectedItem ?? "")
+    }
+
+    private func load(_ f: [String: Any]) {
+        func str(_ k: String, _ def: String = "") -> String { return f[k] as? String ?? def }
+        func on(_ k: String, _ def: Bool = false) -> NSControl.StateValue { return (f[k] as? Bool ?? def) ? .on : .off }
+        destField.stringValue = str("dest")
+        secondField.stringValue = str("second")
+        secondCheck.state = on("secondOn")
+        folderField.stringValue = str("folder", "{datesort}")
+        folderCheck.state = on("folderOn", true)
+        renameField.stringValue = str("rename", "{datesort}_{seqn}")
+        renameCheck.state = on("renameOn")
+        skipCheck.state = on("skip", true)
+        picturesCheck.state = on("pictures")
+        ejectCheck.state = on("eject")
+        eraseCheck.state = on("erase")
         runSeqField.stringValue = d.string(forKey: "ingest.runSeq") ?? "001"
-        renameField.stringValue = d.string(forKey: "ingest.rename") ?? "{datesort}_{seqn}"
-        renameCheck.state = d.bool(forKey: "ingest.renameOn") ? .on : .off
         shotSeqField.stringValue = d.string(forKey: "ingest.shotSeq") ?? "0001"
-        skipCheck.state = (d.object(forKey: "ingest.skip") as? Bool ?? true) ? .on : .off
-        picturesCheck.state = d.bool(forKey: "ingest.pictures") ? .on : .off
-        ejectCheck.state = d.bool(forKey: "ingest.eject") ? .on : .off
-        rebuildMetaMenu()
+        autoCheck.state = d.bool(forKey: "ingest.auto") ? .on : .off
+        rebuildMenus(meta: str("meta"))
     }
 
     private func save() {
-        d.set(destField.stringValue, forKey: "ingest.dest")
-        d.set(secondField.stringValue, forKey: "ingest.second")
-        d.set(secondCheck.state == .on, forKey: "ingest.secondOn")
-        d.set(folderField.stringValue, forKey: "ingest.folder")
-        d.set(folderCheck.state == .on, forKey: "ingest.folderOn")
+        for (k, v) in form { d.set(v, forKey: "ingest." + k) }
         d.set(runSeqField.stringValue, forKey: "ingest.runSeq")
-        d.set(renameField.stringValue, forKey: "ingest.rename")
-        d.set(renameCheck.state == .on, forKey: "ingest.renameOn")
         d.set(shotSeqField.stringValue, forKey: "ingest.shotSeq")
-        d.set(skipCheck.state == .on, forKey: "ingest.skip")
-        d.set(picturesCheck.state == .on, forKey: "ingest.pictures")
-        d.set(ejectCheck.state == .on, forKey: "ingest.eject")
-        d.set(metaPopup.indexOfSelectedItem <= 0 ? "" : (metaPopup.titleOfSelectedItem ?? ""), forKey: "ingest.meta")
+        d.set(autoCheck.state == .on, forKey: "ingest.auto")
+        let a = autoPopup.indexOfSelectedItem
+        d.set(a <= 0 ? "" : String((autoPopup.titleOfSelectedItem ?? "").dropFirst("preset ".count)), forKey: "ingest.autoPreset")
     }
 
-    private func rebuildMetaMenu() {
-        let keep = metaPopup.numberOfItems > 0 ? (metaPopup.titleOfSelectedItem ?? "") : (d.string(forKey: "ingest.meta") ?? "")
+    private func rebuildMenus(meta: String? = nil) {
+        let keepMeta = meta ?? metaChoice
         metaPopup.removeAllItems()
         metaPopup.addItem(withTitle: "None (the files as they are)")
-        metaPopup.addItem(withTitle: "Metadata Template (Cmd-I)")
+        metaPopup.addItem(withTitle: IngestManager.templateName)
         for n in TemplateSnapshot.presetNames { metaPopup.addItem(withTitle: n) }
-        if !keep.isEmpty, metaPopup.indexOfItem(withTitle: keep) >= 0 { metaPopup.selectItem(withTitle: keep) }
+        if keepMeta == IngestManager.templateName { metaPopup.selectItem(at: 1) }
+        else if !keepMeta.isEmpty, metaPopup.indexOfItem(withTitle: keepMeta) >= 2 { metaPopup.selectItem(withTitle: keepMeta) }
+        let presets = IngestManager.shared.presetNames
+        let keepPreset = presetPopup.indexOfSelectedItem > 0 ? presetPopup.titleOfSelectedItem : nil
+        presetPopup.removeAllItems()
+        presetPopup.addItem(withTitle: presets.isEmpty ? "(no presets yet)" : "Choose a preset\u{2026}")
+        for n in presets { presetPopup.addItem(withTitle: n) }
+        if let k = keepPreset, presetPopup.indexOfItem(withTitle: k) > 0 { presetPopup.selectItem(withTitle: k) }
+        let autoName = d.string(forKey: "ingest.autoPreset") ?? ""
+        autoPopup.removeAllItems()
+        autoPopup.addItem(withTitle: "these settings")
+        for n in presets { autoPopup.addItem(withTitle: "preset " + n) }
+        if !autoName.isEmpty, autoPopup.indexOfItem(withTitle: "preset " + autoName) > 0 { autoPopup.selectItem(withTitle: "preset " + autoName) }
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
-        if menu === metaPopup.menu { rebuildMetaMenu() }
+        // Template presets made meanwhile show at once; the choice is kept.
+        if menu === metaPopup.menu { rebuildMenus() }
     }
 
-    private var templateSnapshot: TemplateSnapshot? {
-        let i = metaPopup.indexOfSelectedItem
-        if i <= 0 { return nil }
-        return TemplateSnapshot.load(preset: i == 1 ? nil : metaPopup.titleOfSelectedItem)
+    // MARK: Presets
+
+    @objc private func presetChosen(_ sender: Any?) {
+        guard presetPopup.indexOfSelectedItem > 0, let n = presetPopup.titleOfSelectedItem, let p = IngestManager.shared.preset(n) else { return }
+        load(p)
+        presetPopup.selectItem(withTitle: n)
+        save()
+        updateExample()
+        message.stringValue = ""
     }
 
-    // MARK: Source
+    @objc private func savePreset(_ sender: Any?) {
+        let a = NSAlert()
+        a.messageText = "Save these ingest settings as a preset"
+        a.informativeText = "Name of the preset (one with the same name is replaced). The {seqn} numbers are not part of a preset: they go on from ingest to ingest."
+        let tf = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+        if presetPopup.indexOfSelectedItem > 0 { tf.stringValue = presetPopup.titleOfSelectedItem ?? "" }
+        a.accessoryView = tf
+        a.addButton(withTitle: "Save")
+        a.addButton(withTitle: "Cancel")
+        a.window.initialFirstResponder = tf
+        guard a.runModal() == .alertFirstButtonReturn else { return }
+        let name = tf.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return }
+        IngestManager.shared.savePreset(name, form)
+        rebuildMenus()
+        presetPopup.selectItem(withTitle: name)
+    }
+
+    @objc private func deletePreset(_ sender: Any?) {
+        guard presetPopup.indexOfSelectedItem > 0, let n = presetPopup.titleOfSelectedItem else { NSSound.beep(); return }
+        let a = NSAlert()
+        a.messageText = "Delete the ingest preset \u{201C}\(n)\u{201D}?"
+        a.informativeText = "Only the preset is deleted."
+        a.addButton(withTitle: "Delete")
+        a.addButton(withTitle: "Cancel")
+        guard a.runModal() == .alertFirstButtonReturn else { return }
+        IngestManager.shared.deletePreset(n)
+        if d.string(forKey: "ingest.autoPreset") == n { d.set("", forKey: "ingest.autoPreset") }
+        presetPopup.selectItem(at: 0)
+        rebuildMenus()
+    }
+
+    // MARK: Sources
 
     /// Cards: mounted volumes with a DCIM folder (or a video camera's PRIVATE/M4ROOT, AVCHD).
     static func cards() -> [String] {
@@ -260,40 +311,82 @@ final class IngestWindow: NSWindowController, NSWindowDelegate, NSTextFieldDeleg
         return out
     }
 
-    private func refreshSources() {
-        let was = source
-        sources = IngestWindow.cards()
-        sourcePopup.removeAllItems()
-        for c in sources { sourcePopup.addItem(withTitle: "Card: " + Paths.lastComponent(c)) }
-        if sources.isEmpty { sourcePopup.addItem(withTitle: "(no card - choose a folder)") }
-        if !was.isEmpty && !sources.contains(where: { was.hasPrefix($0) }) {
-            sourcePopup.addItem(withTitle: "Folder: " + Paths.lastComponent(was))
-            sourcePopup.selectItem(at: sourcePopup.numberOfItems - 1)
-        } else if let i = sources.firstIndex(where: { was.hasPrefix($0) }) {
-            sourcePopup.selectItem(at: i)
-        } else if !sources.isEmpty {
-            setSource(IngestWindow.dcim(sources[0]))
-            return
-        }
-        if was.isEmpty { summary.stringValue = "Insert a card, or choose the folder to copy from." }
-    }
-
-    func windowDidBecomeKey(_ notification: Notification) {
-        if engine == nil { refreshSources() }
-    }
-
     static func dcim(_ card: String) -> String {
         let p = Paths.join(card, "DCIM")
         return FileManager.default.fileExists(atPath: p) ? p : card
     }
 
-    @objc private func sourceChosen(_ sender: Any?) {
-        let i = sourcePopup.indexOfSelectedItem
-        if i >= 0 && i < sources.count { setSource(IngestWindow.dcim(sources[i])) }
+    /// The card's identity for "ingested before": its volume UUID (else its name).
+    static func cardID(_ path: String) -> String {
+        let u = URL(fileURLWithPath: path)
+        let v = try? u.resourceValues(forKeys: [.volumeUUIDStringKey, .volumeNameKey])
+        return v?.volumeUUIDString ?? v?.volumeName ?? Paths.parent(path)
     }
 
+    @objc private func volumesChanged(_ n: Notification) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+            guard let s = self, s.window?.isVisible == true else { return }
+            s.refreshSources()
+        }
+    }
+
+    func windowDidBecomeKey(_ notification: Notification) { refreshSources() }
+
+    private func refreshSources() {
+        let ticked = Set(sourceChecks.filter { $0.check.state == .on }.map { $0.path })
+        let all = IngestWindow.cards().map { IngestWindow.dcim($0) } + folderSources
+        for v in sourceStack.arrangedSubviews { sourceStack.removeArrangedSubview(v); v.removeFromSuperview() }
+        sourceChecks = []
+        for p in all where !sourceChecks.contains(where: { $0.path == p }) {
+            let c = NSButton(checkboxWithTitle: "", target: self, action: #selector(sourceTicked(_:)))
+            // A card or folder seen for the first time is ticked; the ticks you set stay.
+            c.state = (ticked.contains(p) || !sourcesKnown.contains(p)) ? .on : .off
+            sourcesKnown.insert(p)
+            sourceChecks.append((p, c))
+            sourceStack.addArrangedSubview(c)
+            title(c, p)
+            if scans[p] == nil { scan(p) }
+        }
+        if all.isEmpty {
+            let l = NSTextField(labelWithString: "No card. Insert one, or add a folder.")
+            l.textColor = NSColor.secondaryLabelColor
+            sourceStack.addArrangedSubview(l)
+        }
+        updateExample()
+    }
+
+    private func title(_ c: NSButton, _ p: String) {
+        let isCard = !folderSources.contains(p)
+        let name = isCard ? Paths.lastComponent(Paths.lastComponent(p) == "DCIM" ? Paths.parent(p) : p) : p
+        c.title = (isCard ? "Card: " : "Folder: ") + name + " \u{2013} " + (scans[p] ?? "looking\u{2026}")
+    }
+
+    private func scan(_ p: String) {
+        scans[p] = nil
+        let only = picturesCheck.state == .on
+        let g = scanGen
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let sh = IngestPlan.shots(IngestEngine.scan(p), onlyPictures: only)
+            let card = IngestWindow.cardID(p)
+            let before = sh.filter { s in s.files.allSatisfyCompat { IngestManager.shared.journal.isDone(card, $0) } }.count
+            let bytes = sh.reduce(Int64(0)) { $0 + $1.bytes }
+            let text = "\(sh.count) shot\(sh.count == 1 ? "" : "s"), \(FileOperations.sizeWords(bytes))" + (before > 0 ? " (\(before) ingested before)" : "")
+            DispatchQueue.main.async {
+                guard let s = self, s.scanGen == g else { return }
+                s.scans[p] = text
+                if let f = sh.first { s.firstShot[p] = f }
+                for sc in s.sourceChecks where sc.path == p { s.title(sc.check, p) }
+                s.updateExample()
+            }
+        }
+    }
+
+    @objc private func sourceTicked(_ sender: Any?) { updateExample() }
+
     @objc private func chooseSource(_ sender: Any?) {
-        if let p = pickFolder("Choose the folder (or card) to copy from") { setSource(p); refreshSources() }
+        guard let p = pickFolder("Choose a folder (or card) to copy from") else { return }
+        if !folderSources.contains(p) { folderSources.append(p) }
+        refreshSources()
     }
 
     @objc private func chooseDest(_ sender: Any?) {
@@ -314,84 +407,30 @@ final class IngestWindow: NSWindowController, NSWindowDelegate, NSTextFieldDeleg
         return p.runModal() == .OK ? p.url?.path : nil
     }
 
-    private func setSource(_ p: String) {
-        source = p
-        shots = []
-        exampleRec = [:]
-        scanGen += 1
-        let g = scanGen
-        let only = picturesCheck.state == .on
-        summary.stringValue = "Looking at \(Paths.lastComponent(p))\u{2026}"
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let files = IngestEngine.scan(p)
-            let sh = IngestPlan.shots(files, onlyPictures: only)
-            let journal = IngestJournal(files: App.files)
-            let card = IngestWindow.cardID(p)
-            let before = sh.filter { s in s.files.allSatisfyCompat { journal.isDone(card, $0) } }.count
-            DispatchQueue.main.async {
-                guard let s = self, s.scanGen == g else { return }
-                s.shots = sh
-                let bytes = sh.reduce(Int64(0)) { $0 + $1.bytes }
-                s.summary.stringValue = "\(sh.count) shot\(sh.count == 1 ? "" : "s"), \(FileOperations.sizeWords(bytes))"
-                    + (before > 0 ? " - \(before) ingested before" : "")
-                s.readExample()
-            }
-        }
-    }
-
-    /// The card's identity for "ingested before": its volume UUID (else its name).
-    static func cardID(_ path: String) -> String {
-        let u = URL(fileURLWithPath: path)
-        let v = try? u.resourceValues(forKeys: [.volumeUUIDStringKey, .volumeNameKey])
-        return v?.volumeUUIDString ?? v?.volumeName ?? Paths.parent(path)
-    }
+    private var tickedSources: [String] { return sourceChecks.filter { $0.check.state == .on }.map { $0.path } }
 
     // MARK: Example
 
-    private var texts: [String] {
-        var t = [folderField.stringValue, renameField.stringValue]
-        if let s = templateSnapshot { t += s.texts }
-        return t
-    }
-
-    private func readExample() {
-        guard let first = shots.first else { updateExample(); return }
-        let p = first.primary.path
-        let tx = texts
-        let g = scanGen
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let r = TemplateReads.records([p], texts: tx)[p] ?? [:]
-            DispatchQueue.main.async {
-                guard let s = self, s.scanGen == g else { return }
-                s.exampleRec = r
-                s.updateExample()
+    private func updateExample() {
+        guard let src = tickedSources.first, let first = firstShot[src] else { example.stringValue = ""; return }
+        let s = IngestManager.settings(form, source: src)
+        if exampleFor != first.primary.path {
+            exampleFor = first.primary.path
+            exampleRec = [:]
+            var tx = [s.folderTemplate, s.renameTemplate, "{make}"]
+            if let t = s.template { tx += Array(t.values.values) }
+            let p = first.primary.path
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                let r = TemplateReads.records([p], texts: tx)[p] ?? [:]
+                DispatchQueue.main.async {
+                    guard let w = self, w.exampleFor == p else { return }
+                    w.exampleRec = r
+                    w.updateExample()
+                }
             }
         }
-    }
-
-    private var settings: IngestSettings {
-        var s = IngestSettings()
-        s.source = source
-        s.destination = destField.stringValue.trimmingCharacters(in: .whitespaces)
-        s.secondDestination = secondCheck.state == .on ? secondField.stringValue.trimmingCharacters(in: .whitespaces) : ""
-        s.folderTemplate = folderCheck.state == .on ? folderField.stringValue : ""
-        s.runSeqText = runSeqField.stringValue
-        s.renameTemplate = renameCheck.state == .on ? renameField.stringValue : ""
-        s.shotSeqText = shotSeqField.stringValue
-        if let t = templateSnapshot {
-            s.template = IngestSettings.TemplateValues(values: t.values, ticked: t.ticked, modes: t.modes, rating: t.rating)
-        }
-        s.skipIngested = skipCheck.state == .on
-        s.onlyPictures = picturesCheck.state == .on
-        s.eject = ejectCheck.state == .on
-        return s
-    }
-
-    private func updateExample() {
-        guard let first = shots.first else { example.stringValue = ""; return }
-        let s = settings
         let typed = s.template.map { $0.values.filter { !$0.value.isEmpty } } ?? [:]
-        let run = IngestPlan.seq(s.runSeqText), shot = IngestPlan.seq(s.shotSeqText)
+        let run = IngestPlan.seq(runSeqField.stringValue), shot = IngestPlan.seq(shotSeqField.stringValue)
         let t = IngestPlan.target(first, settings: s, rec: exampleRec, typed: typed, runSeq: run.value, runWidth: run.width,
                                   shotSeq: shot.value, shotWidth: shot.width, now: Date())
         let dest = s.destination.isEmpty ? "(destination)" : s.destination
@@ -401,113 +440,46 @@ final class IngestWindow: NSWindowController, NSWindowDelegate, NSTextFieldDeleg
 
     @objc private func changed(_ sender: Any?) {
         save()
-        if sender as AnyObject? === picturesCheck, !source.isEmpty { setSource(source); return }
+        message.stringValue = ""
+        if sender as AnyObject? === picturesCheck {
+            scanGen += 1
+            scans = [:]
+            firstShot = [:]
+            refreshSources()
+            return
+        }
         updateExample()
+    }
+
+    @objc private func eraseToggled(_ sender: Any?) {
+        if eraseCheck.state == .on {
+            let a = NSAlert()
+            a.alertStyle = .warning
+            a.messageText = "Erase cards after ingest?"
+            a.informativeText = "After an ingest where every file was copied to every place and checked, every metadata write worked, nothing was stopped and the card is still connected, the card's ingested files are deleted permanently (not to the Trash). After any problem the card stays as it is and Ingest Status says why. Shots ingested before (skipped) stay on the card."
+            a.addButton(withTitle: "Erase Cards After Ingest")
+            a.addButton(withTitle: "Cancel")
+            if a.runModal() != .alertFirstButtonReturn { eraseCheck.state = .off }
+        }
+        changed(nil)
     }
 
     func controlTextDidChange(_ obj: Notification) { changed(nil) }
 
     // MARK: Ingest
 
-    private func say(_ line: String) {
-        let at = logView.string.isEmpty ? "" : "\n"
-        logView.textStorage?.append(NSAttributedString(string: at + line, attributes: [.font: logView.font ?? NSFont.systemFont(ofSize: 10), .foregroundColor: NSColor.textColor]))
-        logView.scrollToEndOfDocument(nil)
-        App.log.info("INGEST " + line)
-    }
-
     @objc private func ingest(_ sender: Any?) {
-        let s = settings
-        guard !s.source.isEmpty, !shots.isEmpty else { say("Nothing to copy: choose a card or a folder with pictures."); return }
-        var isDir: ObjCBool = false
-        guard !s.destination.isEmpty, FileManager.default.fileExists(atPath: s.destination, isDirectory: &isDir), isDir.boolValue else {
-            say("Choose where the pictures go (an existing folder).")
-            return
-        }
-        if !s.secondDestination.isEmpty && !(FileManager.default.fileExists(atPath: s.secondDestination, isDirectory: &isDir) && isDir.boolValue) {
-            say("The backup place is not an existing folder.")
-            return
-        }
-        for dst in [s.destination, s.secondDestination] where !dst.isEmpty {
-            if (dst + "/").hasPrefix(s.source + "/") { say("The destination is inside the source: choose another."); return }
-        }
         save()
-        let card = IngestWindow.cardID(s.source)
-        let e = IngestEngine(settings: s, ops: App.ops, journal: IngestJournal(files: App.files))
-        engine = e
-        ingestButton.isEnabled = false
-        openButton.isEnabled = false
-        bar.doubleValue = 0
-        let shotsNow = shots
-        let tx = texts
-        say("Ingest of \(shotsNow.count) shot(s) from \(Paths.lastComponent(s.source)) to \(s.destination)" + (s.secondDestination.isEmpty ? "" : " and \(s.secondDestination)"))
-        e.onLog = { [weak self] l in DispatchQueue.main.async { self?.say(l) } }
-        e.onProgress = { [weak self] done, total, bd, bt, cur in
-            DispatchQueue.main.async {
-                guard let s = self else { return }
-                s.bar.doubleValue = bt > 0 ? Double(bd) / Double(bt) : (total > 0 ? Double(done) / Double(total) : 1)
-                s.summary.stringValue = cur.isEmpty ? "" : "\(min(done + 1, total)) of \(total): \(cur)"
-            }
-        }
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            e.onLog?("Reading the shots' details for the names and the metadata\u{2026}")
-            let recs = TemplateReads.records(shotsNow.map { $0.primary.path }.filter { PhotoFormats.isImage(Paths.lastComponent($0)) }, texts: tx)
-            let r = e.run(shots: shotsNow, cardID: card, records: recs)
-            DispatchQueue.main.async { self?.finished(r, settings: s) }
-        }
-    }
-
-    private func finished(_ r: IngestEngine.Result, settings s: IngestSettings) {
-        engine = nil
-        ingestButton.isEnabled = true
-        lastFolder = r.firstFolder
-        openButton.isEnabled = !lastFolder.isEmpty
-        for f in r.failures { say("NOT DONE " + f) }
-        let line = (r.cancelled ? "Stopped. " : "") + "\(r.copied) shot(s) copied and checked"
-            + (r.skipped > 0 ? ", \(r.skipped) ingested before" : "")
-            + (r.failures.isEmpty ? "." : ", \(r.failures.count) problem(s) - nothing was lost on the card.")
-        say(line)
-        summary.stringValue = line
-        if r.copied > 0 {
-            // The next numbers, as Photo Mechanic does.
-            if s.folderTemplate.contains("{") { runSeqField.stringValue = r.nextRunSeq }
-            shotSeqField.stringValue = r.nextShotSeq
-            save()
-        }
-        if s.eject && r.failures.isEmpty && !r.cancelled {
-            let root = (try? URL(fileURLWithPath: s.source).resourceValues(forKeys: [.volumeURLKey]))?.volume ?? URL(fileURLWithPath: s.source)
-            do {
-                try NSWorkspace.shared.unmountAndEjectDevice(at: root)
-                say("The card was ejected.")
-            } catch {
-                say("The card could not be ejected (\(error.localizedDescription)); eject it in the Finder.")
-            }
-        } else if s.eject {
-            say("The card was not ejected: not everything was copied.")
-        }
-        setSource(source)
-    }
-
-    @objc private func openFolder(_ sender: Any?) {
-        guard !lastFolder.isEmpty, let app = NSApp.delegate as? AppDelegate else { return }
-        _ = app.newWindow(path: lastFolder)
-    }
-
-    @objc private func closeOrStop(_ sender: Any?) {
-        if let e = engine {
-            e.cancel()
-            say("Stopping after the file being copied\u{2026}")
-            return
-        }
+        let src = tickedSources
+        if src.isEmpty { message.stringValue = "Tick a card (or add a folder) to copy from."; return }
+        let p = IngestManager.shared.start(sources: src, form: form)
+        if !p.isEmpty { message.stringValue = p; return }
+        message.stringValue = ""
         close()
     }
 
-    func windowShouldClose(_ sender: NSWindow) -> Bool {
-        if engine != nil {
-            engine?.cancel()
-            say("Stopping after the file being copied\u{2026} (close again when it has stopped)")
-            return false
-        }
-        return true
-    }
+    @objc private func showStatus(_ sender: Any?) { IngestStatusWindow.show() }
+    @objc private func closeWindow(_ sender: Any?) { close() }
+
+    func windowWillClose(_ notification: Notification) { save() }
 }

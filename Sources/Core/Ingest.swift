@@ -28,6 +28,8 @@ struct IngestSettings {
     var skipIngested = true
     var onlyPictures = false            // pictures (and their sidecars) only; else every file
     var eject = false
+    /// Delete the card's files after a run where EVERYTHING was copied and checked (see IngestEngine.erase).
+    var eraseCard = false
 
     /// The metadata template, as plain values (Core has no Prefs).
     struct TemplateValues {
@@ -77,9 +79,17 @@ final class IngestJournal {
         return "\(card)\t\(f.rel)\t\(f.size)\t\(f.mtime / 2)"
     }
 
-    func isDone(_ card: String, _ f: IngestFile) -> Bool { return done.contains(IngestJournal.key(card, f)) }
+    func isDone(_ card: String, _ f: IngestFile) -> Bool { return isDoneLocked(card, f) }
+
+    private let lock = NSLock()
+
+    func isDoneLocked(_ card: String, _ f: IngestFile) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return done.contains(IngestJournal.key(card, f))
+    }
 
     func mark(_ card: String, _ fs: [IngestFile]) {
+        lock.lock(); defer { lock.unlock() }
         for f in fs { done.insert(IngestJournal.key(card, f)) }
         // Newest last; the list stays small enough (oldest dropped past 200,000 files).
         var lines = Array(done)
@@ -185,6 +195,9 @@ final class IngestEngine {
         var firstFolder = ""
         var nextRunSeq = "", nextShotSeq = ""
         var cancelled = false
+        var notCopied = 0, metadataProblems = 0, lastShot = 0, erased = 0
+        var erasable: [Copied] = []
+        var eraseNote = ""
     }
 
     init(settings: IngestSettings, ops: FileOperations, journal: IngestJournal) {
@@ -217,9 +230,16 @@ final class IngestEngine {
         return out
     }
 
+    /// Destination names planned by every ingest running now (several cards at once), lowercased.
+    private static let reserveLock = NSLock()
+    private static var reserved = Set<String>()
+
     /// Run it. `cardID`: the source volume's identity (for "already ingested"). `records`: each shot's
     /// values for the variables (read by the caller, ExifTool), keyed by the primary's path.
-    func run(shots all: [IngestShot], cardID: String, records: [String: [String: Any]]) -> Result {
+    /// `runSeq`: the run number (several cards ingested together share one); `allocateShot`: the next
+    /// shot number, shared by the cards being ingested together (nil: counted here from the settings).
+    func run(shots all: [IngestShot], cardID: String, records: [String: [String: Any]],
+             runSeq: (value: Int, width: Int)? = nil, allocateShot: (() -> Int)? = nil) -> Result {
         var res = Result()
         let s = settings
         let shots = s.skipIngested ? all.filter { sh in !sh.files.allSatisfyCompat { journal.isDone(cardID, $0) } } : all
@@ -228,22 +248,35 @@ final class IngestEngine {
         let total = shots.count
         let bytesTotal = shots.reduce(Int64(0)) { $0 + $1.bytes } * (s.secondDestination.isEmpty ? 1 : 2)
         var bytesDone: Int64 = 0
-        let run = IngestPlan.seq(s.runSeqText)
+        let run = runSeq ?? IngestPlan.seq(s.runSeqText)
         var shot = IngestPlan.seq(s.shotSeqText)
         let typed = s.template.map { t in t.values.filter { !$0.value.isEmpty } } ?? [:]
         let now = Date()
-        var taken = Set<String>()       // destination names planned in this run (lowercased)
+        var mine = Set<String>()        // the names this run reserved (released at the end)
+        defer {
+            IngestEngine.reserveLock.lock()
+            IngestEngine.reserved.subtract(mine)
+            IngestEngine.reserveLock.unlock()
+        }
         var metaT = MetaTemplate(typed: typed, now: now)
         metaT.seqWidth = shot.width
         metaT.total = total
+        var failedShots = 0
         for (i, sh) in shots.enumerated() {
             if isCancelled { res.cancelled = true; break }
+            if !FileManager.default.fileExists(atPath: s.source) {
+                res.failures.append("The card (or folder) is not there any more: disconnected? \(total - i) shot(s) not copied.")
+                failedShots += total - i
+                break
+            }
+            let shotNo = allocateShot?() ?? shot.value
             let rec = records[sh.primary.path] ?? [:]
             let tgt = IngestPlan.target(sh, settings: s, rec: rec, typed: typed, runSeq: run.value, runWidth: run.width,
-                                        shotSeq: shot.value, shotWidth: shot.width, now: now)
+                                        shotSeq: shotNo, shotWidth: shot.width, now: now)
             onProgress?(i, total, bytesDone, bytesTotal, sh.primary.name)
             var ok = true
             var landed: [String] = []
+            var copiesOf: [String: [String]] = [:]
             for dest in [s.destination, s.secondDestination] where !dest.isEmpty {
                 let dir = tgt.dirParts.reduce(dest) { Paths.join($0, $1) }
                 if res.firstFolder.isEmpty { res.firstFolder = dir }
@@ -252,31 +285,42 @@ final class IngestEngine {
                     ok = false
                     break
                 }
-                // A name taken there (or by another shot of this run): the whole shot gets "_1", "_2"...
-                var stem = tgt.stem
+                // A name taken there (or planned by another shot or another card being ingested now):
+                // the whole shot gets "_1", "_2"... Checked and reserved in one step.
+                func suffix(_ f: IngestFile) -> String {
+                    // "DSC_1.NEF.xmp" keeps its double extension.
+                    let inner = (f.name as NSString).deletingPathExtension
+                    if f.ext.lowercased() == "xmp" && inner.contains(".") { return "." + (inner as NSString).pathExtension + "." + f.ext }
+                    return f.ext.isEmpty ? "" : "." + f.ext
+                }
                 func isTaken(_ st: String) -> Bool {
                     return sh.files.contains { f in
-                        let p = Paths.join(dir, st + (f.ext.isEmpty ? "" : "." + f.ext))
-                        return taken.contains(p.lowercased()) || FileManager.default.fileExists(atPath: p)
+                        let p = Paths.join(dir, st + suffix(f))
+                        return IngestEngine.reserved.contains(p.lowercased()) || FileManager.default.fileExists(atPath: p)
                     }
                 }
+                IngestEngine.reserveLock.lock()
+                var stem = tgt.stem
                 if isTaken(stem) {
                     var n = 1
                     while isTaken("\(tgt.stem)_\(n)") { n += 1 }
                     stem = "\(tgt.stem)_\(n)"
-                    log("\(tgt.stem) is taken in \(Paths.lastComponent(dir)): \(stem) used")
                 }
+                for f in sh.files {
+                    let k = Paths.join(dir, stem + suffix(f)).lowercased()
+                    IngestEngine.reserved.insert(k)
+                    mine.insert(k)
+                }
+                IngestEngine.reserveLock.unlock()
+                if stem != tgt.stem { log("\(tgt.stem) is taken in \(Paths.lastComponent(dir)): \(stem) used") }
                 var copies: [String] = []
                 for f in sh.files {
                     if isCancelled { res.cancelled = true; ok = false; break }
-                    // "DSC_1.NEF.xmp" keeps its double extension.
-                    let inner = (f.name as NSString).deletingPathExtension
-                    let suffix = f.ext.lowercased() == "xmp" && inner.contains(".") ? "." + (inner as NSString).pathExtension + "." + f.ext : (f.ext.isEmpty ? "" : "." + f.ext)
-                    let target = Paths.join(dir, stem + suffix)
-                    taken.insert(target.lowercased())
+                    let target = Paths.join(dir, stem + suffix(f))
                     do {
                         let final = try ops.copyVerified(f.path, to: target)
                         copies.append(final)
+                        copiesOf[f.path, default: []].append(final)
                         bytesDone += f.size
                         onProgress?(i, total, bytesDone, bytesTotal, f.name)
                     } catch {
@@ -295,7 +339,7 @@ final class IngestEngine {
                         var c = MetaChange()
                         if t.rating >= 1 { c.rating = t.rating - 1 }
                         for f in MetaField.all where t.ticked.contains(f) {
-                            guard let out = metaT.value(f, template: t.values[f] ?? "", mode: t.modes[f] ?? .replace, rec: rec, path: p, seq: shot.value) else { continue }
+                            guard let out = metaT.value(f, template: t.values[f] ?? "", mode: t.modes[f] ?? .replace, rec: rec, path: p, seq: shotNo) else { continue }
                             if problem == nil, let pr = f.problem(out) { problem = pr }
                             c.set[f] = out
                         }
@@ -303,24 +347,60 @@ final class IngestEngine {
                     }
                     if let pr = problem {
                         res.failures.append("\(sh.primary.rel): metadata not written (\(pr))")
+                        res.metadataProblems += 1
                     } else if !items.isEmpty {
                         let r = ops.writeMetadata(items)
-                        for f in r.failed { res.failures.append("\(Paths.lastComponent(f.path)): metadata not written (\(f.error))") }
+                        for f in r.failed { res.failures.append("\(Paths.lastComponent(f.path)): metadata not written (\(f.error.description))") }
+                        res.metadataProblems += r.failed.count
                     }
                 }
             }
             if ok {
                 journal.mark(cardID, sh.files)
                 res.copied += 1
-                shot.value += 1
-            } else if !res.cancelled {
-                log("\(sh.primary.rel): not completely copied (\(landed.count) file(s) landed) - it is not marked as ingested")
+                if allocateShot == nil { shot.value += 1 }
+                res.lastShot = shotNo
+                for f in sh.files {
+                    res.erasable.append(IngestEngine.Copied(path: f.path, size: f.size, mtime: f.mtime, copies: copiesOf[f.path] ?? []))
+                }
+            } else {
+                failedShots += 1
+                if !res.cancelled { log("\(sh.primary.rel): not completely copied (\(landed.count) file(s) landed) - it is not marked as ingested") }
             }
             if res.cancelled { break }
         }
+        res.notCopied = failedShots + (res.cancelled ? max(0, total - res.copied - failedShots) : 0)
         onProgress?(total, total, bytesDone, bytesTotal, "")
         res.nextRunSeq = IngestPlan.format(run.value + (res.copied > 0 ? 1 : 0), run.width)
-        res.nextShotSeq = IngestPlan.format(shot.value, shot.width)
+        res.nextShotSeq = IngestPlan.format(allocateShot == nil ? shot.value : res.lastShot + 1, shot.width)
+        if s.eraseCard { erase(&res) }
         return res
+    }
+
+    struct Copied { let path: String; let size: Int64; let mtime: Int; let copies: [String] }
+
+    /// Erase the card - only after a run where every shot was copied and checked, every metadata write
+    /// worked, nothing was stopped and the card is still there. Anything else: the card stays as it is,
+    /// and the result says why.
+    private func erase(_ res: inout Result) {
+        var why: [String] = []
+        if res.cancelled { why.append("the ingest was stopped") }
+        if res.notCopied > 0 { why.append("\(res.notCopied) shot(s) were not copied") }
+        if !res.failures.isEmpty { why.append("there were \(res.failures.count) problem(s)") }
+        if res.copied == 0 { why.append("nothing was copied") }
+        if !FileManager.default.fileExists(atPath: settings.source) { why.append("the card is not there any more") }
+        if !why.isEmpty {
+            res.eraseNote = "The card was NOT erased: " + why.joined(separator: ", ") + "."
+            return
+        }
+        let r = ops.eraseIngested(res.erasable.map { ($0.path, $0.size, $0.mtime, $0.copies) })
+        res.erased = r.done.count
+        if r.failed.isEmpty {
+            res.eraseNote = "The card was erased: \(r.done.count) file(s) deleted after their copies were checked."
+                + (res.skipped > 0 ? " \(res.skipped) shot(s) ingested before were left on it." : "")
+        } else {
+            res.eraseNote = "The card was erased only in part: \(r.done.count) deleted, \(r.failed.count) left on the card ("
+                + (r.failed.first.map { "\(Paths.lastComponent($0.path)): \($0.error.description)" } ?? "") + ")."
+        }
     }
 }
