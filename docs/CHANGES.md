@@ -1,5 +1,30 @@
 # Changes
 
+## 1.0.0-alpha.24 — Manage Indexes without the wait; docking windows; Show in Enclosing Folder
+
+- Manage Indexes: adding or removing an index no longer reopens all of them (indexes still listed keep
+  their open connection), and the item counts are worked out on their own low-priority queue - so
+  Archives itself never waits for them (that was the long pause after Done). The counts are made
+  quietly about 20 seconds after PhotoLab starts and kept until an index changes, so the window
+  shows them at once. Thumbnails column: "yes" / "none" (no longer counts every saved picture).
+- The button is now "Manage Indexes" (no dots).
+- Show in Enclosing Folder (right-click) opens the folder in a new window, with the item selected;
+  the pane you were in (e.g. search results) stays as it was.
+- Docking windows: drag a PhotoLab window by its title bar and hold the pointer over another
+  PhotoLab window's top bar - after a moment the bar lights up ("Let go to add as a pane"); let go
+  and the window's panes, with their tabs and view mode, become panes of that window (up to 6).
+  Moving windows past each other quickly does nothing. FTP panes and contact sheets are not docked.
+
+Test checklist (5 minutes; 10.13 iMac and the MacBook Pro):
+[ ] 1  Wait half a minute after starting, then Manage Indexes: counts are there at once.
+[ ] 2  Untick one index, Done: Archives shows the change right away (no long pause).
+[ ] 3  Add Index File / Remove: the window and Archives stay responsive.
+[ ] 4  Right-click a search result > Show in Enclosing Folder: a new window, the item selected; the
+       search results are still in the first window.
+[ ] 5  Two windows. Drag window B by its title bar onto window A's top bar and hold: the bar lights
+       up; let go: B's folder (and its tabs) is now a pane in A, B is closed.
+[ ] 6  Drag a window quickly across another one's top bar without stopping: nothing is docked.
+
 ## 1.0.0-alpha.23 — Ingest: several cards, presets, auto-ingest, status panel, erase
 
 - Ingest (Cmd-G) lists every card (and added folders) with a tick: tick several and each is ingested at

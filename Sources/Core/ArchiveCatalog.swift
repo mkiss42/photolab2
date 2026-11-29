@@ -121,7 +121,10 @@ final class ArchiveCatalog {
     }
 
     private func reload() {
-        for ix in indexes_ { ix.close() }
+        // alpha.24: an index that is still listed keeps its open connection and caches (adding or
+        // removing one source no longer reopens all of them).
+        var old: [String: ArchiveIndex] = [:]
+        for ix in indexes_ { old[ix.id + "|" + ix.dbPath] = ix }
         var list: [ArchiveIndex] = []
         var probs: [String] = []
         for (n, src) in sources_.enumerated() {
@@ -139,7 +142,15 @@ final class ArchiveCatalog {
         }
         // One key per index, even if the same index appears twice.
         var seen = Set<String>()
-        indexes_ = list.filter { seen.insert($0.id).inserted }
+        list = list.filter { seen.insert($0.id).inserted }
+        var kept = Set<String>()
+        list = list.map { ix in
+            let k = ix.id + "|" + ix.dbPath
+            if let o = old[k], o.name == ix.name, o.rootPath == ix.rootPath, o.thumbsPath == ix.thumbsPath { kept.insert(k); return o }
+            return ix
+        }
+        for (k, ix) in old where !kept.contains(k) { ix.close() }
+        indexes_ = list
         byKey = [:]
         for ix in indexes_ { byKey[ArchiveCatalog.key(ix.id)] = ix }
         problems_ = probs
@@ -287,11 +298,11 @@ final class ArchiveCatalog {
             }
             let online = list.filter { isOnline($0) }.count
             let status = list.isEmpty
-                ? "No indexes yet: click Manage Indexes\u{2026} to add Find Anything's indexes"
+                ? "No indexes yet: click Manage Indexes to add Find Anything's indexes"
                 : "\(list.count) index\(list.count == 1 ? "" : "es") (\(online) connected now) \u{00B7} read-only, from Find Anything"
             return (es, status)
         }
-        guard let (ix, rel) = resolve(path) else { return ([], "This index is not in the list any more (Manage Indexes\u{2026})") }
+        guard let (ix, rel) = resolve(path) else { return ([], "This index is not in the list any more (Manage Indexes)") }
         guard let b = (try? ix.browse(rel)) ?? nil else {
             if ix.openError != nil { return ([], "\(ix.name): the index could not be opened") }
             return ([], "This folder is not in the index (it may have been added after the last scan)")

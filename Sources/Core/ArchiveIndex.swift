@@ -545,11 +545,40 @@ final class ArchiveIndex {
         return out
     }
 
-    /// (thumbnails made) for the list of indexes.
-    func thumbnailCount() -> Int {
+    // MARK: Numbers for Manage Indexes (alpha.24: counted once in the background, kept until the index changes)
+
+    struct Stats { let items: Int; let thumbnails: Bool }
+    private var stats_: (stamp: Double, stats: Stats)?
+
+    private func fileStamp() -> Double {
+        var e: Int32 = 0
+        let a = Sys.lstatInfo(dbPath, &e)?.modified ?? 0
+        let w = Sys.lstatInfo(dbPath + "-wal", &e)?.modified ?? 0
+        return max(a, w)
+    }
+
+    /// The numbers, if counted since the index last changed (instant).
+    func knownStats() -> Stats? {
         lock.lock(); defer { lock.unlock() }
-        guard let (c, table) = thumbStore() else { return 0 }
-        return (try? c.scalarInt("SELECT COUNT(*) FROM \(table) WHERE status='ok'")) ?? 0
+        guard let s = stats_, s.stamp == fileStamp() else { return nil }
+        return s.stats
+    }
+
+    /// Counts the items (one COUNT on the index) and checks for saved thumbnails (one row, not a count
+    /// of thousands of pictures). Call off the main thread.
+    func stats() -> Stats {
+        if let s = knownStats() { return s }
+        let stamp = fileStamp()
+        let items = (try? read { try $0.scalarInt("SELECT COUNT(*) FROM files") }) ?? 0
+        var thumbs = false
+        lock.lock()
+        if let (c, table) = thumbStore() {
+            thumbs = ((try? c.first("SELECT 1 FROM \(table) WHERE status='ok' LIMIT 1") { $0.int(0) }) ?? nil) != nil
+        }
+        let s = Stats(items: items, thumbnails: thumbs)
+        stats_ = (stamp, s)
+        lock.unlock()
+        return s
     }
 
     static func mono() -> Double { return ProcessInfo.processInfo.systemUptime }

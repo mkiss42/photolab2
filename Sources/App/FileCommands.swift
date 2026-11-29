@@ -272,10 +272,12 @@ extension BrowserPane {
         navigate(to: e.path)
     }
 
+    /// 1.0.0-alpha.24 (user): opens the enclosing folder in a new window, with the item selected,
+    /// and leaves this pane (e.g. the search results) as it is.
     @objc func showInEnclosingFolder(_ sender: Any?) {
         guard let e = selection.first else { NSSound.beep(); return }
-        endSearchUI()
-        navigate(to: Paths.parent(e.path), select: [e.name])
+        guard let c = (NSApp.delegate as? AppDelegate)?.newWindow(path: Paths.parent(e.path)), let p = c.panes.first else { return }
+        p.list.select(paths: [e.path], scroll: true)
     }
 
     @objc func openInTerminal(_ sender: Any?) {

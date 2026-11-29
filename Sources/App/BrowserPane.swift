@@ -266,7 +266,7 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
         forwardButton = makeButton("\u{2192}", self, #selector(goForward(_:)), tip: "Forward (Cmd-])")
         upButton = makeButton("\u{2191}", self, #selector(goUp(_:)), tip: "Enclosing Folder (Cmd-Up)")
         // 1.0.0-alpha.22 Archives: shown only while the pane is in Archives.
-        archiveButton = makeButton("Manage Indexes\u{2026}", self, #selector(manageArchiveIndexes(_:)),
+        archiveButton = makeButton("Manage Indexes", self, #selector(manageArchiveIndexes(_:)),
                                    tip: "Add or remove the Find Anything indexes shown in Archives")
         archiveButton.isHidden = true
         let navStack = NSStackView(views: [backButton, forwardButton, upButton, archiveButton])

@@ -14,6 +14,8 @@ import AppKit
 enum Archives {
     static let source = ArchiveFolders()
     static let queue = DispatchQueue(label: "photolab.archives", qos: .userInitiated)
+    /// alpha.24: counting for Manage Indexes, never in the way of browsing.
+    static let statsQueue = DispatchQueue(label: "photolab.archives.stats", qos: .utility)
 
     private static let sourcesKey = "archiveSources"
     private static let hiddenKey = "archiveHidden"
@@ -46,8 +48,14 @@ enum Archives {
         FileListController.virtualSource = source
         // Read the lists once in the background, so the first visit is instant.
         queue.async {
-            let n = cat.all().count
-            App.log.info("Archives: \(n) index\(n == 1 ? "" : "es") from \(cat.sources.count) source\(cat.sources.count == 1 ? "" : "s"), SQLite \(ArchiveDB.version)")
+            let all = cat.all()
+            App.log.info("Archives: \(all.count) index\(all.count == 1 ? "" : "es") from \(cat.sources.count) source\(cat.sources.count == 1 ? "" : "s"), SQLite \(ArchiveDB.version)")
+            // alpha.24: count the numbers Manage Indexes shows, quietly, a little after launch.
+            statsQueue.asyncAfter(deadline: .now() + 20) {
+                let t0 = Date()
+                for ix in all { _ = ix.stats() }
+                App.log.info("Archives: numbers of \(all.count) indexes counted in \(Int(Date().timeIntervalSince(t0) * 1000)) ms")
+            }
         }
     }
 
@@ -145,7 +153,7 @@ extension BrowserPane {
 /// Which Find Anything indexes Archives shows. Nothing here changes an index: adding reads it where it
 /// is, removing only takes it off PhotoLab's list, unticking "Show" hides it.
 final class ManageIndexesWindow: NSObject, NSTableViewDataSource, NSTableViewDelegate {
-    private static var current: ManageIndexesWindow?
+    fileprivate(set) static var current: ManageIndexesWindow?
 
     private struct Row {
         let ix: ArchiveIndex
@@ -271,7 +279,12 @@ final class ManageIndexesWindow: NSObject, NSTableViewDataSource, NSTableViewDel
                     if s.kind == "file" && ix.dbPath == s.path { src = n; break }
                     if s.kind == "library" && ix.dbPath.hasPrefix(Paths.join(s.path, "indexes") + "/") { src = n; break }
                 }
-                made.append(Row(ix: ix, shown: !hid.contains(ix.id), source: src))
+                var row = Row(ix: ix, shown: !hid.contains(ix.id), source: src)
+                if let st = ix.knownStats() {          // alpha.24: counted before - shown at once
+                    row.files = "\(st.items)"
+                    row.thumbs = st.thumbnails ? "yes" : "none"
+                }
+                made.append(row)
             }
             DispatchQueue.main.async {
                 guard let s = self, s.generation == gen else { return }
@@ -281,18 +294,28 @@ final class ManageIndexesWindow: NSObject, NSTableViewDataSource, NSTableViewDel
                 if !problems.isEmpty { n += "  \u{00B7}  " + problems.joined(separator: "; ") }
                 s.note.stringValue = n
                 s.updateRemove()
+                s.fillNumbers(gen)
             }
-            // Item counts, last scans, thumbnails (each opens its index: may take a moment for big drives).
-            for (i, r) in made.enumerated() {
-                let c = r.ix.counts()
-                let files = "\(c.files + c.folders)"
-                let when = ArchiveCatalog.dateText(r.ix.lastScan)
-                let th = r.ix.hasThumbnails ? "\(r.ix.thumbnailCount())" : "none"
+        }
+    }
+
+    /// alpha.24: item counts and last scans. Known numbers show at once; the rest are counted on
+    /// Archives' low-priority queue, so browsing Archives never waits for them (closing the window or
+    /// changing the list stops the counting).
+    private func fillNumbers(_ gen: Int) {
+        let snapshot = rows.map { $0.ix }
+        Archives.statsQueue.async { [weak self] in
+            for (i, ix) in snapshot.enumerated() {
+                var stillWanted = false
+                DispatchQueue.main.sync { stillWanted = self != nil && self!.generation == gen && ManageIndexesWindow.current === self }
+                if !stillWanted { return }
+                let st = ix.stats()
+                let when = ArchiveCatalog.dateText(ix.lastScan)
                 DispatchQueue.main.async {
-                    guard let s = self, s.generation == gen, i < s.rows.count else { return }
-                    s.rows[i].files = files
+                    guard let s = self, s.generation == gen, i < s.rows.count, s.rows[i].ix === ix else { return }
+                    s.rows[i].files = "\(st.items)"
                     s.rows[i].indexed = when
-                    s.rows[i].thumbs = th
+                    s.rows[i].thumbs = st.thumbnails ? "yes" : "none"
                     s.table.reloadData(forRowIndexes: IndexSet(integer: i), columnIndexes: IndexSet(integersIn: 0..<s.table.numberOfColumns))
                 }
             }

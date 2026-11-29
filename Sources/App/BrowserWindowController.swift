@@ -604,6 +604,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSSpl
         arrangePanes(growIfNeeded: false, equalize: false)
     }
 
+    /// 1.0.0-alpha.24: dragging this window over another one's top bar docks it there as panes.
+    func windowWillMove(_ notification: Notification) {
+        WindowDocking.shared.dragBegan(self)
+    }
+
     func windowDidMove(_ notification: Notification) {
         if isContactSheet { saveContactSheetFrame(); return }
         (NSApp.delegate as? AppDelegate)?.saveWindowsSoon()
