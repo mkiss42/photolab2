@@ -30,6 +30,11 @@ if [ "$(basename "${LIBS[0]}")" = "$(basename "${LIBS[1]}")" ]; then
 else
   cp "${LIBS[0]}" "${LIBS[1]}" "$OUT/lib/"
 fi
+# macOS before 10.14.4 has no Swift runtime of its own: it goes in lib/ (as PhotoLab.app embeds it).
+xcrun swift-stdlib-tool --copy --scan-executable "$OUT/facespike" --platform macosx --destination "$OUT/lib"
+N=$(ls "$OUT/lib" | grep -c '^libswift' || true)
+echo "facespike: $N Swift runtime libraries in lib/ (for 10.13 - 10.14.3)"
+[ "$N" -gt 0 ] || { echo "facespike: no Swift runtime could be copied - it would not start on 10.13"; exit 1; }
 cp "$HERE/README.txt" "$OUT/"
 rm -rf "$OUT/obj"
 echo "facespike: built"
