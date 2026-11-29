@@ -18,31 +18,23 @@ jobs:
           X=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -n 1)
           [ -n "$X" ] && sudo xcode-select -s "$X/Contents/Developer"
           xcrun swiftc --version
-      - name: onnxruntime packages
+      - name: onnxruntime packages (Microsoft's NuGet packages hold the C library and headers)
         run: |
           set -e
           mkdir -p ort && cd ort
-          # The oldest onnxruntime with a macOS x86_64 C package, from 1.8.1 on (the face tool's 1.8.1
-          # runs on 10.13); the log shows what each release offers.
-          XV=""; X64=""
-          for v in 1.8.1 1.8.0 1.8.2 1.9.0 1.9.1 1.10.0 1.11.0 1.11.1 1.12.0 1.12.1 1.13.1; do
-            N=$(gh api "repos/microsoft/onnxruntime/releases/tags/v$v" --jq '.assets[].name' 2>&1 || true)
-            [ "$v" = 1.8.1 ] && echo "$N" | head -n 40
-            echo "== v$v macOS packages: $(echo "$N" | grep -i osx | tr '\n' ' ')"
-            C=$(echo "$N" | grep -iE '^onnxruntime-osx-(x64|x86_64|universal2)-[0-9.]+\.tgz$' | head -n 1 || true)
-            if [ -z "$XV" ] && [ -n "$C" ]; then XV=$v; X64=$C; fi
-          done
-          echo "x86_64 package: $XV $X64"
-          [ -n "$X64" ]
-          curl -sSLf -o "$X64" "https://github.com/microsoft/onnxruntime/releases/download/v$XV/$X64"
-          AV=1.16.3
-          A64=$(gh release view v$AV -R microsoft/onnxruntime --json assets --jq '.assets[].name' | grep -iE 'osx-arm64-[0-9.]+\.tgz$' | head -n 1)
-          echo "arm64 package: $AV $A64"
-          gh release download v$AV -R microsoft/onnxruntime -p "$A64"
-          mkdir x64 arm64
-          tar xzf "$X64" -C x64 --strip-components 1
-          tar xzf "$A64" -C arm64 --strip-components 1
-          ls x64/lib arm64/lib
+          get() {   # version arch-pattern out-dir
+            curl -sSLf -o "ort-$1.nupkg" "https://www.nuget.org/api/v2/package/Microsoft.ML.OnnxRuntime/$1"
+            mkdir -p "pkg-$1" && unzip -q -o "ort-$1.nupkg" -d "pkg-$1"
+            echo "== $1 macOS libraries:"; find "pkg-$1/runtimes" -path '*osx*' -name '*.dylib' | sed 's/^/   /'
+            L=$(find "pkg-$1/runtimes" -path "*osx*$2*" -name 'libonnxruntime*.dylib' | head -n 1)
+            [ -n "$L" ] || { echo "no $2 library in $1"; return 1; }
+            mkdir -p "$3/lib" "$3/include"
+            cp "$L" "$3/lib/"
+            cp pkg-$1/build/native/include/*.h "$3/include/"
+            echo "$3: $L"
+          }
+          get 1.8.1 x64 x64
+          get 1.16.3 arm64 arm64
       - name: Models and test picture (InsightFace's own)
         run: |
           set -e

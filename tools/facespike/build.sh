@@ -10,8 +10,9 @@ rm -rf "$OUT"; mkdir -p "$OUT/lib" "$OUT/obj"
 LIBS=()
 for arch in x86_64 arm64; do
   if [ "$arch" = x86_64 ]; then D="$X"; MIN=10.13; else D="$A"; MIN=11.0; fi
-  LIB="$(ls "$D"/lib/libonnxruntime.*.dylib | grep -v '\.dSYM' | head -n 1)"
-  NAME="$(basename "$LIB")"
+  LIB="$(ls "$D"/lib/libonnxruntime*.dylib | grep -v '\.dSYM' | head -n 1)"
+  # Named as its install name says (the program finds it by that name next to it in lib/).
+  NAME="$(basename "$(otool -D "$LIB" | tail -n 1)")"
   echo "facespike: $arch uses $NAME (built for macOS $MIN)"
   mkdir -p "$OUT/obj/lib-$arch"
   cp "$LIB" "$OUT/obj/lib-$arch/$NAME"
