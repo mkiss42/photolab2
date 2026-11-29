@@ -23,6 +23,13 @@ extension BrowserPane {
         }
         grid.quickLook = list.quickLook
         grid.onOpen = { [weak self] e in self?.openClicked(e) }
+        // alpha.28: a Photography-mode drag finds the twins and sidecars that go along in this listing.
+        grid.onFolderNames = { [weak self] in
+            guard let s = self, !s.list.loading else { return [:] }
+            var out: [String: [String]] = [:]
+            for e in s.list.rootEntries { out[Paths.parent(e.path), default: []].append(e.name) }
+            return out
+        }
         grid.onSpace = { [weak self] in self?.list.previewSelection() }
         grid.onBusyChanged = { [weak self] busy in
             guard let s = self else { return }

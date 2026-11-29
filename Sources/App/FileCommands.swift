@@ -57,7 +57,9 @@ extension BrowserPane {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in self?.refreshList(select: paths) }
             return
         }
-        list.load(currentPath, selectPaths: paths, showHidden: Prefs.showHidden)
+        // alpha.28 (user): select the moved/copied items only where they show already - a closed
+        // folder they went into stays closed.
+        list.load(currentPath, selectPaths: list.shownWithoutOpening(paths), showHidden: Prefs.showHidden)
     }
 
     func showFailure(_ title: String, _ error: Error) {
@@ -707,14 +709,12 @@ extension BrowserPane {
         var sidecarNotes: [String] = []
         if withSidecars && Prefs.hideJPEGTwins {
             // 0.18.10: the hidden JPEG twins of the RAWs go along.
-            let t = RawTwins.twins(of: picked) { d in ((try? FileManager.default.contentsOfDirectory(atPath: d)) ?? []) }
+            let t = RawTwins.twins(of: picked) { d in FileDrag.namesIn(d) }   // alpha.28: listing in memory
             for x in t { App.log.info("JPEG twin goes along (\(move ? "move" : "copy")): \(x)") }
             sources += t
         }
         if withSidecars {
-            let (extra, kept) = Sidecars.companions(of: sources, move: move, list: { d in
-                ((try? FileManager.default.contentsOfDirectory(atPath: d)) ?? [])
-            })
+            let (extra, kept) = Sidecars.companions(of: sources, move: move, list: { d in FileDrag.namesIn(d) })
             for x in extra { App.log.info("SIDECAR goes along (\(move ? "move" : "copy")): \(x)") }
             sources += extra
             for k in kept {

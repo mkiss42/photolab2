@@ -1,5 +1,24 @@
 # Changes
 
+## 1.0.0-alpha.28 — Photography-mode moves without the wait; folders stay closed after a drop
+
+- Dragging pictures from Photography mode into a folder took several seconds (the same for 4 files
+  or 30): PhotoLab read the whole source folder twice to find the JPEG twins and XMP sidecars that
+  go along - slow on a share, and on the main thread. It now uses the folder listing the pane already
+  has; the move starts at once, as in list view. (A folder the pane does not show is still read.)
+- Dropping into a folder in list view no longer opens that folder: the moved items are selected only
+  where they show already, and a folder that opened by itself while you held the drag over it closes
+  again afterwards. A folder that was open stays open.
+- Includes alpha.27 (Faces 1, your coworker's face engine).
+
+Test checklist (5 minutes; the share):
+[ ] 1  Pane A: Photography mode on a big folder on the share. Pane B: list view. Drag 4 pictures onto a
+       closed folder in B: they move at once; their XMP / JPEG twins go along; the folder stays closed.
+[ ] 2  Same with 30 pictures: also at once.
+[ ] 3  Drag a file over a closed folder in list view and hold until it opens, drop on it: the folder
+       closes again. Drop into a folder that was open: it stays open, the file selected in it.
+[ ] 4  Faces (alpha.27): Faces > Face Models Folder..., then Ctrl-Option-Cmd-F over known faces.
+
 ## 1.0.0-alpha.27 — Faces 1: the face engine, Identify from Screen, the face database
 
 - PhotoLab finds and recognises faces itself (no Python): InsightFace buffalo_l, the same models and

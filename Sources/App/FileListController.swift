@@ -802,6 +802,43 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
     /// Last time files were dragged over this list. While dragging, macOS opens a folder you hover over;
     /// Option then means "copy", never "open all subfolders".
     private var lastDropHover = Date.distantPast
+    /// alpha.28: folders opened by hovering a drag over them (closed again after the drag).
+    private var dragOpened = Set<String>()
+    private var dragCleanupPending = false
+
+    private func scheduleDragCleanup() {
+        if dragCleanupPending { return }
+        dragCleanupPending = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+            guard let s = self else { return }
+            s.dragCleanupPending = false
+            // Still dragging over the list: look again shortly.
+            if Date().timeIntervalSince(s.lastDropHover) < 0.4 && NSEvent.pressedMouseButtons & 1 != 0 { s.scheduleDragCleanup(); return }
+            s.closeDragOpened()
+        }
+    }
+
+    private func closeDragOpened() {
+        let paths = dragOpened
+        dragOpened.removeAll()
+        for p in paths.sorted(by: { $0.count > $1.count }) {
+            if let n = node(forPath: p), table.isItemExpanded(n) {
+                table.collapseItem(n)
+                expandedPaths.remove(p)
+            }
+        }
+    }
+
+    /// alpha.28: of these paths, the ones that show without opening a folder (top level, or in a
+    /// folder that is open now) - so selecting moved items never opens their folder.
+    func shownWithoutOpening(_ paths: [String]) -> [String] {
+        return paths.filter { p in
+            let parent = Paths.parent(p)
+            if parent == path { return true }
+            guard let n = node(forPath: parent) else { return false }
+            return table.isItemExpanded(n) && !dragOpened.contains(parent)
+        }
+    }
 
     /// Expand a row from code. Does nothing if it is already expanded or being expanded.
     private func expandSafely(_ n: FileNode) {
@@ -819,6 +856,9 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
         expandedPaths.insert(node.path)
         let byUser = internalExpansions == 0
         let duringDrag = Date().timeIntervalSince(lastDropHover) < 1.5
+        // 1.0.0-alpha.28 (user): a folder that opened by itself while something was dragged over it
+        // closes again when the drag is over (it keeps the state it had).
+        if byUser && duringDrag { dragOpened.insert(node.path); scheduleDragCleanup() }
         // Option-click on a triangle (or Option-Right) opens every subfolder too, like Finder.
         // Only for an expansion the user made; never for Find re-opening folders after a reload.
         if byUser && !duringDrag && NSEvent.modifierFlags.contains(.option) && !isUnderRecursive(node.path) {
@@ -1545,6 +1585,7 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
         let op = FileDrag.operation(info, sources: sources, dest: target.dest)
         if op.isEmpty { return false }
         onDrop?(sources, target.dest, op == .move)
+        DispatchQueue.main.async { [weak self] in self?.closeDragOpened() }   // alpha.28
         return true
     }
 }

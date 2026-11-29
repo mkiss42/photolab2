@@ -1047,6 +1047,7 @@ final class ThumbnailGrid: NSView {
             items.append(item)
         }
         FileDrag.photoDrag = photoMode ? Set(idx.map { entries[$0].path }) : nil
+        FileDrag.photoDragFolders = photoMode ? (onFolderNames?() ?? [:]) : [:]
         App.log.info("DRAG \(items.count) item(s) from the thumbnail view" + (photoMode ? " (Photography: XMP sidecars go along)" : ""))
         let session = beginDraggingSession(with: items, event: event, source: self)
         FileDrag.addFilenames(session.draggingPasteboard, idx.map { entries[$0].path })
@@ -1163,6 +1164,9 @@ final class ThumbnailGrid: NSView {
         }
         return false
     }
+
+    /// alpha.28: the names in the folders shown (from the pane's listing in memory), for a drag.
+    var onFolderNames: (() -> [String: [String]])?
 
     /// 0.18.15: the I key opens Edit Metadata for the selected pictures.
     var onKeyI: (() -> Bool)?

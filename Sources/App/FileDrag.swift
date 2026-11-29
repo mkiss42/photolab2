@@ -82,6 +82,16 @@ enum FileDrag {
 
     /// The files of a drag started in Photography mode (their XMP sidecars go along when dropped).
     static var photoDrag: Set<String>?
+    /// alpha.28: the names in the dragged pictures' folders, from the pane's listing in memory - the
+    /// RAW+JPEG twins and XMP sidecars that go along are found in it, without reading the folder again
+    /// (that took several seconds on a share, the same for 4 files or 30).
+    static var photoDragFolders: [String: [String]] = [:]
+
+    /// The names in a folder: from the drag's listing if it has the folder, else read.
+    static func namesIn(_ folder: String) -> [String] {
+        if let n = photoDragFolders[folder] { return n }
+        return (try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []
+    }
     /// NSPasteboard.general.changeCount right after a copy in Photography mode (-1: none).
     static var photoClipboardStamp = -1
 
@@ -171,6 +181,8 @@ extension BrowserPane {
             for p in sources { App.log.info("DROP item \(p)") }
             let folders = Array(Set(sources.map { Paths.parent($0) } + [dest]))
             let fromPhotoMode = FileDrag.photoDrag.map { $0 == Set(sources) } ?? false
+            if !fromPhotoMode { FileDrag.photoDragFolders = [:] }
+            defer { FileDrag.photoDragFolders = [:] }
             s.transfer(sources, into: dest, move: move, withSidecars: fromPhotoMode) { _ in
                 NotificationCenter.default.post(name: .findFoldersChanged, object: s, userInfo: ["folders": folders])
             }
