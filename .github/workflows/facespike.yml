@@ -22,15 +22,17 @@ jobs:
         run: |
           set -e
           mkdir -p ort && cd ort
-          echo "== v1.8.1 assets"; gh release view v1.8.1 -R microsoft/onnxruntime --json assets --jq '.assets[].name' | grep -i osx || true
-          X64=$(gh release view v1.8.1 -R microsoft/onnxruntime --json assets --jq '.assets[].name' | grep -iE 'osx-(x64|x86_64|universal2)-1\.8\.1\.tgz$' | head -n 1)
-          if [ -z "$X64" ]; then
-            for v in 1.8.0 1.8.2 1.9.0; do
-              X64=$(gh release view v$v -R microsoft/onnxruntime --json assets --jq '.assets[].name' | grep -iE 'osx-(x64|x86_64|universal2)-[0-9.]+\.tgz$' | head -n 1 || true)
-              [ -n "$X64" ] && XV=$v && break
-            done
-          else XV=1.8.1; fi
+          # The oldest onnxruntime with a macOS x86_64 C package, from 1.8.1 on (the face tool's 1.8.1
+          # runs on 10.13); the log shows what each release offers.
+          XV=""; X64=""
+          for v in 1.8.1 1.8.0 1.8.2 1.9.0 1.9.1 1.10.0 1.11.0 1.11.1 1.12.0 1.12.1 1.13.1; do
+            N=$(gh release view v$v -R microsoft/onnxruntime --json assets --jq '.assets[].name' 2>/dev/null || true)
+            echo "== v$v macOS packages: $(echo "$N" | grep -i osx | tr '\n' ' ')"
+            C=$(echo "$N" | grep -iE '^onnxruntime-osx-(x64|x86_64|universal2)-[0-9.]+\.tgz$' | head -n 1 || true)
+            if [ -z "$XV" ] && [ -n "$C" ]; then XV=$v; X64=$C; fi
+          done
           echo "x86_64 package: $XV $X64"
+          [ -n "$X64" ]
           gh release download v$XV -R microsoft/onnxruntime -p "$X64"
           AV=1.16.3
           A64=$(gh release view v$AV -R microsoft/onnxruntime --json assets --jq '.assets[].name' | grep -iE 'osx-arm64-[0-9.]+\.tgz$' | head -n 1)
