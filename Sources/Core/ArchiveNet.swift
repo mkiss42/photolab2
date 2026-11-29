@@ -58,6 +58,9 @@ final class ArchiveServer {
     var serverId = ""
     var version = ""
     var log: (String) -> Void = { _ in }
+    /// alpha.26: called (on a worker thread) for each request from another Mac, except the
+    /// "are you there" check - the sidebar's dot blinks while others are browsing or searching.
+    var onRequest: (() -> Void)?
 
     private let lock = NSLock()
     private var fd: Int32 = -1
@@ -209,6 +212,7 @@ final class ArchiveServer {
         let (status, type, body) = answer(path, q)
         reply(c, status, type, body)
         lock.lock(); served += 1; lock.unlock()
+        if path != ArchiveNet.prefix + "hello" { onRequest?() }
     }
 
     private func reply(_ c: Int32, _ status: Int, _ type: String, _ body: Data) {
@@ -380,6 +384,21 @@ final class ArchiveRemote {
     }
 
     func index(_ key: String) -> ArchiveRemoteIndex? { return cachedIndexes.first { $0.key == key } }
+
+    /// alpha.26: is it there and sharing? (the light "hello" - not counted as browsing on that Mac)
+    func ping() -> Bool {
+        guard let (st, d) = get("hello", timeout: 2), st == 200, let o = object(d) else {
+            lock.lock(); reachable_ = false; lock.unlock()
+            return false
+        }
+        lock.lock()
+        let n = Arch.str(o["name"])
+        if !n.isEmpty { name_ = n }
+        id_ = Arch.str(o["id"])
+        reachable_ = true
+        lock.unlock()
+        return true
+    }
 
     /// One folder of one of its indexes.
     func list(_ ikey: String, _ rel: String) -> (rows: [ArchiveFileRow], total: Int)? {

@@ -1,5 +1,29 @@
 # Changes
 
+## 1.0.0-alpha.26 — Archives status in the sidebar, folders open in place, view keys, Up stops at Archives
+
+- Sidebar: "Archives (Hosted)" in light grey with a green dot while this Mac shares its Archives;
+  the dot fades in and out while other Macs are browsing or searching them. "Archives (Client)" with
+  a green dot on a Mac that is connected to another Mac's shared Archives (checked every 20 seconds
+  with a light "are you there" that does not count as browsing). Both: "(Hosted, Client)".
+- List view in Archives: the little arrows open folders in place (contents from the index, or from
+  the Mac sharing it); they stay open after Refresh. Option-click opens the subfolders too.
+- Photography mode: with nothing selected, Cmd-1 / Cmd-2 / Cmd-3 switch views again (list,
+  thumbnails, photography). With pictures selected the number keys set colour classes / stars as
+  before.
+- Cmd-Up (and the Up button) stops at the top of Archives (all the indexes) instead of leaving
+  Archives for the disk.
+- Self-test T-ARCH-20.
+
+Test checklist (5 minutes; your iMac sharing + one other Mac):
+[ ] 1  Your iMac: tick the box - "Archives (Hosted)" with a green dot. Untick: back to "Archives".
+[ ] 2  Other Mac: within ~20 s "Archives (Client)" with a green dot. While it browses / searches,
+       the dot on your iMac fades in and out; a few seconds after it stops, it stays on.
+[ ] 3  Archives, list view: click the arrow of a folder - its contents appear below it; F5: still open.
+[ ] 4  Photography mode, click an empty spot (nothing selected), Cmd-1: list view; Cmd-2: thumbnails.
+       Select a picture, Cmd-2: the colour class / stars change as before (no view change).
+[ ] 5  Deep inside an index, Cmd-Up repeatedly: ends at Archives (all indexes); once more: a beep.
+
 ## 1.0.0-alpha.25 — Archives server mode: share your indexes with the office
 
 - A small tick box on the Archives row of the sidebar shares this Mac's Archives with the other

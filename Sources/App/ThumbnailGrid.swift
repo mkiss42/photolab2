@@ -1141,6 +1141,8 @@ final class ThumbnailGrid: NSView {
         let digit: [UInt16: Int] = [29: 0, 18: 1, 19: 2, 20: 3, 21: 4, 23: 5, 22: 6, 26: 7, 28: 8,
                                     82: 0, 83: 1, 84: 2, 85: 3, 86: 4, 87: 5, 88: 6, 89: 7, 91: 8]
         guard let n = digit[event.keyCode] else { return false }
+        // 1.0.0-alpha.26 (user): nothing selected - Cmd-1/2/3 switch views, as everywhere else.
+        if f == .command && (1...3).contains(n) && selectedPaths.isEmpty { return false }
         func matches(_ m: String) -> Bool {
             switch m {
             case "cmd": return f == .command

@@ -693,7 +693,8 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
     // MARK: Expanding folders in place
 
     private func isExpandable(_ n: FileNode) -> Bool {
-        if resultsMode { return false }
+        // 1.0.0-alpha.26 (user): Archives folders open in place too (their contents come from the index).
+        if resultsMode && !virtualFolder { return false }
         if !n.entry.isFolderLike { return false }
         if n.entry.ext == "app" || KindCache.shared.isPackage(n.entry) { return false }
         return true
@@ -707,6 +708,15 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
         let wantAdded = needsAddedDates
         let sort = currentSort
         let myToken = token
+        // 1.0.0-alpha.26: an Archives folder: its contents from the index (or the Mac sharing it).
+        if let v = FileListController.virtualSource, v.handles(p) {
+            v.list(p) { [weak self] entries, _ in
+                guard let me = self, me.token == myToken else { node.loading = false; return }
+                let kids = me.sortedNodes(entries, parent: node, sort: sort)
+                me.applyChildren(node, p, kids: kids, r: FolderReadResult())
+            }
+            return
+        }
         let network = ListingCache.lifetime > 0 && VolumeRegistry.shared.treatAsNetwork(p)
         childQueue.addOperation { [weak self] in
             guard let me = self, me.currentToken.value == myToken else { return }
@@ -1117,6 +1127,7 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
             me.roots = Listing.sorted(entries, by: me.currentSort, kindOf: KindCache.shared.kind).map { FileNode($0, parent: nil) }
             me.loading = false
             me.table.reloadData()
+            me.restoreExpansion(me.roots)          // alpha.26: folders opened in place stay open
             me.select(paths: keep, scroll: !keep.isEmpty)
             me.onRootsChanged?()
             me.onLoaded?()

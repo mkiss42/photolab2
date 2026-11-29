@@ -36,8 +36,18 @@ final class SidebarController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     private var syncing = false
     private var volumeNames: [String: String] = [:]
 
+    @objc private func archiveStatusChanged(_ n: Notification) {
+        for (i, it) in items.enumerated() {
+            if case .place(_, let p, _) = it, p == ArchiveCatalog.root {
+                table.reloadData(forRowIndexes: IndexSet(integer: i), columnIndexes: IndexSet(integer: 0))
+            }
+        }
+    }
+
     override init() {
         super.init()
+        // 1.0.0-alpha.26: the Archives row shows whether this Mac hosts / uses shared Archives.
+        NotificationCenter.default.addObserver(self, selector: #selector(archiveStatusChanged(_:)), name: ArchiveSharing.statusChanged, object: nil)
         let col = NSTableColumn(identifier: itemID("place"))
         col.resizingMask = .autoresizingMask
         table.addTableColumn(col)
@@ -404,6 +414,23 @@ final class SidebarController: NSObject, NSTableViewDataSource, NSTableViewDeleg
                 v.imageView?.image = namedImage("NSFolderSmart") ?? NSWorkspace.shared.icon(forFileType: "public.folder")
                 v.toolTip = "Archives: the drives and folders indexed by Find Anything, read-only (browse and search them even when they are not connected)"
                 v.applyTheme()
+                // 1.0.0-alpha.26: "(Hosted)" / "(Client)" in light grey and a green dot (blinking while
+                // other Macs are browsing or searching this Mac's Archives).
+                let sh = ArchiveSharing.shared
+                let roles = (sh.isHosting ? ["Hosted"] : []) + (sh.isClient ? ["Client"] : [])
+                if roles.isEmpty {
+                    v.badge = nil
+                } else {
+                    let tm = ThemeManager.shared
+                    let t = NSMutableAttributedString(string: title, attributes: [.font: tm.font, .foregroundColor: tm.text])
+                    t.append(NSAttributedString(string: " (" + roles.joined(separator: ", ") + ")",
+                                                attributes: [.font: tm.font, .foregroundColor: tm.secondaryText]))
+                    v.textField?.attributedStringValue = t
+                    let dot = v.badge as? ArchiveStatusDot ?? ArchiveStatusDot(frame: NSRect(x: 0, y: 0, width: 8, height: 8))
+                    v.badge = dot
+                    dot.setBlinking(sh.isHosting && sh.isBusy)
+                    dot.toolTip = sh.isHosting ? (sh.isBusy ? "Other Macs are browsing or searching your Archives now" : "Sharing your Archives") : "Connected to another Mac's shared Archives"
+                }
                 return v
             }
             if FTPFavorite.isFavorite(path) {

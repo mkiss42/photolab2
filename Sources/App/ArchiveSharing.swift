@@ -17,6 +17,47 @@ final class ArchiveSharing: NSObject, NetServiceDelegate, NetServiceBrowserDeleg
     private static let idKey = "archiveShareId"
     private static let macsKey = "archiveSharedMacs"
 
+    /// alpha.26: the sidebar shows "(Hosted)" / "(Client)" with a green dot; it listens for this.
+    static let statusChanged = Notification.Name("PhotoLabArchiveSharingStatus")
+
+    /// Sharing now (box ticked and the server running).
+    var isHosting: Bool { return isOn && ArchiveServer.shared.isRunning }
+    /// At least one other Mac's shared Archives answered the last check.
+    private(set) var isClient = false
+    /// Another Mac asked something in the last few seconds (the dot blinks).
+    var isBusy: Bool { return Date().timeIntervalSince(lastRequest) < 3 }
+    private var lastRequest = Date.distantPast
+    private var idleCheck: DispatchWorkItem?
+    private var checkTimer: Timer?
+
+    private func post() { NotificationCenter.default.post(name: ArchiveSharing.statusChanged, object: nil) }
+
+    /// A request from another Mac arrived (any thread).
+    private func noteRequest() {
+        DispatchQueue.main.async {
+            let wasBusy = self.isBusy
+            self.lastRequest = Date()
+            if !wasBusy { self.post() }
+            self.idleCheck?.cancel()
+            let w = DispatchWorkItem { [weak self] in if self?.isBusy == false { self?.post() } }
+            self.idleCheck = w
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3.2, execute: w)
+        }
+    }
+
+    /// Asks the known Macs "are you there" (light, every 20 s) for the "(Client)" mark.
+    private func checkClients() {
+        let remotes = ArchiveCatalog.shared.remotes
+        let own = shareId
+        Archives.statsQueue.async {
+            var any = false
+            for r in remotes where r.ping() && r.serverId != own { any = true; break }
+            DispatchQueue.main.async {
+                if any != self.isClient { self.isClient = any; self.post() }
+            }
+        }
+    }
+
     private var published: NetService?
     private let browser = NetServiceBrowser()
     private var resolving: [NetService] = []
@@ -58,7 +99,11 @@ final class ArchiveSharing: NSObject, NetServiceDelegate, NetServiceBrowserDeleg
         srv.serverName = ArchiveSharing.computerName
         srv.version = App.version
         srv.log = { App.log.info($0) }
+        srv.onRequest = { [weak self] in self?.noteRequest() }
         ArchiveCatalog.shared.ownServerId = shareId
+        let t = Timer(timeInterval: 20, repeats: true) { [weak self] _ in self?.checkClients() }
+        RunLoop.main.add(t, forMode: .common)
+        checkTimer = t
         browser.delegate = self
         browser.searchForServices(ofType: ArchiveNet.bonjourType, inDomain: "local.")
         pushRemotes()
@@ -70,6 +115,7 @@ final class ArchiveSharing: NSObject, NetServiceDelegate, NetServiceBrowserDeleg
         UserDefaults.standard.set(on, forKey: ArchiveSharing.onKey)
         serve(on)
         sender.toolTip = tooltip
+        defer { post() }
         if on && !ArchiveServer.shared.isRunning {
             sender.state = .off
             UserDefaults.standard.set(false, forKey: ArchiveSharing.onKey)
@@ -139,5 +185,39 @@ final class ArchiveSharing: NSObject, NetServiceDelegate, NetServiceBrowserDeleg
         ArchiveCatalog.shared.setRemotes(list)
         App.log.info("Archives: \(found.count) Mac(s) found sharing, \(typedMacs.count) typed in")
         Archives.reloadRoots()
+        checkClients()
+    }
+}
+
+/// alpha.26: the green dot after "Archives (Hosted)" / "(Client)"; fades in and out while busy.
+final class ArchiveStatusDot: NSView {
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.cornerRadius = 4
+        layer?.backgroundColor = NSColor(calibratedRed: 0.20, green: 0.78, blue: 0.35, alpha: 1).cgColor
+    }
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override func layout() {
+        super.layout()
+        layer?.cornerRadius = bounds.height / 2
+    }
+
+    func setBlinking(_ on: Bool) {
+        guard let l = layer else { return }
+        if on {
+            if l.animation(forKey: "blink") != nil { return }
+            let a = CABasicAnimation(keyPath: "opacity")
+            a.fromValue = 1.0
+            a.toValue = 0.15
+            a.duration = 0.7
+            a.autoreverses = true
+            a.repeatCount = .infinity
+            a.timingFunction = CAMediaTimingFunction(name: CAMediaTimingFunctionName.easeInEaseOut)
+            l.add(a, forKey: "blink")
+        } else {
+            l.removeAnimation(forKey: "blink")
+        }
     }
 }

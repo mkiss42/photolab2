@@ -796,7 +796,8 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
         if isContactSheet { NSSound.beep(); return }
         if let b = ftpBrowser { b.goUp(); return }
         let p = currentPath
-        if p == "/" { NSSound.beep(); return }
+        // 1.0.0-alpha.26 (user): Up ends at the top of Archives (all indexes), not the disk.
+        if p == "/" || p == ArchiveCatalog.root { NSSound.beep(); return }
         navigate(to: Paths.parent(p), select: [Paths.lastComponent(p)])
     }
 
@@ -811,7 +812,7 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
         }
         backButton.isEnabled = !tabs[active].back.isEmpty
         forwardButton.isEnabled = !tabs[active].forward.isEmpty
-        upButton.isEnabled = currentPath != "/"
+        upButton.isEnabled = currentPath != "/" && currentPath != ArchiveCatalog.root
     }
 
     /// Window title for this pane's folder ("title" itself belongs to NSViewController).

@@ -244,6 +244,19 @@ final class ArchiveSelfTest {
             check("T-ARCH-18", "server mode: the sharing Mac does the search; the top of Archives searches here and there",
                   remoteNef == ["DSC_0001.NEF", "DSC_0002.NEF", "C_0001.NEF", "c_0002.nef"] && both.count == 8, "\(remoteNef) \(both.count)")
             let r0 = cat.remotes.first { $0.port == srv.port }
+            // alpha.26: the light "are you there" check is not counted as browsing (the host's dot only
+            // blinks for real requests).
+            let cl = NSLock()
+            var counted = 0
+            srv.onRequest = { cl.lock(); counted += 1; cl.unlock() }
+            let alive = r0?.ping() == true
+            cl.lock(); let afterPing = counted; cl.unlock()
+            _ = r0?.list(ArchiveCatalog.key(ia.id), "")
+            Thread.sleep(forTimeInterval: 0.2)
+            cl.lock(); let afterList = counted; cl.unlock()
+            srv.onRequest = nil
+            check("T-ARCH-20", "server mode: \"are you there\" answers and is not counted as browsing; a folder request is",
+                  alive && afterPing == 0 && afterList == 1, "alive=\(alive) ping=\(afterPing) list=\(afterList)")
             check("T-ARCH-19", "server mode: read-only - unknown requests and indexes are refused",
                   r0?.get("list", [("key", "nope"), ("rel", "")], timeout: 3)?.0 == 404 && r0?.get("delete", timeout: 3)?.0 == 404)
             srv.stop()

@@ -41,6 +41,15 @@ final class ThemedRowView: NSTableRowView {
 final class ThemedCellView: NSTableCellView {
     var secondary = false
     /// Optional control at the right end (the sidebar's eject button).
+    /// 1.0.0-alpha.26: a small view right after the text (the Archives row's status dot); nil = none.
+    var badge: NSView? {
+        didSet {
+            if oldValue !== badge { oldValue?.removeFromSuperview() }
+            if let b = badge, b.superview !== self { addSubview(b) }
+            needsLayout = true
+        }
+    }
+
     var accessory: NSView? {
         didSet {
             if oldValue !== accessory { oldValue?.removeFromSuperview() }
@@ -110,7 +119,14 @@ final class ThemedCellView: NSTableCellView {
         }
         if let tf = textField {
             let th = ceil(tf.intrinsicContentSize.height)
-            tf.frame = NSRect(x: x, y: floor((h - th) / 2), width: max(0, right - x), height: th)
+            if let b = badge {
+                let bw: CGFloat = 8
+                let tw = min(ceil(tf.intrinsicContentSize.width), max(0, right - x - bw - 6))
+                tf.frame = NSRect(x: x, y: floor((h - th) / 2), width: tw, height: th)
+                b.frame = NSRect(x: x + tw + 5, y: floor((h - bw) / 2), width: bw, height: bw)
+            } else {
+                tf.frame = NSRect(x: x, y: floor((h - th) / 2), width: max(0, right - x), height: th)
+            }
         }
     }
 
