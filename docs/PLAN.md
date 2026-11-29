@@ -34,9 +34,11 @@ Find: one process, AppKit. `Sources/Core` (logic, much of it Linux-testable), `S
 ImageMeta), `Sources/App` (UI). Self-tests: `--selfcheck` (57+ safety checks), `--searchtest`,
 `--indextest`, `--phototest`, run by CI on every build.
 
-Planned later (from PhotoLab 2's plan, unchanged in intent): the Python "brain" helper process
-for the shared cache between machines, metadata search across the lab, ingest engine, AI
-(embeddings, culling, "Goodbye Drill"). Not wired in yet.
+Decided 2026-11-28 (user + Claude, after reviewing the face tool): **no Python "brain"**. The app,
+the lab network (sync, server mode) and the face engine are Swift. Python stays where it is the
+right tool: as a **plugin** language for the user's existing tools (section 9) and for one-time
+tools (face database migration, merging a road database back home). The old brain package in
+`brain/` is not wired in; it is kept until the plugin SDK replaces it.
 
 ## 4. Porting plan (Find + the best of PhotoLab 1 and 2)
 
@@ -55,7 +57,14 @@ Each item: verify Find's version first (keep it if it is as good), else port.
 | P9 | Freeze watchdog (labelled activities) + Short Report for the air-gapped Macs | PL2 | alpha.3: Find's StallWatch kept (BEACHBALL lines); Help > Short Report (to Retype): version, READS, STALLS, thumbs on disk - no paths |
 | P10 | Type-select cycling and nearest name | PL2 | done alpha.3 (same letter cycles, no match = nearest name, Space inside a typed name) |
 | P11 | XMP:ColorClass master, xmp:Label kept in step | decision 2026-11-26 | done alpha.3 (both writers: ExifTool and Find's in-place XMP; Label = Red/Orange/Yellow/Green/Blue/Purple/Cyan/Gray for classes 1-8; T-PHOTO-45) |
-| P12 | Brain, shared cache, ingest, AI, Goodbye Drill | PL2 plan / PL1 | ingest done alpha.21 in Swift (IngestEngine, File > Ingest Cmd-G: card/folder, destination + backup, folder/rename variables with run/shot {seqn}, metadata template on the copies, skip ingested, eject; T-PHOTO-57). Brain, shared cache, AI: later |
+| P12 | (was: brain) shared cache, ingest, AI, Goodbye Drill | PL2 plan / PL1 | ingest done alpha.21 in Swift (IngestEngine, File > Ingest Cmd-G: card/folder, destination + backup, folder/rename variables with run/shot {seqn}, metadata template on the copies, skip ingested, eject; T-PHOTO-57). Brain, shared cache, AI: later |
+| P20 | Lab network 1: local databases per Mac, change log, sync between PhotoLabs on the subnet (section 7) | user + PL1 asset_sync | todo (next after the face engine spike) |
+| P21 | Lab network 2: server mode on the Mac that hosts the drive (section 7) | user + PL1 server_mode | todo |
+| P22 | Faces: native engine (onnxruntime C API, buffalo_l), Identify from Screen / Camera, faces on the preview, review, Auto Tag, FaceGrabber, sorter, database manager; migration tool (section 8) | user's face tool | todo: spike first (onnxruntime on 10.13) |
+| P23 | Plugins: external tools in any language (Python first) behind a versioned protocol (section 9) | user | todo |
+| P24 | Culling / Goodbye Drill: closed eyes, pose, sharpness, exposure, expressions; rules the user sets | user | todo (after P22) |
+| P25 | Semantic search (PL1 semantic_search / embed_service) | PL1 | todo (after P22, same runtime) |
+| P26 | Archives server mode (query another PhotoLab's Find Anything indexes) | Justin | Justin's side; separate from P21 |
 | P13 | Split panes / combo window (tree + sheet + inspector + tools) | user | Find has split panes; combo window to discuss |
 | P15 | Activity light + activity window (only if cheap) | user | done alpha.11 (status bar dot: orange = network, blue = local disk; event-driven from the I/O logs, max 4 updates/s, nothing runs when idle; tooltip = what PhotoLab is busy with). Activity window: later, if wanted |
 | P16 | FTP: PhotoLab 1's FTP logic (ftp_client.py / ftp_tree.py - PhotoLab 2 had none) (more reliable than Find's), opened in a pane / window like any folder, every FTP pane with PhotoLab 2's read-only console at the bottom | PL2 + user | alpha.15: Find's FTP kept (it already opens in a pane like any folder; the add-server problem was not a bug) + PhotoLab 1's read-only console under every FTP pane (curl -v traffic, password masked, 2000 lines; T-SAFE-66). alpha.16: console in a split view. alpha.17: one kept-open control connection per server (FTPSession, POSIX sockets, EPSV/PASV, PL1's reconnect budget of 3) for listings and commands, curl kept for transfers and as fallback; --ftptest in CI against pyftpdlib |
@@ -81,6 +90,68 @@ Each item: verify Find's version first (keep it if it is as good), else port.
 Claude writes the code; the user tests builds on real Macs (10.13 Intel, Intel 11+, Apple
 Silicon) and reports by retyping short reports. Every push runs CI; nothing is called done
 until CI is green. Releases are small, each with a <= 5-minute test checklist in docs/CHANGES.md.
+
+## 7. Lab network: sync and server mode (P20, P21)
+
+- **Local databases on every Mac** (SQLite, in PhotoLab's own folder): thumbnail/preview cache
+  index, metadata index, face database, later AI results. Never one SQLite file on a share
+  written by several Macs (SMB locking is not reliable).
+- **Changes are records in a log** on the Mac that made them: (origin Mac id, sequence number,
+  hybrid logical clock, table, key, fields). Peers pull each other's new records every few
+  seconds (and right away when told something changed); everything converges within a minute.
+  Newest change wins per field (hybrid logical clock: wrong Mac clocks do not reorder changes).
+- **Finding peers**: Bonjour (dns_sd / NetService, 10.13+; no Network.framework). Transport: TCP,
+  POSIX sockets, length-prefixed JSON frames (docs/PROTOCOL.md). Every Mac says its protocol
+  version; incompatible peers are listed, not used.
+- **Pairing**: a lab code entered once per Mac; peers prove they know it (HMAC challenge) before
+  anything is exchanged. Nothing answers on the network without it.
+- **Server mode** (a switch on the Mac that hosts the drive): it watches the drive with local
+  FSEvents and tells clients what changed; it makes thumbnails and previews and does metadata
+  reads and writes locally when a client asks (through FileOperations, the same checked writer),
+  and returns only the result. Clients map their share to the server's local path (volume UUID /
+  share name) and ask it first; no answer within the timeout -> they do it themselves over the
+  share, as today. A resource setting caps the server's work for others ("use everything", 50%,
+  25%) and runs it below the person at the keyboard.
+- **Serverless** = nobody has the switch on; peers still share caches and database changes.
+- Shared networking pieces (discovery, pairing, framing) are one module, so Justin's archives
+  server (P26) can use the same ones instead of a second network stack.
+
+## 8. Faces (P22)
+
+- **Engine in Swift**: onnxruntime's C API, loaded at run time; 1.8.1 for x86_64 (it runs on
+  10.13, proven by the face tool), a newer one for arm64 (11+), both asked for the 1.8 API
+  version. CPU only by default (the CoreML provider is the suspect for the garbled results the
+  face tool had on Apple Silicon); CoreML becomes a setting only after it matches the CPU.
+- **Models**: InsightFace buffalo_l (SCRFD detection, 106 2D and 68 3D landmarks, gender/age,
+  ArcFace w600k_r50), never in the repo. The face tool's pipeline is the reference: the Swift
+  engine must find the same faces and near-identical vectors (checked against Python output).
+- **Thresholds**: the face tool's tuned values are the defaults (match < 0.64 cosine distance,
+  detection score rules, 2D/3D eye check, eyes open > 0.262 / squint > 0.24). New: a margin over
+  the second-best person. Anything changed only after measuring on the user's data.
+- **Improvements over the face tool**: detect on a reduced picture, recognise from a
+  full-resolution crop (small faces in group shots); every stored face keeps where it came from,
+  who added / confirmed it and when (bad ones can be removed); no 30-face cap; unknown faces of a
+  job grouped so a person is named once; plain comparison with Accelerate (no FAISS at this size).
+- **Database**: the same tables at home and on the road. people (id, name, dates, deleted), faces
+  (id, person id, vector, model, source, box, scores, added by / at, confirmed), changes (for sync
+  and for merging back home). Road: SQLite file per Mac, synced between PhotoLabs on the subnet
+  (section 7). Home: a SQL server table set the sysadmin creates from the SQL file the migration
+  tool writes; merging a road file back home is a small Python tool at first.
+- **Migration**: a one-time Python tool reads the face tool's `facerecognition` table (or a pickle
+  / SQLite export) and writes a road file plus a SQL file for the new tables.
+- **Features**: Identify from Screen (hotkey + menu bar; macOS's own area selection, Screen
+  Recording permission on 10.15+), Identify from Camera (AVFoundation), faces and names on the
+  preview, review of unknowns, Auto Tag (Persons Shown through the checked writer; reference
+  folder of named faces), FaceGrabber, sorter, search for a person, database manager (rename,
+  merge, delete, backup). The face tool's Swapper is not carried over.
+
+## 9. Plugins (P23)
+
+- A plugin is a separate program PhotoLab starts (any language; Python first, in its own
+  environment), speaking JSON lines on stdin/stdout (docs/PROTOCOL.md): it says what it can do,
+  PhotoLab sends pictures (previews it already has) or paths, the plugin answers with results.
+- Plugins never change files: PhotoLab writes metadata, copies and moves (rule 3).
+- Every call has a timeout; a plugin that is missing, crashes or hangs never stops PhotoLab.
 
 ## Decision Log
 
@@ -114,4 +185,7 @@ until CI is green. Releases are small, each with a <= 5-minute test checklist in
 - 2026-11-28 - **Archives** (user): Find Anything's indexes are read where they are (its data folder or added .saindex/.sqlite3 files), read-only, never copied, imported or converted; Find Anything keeps scanning. Shown through PhotoLab's own browsing as a virtual place (/.photolab-archives/<index>/<folder>) that does not exist on disk, so no PhotoLab command can touch a real file through it; files open from their real place only when the drive is connected. Not in the brain: it is browsing the user waits on (Swift, Archives queue). SQLite 3.54.1 bundled (Vendor/SQLite) because 10.13's SQLite cannot read FTS5 trigram tables; opened only with SQLITE_OPEN_READONLY (+ immutable fallback) and query_only - tools/check_mutations.sh refuses any write-capable SQLite open (E-GUARD-3). Find Anything's own UI is not ported (user: use PhotoLab's browsing).
 - 2026-11-28 - Ingest runs as jobs (IngestManager): several cards at once, each on its own queue; cards started while others run form one session sharing the folder {seqn} (run number) and one shot counter (never a number twice; kept as it goes). Destination names are reserved across jobs under one lock. Ingest Status is a floating panel; finished ingests are kept in the app's settings until cleared. Auto-ingest on card mount uses the current settings or a chosen ingest preset. Card erase: S7.
 - 2026-11-28 - Docking windows (user, alpha.24): a window dragged by its title bar and held over another window's top bar adds its panes (tabs, history, view mode) to that window; detected by polling the pointer while the button is down after windowWillMove (works with the system's server-side window dragging), 0.35 s hold before it arms. Archives numbers for Manage Indexes are counted on a separate utility queue and cached per index until its file changes.
+- 2026-11-28 - **No Python brain** (user + Claude): app, lab network and face engine in Swift; Python only for plugins and one-time tools (sections 3, 7-9). Why: one runtime to package for 10.13 / Intel / Apple Silicon; server mode and sync need the work in-process; the face tool's DB format (pickles) no longer binds us because a one-time migration is accepted.
+- 2026-11-28 - Lab network as section 7: local SQLite per Mac, change log + hybrid logical clocks, Bonjour, TCP + length-prefixed JSON, pairing by lab code, server mode with fallback and a resource cap. Archives stay Justin's (read-only Find Anything indexes, local per Mac); his archives server (P26) uses the same network module.
+- 2026-11-28 - Faces as section 8: onnxruntime C API (1.8.1 x86_64 for 10.13, newer arm64), CPU by default, buffalo_l, the face tool as the numerical reference and its thresholds as defaults; new database with provenance, migrated once.
 - Earlier PhotoLab 2 decisions that still hold as intent (and are re-checked when the feature is ported): sets = PL1's GROUPABLE_EXTENSIONS; XMP:ColorClass master with xmp:Label in step; thumbnails 256 px from embedded previews; one preview mode (cheapest embedded >= ~1000 px, no RAW decode for the screen, Decode Full Image on request); preview reads wait for a selection-rest delay; tags read only for rows on screen.

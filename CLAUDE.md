@@ -3,7 +3,7 @@
 Read `docs/PLAN.md` before doing anything. Since 2026-11-27 the code base is **Find 0.18.16**
 (a coworker's app, adopted as the one codebase) renamed PhotoLab; PhotoLab 2 0.9.2 is kept on the
 branch `archive/pl2-0.9.2` (also tag `pl2-0.9.2` locally) - port from it, don't merge it. It holds the architecture, the PhotoLab 1 feature
-verdicts, the phases and the Decision Log. `docs/PROTOCOL.md` is the app↔brain contract.
+verdicts, the phases and the Decision Log. `docs/PROTOCOL.md` holds the peer (PhotoLab↔PhotoLab) and plugin protocols.
 
 ## Ground rules
 
@@ -15,9 +15,10 @@ verdicts, the phases and the Decision Log. `docs/PROTOCOL.md` is the app↔brain
    Not allowed in Swift: SwiftUI, Combine, async/await, actors, `some`/opaque result types
    in public API, Network.framework, any API newer than 10.13 unless behind
    `if #available(macOS X, *)` with a 10.13 fallback. Concurrency = GCD + OperationQueue.
-2. **Swift vs Python:** Swift for everything the user waits on. Python ("brain") only for:
-   shared cache + sync, metadata DB/search, ingest, stationery/templates, AI. The app must
-   work when the brain is down; every brain call has a timeout and a fallback.
+2. **Swift vs Python:** Swift for the app, the lab network (sync, server mode) and the face
+   engine (PLAN.md sections 7-8, decided 2026-11-28: no Python "brain"). Python only for
+   plugins (the user's own tools, PLAN.md section 9) and one-time tools (migrations). Plugins
+   never change files; every plugin call has a timeout and a fallback.
 3. **File safety:** only `Sources/Core/FileOperations.swift`, `Sources/Core/AppFiles.swift`
    and `Sources/Darwin/DarwinPlatform.swift` may change files (Find's rule, kept). `tools/check_mutations.sh`
    enforces it; never weaken the script to make a build pass. Trash, never delete (exceptions: erasing a card after a fully checked ingest the user opted into - PLAN.md S7; shares without a Trash, after
@@ -27,7 +28,7 @@ verdicts, the phases and the Decision Log. `docs/PROTOCOL.md` is the app↔brain
 5. **Done means CI is green.** Push, read the workflow result (`gh run list`, `gh run view
    --log-failed`), fix, repeat. Never tell the user something works if CI did not build and
    self-test it. Swift cannot be compiled in Claude's Linux workspace; Python can — run
-   `python3 -m pytest brain/tests` locally before pushing.
+   Python tests (plugins, migration tools) locally before pushing.
 6. **Small releases.** Each release: bump `VERSION`, add a section to `docs/CHANGES.md` with
    a ≤5-minute test checklist for the user, covering the three test Macs when relevant.
 7. **Logs:** ASCII, one fact per line, stable codes `E-AREA-n` / `W-AREA-n`. User-visible
@@ -64,7 +65,7 @@ Sources/Core      platform-independent logic (much of it tested on Linux by Find
 Sources/Darwin    macOS-only code: BulkLister, DarwinPlatform (the only primitives that change
                   files), ExifToolServer, ImageMeta, PhotoSelfTest
 Resources         exiftool (bundled, run by /usr/bin/perl), PhotoLab.iconset
-brain/            Python helper (package photolab_brain, tests/) - not wired into the Find base yet
+brain/            old Python helper from PhotoLab 2 - not wired in; replaced by plugins (PLAN.md 9)
 shared/           data shared by both sides (field definitions, test vectors)
 profiles/         build profiles
 tools/            build + guard scripts

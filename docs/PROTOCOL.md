@@ -1,38 +1,50 @@
-# App ↔ Brain protocol (v1)
+# PhotoLab protocols (draft v1)
 
-Transport: Unix domain socket. Default path
-`~/Library/Application Support/PhotoLab2/brain.sock` (the app passes `--socket <path>`).
-Framing: one JSON object per line, UTF-8, `\n`-terminated. Max line 16 MiB.
+Two protocols. Both: UTF-8 JSON, one message per frame, versioned with a `protocol` number.
+Adding a method or a field is backwards compatible; removing or changing one bumps `protocol`.
+Every request has a timeout on the asking side, which carries on without the answer when it
+expires. Error codes: `E-NET-n` (peer), `E-PLUGIN-n` (plugin).
 
-## Messages
+## 1. Peer protocol (PhotoLab <-> PhotoLab, PLAN.md section 7)
 
-Request (app → brain):
-```json
-{"id": 7, "method": "ping", "params": {}}
-```
-Response:
-```json
-{"id": 7, "result": {"pong": true, "brain_version": "0.0.1", "protocol": 1, "python": "3.11.9"}}
-{"id": 7, "error": {"code": "E-BRAIN-1", "message": "unknown method: foo"}}
-```
-Event (brain → app, no id):
-```json
-{"event": "cache.updated", "params": {"folder": "/Volumes/Share/Job"}}
-```
+- Discovery: Bonjour service `_photolab._tcp`, TXT record `v=<protocol>`, `id=<mac id>`,
+  `server=0|1`, `name=<computer name>`.
+- Transport: TCP (POSIX sockets). Frame = 4-byte big-endian length + JSON (max 16 MiB; bulk
+  data such as a thumbnail follows its JSON header as a second frame of raw bytes).
+- Handshake: `hello` {protocol, id, name, server, nonce} both ways; then `prove`
+  {hmac(lab code, other side's nonce)}. Until both proofs check out, nothing else is answered.
+  Peers with another `protocol` are listed in the status, not used.
 
-Rules:
-- `id` is a positive integer chosen by the app, unique per connection.
-- The app applies its own timeout to every request (default 2 s; see each method) and
-  carries on without the answer when it expires.
-- Unknown methods → `E-BRAIN-1`. Bad params → `E-BRAIN-2`. Internal failure → `E-BRAIN-3`.
-- Adding a method or a field is backwards compatible. Removing or changing one bumps
-  `protocol`.
+| Method | Params | Result | Timeout |
+|---|---|---|---|
+| `hello` | protocol, id, name, server, nonce | the same, from the other side | 3 s |
+| `prove` | hmac | ok | 3 s |
+| `changes.since` | origin -> last sequence seen, for each origin | records (origin, seq, hlc, table, key, fields), more=true/false | 5 s |
+| `changes.notify` | origin, seq | - (event: "pull me") | - |
+| `server.paths` | - | the volumes it serves (uuid, share name, local root) | 3 s |
+| `server.thumbnail` | path (server-local), size, stamp | header + JPEG bytes, or not-found | 10 s |
+| `server.preview` | path, max pixels, stamp | header + JPEG bytes | 20 s |
+| `server.meta.read` | paths | values per path | 10 s |
+| `server.meta.write` | items (path, change), client id | per item: done / failed + reason | 60 s |
+| `server.events` | since token | changed folders (from FSEvents) | 5 s |
 
-## Methods
+Server-side writes go through FileOperations like local ones (CLAUDE.md rule 3).
 
-| Method | Params | Result | Timeout | Phase |
-|---|---|---|---|---|
-| `ping` | — | `pong`, `brain_version`, `protocol`, `python` | 2 s | 0 |
-| `shutdown` | — | `ok` (brain exits after replying) | 2 s | 0 |
+## 2. Plugin protocol (PhotoLab -> plugin process, PLAN.md section 9)
 
-More are added per phase (exif cache, thumbnails sharing, search, ingest, AI).
+- PhotoLab starts the plugin program and talks on its stdin/stdout: one JSON object per line
+  (`\n`-terminated, max 16 MiB). Pictures are passed as a path PhotoLab made (a preview or crop
+  in PhotoLab's cache folder), never a share path the plugin would read over the network.
+- Request `{"id": 7, "method": "...", "params": {...}}`; response `{"id": 7, "result": ...}` or
+  `{"id": 7, "error": {"code": "E-PLUGIN-2", "message": "..."}}`; event (no id)
+  `{"event": "progress", "params": {...}}`.
+
+| Method | Params | Result | Timeout |
+|---|---|---|---|
+| `describe` | protocol | name, version, protocol, capabilities [{id, title, inputs, outputs}] | 10 s |
+| `run` | capability, inputs | outputs (capability-defined) | per capability |
+| `cancel` | id of the running request | ok | 2 s |
+| `shutdown` | - | ok, then the plugin exits | 2 s |
+
+Plugins never change files; outputs that mean a change (names for Persons Shown, a folder to
+sort into) are carried out by PhotoLab.
