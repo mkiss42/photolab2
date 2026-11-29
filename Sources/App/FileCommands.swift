@@ -159,7 +159,26 @@ extension BrowserPane {
     /// 1.0.0-alpha.4: files go to their application in ONE request per application, so Photoshop opens
     /// a range of RAWs in one Camera Raw session instead of one Camera Raw dialog after another.
     /// `chosenApp` nil = each file's default application (looked up by type, never by reading the file).
-    func openFiles(_ files: [FileEntry], with chosenApp: String?) {
+    func openFiles(_ files0: [FileEntry], with chosenApp: String?) {
+        if files0.isEmpty { return }
+        // 1.0.0-alpha.22 Archives: an index entry opens the real file, when its drive is connected.
+        var files: [FileEntry] = []
+        var offline: [String] = []
+        for f in files0 {
+            guard ArchiveCatalog.isArchive(f.path) else { files.append(f); continue }
+            let cat = ArchiveCatalog.shared
+            if let real = cat.realPath(f.path), let (ix, _) = cat.resolve(f.path), cat.isOnline(ix) {
+                files.append(FileEntry(name: f.name, path: real, kind: f.kind, size: f.size, modified: f.modified, created: f.created,
+                                       isHidden: false, linkToDirectory: false, device: 0, inode: 0, permissions: f.permissions))
+            } else {
+                offline.append(cat.resolve(f.path)?.0.name ?? "its drive")
+            }
+        }
+        if !offline.isEmpty {
+            let names = Array(Set(offline)).sorted().map { "\u{201C}\($0)\u{201D}" }.joined(separator: ", ")
+            showMessage(offline.count == 1 ? "This file's drive isn't connected" : "\(offline.count) files are on drives that aren't connected",
+                        "Connect \(names) to open \(offline.count == 1 ? "it" : "them"). Archives shows what Find Anything indexed; nothing was changed.")
+        }
         if files.isEmpty { return }
         let paths = files.map { $0.path }
         let groups = chosenApp.map { OpenGroups.all(paths, app: $0) }

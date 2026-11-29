@@ -1,5 +1,42 @@
 # Changes
 
+## 1.0.0-alpha.22 — Archives: Find Anything's indexes in the sidebar (read-only)
+
+- **Archives** (new row at the top of the sidebar): every drive and folder indexed by Find Anything,
+  browsable and searchable even when the drive is not connected. It uses PhotoLab's own browsing:
+  list and thumbnail views, tabs, Back / Forward / Up, the path bar ("Archives > drive > folder"),
+  sorting, Cmd-F filter, and Space shows the thumbnail Find Anything saved (RAW: its JPEG's).
+- Your existing indexes are used as they are, where they are (~/Library/Application Support/Find
+  Anything): no rescan, nothing copied or converted. Find Anything keeps scanning; Archives always
+  shows its latest index. **Read-only**: PhotoLab never changes an index or a file there (its own
+  SQLite opens them read-only; the build checks no other way exists; Self-Test T-ARCH-15).
+- **Search** in Archives (the search field): Find Anything's search and words - type:nef  camera:z8
+  lens:24-70  kw:wedding  rating:4  date:2026-09..2026-10 - also inside documents. At the top of
+  Archives: all indexes; inside one: that index, below the folder shown.
+- **Manage Indexes...** (top bar, only in Archives): which indexes are shown (Show), item counts,
+  last scan, thumbnails; Add Find Anything Folder... (e.g. one copied from another Mac) and Add
+  Index File... (.saindex exports - thumbnails included - or .sqlite3); Remove takes a source off
+  PhotoLab's list only.
+- Double-click a file: it opens from its drive when that drive is connected; otherwise PhotoLab says
+  which drive to connect. Rename, Trash, copy, move, drag out and metadata edits are off in Archives.
+- Thumbnails of the Archives are not copied into PhotoLab's thumbnail cache.
+- New self-test --archivetest (in CI): a Find Anything 2.1 library and export in its exact format;
+  browsing, search, thumbnails, hidden indexes, and that no file changes by a single byte.
+
+Test checklist (5 minutes; the office iMac with Find Anything's indexes):
+[ ] 1  Sidebar: "Archives" at the top. Click it: one folder per indexed drive, the status line says
+       how many and how many are connected now. Top bar: "Manage Indexes..." button.
+[ ] 2  Open a drive that is NOT connected, go a few folders deep: folders and files as indexed;
+       the path bar says Archives > drive > folder; Back / Up work.
+[ ] 3  Cmd-2 (thumbnails): the pictures Find Anything saved show; Space on a RAW shows its picture.
+[ ] 4  Search "DSC_0" at the top of Archives: matches from all drives, Folder column readable.
+       Then: type:nef rating:4   and   camera:z8   and a word from inside a document.
+[ ] 5  Double-click a file on a connected drive: it opens in its app. On a disconnected drive:
+       the message names the drive. Cmd-Delete / rename: nothing happens (beep or greyed out).
+[ ] 6  Manage Indexes...: counts and last scans fill in; untick one, Done: it is gone from Archives;
+       tick it again: back. (Optional) Add Index File... with a .saindex export.
+[ ] 7  Help > Run Safety Self-Check still all passed; Find Anything still opens and searches as before.
+
 ## 1.0.0-alpha.21 — Ingest
 
 - File > Ingest... (Cmd-G, as in Photo Mechanic): copies a memory card (found by its DCIM folder) or any

@@ -16,6 +16,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Prefs.registerDefaults()
         App.start()
         StatusMenu.shared = StatusMenu()   // PhotoLab: the menu bar icon
+        Archives.setup()                   // 1.0.0-alpha.22: Find Anything's indexes in the sidebar (read-only)
         _ = App.launched
         // 0.17.1: keep what happened if Find ever stops unexpectedly; offer last time's report.
         let pending = Paths.join(App.files.logsDir, "crash-pending.txt")

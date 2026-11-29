@@ -100,6 +100,8 @@ enum ImageMeta {
     /// Thumbnails never wait for a slow full read (Photoshop): saved preview or Photoshop's own thumbnail.
     /// PhotoLab: kept on disk between launches (Caches/PhotoLab/Thumbs) when size and date are given.
     static func thumbnail(path: String, maxPixels: Int, size: Int64? = nil, modified: Double? = nil) -> CGImage? {
+        // 1.0.0-alpha.22 Archives: the thumbnail Find Anything stored in its index (nothing else is read).
+        if ArchiveCatalog.isArchive(path) { return ArchiveThumbs.data(path).flatMap { decodeStored($0) } }
         if let sz = size, let m = modified, let store = App.thumbs {
             let key = path + "|\(maxPixels)"
             if let d = store.get(path: key, size: sz, modified: m), let img = decodeStored(d) { return img }
@@ -140,6 +142,11 @@ enum ImageMeta {
     /// PhotoLab: the camera's/Photoshop's embedded JPEGs come first - the smallest that is big enough,
     /// read through the shared reader (CameraPreviews); ImageIO also reads through it.
     static func preview(path: String, maxPixels: Int, allowSlow: Bool = true, size: Int64? = nil, modified: Double? = nil) -> (image: CGImage, source: String)? {
+        // 1.0.0-alpha.22 Archives: the stored thumbnail is all there is (the drive may be offline).
+        if ArchiveCatalog.isArchive(path) {
+            guard let img = ArchiveThumbs.data(path).flatMap({ decodeStored($0) }) else { return nil }
+            return (img, "thumbnail saved in the Find Anything index")
+        }
         let url = NSURL(fileURLWithPath: path)
         let ext = Paths.fileExtension(path).lowercased()
         var serr: Int32 = 0

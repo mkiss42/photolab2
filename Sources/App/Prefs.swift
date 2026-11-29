@@ -222,8 +222,9 @@ enum Prefs {
     }
 
     /// Sidebar sections: fav, freq, recent, dev, net.
-    static let allSections = ["fav", "freq", "recent", "dev", "srv", "net"]
-    static let sectionTitles = ["fav": "Favorites", "freq": "Frequent", "recent": "Recent", "dev": "Devices", "srv": "Servers", "net": "Network"]
+    // 1.0.0-alpha.22: "arc" = the Archives row (Find Anything's indexes), first; one row, no heading.
+    static let allSections = ["arc", "fav", "freq", "recent", "dev", "srv", "net"]
+    static let sectionTitles = ["arc": "Archives", "fav": "Favorites", "freq": "Frequent", "recent": "Recent", "dev": "Devices", "srv": "Servers", "net": "Network"]
 
     static var sidebarOrder: [String] {
         get {

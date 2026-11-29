@@ -65,6 +65,11 @@ final class PathBarView: FillView, NSTextFieldDelegate {
     }
 
     func setPath(_ p: String) {
+        // 1.0.0-alpha.22 Archives: "Archives > drive > folder" (virtual paths: clickable, not draggable).
+        if ArchiveCatalog.isArchive(p) {
+            setCrumbs(ArchiveCatalog.shared.crumbs(p), editText: ArchiveCatalog.shared.displayPath(p))
+            return
+        }
         path = p
         customCrumbs = nil
         if !isEditing { rebuild() }

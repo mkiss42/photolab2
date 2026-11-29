@@ -119,6 +119,8 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
     private var backButton: ThemedButton!
     private var forwardButton: ThemedButton!
     private var upButton: ThemedButton!
+    /// 1.0.0-alpha.22: "Manage Indexes..." (Archives only).
+    var archiveButton: ThemedButton!
     private var tabBarHeight: NSLayoutConstraint!
     private var navRowHeight: NSLayoutConstraint!
     // PhotoLab: filter bar and path bar position.
@@ -263,7 +265,11 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
         backButton = makeButton("\u{2190}", self, #selector(goBack(_:)), tip: "Back (Cmd-[)")
         forwardButton = makeButton("\u{2192}", self, #selector(goForward(_:)), tip: "Forward (Cmd-])")
         upButton = makeButton("\u{2191}", self, #selector(goUp(_:)), tip: "Enclosing Folder (Cmd-Up)")
-        let navStack = NSStackView(views: [backButton, forwardButton, upButton])
+        // 1.0.0-alpha.22 Archives: shown only while the pane is in Archives.
+        archiveButton = makeButton("Manage Indexes\u{2026}", self, #selector(manageArchiveIndexes(_:)),
+                                   tip: "Add or remove the Find Anything indexes shown in Archives")
+        archiveButton.isHidden = true
+        let navStack = NSStackView(views: [backButton, forwardButton, upButton, archiveButton])
         navStack.orientation = .horizontal
         navStack.spacing = 10
         navRow.addSubview(navStack)
@@ -660,7 +666,8 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
     }
 
     private func updateTabBar() {
-        let titles = tabs.map { Paths.lastComponent($0.path) == "/" ? "Computer" : Paths.lastComponent($0.path) }
+        let titles = tabs.map { ArchiveCatalog.isArchive($0.path) ? ArchiveCatalog.shared.title($0.path)
+            : (Paths.lastComponent($0.path) == "/" ? "Computer" : Paths.lastComponent($0.path)) }
         tabBar.setTabs(titles, active: active)
         // A contact sheet window always shows its tabs (they name the folders).
         let show = tabs.count > 1 || isContactSheet
@@ -751,7 +758,7 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
         showLoadingSoon()
         pathBar.setPath(path)
         csPathField.stringValue = path
-        Prefs.noteVisit(path)
+        if !ArchiveCatalog.isArchive(path) { Prefs.noteVisit(path) }   // alpha.22: Archives stay out of Recent / Frequent
         if isFocused { host?.paneChangedFolder(self) }
         updateNavButtons()
         updateTabBar()
@@ -795,6 +802,7 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
 
     private func updateNavButtons() {
         guard active < tabs.count else { return }
+        archiveButton.isHidden = !ArchiveCatalog.isArchive(currentPath) || isFTP
         if let b = ftpBrowser {
             backButton.isEnabled = true
             forwardButton.isEnabled = b.canGoForward
@@ -810,6 +818,7 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
     var folderTitle: String {
         if let b = ftpBrowser { return b.title }
         let p = currentPath
+        if ArchiveCatalog.isArchive(p) { return ArchiveCatalog.shared.title(p) }
         return p == "/" ? "Computer" : Paths.lastComponent(p)
     }
 
@@ -1097,7 +1106,8 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
         let ticket = currentPath
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
             guard let s = self, s.currentPath == ticket, s.list.loading, s.list.rootCount == 0, s.ftpBrowser == nil else { return }
-            s.overlay.stringValue = "Reading \(Paths.lastComponent(ticket))\u{2026}"
+            let name = ArchiveCatalog.isArchive(ticket) ? ArchiveCatalog.shared.title(ticket) : Paths.lastComponent(ticket)
+            s.overlay.stringValue = "Reading \(name)\u{2026}"
             s.overlay.textColor = ThemeManager.shared.secondaryText
             s.overlay.isHidden = false
             s.loadingSpinner.startAnimation(nil)
@@ -1116,6 +1126,16 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
             setSpinner(b.refreshing || b.busy)
             statusLabel.textColor = ThemeManager.shared.secondaryText
             statusLabel.stringValue = b.status
+            problemButton.isHidden = true
+            updateNavButtons()
+            return
+        }
+        if list.virtualFolder {
+            // 1.0.0-alpha.22 Archives: what the index says about this folder.
+            statusLabel.textColor = ThemeManager.shared.secondaryText
+            statusLabel.stringValue = list.virtualStatus
+            let sel = list.table.selectedRowIndexes.count
+            if sel > 0 { statusLabel.stringValue += "  \u{00B7}  \(sel) selected" }
             problemButton.isHidden = true
             updateNavButtons()
             return

@@ -126,6 +126,14 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
     /// "Similar to" searches show how close each match is.
     var showMatchColumn = false
 
+    /// 1.0.0-alpha.22 Archives: folders that are not on disk (Find Anything indexes). A path the source
+    /// handles is listed by it (off the main thread) and shown like search results, without the Folder
+    /// column; nothing reads the disk, watches or expands it.
+    static var virtualSource: VirtualFolderSource?
+    private(set) var virtualFolder = false
+    /// Status line of the virtual folder shown.
+    private(set) var virtualStatus = ""
+
     var onLoaded: (() -> Void)?
     /// 0.17: a remembered network listing is being checked in the background (spinner bottom right).
     var onBackgroundCheck: ((Bool) -> Void)?
@@ -394,7 +402,7 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
 
     var visibleColumnIDs: Set<String> {
         var v = Set(Prefs.visibleColumns)
-        if resultsMode { v.insert("folder") } else { v.remove("folder") }
+        if resultsMode && !virtualFolder { v.insert("folder") } else { v.remove("folder") }
         if resultsMode && showMatchColumn { v.insert("match") } else { v.remove("match") }
         return v
     }
@@ -509,8 +517,13 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
 
     func load(_ newPath: String, selectPaths: [String], showHidden: Bool) {
         if newPath != path { wantSelected = []; pendingSelect = [] }
+        if let v = FileListController.virtualSource, v.handles(newPath) {
+            loadVirtual(newPath, selectPaths: selectPaths, source: v)
+            return
+        }
         if resultsMode {
             resultsMode = false
+            virtualFolder = false
             applyVisibleColumns()
         }
         token += 1
@@ -673,7 +686,7 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
     }
 
     func reload(showHidden: Bool) {
-        if resultsMode || path.isEmpty { return }
+        if (resultsMode && !virtualFolder) || path.isEmpty { return }
         load(path, selectPaths: [], showHidden: showHidden)
     }
 
@@ -1074,12 +1087,49 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
         }
     }
 
+    // MARK: Virtual folders (Archives)
+
+    private func loadVirtual(_ newPath: String, selectPaths: [String], source: VirtualFolderSource) {
+        let same = newPath == path
+        let keep = selectPaths.isEmpty && same ? selectedPaths() : selectPaths
+        token += 1
+        let myToken = token
+        stopWatching()
+        TagWatcher.shared.watch(owner: self, folder: nil)
+        path = newPath
+        resultsMode = true
+        virtualFolder = true
+        virtualStatus = "Reading the index\u{2026}"
+        applyVisibleColumns()
+        loading = true
+        if !same {
+            retire(roots)
+            roots = []
+            expandedPaths.removeAll()
+            result = FolderReadResult()
+            table.reloadData()
+            table.scrollToTop()
+        }
+        source.list(newPath) { [weak self] entries, status in
+            guard let me = self, me.token == myToken else { return }
+            me.virtualStatus = status
+            me.retire(me.roots)
+            me.roots = Listing.sorted(entries, by: me.currentSort, kindOf: KindCache.shared.kind).map { FileNode($0, parent: nil) }
+            me.loading = false
+            me.table.reloadData()
+            me.select(paths: keep, scroll: !keep.isEmpty)
+            me.onRootsChanged?()
+            me.onLoaded?()
+        }
+    }
+
     // MARK: Search results
 
     func beginResults() {
         token += 1
         stopWatching()
         resultsMode = true
+        virtualFolder = false
         loading = true
         retire(roots)
         roots = []
@@ -1329,8 +1379,9 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
             let d = e.matchDistance
             v.textField?.stringValue = d < 0 ? "" : (d == 0 ? "exact" : "\(d) typo\(d == 1 ? "" : "s")")
         case "folder":
-            v.textField?.stringValue = Paths.parent(e.path)
-            v.toolTip = Paths.parent(e.path)
+            let parent = FileListController.virtualSource?.displayPath(Paths.parent(e.path)) ?? Paths.parent(e.path)
+            v.textField?.stringValue = parent
+            v.toolTip = parent
         case "modified":
             v.textField?.stringValue = dateText(e.modified, width: col.width)
         case "created":
@@ -1445,6 +1496,7 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
     /// Dragging files (to folders in Find, to other panes, the sidebar, or other apps).
     func outlineView(_ outlineView: NSOutlineView, pasteboardWriterForItem item: Any) -> NSPasteboardWriting? {
         guard let n = item as? FileNode else { return nil }
+        if ArchiveCatalog.isArchive(n.path) { return nil }   // 1.0.0-alpha.22: Archives entries are not files
         return NSURL(fileURLWithPath: n.path)
     }
 
@@ -1502,4 +1554,12 @@ final class AtomicInt {
             lock.unlock()
         }
     }
+}
+
+/// 1.0.0-alpha.22: a place whose folders are not on disk (Archives). `list` answers on the main thread.
+protocol VirtualFolderSource: AnyObject {
+    func handles(_ path: String) -> Bool
+    func list(_ path: String, completion: @escaping ([FileEntry], String) -> Void)
+    /// Readable form of a virtual path (the path itself for other paths).
+    func displayPath(_ path: String) -> String
 }

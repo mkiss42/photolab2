@@ -282,23 +282,26 @@ final class FastPreview: NSObject, NSWindowDelegate {
         let sizeText = e.size >= 0 ? Listing.sizeText(e.size) : ""
         let ext = e.ext.lowercased()
 
-        if ext != "pdf" { restoreWindowShape() }
+        // 1.0.0-alpha.22 Archives: only the thumbnail stored in the index can be shown (the file itself
+        // may be on a drive that is not connected), so every kind goes the picture way.
+        let archived = ArchiveCatalog.isArchive(e.path)
+        if ext != "pdf" || archived { restoreWindowShape() }
         if e.kind == .directory || e.isFolderLike {
             showInfoCard(e, gen: gen)
             caption.stringValue = [e.name, position].filter { !$0.isEmpty }.joined(separator: "  \u{00B7}  ") + extra
             return
         }
-        if ext == "pdf" {
+        if ext == "pdf" && !archived {
             showPDF(e.path)
             caption.stringValue = [e.name, sizeText, "PDF", position].filter { !$0.isEmpty }.joined(separator: "  \u{00B7}  ") + extra
             return
         }
-        if FastPreview.textExts.contains(ext) {
+        if FastPreview.textExts.contains(ext) && !archived {
             showText(e.path)
             caption.stringValue = [e.name, sizeText, position].filter { !$0.isEmpty }.joined(separator: "  \u{00B7}  ") + extra
             return
         }
-        if FastPreview.videoExts.contains(ext) || FastPreview.audioExts.contains(ext) {
+        if (FastPreview.videoExts.contains(ext) || FastPreview.audioExts.contains(ext)) && !archived {
             showMedia(e.path)
             caption.stringValue = [e.name, sizeText, position].filter { !$0.isEmpty }.joined(separator: "  \u{00B7}  ") + extra
             return

@@ -1028,6 +1028,7 @@ final class ThumbnailGrid: NSView {
     private func beginFileDrag(event: NSEvent, at start: NSPoint) {
         let idx = Array(selection).filter { $0 < entries.count }
         if idx.isEmpty { return }
+        if idx.contains(where: { ArchiveCatalog.isArchive(entries[$0].path) }) { return }   // alpha.22 Archives: not files
         var items: [NSDraggingItem] = []
         let visible = visibleRect
         for (n, i) in idx.enumerated() {

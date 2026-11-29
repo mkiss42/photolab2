@@ -7,6 +7,7 @@
 //   --searchtest  run the Search Self-Test the same way
 //   --indextest   run the Index Self-Test the same way
 //   --phototest   run the Photo Metadata Self-Test (exit 0 passed, 1 warnings, 2 a file changed)
+//   --archivetest run the Archives Self-Test (Find Anything indexes, read-only; exit 0 passed)
 
 import AppKit
 
@@ -55,6 +56,18 @@ if arguments.contains("--indextest") {
     let text = t.run(appVersion: App.version, systemInfo: App.systemInfo)
     App.files.writeText(text, to: Paths.join(App.files.logsDir, "indextest-\(Ascii.fileStamp()).txt"))
     App.log.info("Command-line index self-test: passed \(t.passed), failed \(t.failed)")
+    App.log.flush()
+    print(text, terminator: "")
+    exit(t.failed == 0 ? 0 : 1)
+}
+
+if arguments.contains("--archivetest") {
+    // 1.0.0-alpha.22: Archives (Find Anything indexes, read-only).
+    App.start()
+    let t = ArchiveSelfTest(files: App.files)
+    let text = t.run(appVersion: App.version, systemInfo: App.systemInfo)
+    App.files.writeText(text, to: Paths.join(App.files.logsDir, "archivetest-\(Ascii.fileStamp()).txt"))
+    App.log.info("Command-line archives self-test: passed \(t.passed), failed \(t.failed)")
     App.log.flush()
     print(text, terminator: "")
     exit(t.failed == 0 ? 0 : 1)

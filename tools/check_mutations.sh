@@ -20,5 +20,14 @@ for f in $(find Sources -name '*.swift' | sort); do
     BAD=1
   fi
 done
-if [ $BAD = 0 ]; then echo "GUARD OK only FileOperations, AppFiles and DarwinPlatform change files"; fi
+# 1.0.0-alpha.22: SQLite is opened read-only only (Archives). No write-capable open anywhere; an
+# in-memory database (the self-test's fixture, written to disk by AppFiles) is the only other open.
+SQLHITS=$(grep -nE 'SQLITE_OPEN_READWRITE|SQLITE_OPEN_CREATE|sqlite3_open16|sqlite3_open\(' $(find Sources -name '*.swift' | sort) \
+  | grep -vE ':[0-9]+:\s*//' | grep -vE 'sqlite3_open\(":memory:"' || true)
+if [ -n "$SQLHITS" ]; then
+  echo "E-GUARD-3 SQLite may only be opened read-only (or in memory):"
+  echo "$SQLHITS" | sed 's/^/E-GUARD-3 /'
+  BAD=1
+fi
+if [ $BAD = 0 ]; then echo "GUARD OK only FileOperations, AppFiles and DarwinPlatform change files; SQLite read-only"; fi
 exit $BAD

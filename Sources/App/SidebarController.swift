@@ -109,6 +109,10 @@ final class SidebarController: NSObject, NSTableViewDataSource, NSTableViewDeleg
         for section in Prefs.sidebarOrder where !hidden.contains(section) {
             var places: [(String, String)] = []
             switch section {
+            case "arc":
+                // 1.0.0-alpha.22: Archives - one row, like a button (no heading).
+                list.append(.place(title: ArchiveCatalog.title, path: ArchiveCatalog.root, section: "arc"))
+                continue
             case "fav":
                 // 0.17.2: a favourite can have its own name (shown here only); FTP folders are favourites too.
                 let names = Prefs.favoriteNames
@@ -174,7 +178,8 @@ final class SidebarController: NSObject, NSTableViewDataSource, NSTableViewDeleg
         syncing = true
         var found = -1
         for (i, it) in items.enumerated() {
-            if case .place(_, let p, _) = it, p == path {
+            // 1.0.0-alpha.22: anywhere inside Archives marks the Archives row.
+            if case .place(_, let p, _) = it, p == path || (p == ArchiveCatalog.root && ArchiveCatalog.isArchive(path)) {
                 found = i
                 break
             }
@@ -305,7 +310,7 @@ final class SidebarController: NSObject, NSTableViewDataSource, NSTableViewDeleg
 
     private func dropPath(_ row: Int) -> String? {
         guard row >= 0, row < items.count else { return nil }
-        if case .place(_, let path, _) = items[row] { return FTPFavorite.isFavorite(path) ? nil : path }
+        if case .place(_, let path, _) = items[row] { return FTPFavorite.isFavorite(path) || ArchiveCatalog.isArchive(path) ? nil : path }
         if case .server(_, let open, _) = items[row] { return open }   // only when connected
         return nil
     }
@@ -388,6 +393,12 @@ final class SidebarController: NSObject, NSTableViewDataSource, NSTableViewDeleg
             }
             v.secondary = false
             v.textField?.stringValue = title
+            if path == ArchiveCatalog.root {
+                v.imageView?.image = namedImage("NSFolderSmart") ?? NSWorkspace.shared.icon(forFileType: "public.folder")
+                v.toolTip = "Archives: the drives and folders indexed by Find Anything, read-only (browse and search them even when they are not connected)"
+                v.applyTheme()
+                return v
+            }
             if FTPFavorite.isFavorite(path) {
                 v.imageView?.image = namedImage("NSNetwork") ?? IconCache.shared.icon(forPath: "/")
                 v.toolTip = FTPFavorite.tooltip(path)
@@ -535,6 +546,13 @@ final class SidebarController: NSObject, NSTableViewDataSource, NSTableViewDeleg
         if case .action = items[row] { return nil }
         guard case .place(let title, let path, let section) = items[row] else { return nil }
         let m = NSMenu()
+        if section == "arc" {
+            let open = NSMenuItem(title: "Open in New Tab", action: #selector(openInNewTab(_:)), keyEquivalent: "")
+            open.target = self
+            open.representedObject = path
+            m.addItem(open)
+            return m
+        }
         if section == "net", let v = VolumeRegistry.shared.volumes.first(where: { $0.path == path }), ServerList.entry(forMounted: v) != nil {
             let save = NSMenuItem(title: "Save as Server\u{2026}", action: #selector(saveAsServer(_:)), keyEquivalent: "")
             save.target = self

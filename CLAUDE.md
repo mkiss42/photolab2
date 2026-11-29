@@ -33,7 +33,7 @@ verdicts, the phases and the Decision Log. `docs/PROTOCOL.md` is the app↔brain
 7. **Logs:** ASCII, one fact per line, stable codes `E-AREA-n` / `W-AREA-n`. User-visible
    errors say what happened and that nothing was lost (when true).
 8. **Self-tests** live in the app and run in CI: `--selfcheck` (safety), `--searchtest`,
-   `--indextest`, `--phototest` (Find's). New core logic comes with a check in one of them; a
+   `--indextest`, `--phototest` (Find's), `--archivetest` (Archives). New core logic comes with a check in one of them; a
    check marked `safety: true` fails the build.
 9. **Decisions:** any new architectural choice → entry in the Decision Log in PLAN.md.
 10. **The repo is public.** Never put real paths, share/server/host names, user names, IP
@@ -68,5 +68,6 @@ brain/            Python helper (package photolab_brain, tests/) - not wired int
 shared/           data shared by both sides (field definitions, test vectors)
 profiles/         build profiles
 tools/            build + guard scripts
+Vendor/SQLite     SQLite 3.54.1 for Archives (Find Anything's FTS5 trigram indexes) - opened read-only only
 docs/             PLAN, PROTOCOL, CHANGES
 ```

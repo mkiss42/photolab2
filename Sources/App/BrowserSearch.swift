@@ -70,6 +70,11 @@ extension BrowserPane {
 
     func startSearch() {
         let q = search.query()
+        // 1.0.0-alpha.22 Archives: search Find Anything's indexes (its query language), not the disk.
+        if ArchiveCatalog.isArchive(currentPath) {
+            startArchiveSearch(q)
+            return
+        }
         let compiled: CompiledQuery
         do {
             compiled = try CompiledQuery(q)

@@ -72,7 +72,7 @@ jobs:
           hdiutil attach -nobrowse -mountpoint /tmp/pl PhotoLab.dmg
           cp -R /tmp/pl/PhotoLab.app ./PhotoLab.app
           hdiutil detach /tmp/pl
-          for t in selfcheck searchtest indextest phototest; do
+          for t in selfcheck searchtest indextest phototest archivetest; do
             ./PhotoLab.app/Contents/MacOS/PhotoLab --$t > $t.txt 2>&1; rc=$?
             echo "$t rc=$rc"; grep -E '^(FAIL|E-)' $t.txt | head -20
             if [ "$t" != phototest ] && [ $rc -ne 0 ]; then exit 1; fi

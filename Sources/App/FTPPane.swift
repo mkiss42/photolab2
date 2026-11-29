@@ -1113,9 +1113,22 @@ extension BrowserPane {
                                            "trashSelected:", "deleteImmediatelySelected:", "renameSelected:", "copyToOtherPane:", "copy:", "paste:", "newFolder:"]
 
     func paneAllows(_ item: NSMenuItem) -> Bool {
+        // 1.0.0-alpha.22 Archives: read-only - nothing that changes, copies, moves or reads the files.
+        if !isFTP, ArchiveCatalog.isArchive(currentPath), let a = item.action {
+            return !BrowserPane.archiveBlocked.contains(NSStringFromSelector(a))
+        }
         guard isFTP, let a = item.action else { return true }
         return BrowserPane.ftpCommands.contains(NSStringFromSelector(a))
     }
+
+    /// Commands that make no sense on index entries (they are not files on disk).
+    static let archiveBlocked: Set<String> = ["addToCopyQueue:", "compareFolders:", "compareSelected:", "compressSelected:", "copy:",
+                                              "copyTo:", "copyToOtherPane:", "deleteImmediatelySelected:", "duplicateSelected:",
+                                              "editMetadata:", "findAndReplace:", "findDuplicates:", "getInfo:", "makeAliasOfSelected:",
+                                              "makeContactSheet:", "metadataTemplate:", "moveHere:", "moveTo:", "moveToOtherPane:",
+                                              "newFolder:", "newFolderWithSelection:", "openInTerminal:", "paste:", "renameSelected:",
+                                              "showPackageContents:", "trashSelected:", "quickLook:", "addToSidebar:",
+                                              "openInContactSheet:", "openInContactSheetRecursive:", "copyInfoAsText:"]
 }
 
 
