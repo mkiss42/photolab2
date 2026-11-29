@@ -823,6 +823,7 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
         dragOpened.removeAll()
         for p in paths.sorted(by: { $0.count > $1.count }) {
             if let n = node(forPath: p), table.isItemExpanded(n) {
+                Log.shared?.info("DROP-T closing a folder the drag opened")
                 table.collapseItem(n)
                 expandedPaths.remove(p)
             }
@@ -858,7 +859,10 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
         let duringDrag = Date().timeIntervalSince(lastDropHover) < 1.5
         // 1.0.0-alpha.28 (user): a folder that opened by itself while something was dragged over it
         // closes again when the drag is over (it keeps the state it had).
-        if byUser && duringDrag { dragOpened.insert(node.path); scheduleDragCleanup() }
+        if byUser && duringDrag {
+            dragOpened.insert(node.path); scheduleDragCleanup()
+            Log.shared?.info("DROP-T a folder opened while dragging over it (closes again after the drag)")
+        }
         // Option-click on a triangle (or Option-Right) opens every subfolder too, like Finder.
         // Only for an expansion the user made; never for Find re-opening folders after a reload.
         if byUser && !duringDrag && NSEvent.modifierFlags.contains(.option) && !isUnderRecursive(node.path) {

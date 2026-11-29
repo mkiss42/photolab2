@@ -214,6 +214,8 @@ if [ "$WITH_SELFTEST" = 1 ]; then
   VOUT="$("$EXE" --version 2>&1)"
   note "version check: $VOUT"
   case "$VOUT" in PhotoLab*) ;; *) fail "E-BUILD-7" "the built app did not start" ;; esac
+  # alpha.30: the version the app shows (About, logs) must be the one in VERSION.
+  [ "$VOUT" = "PhotoLab $VERSION" ] || fail "E-BUILD-14" "the app says '$VOUT' but VERSION is $VERSION: update App.version in Sources/App/Services.swift"
   RUNNERS=("native")
   if [ "$(uname -m)" = "arm64" ] && arch -x86_64 /usr/bin/true >/dev/null 2>&1; then RUNNERS+=("x86_64"); fi
   for R in "${RUNNERS[@]}"; do

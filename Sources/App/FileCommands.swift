@@ -707,16 +707,22 @@ extension BrowserPane {
                   then: ((BatchReport) -> Void)? = nil) {
         var sources = picked
         var sidecarNotes: [String] = []
+        // alpha.30: how long each step before the move takes (ASCII, no names) - a slow drop shows where.
+        let t0 = Date()
+        func ms() -> Int { return Int(Date().timeIntervalSince(t0) * 1000) }
+        App.log.info("DROP-T start: \(picked.count) item(s), sidecars \(withSidecars ? "yes" : "no"), folders in memory \(FileDrag.photoDragFolders.count)")
         if withSidecars && Prefs.hideJPEGTwins {
             // 0.18.10: the hidden JPEG twins of the RAWs go along.
             let t = RawTwins.twins(of: picked) { d in FileDrag.namesIn(d) }   // alpha.28: listing in memory
             for x in t { App.log.info("JPEG twin goes along (\(move ? "move" : "copy")): \(x)") }
             sources += t
+            App.log.info("DROP-T twins: \(t.count) at \(ms()) ms")
         }
         if withSidecars {
             let (extra, kept) = Sidecars.companions(of: sources, move: move, list: { d in FileDrag.namesIn(d) })
             for x in extra { App.log.info("SIDECAR goes along (\(move ? "move" : "copy")): \(x)") }
             sources += extra
+            App.log.info("DROP-T sidecars: \(extra.count) at \(ms()) ms")
             for k in kept {
                 App.log.info("SIDECAR kept back (not all its pictures are moved): \(k)")
                 sidecarNotes.append("XMP sidecar \"\(Paths.lastComponent(k))\" stayed in \"\(Paths.lastComponent(Paths.parent(k)))\": a picture with the same name (e.g. the RAW) was not moved, and the sidecar stays with it.")
@@ -724,6 +730,7 @@ extension BrowserPane {
         }
         let clashes = FileOperations.conflicts(sources, into: dest).map { Paths.lastComponent($0) }
             .filter { n in !(move && sources.contains(Paths.join(dest, n))) }
+        App.log.info("DROP-T name check: \(clashes.count) clash(es) at \(ms()) ms")
         var decisions: [String: ConflictChoice] = [:]
         var applyAll: ConflictChoice? = nil
         // PhotoLab S1: a share has no Trash - Replace then deletes the old FILE permanently, after the new
@@ -771,6 +778,7 @@ extension BrowserPane {
         var deleteOriginals = false
         let destRoot = VolumeRegistry.volumeRoot(dest)
         let noTrashOrigins = move ? sources.filter { VolumeRegistry.volumeRoot($0) != destRoot && !App.ops.hasTrash($0) } : []
+        App.log.info("DROP-T trash check at \(ms()) ms")
         if !noTrashOrigins.isEmpty {
             let a = ThemedAlert()
             let vol = Paths.lastComponent(VolumeRegistry.volumeRoot(noTrashOrigins[0]))
@@ -807,6 +815,7 @@ extension BrowserPane {
             var r = result
             r.notes.append(contentsOf: sidecarNotes)
             if let u = r.undo { s.registerUndo(u) }
+            App.log.info("DROP-T done: \(r.done.count) moved/copied at \(Int(Date().timeIntervalSince(t0) * 1000)) ms")
             s.refreshList(select: r.done.map { $0.to })
             s.showReport(move ? "Move" : "Copy", r)
             then?(r)

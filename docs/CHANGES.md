@@ -1,5 +1,19 @@
 # Changes
 
+## 1.0.0-alpha.30 — About shows the right version; drop timings in the log
+
+- About PhotoLab (and the logs) said alpha.27 in alpha.28: the version shown is written in the code
+  and was not raised. The build now stops (E-BUILD-14) if it differs from VERSION.
+- A drop logs how long each step takes (DROP-T lines: twins, sidecars, name check, trash check,
+  done), and when a folder opened by a drag is closed again - so a slow move shows where the time goes.
+- Includes alpha.28 (Photography-mode moves, folders stay closed) and alpha.29 (face database).
+
+Test checklist (5 minutes; the share):
+[ ] 1  Quit PhotoLab, drag the new app into Applications (Replace), open it: About says 1.0.0-alpha.30.
+[ ] 2  Photography mode in pane A, list view in pane B: drag 4 pictures onto a closed folder in B. They
+       move at once; the folder stays closed.
+[ ] 3  If it is still slow: Help > the log, the lines starting DROP-T and the "finished in" line after.
+
 ## 1.0.0-alpha.29 — the face database in SQLite
 
 - The face database is now a SQLite database of PhotoLab's own (Application Support/PhotoLab/Faces/
