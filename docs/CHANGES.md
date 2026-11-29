@@ -1,5 +1,18 @@
 # Changes
 
+## 1.0.0-alpha.29 — the face database in SQLite
+
+- The face database is now a SQLite database of PhotoLab's own (Application Support/PhotoLab/Faces/
+  faces.sqlite): quick to open however big it gets. Nothing changes in use. alpha.27's file is taken
+  over by itself the first time.
+- .plfaces files (Export / Import Face Database, the migration tool's output) are unchanged.
+- The SQLite rule agreed with Justin: the Archives' databases stay read-only; PhotoLab's own may be
+  written, only through one checked function (the build guard checks both).
+- Face Self-Test T-FACE-8, T-FACE-9.
+
+Test checklist (2 minutes): as alpha.27's (steps 1-5), then quit and reopen PhotoLab: Face Database
+Info shows the same people and faces.
+
 ## 1.0.0-alpha.28 — Photography-mode moves without the wait; folders stay closed after a drop
 
 - Dragging pictures from Photography mode into a folder took several seconds (the same for 4 files

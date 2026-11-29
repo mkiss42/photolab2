@@ -166,7 +166,7 @@ final class Faces: NSObject {
     @objc func importDB(_ sender: Any?) {
         let p = NSOpenPanel()
         p.canChooseFiles = true
-        p.message = "Choose a PhotoLab face database (.plfaces: exported, or made by the migration tool)"
+        p.message = "Choose a PhotoLab face database file (.plfaces: exported, or made by the migration tool)"
         guard p.runModal() == .OK, let path = p.url?.path else { return }
         queue.async {
             guard let recs = FaceDB.records(fromFile: path) else {

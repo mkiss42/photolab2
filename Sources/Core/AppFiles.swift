@@ -9,6 +9,7 @@ import Glibc
 import Darwin
 #endif
 import Foundation
+import CSQLite
 
 final class AppFiles {
     static var shared: AppFiles!
@@ -132,6 +133,24 @@ final class AppFiles {
 
     /// PhotoLab P22: the face database's folder.
     var facesDir: String { return Paths.join(supportDir, "Faces") }
+
+    /// A writable SQLite database of PhotoLab's own (the face database; later the lab network's
+    /// caches). Only inside PhotoLab's folders - the one place a writable SQLite open is allowed
+    /// (tools/check_mutations.sh; the Archives' databases are opened read-only elsewhere).
+    func openOwnDatabase(_ path: String) -> OpaquePointer? {
+        _ = makeDir(Paths.parent(path))
+        guard isOwned(path) else {
+            Log.shared?.warn("E-GUARD-1 refused to open a writable database outside PhotoLab's folders: \(path)")
+            return nil
+        }
+        var p: OpaquePointer?
+        if sqlite3_open_v2(path, &p, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX, nil) != SQLITE_OK {
+            if p != nil { sqlite3_close_v2(p) }
+            return nil
+        }
+        sqlite3_busy_timeout(p, 5000)
+        return p
+    }
 
     /// PhotoLab P22 Identify from Screen: macOS's own area selection (screencapture -i), saved as a
     /// picture in PhotoLab's temporary folder. nil: cancelled (Esc), or not allowed (Screen Recording,

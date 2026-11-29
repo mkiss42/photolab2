@@ -69,6 +69,6 @@ brain/            old Python helper from PhotoLab 2 - not wired in; replaced by 
 shared/           data shared by both sides (field definitions, test vectors)
 profiles/         build profiles
 tools/            build + guard scripts
-Vendor/SQLite     SQLite 3.54.1 for Archives (Find Anything's FTS5 trigram indexes) - opened read-only only
+Vendor/SQLite     SQLite 3.54.1: Archives (Find Anything's FTS5 indexes, read-only) and PhotoLab's own databases (writable, via AppFiles.openOwnDatabase)
 docs/             PLAN, PROTOCOL, CHANGES
 ```

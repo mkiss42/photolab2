@@ -46,7 +46,7 @@ final class FaceSelfTest {
         // ---- The database, with made-up vectors.
         var seed: UInt64 = 42
         let a = randomVector(&seed), b = randomVector(&seed)
-        let p1 = Paths.join(dir, "one.plfaces")
+        let p1 = Paths.join(dir, "one.sqlite")
         let db = FaceDB(path: p1, origin: "MAC-ONE", files: files)
         check("T-FACE-1", "an empty database matches nobody", !db.match(a).isMatch && db.match(a).person == nil)
         db.addFace(person: "Ann Example", vector: a, source: "test")
@@ -70,7 +70,7 @@ final class FaceSelfTest {
         // A second Mac: export, import, changes both ways, nothing applied twice.
         let exp = Paths.join(dir, "export.plfaces")
         _ = files.writeText(db.exportText(), to: exp)
-        let p2 = Paths.join(dir, "two.plfaces")
+        let p2 = Paths.join(dir, "two.sqlite")
         let db2 = FaceDB(path: p2, origin: "MAC-TWO", files: files)
         let n1 = db2.merge(records: FaceDB.records(fromFile: exp) ?? [])
         let n1again = db2.merge(records: FaceDB.records(fromFile: exp) ?? [])
@@ -83,6 +83,20 @@ final class FaceSelfTest {
         db.deletePerson(db.person(named: "Cy Example")?.id ?? "")
         check("T-FACE-6", "deleting a person: their faces match nobody", db.person(named: "Cy Example") == nil && db.livePeople.count == 1)
         check("T-FACE-7", "a file that is not a face database is refused", FaceDB.records(fromFile: Paths.join(dir, "none")) == nil)
+        // alpha.27 kept the records in faces.plfaces: a new database next to it takes them over once.
+        let old = Paths.join(dir, "old")
+        _ = files.makeDir(old)
+        _ = files.writeText(db.exportText(), to: Paths.join(old, "faces.plfaces"))
+        let took = FaceDB(path: Paths.join(old, FaceDB.fileName), origin: "MAC-ONE", files: files)
+        let took2 = FaceDB(path: Paths.join(old, FaceDB.fileName), origin: "MAC-ONE", files: files)
+        check("T-FACE-8", "the alpha.27 file is taken over once; the SQLite database opened again has the same",
+              took.livePeople.map { $0.name } == db.livePeople.map { $0.name } && took2.liveFaceCount == db.liveFaceCount,
+              "\(took.livePeople.map { $0.name }) vs \(db.livePeople.map { $0.name })")
+        // Numbering goes on after reopening: a new change on this Mac never reuses a number.
+        took2.addFace(person: "Dee Example", vector: randomVector(&seed), source: "test")
+        let took3 = FaceDB(path: Paths.join(old, FaceDB.fileName), origin: "MAC-ONE", files: files)
+        check("T-FACE-9", "after reopening, new changes get new numbers (nothing lost or replaced)",
+              took3.person(named: "Dee Example") != nil && took3.livePeople.count == db.livePeople.count + 1)
 
         // ---- The engine (CI gives the models and InsightFace's test picture).
         let ver = FaceEngine.runtimeVersion

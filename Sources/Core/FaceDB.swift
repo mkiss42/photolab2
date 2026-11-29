@@ -1,16 +1,18 @@
 // FaceDB.swift  (PhotoLab P22, PLAN.md section 8)
-// The face database: people and their stored faces, kept as a list of changes ("records") in one
-// file of PhotoLab's own (Application Support/PhotoLab/Faces/faces.plfaces, one JSON object per
-// line, written by AppFiles - no database server, nothing on a share). The state is what the
-// records add up to. The same records are what the lab network will send between PhotoLabs
-// (P20) and what a road database is merged home with: every record says which Mac made it
-// (origin), its number there (seq) and when (hlc), so the same record is never applied twice.
+// The face database: people and their stored faces, in a SQLite database of PhotoLab's own
+// (Application Support/PhotoLab/Faces/faces.sqlite, opened through AppFiles). The source of truth
+// is the list of changes ("records", table `records`); the tables `people` and `faces` hold what
+// they add up to, so opening is quick. The same records are what the lab network will send between
+// PhotoLabs (P20), and what a .plfaces file (export, road database, the migration tool) holds: every
+// record says which Mac made it (origin), its number there (seq) and when (hlc), so the same record
+// is never applied twice.
 //
 // Matching (the face tool's rules): cosine distance (1 - dot of two length-1 vectors) to every
 // stored face; a person's distance is that of their closest face; a match is under 0.64 (the face
 // tool's tuned value). The margin over the second-best person is shown, and only used when set.
 
 import Foundation
+import CSQLite
 
 struct FacePerson {
     let id: String
@@ -46,7 +48,8 @@ struct FaceMatch {
 
 final class FaceDB {
     static let matchDistance: Float = 0.64      // the face tool's value
-    static let fileName = "faces.plfaces"
+    static let fileName = "faces.sqlite"
+    static let exchangeExtension = "plfaces"
     static let formatVersion = 1
 
     let path: String
@@ -55,7 +58,9 @@ final class FaceDB {
     private let lock = NSLock()
     private(set) var people: [String: FacePerson] = [:]
     private(set) var faces: [String: FaceRecord] = [:]
-    private var seen = Set<String>()            // origin:seq already applied
+    private var seen = Set<String>()            // origin:seq already applied (in memory only)
+    private var h: OpaquePointer?               // the SQLite database (nil: in memory only)
+    private var memRecords: [[String: Any]] = []
     private var seq = 0
     private var lastHLC: Int64 = 0
     /// Matching table: every live face's vector one after the other, and whose it is.
@@ -69,20 +74,156 @@ final class FaceDB {
         self.path = path
         self.origin = origin
         self.files = files
-        if let t = try? String(contentsOfFile: path, encoding: .utf8) { load(t) }
+        if let f = files, let db = f.openOwnDatabase(path) {
+            h = db
+            setUp()
+            loadState()
+            // alpha.27 kept the records in a .plfaces file next to it: taken over once.
+            let old = Paths.join(Paths.parent(path), "faces.plfaces")
+            if people.isEmpty, Sys.exists(old), let recs = FaceDB.records(fromFile: old) {
+                _ = merge(records: recs)
+                Log.shared?.info("FACES took over \(recs.count) records from faces.plfaces (alpha.27)")
+            }
+        } else if files != nil {
+            Log.shared?.warn("E-FACES-2 the face database could not be opened: \(path)")
+        }
+    }
+
+    deinit { if let db = h { sqlite3_close_v2(db) } }
+
+    // MARK: SQLite
+
+    private static let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+
+    private func exec(_ sql: String) {
+        guard let db = h else { return }
+        if sqlite3_exec(db, sql, nil, nil, nil) != SQLITE_OK {
+            Log.shared?.warn("E-FACES-3 \(String(cString: sqlite3_errmsg(db)))")
+        }
+    }
+
+    /// Run one statement with values (String, Double, Int, Data, nil); rows go to `row`.
+    @discardableResult
+    private func run(_ sql: String, _ args: [Any?] = [], row: ((OpaquePointer) -> Void)? = nil) -> Bool {
+        guard let db = h else { return false }
+        var st: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &st, nil) == SQLITE_OK, let s = st else {
+            Log.shared?.warn("E-FACES-3 \(String(cString: sqlite3_errmsg(db)))")
+            return false
+        }
+        defer { sqlite3_finalize(s) }
+        for (i, a) in args.enumerated() {
+            let k = Int32(i + 1)
+            switch a {
+            case let v as String: sqlite3_bind_text(s, k, v, -1, FaceDB.transient)
+            case let v as Double: sqlite3_bind_double(s, k, v)
+            case let v as Int: sqlite3_bind_int64(s, k, Int64(v))
+            case let v as Data: _ = v.withUnsafeBytes { sqlite3_bind_blob(s, k, $0.baseAddress, Int32(v.count), FaceDB.transient) }
+            default: sqlite3_bind_null(s, k)
+            }
+        }
+        while true {
+            let rc = sqlite3_step(s)
+            if rc == SQLITE_ROW { row?(s); continue }
+            if rc == SQLITE_DONE { return true }
+            Log.shared?.warn("E-FACES-3 \(String(cString: sqlite3_errmsg(db)))")
+            return false
+        }
+    }
+
+    private static func text(_ s: OpaquePointer, _ i: Int32) -> String {
+        return sqlite3_column_text(s, i).map { String(cString: $0) } ?? ""
+    }
+
+    private func setUp() {
+        exec("""
+        PRAGMA journal_mode=WAL;
+        CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
+        CREATE TABLE IF NOT EXISTS records (origin TEXT NOT NULL, seq INTEGER NOT NULL, hlc TEXT, t TEXT, json TEXT NOT NULL,
+            PRIMARY KEY (origin, seq));
+        CREATE TABLE IF NOT EXISTS people (id TEXT PRIMARY KEY, name TEXT NOT NULL, created REAL, deleted INTEGER DEFAULT 0,
+            merged_into TEXT);
+        CREATE TABLE IF NOT EXISTS faces (id TEXT PRIMARY KEY, person TEXT NOT NULL, model TEXT, vector BLOB NOT NULL,
+            source TEXT, box TEXT, score REAL, added_by TEXT, added REAL, confirmed INTEGER DEFAULT 1, deleted INTEGER DEFAULT 0);
+        CREATE INDEX IF NOT EXISTS faces_person ON faces (person);
+        INSERT OR IGNORE INTO meta VALUES ('format', '\(FaceDB.formatVersion)');
+        """)
+    }
+
+    private func loadState() {
+        run("SELECT id, name, created, deleted, merged_into FROM people") { s in
+            let id = FaceDB.text(s, 0)
+            var p = FacePerson(id: id, name: FaceDB.text(s, 1), created: sqlite3_column_double(s, 2))
+            p.deleted = sqlite3_column_int(s, 3) != 0
+            let m = FaceDB.text(s, 4)
+            p.mergedInto = m.isEmpty ? nil : m
+            self.people[id] = p
+        }
+        run("SELECT id, person, model, vector, source, box, score, added_by, added, confirmed, deleted FROM faces") { s in
+            let n = Int(sqlite3_column_bytes(s, 3))
+            guard n == 512 * 4, let raw = sqlite3_column_blob(s, 3) else { return }
+            let vec = FaceDB.floats(Data(bytes: raw, count: n))
+            var f = FaceRecord(id: FaceDB.text(s, 0), person: FaceDB.text(s, 1), model: FaceDB.text(s, 2), vector: vec)
+            f.source = FaceDB.text(s, 4)
+            f.box = (try? JSONSerialization.jsonObject(with: Data(FaceDB.text(s, 5).utf8))).flatMap { $0 as? [Double] }?.map { Float($0) } ?? []
+            f.score = Float(sqlite3_column_double(s, 6))
+            f.addedBy = FaceDB.text(s, 7)
+            f.added = sqlite3_column_double(s, 8)
+            f.confirmed = sqlite3_column_int(s, 9) != 0
+            f.deleted = sqlite3_column_int(s, 10) != 0
+            self.faces[f.id] = f
+        }
+        run("SELECT MAX(seq) FROM records WHERE origin = ?", [origin]) { s in self.seq = Int(sqlite3_column_int64(s, 0)) }
+        run("SELECT MAX(hlc) FROM records") { s in self.lastHLC = Int64(FaceDB.text(s, 0).prefix(16)) ?? 0 }
+        dirty = true
+    }
+
+    /// The state rows for one applied record.
+    private func persist(_ r: [String: Any], _ t: String) {
+        guard h != nil else { return }
+        switch t {
+        case "person":
+            if let id = r["id"] as? String, let p = people[id] {
+                run("INSERT OR IGNORE INTO people (id, name, created) VALUES (?, ?, ?)", [id, p.name, p.created])
+            }
+        case "rename":
+            if let id = r["id"] as? String, let n = r["name"] as? String { run("UPDATE people SET name = ? WHERE id = ?", [n, id]) }
+        case "merge":
+            if let from = r["from"] as? String, let into = r["into"] as? String {
+                run("UPDATE faces SET person = ? WHERE person = ?", [into, from])
+                run("UPDATE people SET deleted = 1, merged_into = ? WHERE id = ?", [into, from])
+            }
+        case "delete-person":
+            if let id = r["id"] as? String {
+                run("UPDATE people SET deleted = 1 WHERE id = ?", [id])
+                run("UPDATE faces SET deleted = 1 WHERE person = ?", [id])
+            }
+        case "face":
+            if let id = r["id"] as? String, let f = faces[id] {
+                let box = (try? JSONSerialization.data(withJSONObject: f.box.map { Double($0) })).flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
+                run("INSERT OR IGNORE INTO faces (id, person, model, vector, source, box, score, added_by, added, confirmed) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                    [id, f.person, f.model, FaceDB.bytes(f.vector), f.source, box, Double(f.score), f.addedBy, f.added, f.confirmed ? 1 : 0])
+            }
+        case "delete-face":
+            if let id = r["id"] as? String { run("UPDATE faces SET deleted = 1 WHERE id = ?", [id]) }
+        default: break
+        }
+    }
+
+    static func bytes(_ v: [Float]) -> Data {
+        var le = v.map { $0.bitPattern.littleEndian }
+        return Data(bytes: &le, count: le.count * 4)
+    }
+
+    static func floats(_ d: Data) -> [Float] {
+        var out = [Float](repeating: 0, count: d.count / 4)
+        d.withUnsafeBytes { raw in
+            for i in 0..<out.count { out[i] = Float(bitPattern: UInt32(littleEndian: raw.load(fromByteOffset: i * 4, as: UInt32.self))) }
+        }
+        return out
     }
 
     // MARK: Records
-
-    private func load(_ text: String) {
-        for line in text.split(separator: "\n") where line.hasPrefix("{") {
-            guard let d = line.data(using: .utf8), let r = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] else { continue }
-            apply(r)
-            if (r["o"] as? String) == origin, let s = r["seq"] as? Int { seq = max(seq, s) }
-            if let h = r["hlc"] as? String, let n = Int64(h.prefix(16)) { lastHLC = max(lastHLC, n) }
-        }
-        dirty = true
-    }
 
     /// Hybrid logical clock: milliseconds * 1000 + a counter, never going back (16 digits).
     private func nextHLC() -> String {
@@ -97,9 +238,17 @@ final class FaceDB {
     func apply(_ r: [String: Any]) -> Bool {
         guard let t = r["t"] as? String else { return false }
         if let o = r["o"] as? String, let s = r["seq"] as? Int {
-            let k = o + ":" + String(s)
-            if seen.contains(k) { return false }
-            seen.insert(k)
+            if h != nil {
+                guard let d = try? JSONSerialization.data(withJSONObject: r, options: []), let js = String(data: d, encoding: .utf8) else { return false }
+                run("INSERT OR IGNORE INTO records (origin, seq, hlc, t, json) VALUES (?, ?, ?, ?, ?)", [o, s, r["hlc"] as? String, t, js])
+                if sqlite3_changes(h) == 0 { return false }      // applied before
+            } else {
+                let k = o + ":" + String(s)
+                if seen.contains(k) { return false }
+                seen.insert(k)
+                memRecords.append(r)
+            }
+            if let hl = r["hlc"] as? String, let n = Int64(hl.prefix(16)) { lastHLC = max(lastHLC, n) }
         }
         let at = r["at"] as? Double ?? 0
         switch t {
@@ -135,6 +284,7 @@ final class FaceDB {
         default:
             return false
         }
+        persist(r, t)
         dirty = true
         return true
     }
@@ -156,13 +306,9 @@ final class FaceDB {
         r["seq"] = seq
         r["hlc"] = nextHLC() + "-" + origin
         if r["at"] == nil { r["at"] = Date().timeIntervalSince1970 }
+        exec("BEGIN")
         apply(r)
-        if let files = files, let d = try? JSONSerialization.data(withJSONObject: r, options: []), let s = String(data: d, encoding: .utf8) {
-            if !Sys.exists(path) {
-                _ = files.appendText("{\"photolab-faces\":\(FaceDB.formatVersion),\"created\":\(Date().timeIntervalSince1970)}\n", to: path)
-            }
-            _ = files.appendText(s + "\n", to: path)
-        }
+        exec("COMMIT")
         return r
     }
 
@@ -173,12 +319,7 @@ final class FaceDB {
 
     static func decode(_ s: String) -> [Float]? {
         guard let d = Data(base64Encoded: s), d.count % 4 == 0, d.count > 0 else { return nil }
-        var out = [Float](repeating: 0, count: d.count / 4)
-        d.withUnsafeBytes { raw in
-            for i in 0..<out.count {
-                out[i] = Float(bitPattern: UInt32(littleEndian: raw.load(fromByteOffset: i * 4, as: UInt32.self)))
-            }
-        }
+        let out = floats(d)
         // Length 1 (the face tool stored averages that are not).
         let n = sqrt(out.reduce(0) { $0 + $1 * $1 })
         return n > 0 ? out.map { $0 / n } : nil
@@ -238,13 +379,9 @@ final class FaceDB {
     func merge(records: [[String: Any]]) -> Int {
         lock.lock(); defer { lock.unlock() }
         var n = 0
-        for r in records where apply(r) {
-            n += 1
-            if let files = files, let d = try? JSONSerialization.data(withJSONObject: r, options: []), let s = String(data: d, encoding: .utf8) {
-                if !Sys.exists(path) { _ = files.appendText("{\"photolab-faces\":\(FaceDB.formatVersion)}\n", to: path) }
-                _ = files.appendText(s + "\n", to: path)
-            }
-        }
+        exec("BEGIN")
+        for r in records where apply(r) { n += 1 }
+        exec("COMMIT")
         return n
     }
 
@@ -304,12 +441,16 @@ final class FaceDB {
         return FaceMatch(person: first?.0, distance: d1, second: second?.0, secondDistance: d2, candidates: ranked, isMatch: ok)
     }
 
-    /// The whole database as one file (a road database to take along, or to give the lab).
+    /// The whole database as one .plfaces file (a road database to take along, or to give the lab).
     func exportText() -> String {
         lock.lock(); defer { lock.unlock() }
         var out = "{\"photolab-faces\":\(FaceDB.formatVersion),\"exported\":\(Date().timeIntervalSince1970)}\n"
-        if let t = try? String(contentsOfFile: path, encoding: .utf8) {
-            for l in t.split(separator: "\n").dropFirst() { out += l + "\n" }
+        if h != nil {
+            run("SELECT json FROM records ORDER BY hlc, origin, seq") { s in out += FaceDB.text(s, 0) + "\n" }
+        } else {
+            for r in memRecords {
+                if let d = try? JSONSerialization.data(withJSONObject: r, options: []), let t = String(data: d, encoding: .utf8) { out += t + "\n" }
+            }
         }
         return out
     }

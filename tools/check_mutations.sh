@@ -20,14 +20,25 @@ for f in $(find Sources -name '*.swift' | sort); do
     BAD=1
   fi
 done
-# 1.0.0-alpha.22: SQLite is opened read-only only (Archives). No write-capable open anywhere; an
-# in-memory database (the self-test's fixture, written to disk by AppFiles) is the only other open.
-SQLHITS=$(grep -nE 'SQLITE_OPEN_READWRITE|SQLITE_OPEN_CREATE|sqlite3_open16|sqlite3_open\(' $(find Sources -name '*.swift' | sort) \
+# SQLite (agreed 2026-11-29, user + Justin; was "read-only everywhere" since 1.0.0-alpha.22):
+#   - the Archives' databases (Find Anything's indexes) stay read-only: no write-capable open in any
+#     Archive*.swift file (an in-memory database for the self-test's fixture is fine);
+#   - PhotoLab's own databases may be written, but are only opened through
+#     AppFiles.openOwnDatabase, which refuses any path outside PhotoLab's own folders.
+SQLPAT='SQLITE_OPEN_READWRITE|SQLITE_OPEN_CREATE|sqlite3_open16|sqlite3_open\('
+ARCHHITS=$(grep -nE "$SQLPAT" $(find Sources -name 'Archive*.swift' | sort) /dev/null \
   | grep -vE ':[0-9]+:\s*//' | grep -vE 'sqlite3_open\(":memory:"' || true)
-if [ -n "$SQLHITS" ]; then
-  echo "E-GUARD-3 SQLite may only be opened read-only (or in memory):"
-  echo "$SQLHITS" | sed 's/^/E-GUARD-3 /'
+if [ -n "$ARCHHITS" ]; then
+  echo "E-GUARD-3 the Archives' SQLite databases may only be opened read-only (or in memory):"
+  echo "$ARCHHITS" | sed 's/^/E-GUARD-3 /'
   BAD=1
 fi
-if [ $BAD = 0 ]; then echo "GUARD OK only FileOperations, AppFiles and DarwinPlatform change files; SQLite read-only"; fi
+OWNHITS=$(grep -nE "$SQLPAT" $(find Sources -name '*.swift' ! -name 'Archive*.swift' ! -path 'Sources/Core/AppFiles.swift' | sort) /dev/null \
+  | grep -vE ':[0-9]+:\s*//' || true)
+if [ -n "$OWNHITS" ]; then
+  echo "E-GUARD-4 a writable SQLite database is opened only through AppFiles.openOwnDatabase:"
+  echo "$OWNHITS" | sed 's/^/E-GUARD-4 /'
+  BAD=1
+fi
+if [ $BAD = 0 ]; then echo "GUARD OK only FileOperations, AppFiles and DarwinPlatform change files; Archives SQLite read-only; own SQLite only via AppFiles"; fi
 exit $BAD
