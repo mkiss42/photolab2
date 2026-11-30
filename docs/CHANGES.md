@@ -1,5 +1,20 @@
 # Changes
 
+## 1.0.0-alpha.42 — Faces window columns all showing; name suggestions
+
+- Faces window: the three columns now open as equal thirds, all showing (alpha.37 could open with
+  only the middle one). PhotoLab keeps the columns' shares itself; dragging a divider keeps yours.
+- Typing a person's name (Faces window, Database Manager's name field, Find a Person, Goodbye Drill's
+  "Only these people") shows the people whose name fits: "bill" finds "Bob Bill Smith" among the other
+  Bills. Up / Down to choose, Return or Tab (or a click) to take one, Esc to close the list. In the
+  Goodbye Drill's list of names, each name is completed after its comma. Face Self-Test T-FACE-23.
+
+Test checklist (2 minutes):
+[ ] 1  Faces > Show Faces Window: three equal columns. Drag a divider, close, reopen: as you left it.
+[ ] 2  Faces window, select a face, type part of a middle name in the name field: the list shows the
+       matching people; Down, Return takes one; Return again stores the face.
+[ ] 3  Goodbye Drill: Only these people, type "an", take one, type "bo": the second name is added.
+
 ## 1.0.0-alpha.41 — Subfolders view follows moves and Cmd-R; a "no colour" filter dot
 
 - Photography mode with Subfolders on: pictures moved to another pane or window now leave the view

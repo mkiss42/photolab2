@@ -164,3 +164,29 @@ enum FaceWalk {
         return out
     }
 }
+
+enum NameMatch {
+    /// People whose name fits what was typed, best first: every typed word must start a word of the
+    /// name ("bill" finds "Bob Bill Smith", "bi sm" too); failing that, the text anywhere in the name.
+    /// Names starting with the text come first, then by name.
+    static func suggest(_ typed: String, in names: [String], limit: Int = 12) -> [String] {
+        let q = typed.trimmingCharacters(in: .whitespaces).lowercased()
+        guard !q.isEmpty else { return [] }
+        let words = q.split(separator: " ").map(String.init)
+        var scored: [(Int, String)] = []
+        for n in names {
+            let l = n.lowercased()
+            let parts = l.split(whereSeparator: { $0 == " " || $0 == "-" || $0 == "." }).map(String.init)
+            let byWords = words.allSatisfy { w in parts.contains { $0.hasPrefix(w) } }
+            let score: Int
+            if l == q { score = 0 }
+            else if l.hasPrefix(q) { score = 1 }
+            else if byWords { score = 2 }
+            else if l.contains(q) { score = 3 }
+            else { continue }
+            scored.append((score, n))
+        }
+        scored.sort { $0.0 != $1.0 ? $0.0 < $1.0 : $0.1.localizedStandardCompare($1.1) == .orderedAscending }
+        return Array(scored.prefix(limit).map { $0.1 })
+    }
+}

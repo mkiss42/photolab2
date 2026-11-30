@@ -56,6 +56,7 @@ final class GoodbyeDrillWindow: NSWindowController, NSWindowDelegate, NSTableVie
     private let everyone = NSButton(radioButtonWithTitle: "Everyone", target: nil, action: nil)
     private let onlyNames = NSButton(radioButtonWithTitle: "Only these people:", target: nil, action: nil)
     private let namesField = NSTextField()
+    private var namesCompletion: NameCompletion?
     private let eyes = NSButton(checkboxWithTitle: "Closed eyes: under", target: nil, action: nil)
     private let eyeField = NSTextField()
     private let away = NSButton(checkboxWithTitle: "Looking away: more than", target: nil, action: nil)
@@ -120,7 +121,8 @@ final class GoodbyeDrillWindow: NSWindowController, NSWindowDelegate, NSTableVie
         watch.toolTip = "New pictures are picked up as they arrive (looked for every 5 seconds), until Stop."
         everyone.target = self; everyone.action = #selector(whoChanged(_:))
         onlyNames.target = self; onlyNames.action = #selector(whoChanged(_:))
-        namesField.placeholderString = "Ann Example, Bob Example"
+        namesField.placeholderString = "Type part of a name (Ann, Bob...)"
+        namesCompletion = NameCompletion(namesField, list: true)
         namesField.setContentHuggingPriority(.defaultLow, for: .horizontal)
         eyes.toolTip = "The face tool's eye value (open above 0.262, squinting 0.24-0.262, closed under 0.24). Its Tag on Ingest marked 0.25 and under."
         away.toolTip = "How far the head is turned left or right (the face tool's pan), from the 68 landmarks."

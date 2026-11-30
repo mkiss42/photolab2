@@ -27,6 +27,7 @@ final class FaceDatabaseManager: NSWindowController, NSWindowDelegate, NSTableVi
     private let dbField = NSTextField()
     private let info = NSTextView()
     private let nameField = NSTextField()
+    private var nameCompletion: NameCompletion?
     private let deleteButton = NSButton(title: "Delete", target: nil, action: nil)
     private let renameButton = NSButton(title: "Rename", target: nil, action: nil)
     private let mergeButton = NSButton(title: "Merge", target: nil, action: nil)
@@ -114,6 +115,7 @@ final class FaceDatabaseManager: NSWindowController, NSWindowDelegate, NSTableVi
         info.isVerticallyResizable = true
         info.textContainer?.widthTracksTextView = true
         nameField.placeholderString = "Name"
+        nameCompletion = NameCompletion(nameField)
         for (b, s) in [(deleteButton, #selector(deletePressed(_:))), (renameButton, #selector(renamePressed(_:))), (mergeButton, #selector(mergePressed(_:))),
                        (backupButton, #selector(backup(_:))), (switchButton, #selector(switchDB(_:)))] {
             b.target = self

@@ -68,6 +68,7 @@ final class FaceWindow: NSWindowController, NSWindowDelegate, NSTableViewDataSou
     private let facesTable = FacesTable()
     private let placeholder = NSTextField(labelWithString: "")
     private let nameField = NSTextField()
+    private var nameCompletion: NameCompletion?
     private let addButton = NSButton(title: "+", target: nil, action: nil)
     private let thermometer = DistanceBar()
     private let matchesTable = NSTableView()
@@ -170,7 +171,8 @@ final class FaceWindow: NSWindowController, NSWindowDelegate, NSTableViewDataSou
 
         // Right: name, +, distance bar, closest people, Save Grabs.
         nameField.placeholderString = "Name"
-        nameField.delegate = self
+        nameCompletion = NameCompletion(nameField)
+        nameCompletion?.onReturn = { [weak self] in self?.addFace(nil) }
         (nameField.cell as? NSTextFieldCell)?.isScrollable = true
         addButton.target = self
         addButton.action = #selector(addFace(_:))
@@ -226,7 +228,6 @@ final class FaceWindow: NSWindowController, NSWindowDelegate, NSTableViewDataSou
             statusLabel.trailingAnchor.constraint(lessThanOrEqualTo: stopButton.leadingAnchor, constant: -8),
         ])
         split.delegate = self
-        split.autosaveName = "PhotoLabFaceWindowThirds"
         showFace()
     }
 
@@ -236,26 +237,50 @@ final class FaceWindow: NSWindowController, NSWindowDelegate, NSTableViewDataSou
     func present() {
         showWindow(nil)
         window?.orderFrontRegardless()
-        if !columnsSet {
-            // Equal thirds the first time (then the user's own widths, kept by the autosave).
-            columnsSet = true
-            window?.contentView?.layoutSubtreeIfNeeded()
-            if UserDefaults.standard.object(forKey: "NSSplitView Subview Frames PhotoLabFaceWindowThirds") == nil { equalColumns() }
+        window?.contentView?.layoutSubtreeIfNeeded()
+        layoutColumns()
+    }
+
+    /// The columns' shares of the width (equal thirds until the user drags a divider; kept between launches).
+    private var columnShares: [CGFloat] {
+        get {
+            let a = (UserDefaults.standard.array(forKey: "faces.columnShares") as? [Double]) ?? []
+            guard a.count == 3, a.allSatisfy({ $0 > 0.1 }), abs(a.reduce(0, +) - 1) < 0.01 else { return [1 / 3.0, 1 / 3.0, 1 / 3.0] }
+            return a.map { CGFloat($0) }
         }
+        set { UserDefaults.standard.set(newValue.map { Double($0) }, forKey: "faces.columnShares") }
+    }
+    private var layingOut = false
+
+    /// Sets the three columns' frames from their shares (NSSplitView's own resizing gave the middle one everything).
+    private func layoutColumns() {
+        let views = split.subviews
+        guard views.count == 3 else { return }
+        let t = split.dividerThickness, h = split.bounds.height
+        let room = max(0, split.bounds.width - 2 * t)
+        guard room > 0 else { return }
+        let sh = columnShares
+        var w = sh.map { max(140, ($0 * room).rounded()) }
+        w[2] = max(0, room - w[0] - w[1])
+        layingOut = true
+        var x: CGFloat = 0
+        for (i, v) in views.enumerated() {
+            v.frame = NSRect(x: x, y: 0, width: w[i], height: h)
+            x += w[i] + t
+        }
+        layingOut = false
     }
 
-    private var columnsSet = false
-
-    func equalColumns() {
-        let wd = split.bounds.width - split.dividerThickness * 2
-        guard wd > 300 else { return }
-        split.setPosition(wd / 3, ofDividerAt: 0)
-        split.setPosition(wd * 2 / 3 + split.dividerThickness, ofDividerAt: 1)
-    }
-
-    // Columns keep their proportions when the window is resized; none narrower than 140.
     func splitView(_ splitView: NSSplitView, resizeSubviewsWithOldSize oldSize: NSSize) {
-        splitView.adjustSubviews()
+        layoutColumns()
+    }
+
+    /// A divider dragged by the user: the new shares are kept.
+    func splitViewDidResizeSubviews(_ notification: Notification) {
+        guard !layingOut, split.subviews.count == 3, NSEvent.pressedMouseButtons & 1 == 1 else { return }
+        let room = split.subviews.reduce(0) { $0 + $1.frame.width }
+        guard room > 0 else { return }
+        columnShares = split.subviews.map { $0.frame.width / room }
     }
 
     func splitView(_ splitView: NSSplitView, constrainMinCoordinate proposedMinimumPosition: CGFloat, ofSubviewAt dividerIndex: Int) -> CGFloat {

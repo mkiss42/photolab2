@@ -187,6 +187,12 @@ final class FaceSelfTest {
               FaceWalk.appendPersons(["Ann Example"], ["ann example", "Bob Example"]) == ["Ann Example", "Bob Example"] &&
               FaceWalk.names(" Ann Example,  Bob Example ,") == ["Ann Example", "Bob Example"], "\(gnames)")
 
+        let people = ["Bob Bill Smith", "Bill Example", "Billie Jo Example", "Ann Billings", "Sybil Example", "Cy Example"]
+        let s1 = NameMatch.suggest("bill", in: people), s2 = NameMatch.suggest("bi sm", in: people), s3 = NameMatch.suggest("byl", in: people)
+        check("T-FACE-23", "name suggestions: \"bill\" finds Bob Bill Smith among the other Bills; words in any order; nothing for no match",
+              s1 == ["Bill Example", "Billie Jo Example", "Ann Billings", "Bob Bill Smith"] && s2 == ["Bob Bill Smith"] && s3.isEmpty,
+              "\(s1) \(s2) \(s3)")
+
         // ---- The engine (CI gives the models and InsightFace's test picture).
         let ver = FaceEngine.runtimeVersion
         check("T-FACE-10", "the face engine (onnxruntime) is in this build", ver != nil, "no onnxruntime")

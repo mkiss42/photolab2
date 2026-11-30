@@ -39,6 +39,7 @@ final class FaceToolWindow: NSWindowController, NSWindowDelegate, NSTableViewDat
     private let refFolder = NSButton(radioButtonWithTitle: "Use Persons Shown folder", target: nil, action: nil)
     private let refField = FaceDropField()
     private let nameField = NSTextField()
+    private var nameCompletion: NameCompletion?
     private let withSet = NSButton(checkboxWithTitle: "With its RAW, JPEG and sidecar", target: nil, action: nil)
     private let goButton = NSButton(title: "Go!", target: nil, action: nil)
     private let stopButton = NSButton(title: "Stop", target: nil, action: nil)
@@ -113,7 +114,9 @@ final class FaceToolWindow: NSWindowController, NSWindowDelegate, NSTableViewDat
             withSet.toolTip = "Each picture is copied with the other files of the same name next to it (RAW, JPEG, .xmp)."
             rows.append(row([withSet, NSView()]))
         case .findPerson:
-            nameField.placeholderString = "Who (a name in the face database)"
+            nameField.placeholderString = "Who (type part of a name: the face database's names show up)"
+            nameCompletion = NameCompletion(nameField)
+            nameCompletion?.onReturn = { [weak self] in self?.go(nil) }
             nameField.setContentHuggingPriority(.defaultLow, for: .horizontal)
             rows.append(row([NSTextField(labelWithString: "Person:"), nameField]))
         case .grabber:
