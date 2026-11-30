@@ -1,5 +1,15 @@
 # Changes
 
+## 1.0.0-alpha.33 — list view sets back to Find's default
+
+- alpha.32's change of the list-view sets default is undone (the user found the setting): it is on
+  by default again, as in Find. Settings > "List view: a RAW, its JPEG and its .xmp sidecar are one
+  row" turns it off.
+
+Test checklist (1 minute):
+[ ] 1  About says 1.0.0-alpha.33. Settings: untick "List view: a RAW, its JPEG and its .xmp sidecar
+       are one row": list view shows NEF, JPG and XMP as separate rows.
+
 ## 1.0.0-alpha.32 — big moves on a share without the slowdown; list view rows apart; menus without "..."
 
 - Moving several hundred files on a share took from 30 s to 4 minutes for the same files (user log):
@@ -8,9 +18,7 @@
   connection as the move. Now the panes leave the folders a move or copy works in alone, and read
   them once when it is done. Moved pictures keep the details already read (no reading them again in
   the new folder). The log has DROP-T progress lines every 10 s.
-- List view no longer puts a RAW, its JPEG and its sidecar in one row by default: that was its own
-  setting (Settings, "List view: a RAW, its JPEG and its .xmp sidecar are one row"), now off; tick it
-  to have it back. Photography Mode's RAW + JPEG setting is unchanged.
+- (List-view sets default: changed here, undone in alpha.33.)
 - Menus: no "..." after the names (menu bar and right-click menus).
 
 Test checklist (5 minutes; the share):
