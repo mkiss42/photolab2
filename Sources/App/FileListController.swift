@@ -835,7 +835,8 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
     /// Returns how many rows went. A set row goes only when all of its members went.
     @discardableResult
     func dropMoved(_ gone: Set<String>) -> Int {
-        if resultsMode || virtualFolder || gone.isEmpty { return 0 }
+        // alpha.41: also in results (Photography mode with Subfolders on, search results).
+        if virtualFolder || gone.isEmpty { return 0 }
         let isGone: (FileNode) -> Bool = { n in
             gone.contains(n.entry.path) && !n.members.contains(where: { !gone.contains($0.path) })
         }

@@ -588,8 +588,15 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
         // Files were dropped somewhere: panes showing a folder that changed reload it (the watcher would
         // too, but it is paused on some network shares).
         observers.append(nc.addObserver(forName: .findFoldersChanged, object: nil, queue: .main) { [weak self] n in
-            guard let s = self, (n.object as? BrowserPane) !== s, !s.list.resultsMode,
-                let folders = n.userInfo?["folders"] as? [String] else { return }
+            guard let s = self, (n.object as? BrowserPane) !== s else { return }
+            // alpha.41: Photography mode with Subfolders on - items moved into its tree: read the tree again
+            // (moved-out items already left the view at once).
+            if let root = s.recursiveRoot, let into = n.userInfo?["into"] as? String,
+                into == root || Paths.isInside(into, root: root) {
+                s.startRecursive()
+                return
+            }
+            guard !s.list.resultsMode, let folders = n.userInfo?["folders"] as? [String] else { return }
             let here = s.currentPath
             if folders.contains(where: { $0 == here || Paths.isInside($0, root: here) }) {
                 s.refreshList(select: s.list.selectedPaths())

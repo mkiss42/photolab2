@@ -80,6 +80,7 @@ struct PhotoFilter: Equatable {
     var label = ""          // "" = any
     /// 0.17: Photo Mechanic colour classes picked as dots (1-8); empty = any. A picture matches if its
     /// colour class is one of them, or its label is one of `classNames` (other programs write labels).
+    /// alpha.41 (user): 0 = "no colour" - a picture with no colour class and no label of a class.
     var colorClasses: Set<Int> = []
     var classNames: [Int: String] = [:]
     var sidecar = SidecarFilter.any
@@ -131,9 +132,10 @@ struct PhotoFilter: Equatable {
         if !colorClasses.isEmpty {
             var hit = false
             if let c = f.colorClass, colorClasses.contains(c) { hit = true }
-            if !hit, let l = f.label?.lowercased(), !l.isEmpty {
-                hit = colorClasses.contains(where: { classNames[$0]?.lowercased() == l })
-            }
+            let l = (f.label ?? "").lowercased()
+            let labelClass = l.isEmpty ? nil : classNames.first(where: { $0.value.lowercased() == l })?.key
+            if !hit, let lc = labelClass, colorClasses.contains(lc) { hit = true }
+            if !hit && colorClasses.contains(0) && (f.colorClass ?? 0) == 0 && labelClass == nil { hit = true }
             if !hit { return .hide }
         }
         let t = text.trimmingCharacters(in: .whitespaces).lowercased()

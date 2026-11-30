@@ -944,6 +944,8 @@ extension BrowserPane {
         list.clearFolderSizes()
         TagCache.shared.clear()
         photoFactsFolder = ""   // photography mode re-checks ratings (unchanged files come from memory)
+        // alpha.41: Photography mode with Subfolders on: read the whole tree again.
+        if recursiveRoot != nil { startRecursive(); host?.sidebar.rebuild(currentPath: currentPath); return }
         list.reload(showHidden: Prefs.showHidden)
         host?.sidebar.rebuild(currentPath: currentPath)
     }

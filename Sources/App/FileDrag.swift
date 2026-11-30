@@ -187,7 +187,7 @@ extension BrowserPane {
             if !fromPhotoMode { FileDrag.photoDragFolders = [:] }
             defer { FileDrag.photoDragFolders = [:] }
             s.transfer(sources, into: dest, move: move, withSidecars: fromPhotoMode) { _ in
-                NotificationCenter.default.post(name: .findFoldersChanged, object: s, userInfo: ["folders": folders])
+                NotificationCenter.default.post(name: .findFoldersChanged, object: s, userInfo: ["folders": folders, "into": dest])
             }
         }
     }

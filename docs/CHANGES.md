@@ -1,5 +1,20 @@
 # Changes
 
+## 1.0.0-alpha.41 — Subfolders view follows moves and Cmd-R; a "no colour" filter dot
+
+- Photography mode with Subfolders on: pictures moved to another pane or window now leave the view
+  at once; pictures moved into its folders show up (the tree is read again); Cmd-R reads the whole
+  tree again (it did nothing before).
+- Photography bar: a ninth colour dot, crossed out, after the eight colour classes: "no colour"
+  shows the pictures without a colour class. It combines with the others (e.g. no colour + Red).
+
+Test checklist (3 minutes):
+[ ] 1  About says 1.0.0-alpha.41.
+[ ] 2  Photography mode, Subfolders on. Drag 5 pictures to a folder in another pane: they leave at
+       once. Cmd-R: the view is read again and matches the folders.
+[ ] 3  Click the crossed dot: only pictures without a colour class. Add the Red dot: those and the
+       red ones. Click both again: everything.
+
 ## 1.0.0-alpha.40 — move and copy reports are a summary
 
 - The dialog after a move or copy with problems listed every item, and with hundreds of failures it

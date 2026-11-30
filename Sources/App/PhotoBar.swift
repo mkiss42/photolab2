@@ -11,7 +11,7 @@ final class PhotoBar: FillView, NSTextFieldDelegate {
     /// The extension of each Formats menu item after "All types".
     private var formatExts: [String] = []
     let stars = StarFilterView(frame: NSRect(x: 0, y: 0, width: 96, height: 18))
-    let dots = ColorDotsFilterView(frame: NSRect(x: 0, y: 0, width: 8 * 15 + 4, height: 18))
+    let dots = ColorDotsFilterView(frame: NSRect(x: 0, y: 0, width: 9 * 15 + 4, height: 18))   // alpha.41: + "no colour"
     let textField = NSTextField(string: "")
     let sizeSlider = NSSlider(value: 160, minValue: 80, maxValue: 480, target: nil, action: nil)
     let status = makeLabel("")
@@ -396,14 +396,16 @@ final class ColorDotsFilterView: NSView {
 
     private func updateTip() {
         let names = Prefs.colorClassNames
-        let list = (1...8).map { "\($0) \($0 - 1 < names.count ? names[$0 - 1] : "")" }.joined(separator: ", ")
-        toolTip = (picked.isEmpty ? "Filter by colour class - click dots to pick (" : "Showing: " + picked.sorted().map { "\($0) \($0 - 1 < names.count ? names[$0 - 1] : "")" }.joined(separator: ", ") + " - click to change (")
+        func name(_ n: Int) -> String { return n == 0 ? "no colour" : "\(n) \(n - 1 < names.count ? names[n - 1] : "")" }
+        let list = ((1...8).map { name($0) } + ["the crossed dot: no colour"]).joined(separator: ", ")
+        toolTip = (picked.isEmpty ? "Filter by colour class - click dots to pick (" : "Showing: " + picked.sorted { ($0 == 0 ? 9 : $0) < ($1 == 0 ? 9 : $1) }.map { name($0) }.joined(separator: ", ") + " - click to change (")
             + list + ")"
     }
 
     override func mouseDown(with event: NSEvent) {
         let p = convert(event.locationInWindow, from: nil)
-        let n = max(1, min(8, Int((p.x - 2) / 15) + 1))
+        let slot = max(0, min(8, Int((p.x - 2) / 15)))
+        let n = slot == 8 ? 0 : slot + 1   // alpha.41: the ninth dot is "no colour" (class 0)
         if picked.contains(n) { picked.remove(n) } else { picked.insert(n) }
         updateTip()
         needsDisplay = true
@@ -424,6 +426,26 @@ final class ColorDotsFilterView: NSView {
                 ring.lineWidth = 1.5
                 ring.stroke()
             }
+        }
+        // alpha.41: "no colour" - an empty dot with an x.
+        let r = NSRect(x: 2 + 8 * 15 + 1.5, y: (bounds.height - 11) / 2, width: 11, height: 11)
+        let dim = !picked.isEmpty && !picked.contains(0)
+        let c = tm.secondaryText.withAlphaComponent(dim ? 0.35 : 1)
+        c.setStroke()
+        let o = NSBezierPath(ovalIn: r.insetBy(dx: 0.75, dy: 0.75))
+        o.lineWidth = 1.2
+        o.stroke()
+        let x = NSBezierPath()
+        let k = r.insetBy(dx: 3.2, dy: 3.2)
+        x.move(to: NSPoint(x: k.minX, y: k.minY)); x.line(to: NSPoint(x: k.maxX, y: k.maxY))
+        x.move(to: NSPoint(x: k.minX, y: k.maxY)); x.line(to: NSPoint(x: k.maxX, y: k.minY))
+        x.lineWidth = 1.2
+        x.stroke()
+        if picked.contains(0) {
+            tm.text.setStroke()
+            let ring = NSBezierPath(ovalIn: r.insetBy(dx: -1.5, dy: -1.5))
+            ring.lineWidth = 1.5
+            ring.stroke()
         }
     }
 }

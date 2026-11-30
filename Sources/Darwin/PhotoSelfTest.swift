@@ -119,6 +119,18 @@ final class PhotoSelfTest {
                     && byRating == "Sub A_1.JPG DSC_10.NEF DSC_1.NEF dsc_2.NEF",
                   "name [\(byName)] time [\(byTime)] rating [\(byRating)]")
         }
+        // 60 alpha.41: the "no colour" dot (class 0) - no colour class and no label of a class.
+        do {
+            var f = PhotoFilter(); f.colorClasses = [0]; f.classNames = [1: "Winner", 2: "Red"]
+            var none = PhotoFacts(); none.colorClass = 0
+            var red = PhotoFacts(); red.colorClass = 2; red.label = "Red"
+            var lbl = PhotoFacts(); lbl.label = "Red"
+            let v = [none, red, lbl, PhotoFacts()].map { f.verdict(name: "a.NEF", hasSidecar: false, facts: $0) }
+            f.colorClasses = [0, 2]
+            let both = f.verdict(name: "a.NEF", hasSidecar: false, facts: red) == .show && f.verdict(name: "a.NEF", hasSidecar: false, facts: none) == .show
+            check("T-PHOTO-60", "no-colour dot: shows pictures without a colour class or class label, hides coloured ones; with a colour dot: both",
+                  v == [.show, .hide, .hide, .show] && both, "\(v)")
+        }
         // 48 PhotoLab: sets (RAW + JPEG + sidecar as one row).
         let setDir = p("sets")
         _ = files.makeDir(setDir)
