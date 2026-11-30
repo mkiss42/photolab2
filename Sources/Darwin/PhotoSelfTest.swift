@@ -162,6 +162,26 @@ final class PhotoSelfTest {
             let root = TQCScanner.jobRoot(for: Paths.join(raws, "DSC_0001.NEF"))
             let ok = keys.contains("fill:Description/Caption") && keys.contains("suppcat:1:event") && keys.contains("orphan:all")
                 && keys.contains("sidecar:all") && keys.contains("name:all") && readSelect && root == TQC.normPath(job) && before == after
+            // 62 alpha.49: a Supp Cat fix written through PhotoLab's writer clears the problem on Rescan;
+            // the word replace keeps other words; the list after an insert.
+            let selFile = Paths.join(sels, "Best shot!.jpg")
+            let wops = FileOperations(platform: DarwinPlatform())
+            wops.metadataTool = ExifToolMetadata()
+            wops.journal = OperationJournal(files: AppFiles(supportDir: p("tqc-notes"), cachesDir: files.cachesDir, logsDir: files.logsDir))
+            var bad = MetaChange(); bad.set[.suppCategories] = "Evnt; Test"
+            let w1 = wops.writeMetadata([selFile], change: bad)
+            let r1 = TQCScanner.scan(job, settings: rules, readExif: { f, prog, stop in TQCEngine.readExif(f, progress: prog, stop: stop) }, spell: nil)
+            let flagged = r1?.issues["suppcat:1:Evnt"] != nil
+            var fix = MetaChange()
+            fix.set[.suppCategories] = TQC.suppCatsAfterFix(r1?.meta[selFile].map { TQCScanner.suppCatList($0.rec) } ?? [], position: 1, value: "Event", insert: false).joined(separator: "; ")
+            let w2 = wops.writeMetadata([selFile], change: fix)
+            let r2 = TQCScanner.scan(job, settings: rules, readExif: { f, prog, stop in TQCEngine.readExif(f, progress: prog, stop: stop) }, spell: nil)
+            let cleared = r2?.issues["suppcat:1:Evnt"] == nil && (r2?.meta[selFile].map { TQCScanner.suppCatList($0.rec) } ?? []) == ["Event", "Test"]
+            let word = TQC.replaceWord(in: "guests arrivd, arrivdx; Arrivd", old: "arrivd", new: "arrived") as? String
+            let ins = TQC.suppCatsAfterFix(["Gala", "Night"], position: 1, value: "Event", insert: true)
+            check("T-PHOTO-62", "Turnover QC fixes: a wrong Supp Cat written and found, fixed through the checked writer and gone on Rescan; whole-word replace; insert moves the others down",
+                  w1.failed.isEmpty && w2.failed.isEmpty && flagged && cleared && word == "guests arrived, arrivdx; Arrivd" && ins == ["Event", "Gala", "Night"],
+                  "written \(w1.failed.isEmpty)/\(w2.failed.isEmpty) flagged \(flagged) cleared \(cleared) word \(word ?? "-") insert \(ins)", safety: false)
             check("T-PHOTO-61", "Turnover QC: placeholders, Supp Cat capitalisation, unmatched JPG, missing sidecar, illegal names found; select read by ExifTool; job folder found; nothing changed",
                   ok, "issues \(keys.sorted().joined(separator: ",")) select \(readSelect) root \(root == TQC.normPath(job)) unchanged \(before == after)", safety: false)
         }

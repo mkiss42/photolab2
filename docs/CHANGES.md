@@ -1,5 +1,33 @@
 # Changes
 
+## 1.0.0-alpha.49 — Turnover QC fixes problems in the files
+
+- Double-clicking a file in a Turnover QC list now opens its folder WITH that file selected (also
+  Show in Enclosing Folder).
+- Illegal names: "Rename all N with suggested names" (asks first, shows the list), or pick one in the
+  list (click) and give it your own name: Rename selected.
+- Paths too long: rename the job folder (its new longest path is shown as you type, red while still
+  over 230), or pick one path and shorten that item.
+- Supp Cat problems: pick or type the right category (the app's suggestions are in the list), then
+  Replace / Set Supp Cat N in files, or Insert as Supp Cat N (the others move down). A value that
+  is not an accepted category is refused (add new ones in the Turnover QC app's Settings).
+- Spelling: Replace in files (pick a suggestion or type), Spelled correctly (this job), Add to
+  dictionary (kept for future jobs, in the Turnover QC app's dictionary too).
+- Unmatched JPGs: Keep all / Delete all during archive prep; raws without a sidecar: Confirm.
+- The fixes are written by PhotoLab's checked metadata writer, where PhotoLab writes metadata
+  (Settings > Photography: the sidecar and/or inside the raw; DNGs inside only), in the background;
+  then the job is scanned again. A list value with a comma or semicolon in it (e.g. a keyword
+  "Springfield, IL") is left alone and named in the report, as PhotoLab would split it in two.
+- Prepare for Archive comes next.
+
+Test checklist (5 minutes; a COPY of a job folder, on the iMac with the Turnover QC app):
+[ ] 1  About says 1.0.0-alpha.49. Double-click a file in a list: its folder opens with it selected.
+[ ] 2  A job with a name containing "!" or "&": Rename all: the names change, the problem goes away.
+[ ] 3  A Supp Cat 1 "event": Replace with "Event": Rescan shows it fixed; Photo Mechanic shows "Event".
+[ ] 4  A misspelled word: Replace in files with the suggestion: gone; Photo Mechanic shows the new word.
+[ ] 5  Add to dictionary on another word; open the job in the Turnover QC app: that word isn't flagged.
+[ ] 6  Long path: type a shorter job name, the length turns green; Rename job folder: the window follows.
+
 ## 1.0.0-alpha.48 — Turnover QC lists the affected files
 
 - The file list under "AFFECTED FILES" (and the rename and long-path lists) stayed empty in alpha.47

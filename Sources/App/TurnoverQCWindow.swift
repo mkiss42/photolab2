@@ -107,7 +107,7 @@ final class TurnoverQCWindow: NSWindowController, NSWindowDelegate, NSOutlineVie
         c.rescan(nil)
     }
 
-    private let root: String
+    private var root: String
     private var result: TQCScanResult?
     private var scanning = false
     private let stopFlag = AtomicInt()
@@ -134,6 +134,16 @@ final class TurnoverQCWindow: NSWindowController, NSWindowDelegate, NSOutlineVie
     private final class KindRow { let kind: String; init(_ k: String) { kind = k } }
     private var kindRows: [KindRow] = []
     private var selectedKey: String?
+
+    /// alpha.49: the fix editors of the item shown.
+    private var nameField: NSTextField?
+    private var nameLength: NSTextField?
+    private var jobField: NSTextField?
+    private var jobLength: NSTextField?
+    private var combo: NSComboBox?
+    private var fixItems: [[String: Any]] = []
+    private var pickedRow = 0
+    private var busy = false
 
     /// The detail's file list.
     private var fileLines: [String] = []
@@ -509,6 +519,16 @@ final class TurnoverQCWindow: NSWindowController, NSWindowDelegate, NSOutlineVie
 
     func numberOfRows(in tableView: NSTableView) -> Int { return tableView === fileTable ? fileLines.count : 0 }
 
+    func tableViewSelectionDidChange(_ notification: Notification) {
+        guard let t = notification.object as? NSTableView, t === fileTable, t.selectedRow >= 0, t.selectedRow < fixItems.count else { return }
+        pickedRow = t.selectedRow
+        let it = fixItems[pickedRow]
+        if let f = nameField {
+            f.stringValue = (it["proposed"] as? String) ?? TQC.base(it["path"] as? String ?? "")
+            updateLengths()
+        }
+    }
+
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         let t = NSTextField(labelWithString: row < fileLines.count ? fileLines[row] : "")
         t.font = NSFont.systemFont(ofSize: 11)
@@ -519,26 +539,59 @@ final class TurnoverQCWindow: NSWindowController, NSWindowDelegate, NSOutlineVie
 
     private func showIssue(_ i: TQCIssue) {
         clearDetail()
+        nameField = nil; nameLength = nil; jobField = nil; jobLength = nil; combo = nil; fixItems = []; pickedRow = 0
         let tm = ThemeManager.shared
         add(eyebrow(TQCScanner.kindTitle(i.kind)))
         add(label(i.title, size: 17, bold: true), gap: 4)
         add(label(i.message), gap: 8)
         add(statusText(i), gap: 12)
         let parent = TQC.dir(root)
-        if i.kind == "typo" {
-            if i.data["suggestions"] == nil { i.data["suggestions"] = TQCEngine.spell().suggestions(i.data["word"] as? String ?? "") }
-            if let sugg = i.data["suggestions"] as? [String], !sugg.isEmpty {
-                add(label("Suggestions: " + sugg.joined(separator: ", "), color: tm.secondaryText), gap: 8)
-            }
+        if i.kind == "typo" && i.data["suggestions"] == nil {
+            i.data["suggestions"] = TQCEngine.spell().suggestions(i.data["word"] as? String ?? "")
         }
+        let open = !i.resolved
         if i.kind == "name", let items = i.data["items"] as? [[String: Any]] {
-            add(eyebrow("Current name  \u{2192}  suggested name  \u{00B7}  double-click to show it in PhotoLab"), gap: 18)
+            fixItems = items
+            if open {
+                add(row([button("Rename all \(items.count) with suggested names", primary: true, #selector(renameAllNames(_:)))]), gap: 14)
+            }
+            add(eyebrow("Current name  \u{2192}  suggested name  \u{00B7}  click to pick, double-click to show it in PhotoLab"), gap: 18)
             filesBox(lines: items.map { "\(TQC.base($0["path"] as? String ?? ""))  \u{2192}  \($0["proposed"] as? String ?? "")" },
                      paths: items.map { $0["path"] as? String ?? "" })
+            if open {
+                add(label("Or pick one above and give it your own name:", bold: true), gap: 16)
+                let f = textField(items.first?["proposed"] as? String ?? "")
+                nameField = f
+                add(f, gap: 6)
+                add(row([button("Rename selected", #selector(renameSelectedItem(_:)))]), gap: 10)
+            }
         } else if i.kind == "pathlen", let items = i.data["items"] as? [[String: Any]] {
-            add(eyebrow("Length (over)  \u{00B7}  path  \u{00B7}  double-click to show it in PhotoLab"), gap: 18)
+            fixItems = items
+            if open, let first = items.first {
+                add(label("Fix them all: shorten the job folder name", bold: true), gap: 14)
+                add(label("The job folder name is part of every path. Removing \(first["over"] ?? 0) character(s) from it fixes all \(items.count).", color: tm.secondaryText), gap: 2)
+                let jf = textField(TQC.base(root))
+                jobField = jf
+                let jl = label("", size: 11, color: tm.secondaryText)
+                jobLength = jl
+                add(jf, gap: 6)
+                add(jl, gap: 2)
+                add(row([button("Rename job folder", primary: true, #selector(renameJobFolder(_:)))]), gap: 8)
+            }
+            add(eyebrow("Paths over the limit (longest first)  \u{00B7}  click to pick, double-click to show it in PhotoLab"), gap: 20)
             filesBox(lines: items.map { "\($0["length"] ?? 0) (+\($0["over"] ?? 0))   \(TQC.relPath($0["path"] as? String ?? "", parent))" },
                      paths: items.map { $0["path"] as? String ?? "" })
+            if open, let first = items.first {
+                add(label("Or shorten the one selected above:", bold: true), gap: 16)
+                let f = textField(TQC.base(first["path"] as? String ?? ""))
+                nameField = f
+                let l = label("", size: 11, color: tm.secondaryText)
+                nameLength = l
+                add(f, gap: 6)
+                add(l, gap: 2)
+                add(row([button("Rename selected", #selector(renameSelectedItem(_:)))]), gap: 8)
+            }
+            updateLengths()
         } else if !i.files.isEmpty {
             add(eyebrow("Affected files (\(i.files.count))  \u{00B7}  double-click to show it in PhotoLab"), gap: 18)
             filesBox(lines: i.files, paths: i.files.map { TQC.join(parent, $0) })
@@ -546,29 +599,99 @@ final class TurnoverQCWindow: NSWindowController, NSWindowDelegate, NSOutlineVie
         var buttons: [NSButton] = []
         let confirmable = ["empty", "sidecar", "orphan", "read", "structure", "typo"]
         if i.resolved {
-            if confirmable.contains(i.kind) { buttons.append(button("Undo", #selector(undoIssue(_:)))) }
+            if confirmable.contains(i.kind) && !i.resolution.hasPrefix("Replaced") { buttons.append(button("Undo", #selector(undoIssue(_:)))) }
         } else {
             switch i.kind {
             case "empty":
                 buttons.append(button("Confirm: intentionally empty", primary: true, #selector(confirmEmpty(_:))))
                 add(label("Or fill in the field in Photo Mechanic, save, and Rescan.", color: tm.secondaryText), gap: 12)
             case "typo":
-                buttons.append(button("Spelled correctly", primary: true, #selector(spelledCorrectly(_:))))
-                add(label("Spelled correctly keeps the word for this job. Replacing it in the files and adding it to the app's dictionary come with the next PhotoLab version; for now fix it in Photo Mechanic and Rescan.", color: tm.secondaryText), gap: 12)
+                let sugg = i.data["suggestions"] as? [String] ?? []
+                add(label("Replace \u{201C}\(i.title)\u{201D} with:", bold: true), gap: 16)
+                let c = comboBox(sugg.first ?? i.title, items: sugg)
+                combo = c
+                add(c, gap: 6)
+                buttons.append(button("Replace in files", primary: true, #selector(replaceTypo(_:))))
+                buttons.append(button("Spelled correctly", #selector(spelledCorrectly(_:))))
+                buttons.append(button("Add to dictionary", #selector(addToDictionary(_:))))
+                add(row(buttons), gap: 16)
+                buttons = []
+                add(label("\u{201C}Replace in files\u{201D} rewrites the text fields that contain the word, where PhotoLab writes metadata (Settings > Photography: the sidecar and/or inside the raw; DNGs inside). \u{201C}Add to dictionary\u{201D} remembers the word for future jobs, in the Turnover QC app too.", color: tm.secondaryText), gap: 12)
+            case "suppcat":
+                let pos = i.data["position"] as? Int ?? 1
+                let sugg = i.data["suggestions"] as? [String] ?? []
+                add(label("Supp Cat \(pos) should be:", bold: true), gap: 16)
+                let c = comboBox(sugg.first ?? "", items: sugg)
+                combo = c
+                add(c, gap: 6)
+                if (i.data["mode"] as? String) == "gap" {
+                    buttons.append(button("Set Supp Cat \(pos) in files", primary: true, #selector(replaceSuppCat(_:))))
+                } else {
+                    buttons.append(button("Replace Supp Cat \(pos) in files", primary: true, #selector(replaceSuppCat(_:))))
+                    add(row(buttons), gap: 16)
+                    buttons = [button("Insert as Supp Cat \(pos) (moves \u{201C}\(i.data["value"] as? String ?? "")\u{201D} down to Supp Cat \(pos + 1))", #selector(insertSuppCat(_:)))]
+                }
+                add(row(buttons), gap: buttons.count == 1 && (i.data["mode"] as? String) != "gap" ? 8 : 16)
+                buttons = []
+                add(label("This rewrites the Supp Cats in the affected files (where PhotoLab writes metadata), then rescans. You can also fix it in Photo Mechanic and Rescan. A new category that should be accepted is added in the Turnover QC app's Settings (PhotoLab reads the same settings).", color: tm.secondaryText), gap: 12)
             case "orphan":
-                buttons.append(button("Keep them", primary: true, #selector(orphanKeep(_:))))
-                buttons.append(button("Delete during archive prep", #selector(orphanDelete(_:))))
-            case "sidecar", "read", "structure":
+                let n = i.files.count, what = n == 1 ? "it" : "all \(n)"
+                buttons.append(button("Keep " + what, primary: true, #selector(orphanKeep(_:))))
+                buttons.append(button("Delete \(what) during archive prep", #selector(orphanDelete(_:))))
+            case "sidecar":
+                let n = i.files.count
+                buttons.append(button(n == 1 ? "Confirm: archive this raw as it is" : "Confirm: archive all \(n) raws as they are", primary: true, #selector(confirmNoSidecar(_:))))
+            case "read", "structure":
                 buttons.append(button("Confirm: this is expected", primary: true, #selector(confirmExpected(_:))))
             case "fill":
                 buttons.append(button("Rescan", #selector(rescan(_:))))
                 add(label("Placeholders can\u{2019}t be confirmed away \u{2014} replace the text in Photo Mechanic, then Rescan.", color: tm.secondaryText), gap: 12)
             default:
-                buttons.append(button("Rescan", #selector(rescan(_:))))
-                add(label("Fix it in Photo Mechanic (or rename in PhotoLab), then Rescan. Fixing it right here comes with the next PhotoLab version.", color: tm.secondaryText), gap: 12)
+                break
             }
         }
         if !buttons.isEmpty { add(row(buttons), gap: 16) }
+    }
+
+    private func textField(_ value: String) -> NSTextField {
+        let f = NSTextField(string: value)
+        f.translatesAutoresizingMaskIntoConstraints = false
+        f.widthAnchor.constraint(equalToConstant: 520).isActive = true
+        f.target = self
+        f.action = #selector(lengthsChanged(_:))
+        NotificationCenter.default.addObserver(self, selector: #selector(lengthsChanged(_:)), name: NSControl.textDidChangeNotification, object: f)
+        return f
+    }
+
+    private func comboBox(_ value: String, items: [String]) -> NSComboBox {
+        let c = NSComboBox()
+        c.addItems(withObjectValues: items)
+        c.stringValue = value
+        c.completes = true
+        c.numberOfVisibleItems = 12
+        c.translatesAutoresizingMaskIntoConstraints = false
+        c.widthAnchor.constraint(equalToConstant: 420).isActive = true
+        return c
+    }
+
+    @objc private func lengthsChanged(_ sender: Any?) { updateLengths() }
+
+    /// The resulting path lengths as you type (as the app shows).
+    private func updateLengths() {
+        let limit = TQCConfig.maxPathLength
+        if let jf = jobField, let jl = jobLength, let first = fixItems.first {
+            let total = first["length"] as? Int ?? 0
+            let n = total - TQC.base(root).utf16.count + jf.stringValue.utf16.count
+            jl.stringValue = "Longest path after renaming: \(n) characters (limit \(limit))" + (n > limit ? " \u{2014} still \(n - limit) over" : "")
+            jl.textColor = n > limit ? NSColor.systemRed : NSColor.systemGreen
+        }
+        if let f = nameField, let l = nameLength, pickedRow < fixItems.count {
+            let it = fixItems[pickedRow]
+            let total = it["length"] as? Int ?? 0
+            let n = total - TQC.base(it["path"] as? String ?? "").utf16.count + f.stringValue.utf16.count
+            l.stringValue = "This path after renaming: \(n) characters (limit \(limit))" + (n > limit ? " \u{2014} still \(n - limit) over" : "")
+            l.textColor = n > limit ? NSColor.systemRed : NSColor.systemGreen
+        }
     }
 
     private func showCategory(_ kind: String) {
@@ -633,6 +756,220 @@ final class TurnoverQCWindow: NSWindowController, NSWindowDelegate, NSOutlineVie
 
     @objc private func confirmEmpty(_ sender: Any?) { if let i = current { resolve([i], "Confirmed intentionally empty") } }
     @objc private func confirmExpected(_ sender: Any?) { if let i = current { resolve([i], "Confirmed") } }
+    @objc private func confirmNoSidecar(_ sender: Any?) { if let i = current { resolve([i], "Archive without a sidecar") } }
+
+    // MARK: Fixes in the files (alpha.49) - through PhotoLab's checked file layer, never on the main thread
+
+    private func ask(_ message: String, _ ok: String) -> Bool {
+        let a = ThemedAlert()
+        a.messageText = "Turnover QC"
+        a.informativeText = message
+        a.addButton(withTitle: ok)
+        a.addButton(withTitle: "Cancel")
+        return a.runModal() == .alertFirstButtonReturn
+    }
+
+    private func inform(_ title: String, _ text: String) {
+        let a = ThemedAlert()
+        a.messageText = title
+        a.informativeText = text
+        a.addButton(withTitle: "OK")
+        a.runModal()
+    }
+
+    /// Runs `work` in the background (it returns a problem text, or nil), then rescans.
+    private func runFix(_ title: String, _ work: @escaping () -> String?) {
+        if busy || scanning { NSSound.beep(); return }
+        busy = true
+        rescanButton.isEnabled = false
+        progressBar.isHidden = false
+        progressBar.isIndeterminate = true
+        progressBar.startAnimation(nil)
+        statusLine.stringValue = title + "\u{2026}"
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let problem = work()
+            DispatchQueue.main.async {
+                guard let s = self else { return }
+                s.busy = false
+                s.progressBar.stopAnimation(nil)
+                s.progressBar.isIndeterminate = false
+                s.rescanButton.isEnabled = true
+                if let p = problem { s.inform(title, p) }
+                s.rescan(nil)
+            }
+        }
+    }
+
+    /// The job folder itself was renamed: the window follows it.
+    private func jobMoved(to newRoot: String) {
+        let old = root
+        TurnoverQCWindow.open.removeValue(forKey: old.lowercased())
+        root = newRoot
+        TurnoverQCWindow.open[newRoot.lowercased()] = self
+        var oc: [String: String] = [:]
+        for (p, c) in orphanChoice { oc[p.hasPrefix(old + "/") ? newRoot + String(p.dropFirst(old.count)) : p] = c }
+        orphanChoice = oc
+        window?.title = "Turnover QC \u{2013} \(Paths.lastComponent(newRoot))"
+        header.stringValue = Paths.lastComponent(newRoot)
+        subtitle.stringValue = newRoot
+    }
+
+    /// Renames (deepest first, so a folder is renamed after what is inside it). Returns problems.
+    private func renameAll(_ items: [(path: String, name: String)], root: String) -> (errors: [String], newRoot: String?) {
+        let sorted = items.enumerated().sorted { a, b in
+            let da = a.element.path.components(separatedBy: "/").count, db = b.element.path.components(separatedBy: "/").count
+            return da != db ? da > db : a.offset < b.offset
+        }.map { $0.element }
+        var errors: [String] = []
+        var newRoot: String?
+        var done = 0
+        for it in sorted {
+            do {
+                let (np, _) = try App.ops.rename(it.path, to: it.name)
+                done += 1
+                if it.path == root { newRoot = np }
+            } catch {
+                errors.append("\u{201C}\(TQC.base(it.path))\u{201D}: \((error as? FileOpError)?.description ?? "\(error)")")
+            }
+        }
+        App.log.info("TQC-7 renamed \(done) of \(items.count) item(s)\(errors.isEmpty ? "" : ", \(errors.count) failed")")
+        let folders = Array(Set(items.map { TQC.dir($0.path) }))
+        DispatchQueue.main.async { NotificationCenter.default.post(name: .findFoldersChanged, object: nil, userInfo: ["folders": folders]) }
+        return (errors, newRoot)
+    }
+
+    private func doRenames(_ items: [(path: String, name: String)]) {
+        let root = self.root
+        runFix("Renaming") { [weak self] in
+            let r = self?.renameAll(items, root: root) ?? ([], nil)
+            if let nr = r.newRoot { DispatchQueue.main.sync { self?.jobMoved(to: nr) } }
+            if r.errors.isEmpty { return nil }
+            return "Some items could not be renamed (nothing else was changed):\n\n" + r.errors.prefix(10).joined(separator: "\n")
+                + (r.errors.count > 10 ? "\n\u{2026} and \(r.errors.count - 10) more (the log has them all)" : "")
+        }
+    }
+
+    @objc private func renameAllNames(_ sender: Any?) {
+        guard let r = result, let issue = r.issues["name:all"], let items = issue.data["items"] as? [[String: Any]], !items.isEmpty else { return }
+        var pv = items.prefix(15).map { "\(TQC.base($0["path"] as? String ?? "")) \u{2192} \($0["proposed"] as? String ?? "")" }.joined(separator: "\n")
+        if items.count > 15 { pv += "\n\u{2026} and \(items.count - 15) more" }
+        guard ask("Rename \(items.count) item(s)?\n\n" + pv, "Rename") else { return }
+        doRenames(items.map { (path: $0["path"] as? String ?? "", name: $0["proposed"] as? String ?? "") })
+    }
+
+    @objc private func renameSelectedItem(_ sender: Any?) {
+        guard pickedRow < fixItems.count, let f = nameField, let path = fixItems[pickedRow]["path"] as? String else { return }
+        let nn = TQC.strip(f.stringValue)
+        if nn.isEmpty || nn == TQC.base(path) { return }
+        doRenames([(path: path, name: nn)])
+    }
+
+    @objc private func renameJobFolder(_ sender: Any?) {
+        guard let f = jobField else { return }
+        let nn = TQC.strip(f.stringValue)
+        if nn.isEmpty || nn == TQC.base(root) { return }
+        guard ask("Rename the job folder \u{201C}\(TQC.base(root))\u{201D} to \u{201C}\(nn)\u{201D}?", "Rename") else { return }
+        doRenames([(path: root, name: nn)])
+    }
+
+    /// TQC field label -> the field PhotoLab writes.
+    private static let writable: [String: MetaField] = ["Description/Caption": .caption, "Headline": .headline, "Keywords": .keywords,
+                                                        "Copyright": .copyright, "Rights Usage Terms": .usageTerms,
+                                                        "Title/Object Name": .title, "Event": .event]
+
+    private func write(_ items: [(image: String, change: MetaChange)], what: String) -> String? {
+        if items.isEmpty { return "Nothing needed changing (the files may have been changed meanwhile). Rescan to see their state." }
+        let r = App.ops.writeMetadata(items)
+        App.log.info("TQC-8 \(what): \(r.done.count) of \(items.count) picture(s) written\(r.failed.isEmpty ? "" : ", \(r.failed.count) failed")")
+        if r.failed.isEmpty && r.cancelled == false { return nil }
+        return r.dialogSummary
+    }
+
+    @objc private func replaceTypo(_ sender: Any?) {
+        guard let i = current, let r = result, let c = combo else { return }
+        let old = i.data["word"] as? String ?? ""
+        let nw = TQC.strip(c.stringValue)
+        if nw.isEmpty || nw == old { return }
+        guard ask("Replace \u{201C}\(old)\u{201D} with \u{201C}\(nw)\u{201D} in \(i.files.count) file(s)?", "Replace") else { return }
+        let fields = i.data["fields"] as? [String] ?? []
+        var items: [(image: String, change: MetaChange)] = []
+        var skipped = 0
+        for path in i.data["paths"] as? [String] ?? [] {
+            guard let fm = r.meta[path] else { continue }
+            var ch = MetaChange()
+            for label in fields {
+                guard let mf = TurnoverQCWindow.writable[label], let spec = TQCConfig.fields.first(where: { $0.label == label }) else { continue }
+                for src in spec.sources {
+                    guard let (tag, member, idx) = TQCScanner.parseSource(src), member.isEmpty, idx < 0,
+                        let v = fm.rec[tag], !(v is NSNull) else { continue }
+                    let nv = TQC.replaceWord(in: v, old: old, new: nw)
+                    if let a = nv as? [Any] {
+                        let vals = a.map { TQC.str($0) }
+                        if vals != ((v as? [Any]) ?? [v]).map({ TQC.str($0) }) {
+                            // A list item with a comma or semicolon would be split in two: left for Photo Mechanic.
+                            if vals.contains(where: { $0.contains(",") || $0.contains(";") }) { skipped += 1 } else { ch.set[mf] = vals.joined(separator: "; ") }
+                        }
+                    } else if TQC.str(nv) != TQC.str(v) {
+                        ch.set[mf] = TQC.str(nv)
+                    }
+                    break
+                }
+            }
+            if !ch.isEmpty { items.append((image: path, change: ch)) }
+        }
+        ignoreWords.remove(old.lowercased())
+        let note = skipped == 0 ? nil : "\(skipped) list field(s) were left as they are: an item in them has a comma or semicolon, which PhotoLab would split in two. Replace the word there in Photo Mechanic."
+        runFix("Replacing \u{201C}\(old)\u{201D}") { [weak self] in
+            let p = self?.write(items, what: "spelling replaced")
+            return note.map { (p.map { $0 + "\n\n" } ?? "") + $0 } ?? p
+        }
+    }
+
+    @objc private func addToDictionary(_ sender: Any?) {
+        guard let i = current else { return }
+        let w = i.data["word"] as? String ?? ""
+        let ok = TQCEngine.spell().addToDictionary(w) { text, path in App.files.appendSharedToolText(text, to: path) }
+        App.log.info(ok ? "TQC-9 a word added to the dictionary" : "W-TQC-2 the dictionary could not be written")
+        if !ok { inform("Not added to the dictionary", "The Turnover QC app's dictionary file could not be written. The word counts as spelled correctly for this job. Nothing else was changed.") }
+        ignoreWords.insert(w.lowercased())
+        resolve([i], ok ? "Added to dictionary" : "Spelled correctly")
+    }
+
+    @objc private func replaceSuppCat(_ sender: Any?) { fixSuppCat(insert: false) }
+    @objc private func insertSuppCat(_ sender: Any?) { fixSuppCat(insert: true) }
+
+    private func fixSuppCat(insert: Bool) {
+        guard let i = current, let r = result, let c = combo else { return }
+        let value = TQC.strip(c.stringValue)
+        let pos = i.data["position"] as? Int ?? 1
+        if value.isEmpty { return }
+        let rules = TQCSettings.load()["supp_cat_1"] as? [String: Any] ?? [:]
+        if TQCConfig.suppCatsValidated.contains(pos), let problem = TQCSuppCat.validate(value, rules: rules) {
+            inform("Not an accepted category", "\u{201C}\(value)\u{201D} \(problem.text).\n\nIf this is a new category that should be accepted, add it in the Turnover QC app's Settings first. Nothing was changed.")
+            return
+        }
+        let how = insert ? "insert \u{201C}\(value)\u{201D} as Supp Cat \(pos) (the existing ones move down one place)" : "set Supp Cat \(pos) to \u{201C}\(value)\u{201D}"
+        guard ask("In \(i.files.count) file(s), \(how)?", insert ? "Insert" : "Update files") else { return }
+        if value.contains(",") || value.contains(";") {
+            inform("Can\u{2019}t write this category here", "A Supp Cat with a comma or semicolon would be split in two by PhotoLab. Set it in Photo Mechanic, then Rescan. Nothing was changed.")
+            return
+        }
+        var items: [(image: String, change: MetaChange)] = []
+        var skipped = 0
+        for path in i.data["paths"] as? [String] ?? [] {
+            guard let fm = r.meta[path] else { continue }
+            let lst = TQCScanner.suppCatList(fm.rec)
+            if lst.contains(where: { $0.contains(",") || $0.contains(";") }) { skipped += 1; continue }
+            var ch = MetaChange()
+            ch.set[.suppCategories] = TQC.suppCatsAfterFix(lst, position: pos, value: value, insert: insert).joined(separator: "; ")
+            items.append((image: path, change: ch))
+        }
+        let note = skipped == 0 ? nil : "\(skipped) file(s) were left as they are: one of their Supp Cats has a comma or semicolon, which PhotoLab would split in two. Fix those in Photo Mechanic."
+        runFix("Updating Supp Cat \(pos)") { [weak self] in
+            let p = self?.write(items, what: "Supp Cat \(pos) written")
+            return note.map { (p.map { $0 + "\n\n" } ?? "") + $0 } ?? p
+        }
+    }
     @objc private func spelledCorrectly(_ sender: Any?) {
         guard let i = current else { return }
         ignoreWords.insert((i.data["word"] as? String ?? "").lowercased())
@@ -678,7 +1015,8 @@ final class TurnoverQCWindow: NSWindowController, NSWindowDelegate, NSOutlineVie
 
     private func reveal(_ path: String) {
         guard let c = (NSApp.delegate as? AppDelegate)?.newWindow(path: Paths.parent(path)), let p = c.panes.first else { return }
-        p.navigate(to: Paths.parent(path), select: [path], addHistory: false)
+        // alpha.49 (user): the file itself selected (select takes names in the folder).
+        p.navigate(to: Paths.parent(path), select: [Paths.lastComponent(path)], addHistory: false)
     }
 
     @objc private func showJob(_ sender: Any?) {

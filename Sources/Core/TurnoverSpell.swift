@@ -44,9 +44,17 @@ final class TQCSpell {
         }
     }
 
-    /// Learned in this session (the custom dictionary file is written by the fixes, TQC 2).
+    /// Learned in this session only.
     func rememberLocally(_ word: String) {
         lock.lock(); custom.insert(word.lowercased()); lock.unlock()
+    }
+
+    /// alpha.49: "Add to dictionary" - kept for future jobs in the app's custom dictionary (shared with
+    /// the Turnover QC app), written through `append` (AppFiles: only that file). False if not written.
+    func addToDictionary(_ word: String, append: (String, String) -> Bool) -> Bool {
+        let w = word.lowercased()
+        lock.lock(); custom.insert(w); lock.unlock()
+        return append(w + "\n", customPath)
     }
 
     private static func isUpperWord(_ w: String) -> Bool {

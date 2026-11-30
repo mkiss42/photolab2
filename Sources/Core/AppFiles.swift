@@ -100,6 +100,33 @@ final class AppFiles {
         return true
     }
 
+    /// alpha.49 (P27): the department apps' folders whose files PhotoLab shares (Turnover QC's
+    /// Application Support folder); set by the app. Only the files named in `sharedToolFiles`, directly
+    /// in one of these folders, can be written - never anything else there, never user files.
+    var sharedToolDirs: [String] = []
+    static let sharedToolFiles: Set<String> = ["custom_dictionary.txt"]
+
+    /// Adds text at the end of one of the shared files (made if missing). False if the path is not one.
+    @discardableResult
+    func appendSharedToolText(_ text: String, to path: String) -> Bool {
+        let name = Paths.lastComponent(path), dir = Paths.parent(path)
+        guard AppFiles.sharedToolFiles.contains(name), !name.contains("/"),
+            sharedToolDirs.contains(where: { $0 == dir }) else { return false }
+        if !Sys.exists(dir) { try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true, attributes: nil) }
+        // The folder as it really is (no symlink leading elsewhere).
+        guard let real = Sys.realPath(dir), sharedToolDirs.contains(where: { (Sys.realPath($0) ?? $0) == real }) else { return false }
+        let full = Paths.join(real, name)
+        var e: Int32 = 0
+        if let i = Sys.lstatInfo(full, &e), i.isDirectory || i.isSymlink { return false }
+        guard let data = text.data(using: .utf8) else { return false }
+        if !Sys.exists(full) { return FileManager.default.createFile(atPath: full, contents: data, attributes: nil) }
+        guard let h = FileHandle(forWritingAtPath: full) else { return false }
+        h.seekToEndOfFile()
+        h.write(data)
+        h.closeFile()
+        return true
+    }
+
     /// Remove one of Find's own files or folders. Refuses anything outside Find's folders.
     @discardableResult
     func removeOwned(_ path: String) -> Bool {

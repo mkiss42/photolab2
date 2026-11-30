@@ -278,7 +278,8 @@ extension BrowserPane {
     @objc func showInEnclosingFolder(_ sender: Any?) {
         guard let e = selection.first else { NSSound.beep(); return }
         guard let c = (NSApp.delegate as? AppDelegate)?.newWindow(path: Paths.parent(e.path)), let p = c.panes.first else { return }
-        p.list.select(paths: [e.path], scroll: true)
+        // alpha.49: selected once the folder is read (selecting at once found nothing yet).
+        p.navigate(to: Paths.parent(e.path), select: [e.name], addHistory: false)
     }
 
     @objc func openInTerminal(_ sender: Any?) {

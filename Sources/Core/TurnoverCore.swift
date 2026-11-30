@@ -232,6 +232,28 @@ enum TQC {
         for x in items where seen.insert(x).inserted { out.append(x) }
         return out
     }
+    /// The Supp Cats after a fix (TQCArchive.setSuppCat): set or insert at `position` (1 = Supp Cat 1),
+    /// empty ones dropped (they are written in order).
+    static func suppCatsAfterFix(_ current: [String], position: Int, value: String, insert: Bool) -> [String] {
+        var lst = current
+        let k = max(0, position - 1)
+        if insert {
+            while lst.count < k { lst.append("") }
+            lst.insert(value, at: k)
+        } else {
+            while lst.count <= k { lst.append("") }
+            lst[k] = value
+        }
+        return lst.filter { !strip($0).isEmpty }
+    }
+
+    /// A whole word replaced (TQCArchive.replaceWordIn): not inside other words; lists element by element.
+    static func replaceWord(in value: Any, old: String, new: String) -> Any {
+        if let a = value as? [Any] { return a.map { replaceWord(in: $0, old: old, new: new) } }
+        guard let s = value as? String, let rx = regex("(?<![\\w'])" + escapeRegex(old) + "(?![\\w])") else { return value }
+        return rx.stringByReplacingMatches(in: s, options: [], range: NSRange(location: 0, length: (s as NSString).length),
+                                           withTemplate: NSRegularExpression.escapedTemplate(for: new))
+    }
     static var currentYear: Int { return Calendar.current.component(.year, from: Date()) }
     static func sortedNames(_ a: [String]) -> [String] { return a.sorted { $0.compare($1, options: .literal) == .orderedAscending } }
 }

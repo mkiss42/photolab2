@@ -5,7 +5,7 @@ import AppKit
 import CoreServices
 
 enum App {
-    static let version = "1.0.0-alpha.48"   // must match VERSION (the build checks: E-BUILD-14)
+    static let version = "1.0.0-alpha.49"   // must match VERSION (the build checks: E-BUILD-14)
     static var files: AppFiles!
     static var log: Log!
     static var ops: FileOperations!
@@ -29,6 +29,7 @@ enum App {
                          cachesDir: h + "/Library/Caches/PhotoLab",
                          logsDir: h + "/Library/Logs/PhotoLab")
         AppFiles.shared = files
+        files.sharedToolDirs = [TQCSettings.supportDir]     // alpha.49 (P27): Turnover QC's dictionary, shared with the app
         log = Log(files: files)
         Log.shared = log
         let platform = DarwinPlatform()
