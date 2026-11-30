@@ -42,29 +42,18 @@ final class PathBarView: FillView, NSTextFieldDelegate {
         scroll.contentView.drawsBackground = false
         addSubview(scroll)
         scroll.translatesAutoresizingMaskIntoConstraints = false
-        doc.translatesAutoresizingMaskIntoConstraints = false
+        // alpha.45 (user): the strip is laid out by frame - the crumbs at their own width from the left
+        // (constraints stretched the gap after the first crumb in a wide bar).
+        doc.translatesAutoresizingMaskIntoConstraints = true
         scroll.documentView = doc
         doc.addSubview(stack)
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        let clip = scroll.contentView
-        let fill = doc.widthAnchor.constraint(greaterThanOrEqualTo: clip.widthAnchor)
+        stack.translatesAutoresizingMaskIntoConstraints = true
         NSLayoutConstraint.activate([
             scroll.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6),
             scroll.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
             scroll.topAnchor.constraint(equalTo: topAnchor),
             scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
-            doc.leadingAnchor.constraint(equalTo: clip.leadingAnchor),
-            doc.topAnchor.constraint(equalTo: clip.topAnchor),
-            doc.heightAnchor.constraint(equalTo: clip.heightAnchor),
-            fill,
-            stack.leadingAnchor.constraint(equalTo: doc.leadingAnchor),
-            stack.trailingAnchor.constraint(lessThanOrEqualTo: doc.trailingAnchor),
-            stack.centerYAnchor.constraint(equalTo: doc.centerYAnchor),
         ])
-        // The document is as wide as the crumbs (at least the bar).
-        let tight = doc.widthAnchor.constraint(equalTo: stack.widthAnchor)
-        tight.priority = NSLayoutConstraint.Priority(rawValue: 700)
-        tight.isActive = true
         field.isBezeled = false
         field.isBordered = false
         field.drawsBackground = true
@@ -182,15 +171,29 @@ final class PathBarView: FillView, NSTextFieldDelegate {
 
     override func layout() {
         super.layout()
+        layoutStrip()
         if bounds.width != anchoredWidth {
             anchoredWidth = bounds.width
             DispatchQueue.main.async { [weak self] in self?.scrollToEnd() }   // after this layout pass
         }
     }
 
-    /// Show the end of the path (the folder you are in).
+    /// The crumbs at their natural width from the left; the strip at least as wide as the bar.
+    private func layoutStrip() {
+        let clipSize = scroll.contentView.bounds.size
+        let fit = stack.fittingSize
+        let w = ceil(max(fit.width, clipSize.width))
+        let h = max(clipSize.height, 1)
+        if doc.frame.size != NSSize(width: w, height: h) { doc.setFrameSize(NSSize(width: w, height: h)) }
+        let sf = NSRect(x: 0, y: floor((h - fit.height) / 2), width: ceil(fit.width), height: ceil(fit.height))
+        if stack.frame != sf { stack.frame = sf }
+    }
+
+    /// Show the end of the path (the folder you are in) when the path is wider than the bar;
+    /// otherwise the path starts at the left.
     func scrollToEnd() {
         layoutSubtreeIfNeeded()
+        layoutStrip()
         anchoredWidth = bounds.width
         let clip = scroll.contentView
         let x = max(0, doc.frame.width - clip.bounds.width)

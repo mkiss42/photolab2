@@ -1,5 +1,16 @@
 # Changes
 
+## 1.0.0-alpha.46 — the path bar starts at the left again
+
+- alpha.38's path bar left a gap after the first folder in a wide pane (the first folder at the left,
+  the rest pushed to the right). The path now starts at the left, all together; only when it is wider
+  than the bar does it show its end (the folder you are in), with the top folders off the left.
+
+Test checklist (1 minute):
+[ ] 1  About says 1.0.0-alpha.46. A wide window: the whole path at the left, no gap.
+[ ] 2  Make the pane narrow: the folder you are in stays at the right end; swipe sideways for the
+       rest; widen it again: the path is back at the left, whole.
+
 ## 1.0.0-alpha.45 — Goodbye Drill learns; Export / Import PhotoLab Data; CLIP
 
 - Goodbye Drill (it only takes out the obviously bad shots; the selects stay the stills director's):
