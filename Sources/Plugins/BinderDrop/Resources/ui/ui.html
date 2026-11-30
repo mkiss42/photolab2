@@ -1,0 +1,1277 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BinderDrop</title>
+<style>
+:root{
+  --bg:#0e1a2b; --panel:#14243a; --panel2:#1a2e48; --line:#25405f; --ink:#e4edf6; --muted:#8ea4bd;
+  --teal:#2fc2b4; --teal-ink:#06302c; --amber:#e6b450; --amber-bg:#2c2716; --red:#ef6a5e; --paper:#f4f7fa;
+  --ui:"Avenir Next","Avenir","Segoe UI",Helvetica,Arial,sans-serif;
+  --path:Menlo,Consolas,monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{background:var(--bg);color:var(--ink);font:15px/1.45 var(--ui);-webkit-font-smoothing:antialiased}
+button,input,select,textarea{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
+[hidden]{display:none !important}
+
+/* header */
+.top{display:flex;align-items:center;padding:14px 24px;border-bottom:1px solid var(--line);background:#0b1524;position:sticky;top:0;z-index:5}
+.brand{display:flex;align-items:center}
+.brand h1{margin:0;font-size:20px;font-weight:600;letter-spacing:.2px}
+.brand small{color:var(--muted);font-size:13px}
+.tabs{display:flex;margin:0 auto 0 36px;background:var(--panel);border:1px solid var(--line);border-radius:9px;padding:3px}
+.tabs button{border:0;background:transparent;padding:6px 16px;border-radius:7px;cursor:pointer;color:var(--muted)}
+.tabs button.on{background:var(--panel2);color:var(--ink);box-shadow:inset 0 0 0 1px #34557a}
+.state{display:flex;align-items:center;color:var(--muted);font-size:14px;max-width:340px}
+.state span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dot{width:10px;height:10px;border-radius:50%;background:#5b6f86;flex:none}
+.state.on .dot{background:var(--teal);box-shadow:0 0 0 0 rgba(47,194,180,.6);animation:pulse 2s infinite}
+.state.on{color:var(--ink)}
+@keyframes pulse{70%{box-shadow:0 0 0 8px rgba(47,194,180,0)}100%{box-shadow:0 0 0 0 rgba(47,194,180,0)}}
+@media (prefers-reduced-motion:reduce){.state.on .dot{animation:none}}
+
+.btn{border:1px solid var(--line);background:var(--panel2);border-radius:7px;padding:7px 13px;cursor:pointer;white-space:nowrap}
+.btn:hover{border-color:#3b5e85}
+.btn.primary{background:var(--teal);color:var(--teal-ink);border-color:var(--teal);font-weight:600}
+.btn.primary:hover{filter:brightness(1.07)}
+.btn.ghost{background:transparent}
+.btn.small{padding:4px 9px;font-size:13px}
+.btn.warn{border-color:#6b5726;color:var(--amber)}
+.btn:disabled{opacity:.45;cursor:default}
+.btn.danger{border-color:#6d3530;color:var(--red)}
+.btn.danger:hover{background:#3a1f1d}
+
+main{padding:20px 24px 40px;max-width:1500px}
+h2{font-size:15px;font-weight:600;margin:0}
+.muted{color:var(--muted)}
+.bar{display:flex;align-items:center;margin-bottom:12px;flex-wrap:wrap}
+.bar h2{margin-right:auto}
+.counts{color:var(--muted);font-size:13.5px}
+
+/* binder panel */
+.binder{border:1px solid var(--line);border-radius:12px;background:var(--panel);margin-bottom:20px;overflow:hidden}
+.binder .head{display:flex;align-items:center;padding:16px 18px}
+.stack{width:58px;height:46px;flex:none;position:relative}
+.stack i{position:absolute;width:48px;height:37px;border-radius:3px;background:var(--paper);box-shadow:0 1px 0 rgba(0,0,0,.25)}
+.stack i:nth-child(1){left:8px;top:0;opacity:.45}
+.stack i:nth-child(2){left:4px;top:4px;opacity:.7}
+.stack i:nth-child(3){left:0;top:8px}
+.stack i:nth-child(3):after{content:"";position:absolute;left:3px;right:3px;top:7px;bottom:7px;background:var(--teal)}
+.binder .title{min-width:0;margin-right:auto}
+.binder .title b{display:block;font-size:17px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.binder .title span{font-size:13.5px;color:var(--muted)}
+.binder .title span.editing{color:var(--amber)}
+.binder .strip{padding:10px 18px;background:var(--amber-bg);border-top:1px solid #4a3f1f;color:#efd9a2;font-size:13.5px}
+.binder .strip.err{background:#2f1a1a;border-color:#5a2e2b;color:#f3b9b3}
+.earlier{border-top:1px solid var(--line);padding:4px 18px 10px}
+.earlier summary{cursor:pointer;color:var(--muted);font-size:13.5px;padding:8px 0}
+.erow{display:flex;align-items:center;padding:7px 0;border-top:1px solid var(--line);font-size:13.5px}
+.erow .n{margin-right:auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.erow .n small{color:var(--muted);margin-left:8px}
+
+/* page list */
+.list{border:1px solid var(--line);border-radius:10px;overflow:hidden;overflow-y:auto;background:var(--panel);overscroll-behavior:contain}
+.rec{display:grid;grid-template-columns:28px 74px 1fr auto;grid-gap:14px;align-items:center;padding:10px 14px;border-top:1px solid var(--line)}
+.list.nosel .rec{grid-template-columns:74px 1fr auto}
+.list.nosel .rec > input{display:none}
+.rec:first-child{border-top:0}
+.rec .name{font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rec .meta{font-size:12.5px;color:var(--muted)}
+.rec .err{color:var(--red);font-size:12.5px}
+.rec .note{color:var(--amber);font-size:12.5px}
+.rec input{accent-color:var(--teal);width:16px;height:16px}
+.tag{font-size:12px;padding:2px 8px;border-radius:20px;border:1px solid var(--line);color:var(--muted);white-space:nowrap}
+.tag.done{color:var(--teal);border-color:#245f5a}
+.tag.working,.tag.queued{color:var(--amber);border-color:#6b5726}
+.tag.failed{color:var(--red);border-color:#6d3530}
+.tag.rev{color:#b9c9ff;border-color:#3d4a7a}
+.acts{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap}
+.empty-state{padding:38px 20px;text-align:center;color:var(--muted)}
+.empty-state b{color:var(--ink);display:block;font-weight:600;margin-bottom:4px}
+.sheet{width:74px;height:57px;display:block;flex:none}
+
+.combine{margin-top:18px;border:1px solid var(--line);border-radius:10px;padding:14px 16px;background:var(--panel)}
+.row{display:flex;align-items:center;flex-wrap:wrap}
+.combine input[type=text]{flex:1 1 380px;min-width:240px}
+.combos{margin-top:10px;font-size:13.5px}
+.combos div{display:flex;align-items:center;padding:6px 0;border-top:1px solid var(--line)}
+.combos div span{margin-right:auto}
+
+details.log{margin-top:18px}
+details.log summary{cursor:pointer;color:var(--muted);font-size:13.5px}
+.logbox{margin-top:8px;max-height:220px;overflow:auto;background:#0a1320;border:1px solid var(--line);border-radius:8px;padding:10px;font:12px/1.55 var(--path);color:#b8c8d9;white-space:pre-wrap}
+.logbox .error{color:var(--red)} .logbox .warn{color:var(--amber)}
+
+/* sequencing */
+.seqbar{display:flex;align-items:center;flex-wrap:wrap;margin-bottom:10px}
+.seqbar select{width:auto;max-width:330px;text-overflow:ellipsis}
+.seqbar .grow{margin-right:auto}
+.size{display:flex;align-items:center;color:var(--muted);font-size:13px}
+.size input{accent-color:var(--teal);width:140px}
+.hint{color:var(--muted);font-size:13.5px;margin:0 0 14px}
+.grid{display:grid;grid-gap:16px 14px;justify-content:start;padding:4px 0 30px}
+.card{position:relative;border-radius:8px;padding:6px 6px 8px;background:var(--panel);border:1px solid var(--line);cursor:grab;-webkit-user-select:none;user-select:none}
+.card:focus{outline:2px solid var(--teal);outline-offset:1px}
+.card img{display:block;width:100%;background:var(--paper);border-radius:3px;object-fit:contain}
+.card .pos{position:absolute;left:10px;top:10px;background:rgba(11,21,36,.85);color:var(--ink);font-size:12px;padding:1px 7px;border-radius:10px}
+.card .lab{font-size:12.5px;margin-top:6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.card .lab small{color:var(--muted)}
+.card.extra .lab{color:var(--muted)}
+.card.pending img{opacity:.55}
+.card.dragging{opacity:.35}
+.card.before:before,.card.after:after{content:"";position:absolute;top:4px;bottom:4px;width:4px;border-radius:2px;background:var(--teal)}
+.card.before:before{left:-10px}
+.card.after:after{right:-10px}
+.seqmsg{border:1px solid var(--line);border-radius:10px;background:var(--panel);padding:28px;text-align:center;color:var(--muted)}
+.seqmsg b{display:block;color:var(--ink);font-weight:600;margin-bottom:4px}
+.dirty{color:var(--amber);font-size:13.5px}
+#seqEdit{display:inline-flex}
+#seqEdit:empty{display:none}
+.seqmsg.editing{border-color:var(--amber)}
+#grid.locked .card{cursor:default}
+#dragGhost{position:fixed;left:-500px;top:0;background:var(--teal);color:var(--teal-ink);font-weight:700;font-size:13px;padding:6px 12px;border-radius:14px}
+.pagebar{display:flex;align-items:center;flex-wrap:wrap;margin:-2px 0 10px}
+.pagebar > * + *{margin-left:8px}
+.pagebar > *{margin-bottom:6px}
+.selinfo{color:var(--muted);font-size:13.5px;margin-right:auto}
+.selinfo b{color:var(--ink);font-weight:600}
+.card.sel{border-color:var(--teal);box-shadow:0 0 0 2px var(--teal)}
+.card.sel:after{content:"\2713";position:absolute;right:10px;top:9px;width:20px;height:20px;border-radius:50%;background:var(--teal);color:var(--teal-ink);font-size:13px;font-weight:700;line-height:20px;text-align:center}
+.card .kind{position:absolute;left:10px;bottom:34px;background:rgba(11,21,36,.85);color:var(--teal);font-size:11.5px;font-weight:600;padding:1px 7px;border-radius:10px}
+.arrange{border:1px solid var(--line);border-radius:10px;background:var(--panel);padding:12px 14px;margin:0 0 14px}
+.arrange h3{margin:0 0 4px;font-size:14px;font-weight:600}
+.arrange .ahint{color:var(--muted);font-size:13px;margin:0 0 12px}
+.arrbody{display:flex;align-items:flex-start;flex-wrap:wrap}
+.pgsheet{position:relative;width:480px;max-width:100%;background:#fff;border-radius:3px;box-shadow:0 2px 10px rgba(0,0,0,.35);margin:0 18px 8px 0;-webkit-user-select:none;user-select:none}
+.pgsheet:before{content:"";display:block;padding-top:77.2727%}
+.pgsheet .hole{position:absolute;top:2.6%;width:2%;height:2.6%;border-radius:50%;background:#d6dde5}
+.pgsheet .slotbox{position:absolute;border:1.5px dashed #b9c6d3;box-sizing:border-box;background:#eef2f6}
+.pgsheet .tile{position:absolute;background:#c9d5e1 center/cover no-repeat;cursor:-webkit-grab;cursor:grab;box-sizing:border-box;
+  -webkit-transition:left .2s ease,top .2s ease,width .2s ease,height .2s ease,box-shadow .15s;transition:left .2s ease,top .2s ease,width .2s ease,height .2s ease,box-shadow .15s}
+.pgsheet .tile:hover{box-shadow:0 0 0 2px var(--teal)}
+.pgsheet .tile.lift{z-index:5;cursor:-webkit-grabbing;cursor:grabbing;opacity:.92;box-shadow:0 10px 26px rgba(0,0,0,.45),0 0 0 2px var(--teal);
+  -webkit-transition:width .15s,height .15s;transition:width .15s,height .15s}
+.pgsheet .tlab{position:absolute;left:6px;bottom:6px;background:rgba(11,21,36,.78);color:#fff;font-size:11px;padding:1px 6px;border-radius:8px;pointer-events:none}
+.pgsheet .capline{position:absolute;left:1.1%;right:1.1%;top:92.2%;height:5.9%;display:flex;align-items:center;justify-content:center;color:#333;font:11px "Minion Pro",Georgia,serif;overflow:hidden;white-space:nowrap}
+.arrside{display:flex;flex-direction:column;align-items:flex-start;min-width:200px}
+.arrside > * + *{margin-top:8px}
+body.dragging-tile,body.dragging-tile *{cursor:-webkit-grabbing!important;cursor:grabbing!important}
+.card .undo{position:absolute;right:10px;bottom:33px;font:inherit;font-size:11.5px;font-weight:600;padding:2px 9px;border-radius:10px;border:1px solid var(--teal);background:rgba(11,21,36,.88);color:var(--teal);cursor:pointer}
+.card .undo:hover{background:var(--teal);color:var(--teal-ink)}
+.card .undo[disabled]{opacity:.45;cursor:default;background:rgba(11,21,36,.88);color:var(--teal)}
+
+/* settings */
+.settings{-webkit-column-count:2;column-count:2;-webkit-column-gap:18px;column-gap:18px}
+.settings .box{display:inline-block;width:100%;margin:0 0 18px;-webkit-column-break-inside:avoid;page-break-inside:avoid;break-inside:avoid}
+.box{border:1px solid var(--line);border-radius:12px;background:var(--panel);padding:16px 18px}
+.box h2{margin-bottom:12px}
+.field{margin-bottom:14px}
+.field:last-child{margin-bottom:0}
+.field > label{display:block;font-size:13px;color:var(--muted);margin-bottom:5px}
+.pick{display:flex;align-items:stretch}
+.path{flex:1;min-width:0;background:var(--bg);border:1px solid var(--line);border-radius:7px;padding:7px 9px;font:12px/1.5 var(--path);color:#c9d8e8;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;direction:rtl;text-align:left}
+.path.empty{font-family:var(--ui);font-size:13px;color:#6f86a0;direction:ltr}
+select{-webkit-appearance:none;-moz-appearance:none;appearance:none;padding-right:30px !important;cursor:pointer;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1l5 5 5-5' fill='none' stroke='%238ea4bd' stroke-width='1.8'/%3E%3C/svg%3E") !important;
+  background-repeat:no-repeat !important;background-position:right 11px center !important;background-color:var(--bg);color:var(--ink)}
+select option{background:#14243a;color:#e4edf6}
+select,input[type=text],textarea{width:100%;background:var(--bg);border:1px solid var(--line);border-radius:7px;padding:7px 9px}
+textarea{resize:vertical;line-height:1.45;min-height:84px;box-sizing:border-box}
+input[type=text]:disabled,textarea:disabled{opacity:.5}
+#settle{width:64px;text-align:center}
+.err-text{color:var(--red);font-size:12.5px;margin-top:4px}
+.capout{margin-top:6px;font-size:13px;color:var(--muted)}
+.capout b{display:block;color:var(--ink);font-weight:600;font-size:14px;word-break:break-all;margin:2px 0}
+.capout .warn{color:var(--amber)}
+#customCap{border-left:2px solid var(--line);padding:2px 0 2px 14px;margin:0 0 12px 2px}
+input.bad{border-color:var(--red)}
+.savebar{position:-webkit-sticky;position:sticky;bottom:0;display:flex;align-items:center;justify-content:flex-end;padding:12px 18px;margin:4px -18px 0;background:#0b1524;border-top:1px solid var(--line);z-index:4}
+.savebar #saveState{margin-right:auto}
+.savebar.dirty #saveState{color:var(--amber)}
+.savebar > * + *{margin-left:8px}
+.check{display:flex;align-items:flex-start;margin:9px 0;font-size:14px;cursor:pointer}
+.check input{margin-top:3px;accent-color:var(--teal);flex:none}
+.check span small{display:block;color:var(--muted);font-size:12.5px}
+.idv{font-size:12.5px;color:var(--muted);margin-top:6px}
+.spec{display:flex;align-items:center;background:var(--bg);border:1px solid var(--line);border-radius:9px;padding:12px;margin-top:12px}
+.spec p{margin:0 0 0 14px;font-size:13px;color:var(--muted)}
+.spec b{color:var(--ink);font-weight:600}
+.inline{display:flex;align-items:center;font-size:14px}
+
+/* dialogs, toast, busy */
+.veil{position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(5,10,18,.62);display:flex;align-items:center;justify-content:center;z-index:20}
+.dialog{background:var(--panel);border:1px solid #34557a;border-radius:12px;padding:20px 22px;width:480px;max-width:calc(100% - 32px);box-shadow:0 20px 50px rgba(0,0,0,.5)}
+.dialog h3{margin:0 0 8px;font-size:17px;font-weight:600}
+.dialog p{margin:0 0 18px;color:#c3d1e0;font-size:14px}
+.dialog .btns{display:flex;justify-content:flex-end;flex-wrap:wrap}
+.toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:var(--panel2);border:1px solid var(--line);padding:10px 16px;border-radius:8px;display:none;max-width:80%;z-index:30}
+.toast.err{border-color:var(--red)}
+.busy{position:fixed;right:22px;bottom:22px;background:var(--panel2);border:1px solid #6b5726;color:#efd9a2;border-radius:8px;padding:9px 14px;font-size:13.5px;z-index:25;display:flex;align-items:center}
+.spin{width:14px;height:14px;border:2px solid #6b5726;border-top-color:var(--amber);border-radius:50%;animation:sp 1s linear infinite;flex:none}
+@keyframes sp{to{transform:rotate(360deg)}}
+.quit-screen{position:fixed;top:0;left:0;right:0;bottom:0;background:var(--bg);display:none;align-items:center;justify-content:center;text-align:center;z-index:40}
+
+/* Safari 11 (HomeTools on High Sierra) has no flex gap: spacing via margins */
+.top > * + *{margin-left:18px}
+.top > .tabs{margin-left:36px}
+.brand > * + *{margin-left:12px}
+.tabs > * + *{margin-left:2px}
+.state > * + *{margin-left:8px}
+.pick > * + *{margin-left:8px}
+.row > * + *{margin-left:8px}
+.row > *{margin-bottom:6px}
+.check > * + *{margin-left:10px}
+.spec > * + *{margin-left:14px}
+.bar > * + *{margin-left:10px}
+.acts > * + *{margin-left:6px}
+.acts > *{margin-top:3px;margin-bottom:3px}
+.binder .head > * + *{margin-left:16px}
+.binder .head .acts{margin-left:16px}
+.erow > * + *{margin-left:6px}
+.combos div > * + *{margin-left:10px}
+.seqbar > * + *{margin-left:10px}
+.seqbar > *{margin-bottom:6px}
+.size > * + *{margin-left:8px}
+.dialog .btns > * + *{margin-left:8px}
+.dialog .btns > *{margin-top:6px}
+.inline > * + *{margin-left:8px}
+.busy > * + *{margin-left:10px}
+@media (max-width:980px){
+  .top{flex-wrap:wrap}.tabs{order:3;margin:10px 0 0 0 !important;width:100%}.tabs button{flex:1}
+  .settings{-webkit-column-count:1;column-count:1}
+  .binder .head{flex-wrap:wrap}.binder .head .acts{width:100%;margin:10px 0 0 0;justify-content:flex-start}
+}
+@media (max-width:760px){.rec{grid-template-columns:24px 60px 1fr}.rec .acts{grid-column:2/-1;justify-content:flex-start}
+  .list.nosel .rec{grid-template-columns:60px 1fr}.list.nosel .rec .acts{grid-column:1/-1}}
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <svg width="30" height="24" viewBox="0 0 30 24" aria-hidden="true"><rect x="1" y="1" width="28" height="22" rx="2" fill="none" stroke="#2fc2b4" stroke-width="1.6"/><circle cx="8" cy="4.5" r="1.2" fill="#2fc2b4"/><circle cx="15" cy="4.5" r="1.2" fill="#2fc2b4"/><circle cx="22" cy="4.5" r="1.2" fill="#2fc2b4"/><rect x="4" y="7.5" width="22" height="11" fill="#2fc2b4" opacity=".55"/><rect x="8" y="19.5" width="14" height="1.4" fill="#2fc2b4"/></svg>
+    <div><h1>BinderDrop</h1><small id="ver"></small></div>
+  </div>
+  <nav class="tabs" role="tablist">
+    <button data-tab="pages" class="on" role="tab">Pages</button>
+    <button data-tab="seq" role="tab">Sequencing</button>
+    <button data-tab="settings" role="tab">Settings</button>
+  </nav>
+  <div class="state" id="state"><span class="dot"></span><span id="stateText">Not watching</span></div>
+  <button class="btn primary" id="startBtn">Start watching</button>
+  <button class="btn ghost" id="quitBtn" title="Stops watching and closes BinderDrop">Quit</button>
+</header>
+
+<main>
+<!-- ============================== PAGES ============================== -->
+<section id="tab-pages">
+  <div class="binder" id="binderBox" hidden>
+    <div class="head">
+      <div class="stack" aria-hidden="true"><i></i><i></i><i></i></div>
+      <div class="title"><b id="bName"></b><span id="bMeta"></span></div>
+      <div class="acts" id="bActs"></div>
+    </div>
+    <div class="strip" id="bStrip" hidden></div>
+    <details class="earlier" id="earlier" hidden><summary id="earlierSum"></summary><div id="earlierList"></div></details>
+  </div>
+
+  <div class="bar">
+    <h2>Pages</h2>
+    <span class="counts" id="counts"></span>
+    <button class="btn small" id="existingBtn">Process photos already in the folder</button>
+    <button class="btn small ghost" id="clearBtn" title="Removes finished and failed pages from this list. Your files are not touched.">Clear list</button>
+  </div>
+  <div class="list" id="list"></div>
+
+  <div class="combine" id="combineBox" hidden>
+    <div class="row">
+      <h2 style="margin-right:12px">Combine</h2>
+      <button class="btn small ghost" id="selAll">Select all finished</button>
+      <button class="btn small ghost" id="selNone">Clear</button>
+    </div>
+    <div class="row" style="margin-top:10px">
+      <input type="text" id="combineName" placeholder="Name (automatic from the photos)">
+      <select id="order" style="width:auto"><option value="sequence">In Sequencing order</option><option value="name">In filename order</option><option value="added">In the order they arrived</option></select>
+      <button class="btn primary" id="combineBtn" disabled>Combine selected</button>
+    </div>
+    <div class="combos" id="combos"></div>
+  </div>
+
+  <details class="log"><summary>Activity log</summary><div class="logbox" id="log"></div></details>
+</section>
+
+<!-- ============================== SEQUENCING ============================== -->
+<section id="tab-seq" hidden>
+  <div class="seqbar">
+    <select id="seqWhich" aria-label="What to sequence"></select>
+    <span class="counts grow" id="seqCount"></span>
+    <span id="seqEdit"></span>
+    <label class="size" title="Thumbnail size">Size <input type="range" id="thumbSize" min="110" max="380" step="10"></label>
+    <button class="btn small ghost" id="sortName">Sort by filename</button>
+    <button class="btn small ghost" id="sortAdded">Sort by arrival</button>
+    <span class="dirty" id="seqDirty" hidden>Order changed</span>
+    <button class="btn small" id="seqRevert" disabled>Revert</button>
+    <button class="btn primary" id="seqApply" disabled>Apply order</button>
+  </div>
+  <div class="pagebar" id="pageBar">
+    <span class="selinfo" id="selInfo"></span>
+    <button class="btn small" id="mk4">Make 4-up</button>
+    <button class="btn small" id="mk3">Make 3-up</button>
+    <button class="btn small ghost" id="splitBtn">Split into singles</button>
+    <button class="btn small ghost" id="selClear">Clear selection</button>
+  </div>
+  <div class="arrange" id="arrange" hidden></div>
+  <p class="hint" id="seqHint"></p>
+  <div id="seqMsg" class="seqmsg" hidden></div>
+  <div class="grid" id="grid"></div>
+  <div id="dragGhost" aria-hidden="true"></div>
+</section>
+
+<!-- ============================== SETTINGS ============================== -->
+<section id="tab-settings" hidden>
+  <div class="settings">
+    <div class="box">
+      <h2>Folders</h2>
+      <div class="field">
+        <label>Watch this folder for new photos</label>
+        <div class="pick"><div class="path" id="watch_folder"></div><button class="btn" data-choose="watch_folder">Choose…</button></div>
+      </div>
+      <div class="field">
+        <label>Save PDFs and InDesign files to</label>
+        <div class="pick"><div class="path" id="output_folder"></div><button class="btn" data-choose="output_folder">Choose…</button></div>
+      </div>
+      <label class="check"><input type="checkbox" data-k="include_subfolders"><span>Include subfolders</span></label>
+      <div class="field">
+        <label for="extensions">Photo types to pick up</label>
+        <input type="text" id="extensions" data-k="extensions">
+      </div>
+    </div>
+
+    <div class="box">
+      <h2>What gets made</h2>
+      <div class="field">
+        <label for="mode">InDesign files</label>
+        <select id="mode" data-k="mode">
+          <option value="binder">One InDesign binder for all the pages</option>
+          <option value="single">One InDesign file per photo</option>
+        </select>
+        <div class="idv" id="modeHelp"></div>
+      </div>
+      <div class="field">
+        <label for="page_layout">Page layout for new photos</label>
+        <select id="page_layout" data-k="page_layout">
+          <option value="single">One photo per page</option>
+          <option value="4up">4-up: four equal boxes</option>
+          <option value="3up-left">3-up: tall box on the left, two boxes on the right</option>
+          <option value="3up-right">3-up: tall box on the right, two boxes on the left</option>
+        </select>
+        <div class="idv" id="layoutHelp"></div>
+      </div>
+      <label class="check"><input type="checkbox" data-k="make_idml"><span id="idmlLabel">Also make an IDML</span></label>
+      <label class="check"><input type="checkbox" data-k="copy_links"><span>Copy photos into a Links folder<small>Keeps the InDesign files linked even if the watch folder is cleared. Replaced photos move to Links/z_Previous Versions.</small></span></label>
+      <div class="spec">
+        <svg class="sheet" viewBox="0 0 792 612" aria-hidden="true" id="specH"></svg>
+        <svg class="sheet" viewBox="0 0 792 612" aria-hidden="true" id="specV"></svg>
+        <p><b>Binder page</b><br>Letter landscape, Minion Pro 12 pt filename caption, hole-punch room along the top edge.</p>
+      </div>
+    </div>
+
+    <div class="box">
+      <h2>PDF export</h2>
+      <div class="field">
+        <label for="preset">PDF export preset</label>
+        <select id="preset"></select>
+        <div class="row" style="margin-top:8px">
+          <button class="btn small" id="importBtn">Import .joboptions…</button>
+          <button class="btn small ghost" id="refreshBtn">Reload from InDesign</button>
+        </div>
+        <div class="idv" id="idv"></div>
+      </div>
+    </div>
+
+    <div class="box">
+      <h2>Captions</h2>
+      <div class="field">
+        <label for="caption_mode">Caption</label>
+        <select id="caption_mode" data-k="caption_mode">
+          <option value="filename">The photo's filename</option>
+          <option value="custom">Custom: my own text + the shot number</option>
+        </select>
+      </div>
+      <div id="customCap">
+        <div class="field">
+          <label for="caption_before">Text before the shot number</label>
+          <input type="text" id="caption_before" data-k="caption_before" placeholder="e.g. IAS Anniversary_Public Speaker">
+          <div class="idv">Typed exactly as it should appear. The shot name brings its own underscore (_0LA1234, _5ST_1234, _DSC01234), so you don't need to end with one.</div>
+        </div>
+        <label class="check"><input type="checkbox" data-k="caption_keep_after"><span>Keep what comes after the shot number in the filename<small>For example " copy" or "-Edit". Leave off to drop it.</small></span></label>
+        <div class="field">
+          <label for="caption_after">Text after the shot number (optional)</label>
+          <input type="text" id="caption_after" data-k="caption_after" placeholder="e.g.  – Photo: Stills Dept.">
+        </div>
+        <label class="check"><input type="checkbox" data-k="caption_keep_ext"><span>End with the file extension (.jpg)</span></label>
+      </div>
+      <label class="check"><input type="checkbox" data-k="exclude_on"><span>Caption exclusions<small>Leave these out of the filename parts of the caption. Separate with commas. Whole words only, so "Doc" leaves "Documentary" alone.</small></span></label>
+      <input type="text" id="exclude_terms" data-k="exclude_terms" placeholder="Doc, Archi, .psd, copy" style="margin:0 0 6px 26px;width:calc(100% - 26px)">
+      <label class="check"><input type="checkbox" data-k="replace_on"><span>Caption replacements<small>Spell out abbreviations from your file naming. One per line: what's in the filename = what the caption says. Whole words, any capitals. Shot names and file names are never changed.</small></span></label>
+      <textarea id="replace_terms" data-k="replace_terms" rows="4" spellcheck="false" placeholder="Anniv = Anniversary&#10;IAS = International Arts Society&#10;Proc = Procession" style="margin:0 0 4px 26px;width:calc(100% - 26px)"></textarea>
+      <div class="idv" id="replaceNote" style="margin-left:26px"></div>
+      <div class="field" style="margin-top:10px">
+        <label for="capTry">Try a filename</label>
+        <input type="text" id="capTry" placeholder="20261010_IAS Anniv_Public Speaker_0LA1234.jpg">
+        <div class="capout" id="capPreview"></div>
+      </div>
+    </div>
+
+    <div class="box">
+      <h2>Closing a binder</h2>
+      <div class="field">
+        <label for="close_combine">Combined PDF of the whole binder</label>
+        <select id="close_combine" data-k="close_combine">
+          <option value="ask">Ask each time</option>
+          <option value="always">Always make it</option>
+          <option value="never">Don't make it (you can make it later from the binder's row)</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="after_close">Afterwards</label>
+        <select id="after_close" data-k="after_close">
+          <option value="new">Keep watching; the next photo starts a new binder</option>
+          <option value="pause">Pause watching</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="box">
+      <h2>Watching</h2>
+      <div class="field">
+        <div class="inline"><span>Use a photo once it has been unchanged for</span><input type="text" inputmode="numeric" maxlength="3" data-k="settle_seconds" id="settle" aria-label="Seconds"><span>seconds</span></div>
+        <div class="err-text" id="settleErr" hidden>Enter a whole number from 2 to 300.</div>
+        <div class="idv">JPEG, TIFF and PNG files are also checked for a complete ending, so a copy that pauses isn't picked up halfway. Raise this for slow server or card copies.</div>
+      </div>
+      <div class="field">
+        <div class="idv" style="font-size:13.5px">When a photo that already has a page is replaced or edited, its page is made again as <b style="color:var(--ink)">_R</b>, then _RA, _RB… The earlier PDFs move to z_Previous Versions, and the page in the binder is swapped in place.</div>
+      </div>
+      <label class="check"><input type="checkbox" data-k="notify"><span>Show a notification for each finished page</span></label>
+    </div>
+
+    <div class="box">
+      <h2>InDesign</h2>
+      <div class="field">
+        <label>InDesign to use</label>
+        <div class="pick"><div class="path" id="indesign_app"></div><button class="btn" data-choose="indesign_app">Choose…</button></div>
+      </div>
+    </div>
+
+    <div class="box">
+      <h2>Start fresh</h2>
+      <p class="hint" style="margin:0 0 10px">Clears BinderDrop's memory: the Pages list, the current and earlier binders, the pages in Sequencing, 4-up/3-up pages, all thumbnails and the activity log. Your settings stay, and the PDFs and InDesign files in your output folder are left exactly where they are.</p>
+      <button class="btn danger" id="purgeBtn">Start fresh…</button>
+    </div>
+  </div>
+  <div class="savebar" id="saveBar">
+    <span id="saveState" class="muted">All settings saved</span>
+    <button class="btn ghost" id="discardBtn" disabled>Discard changes</button>
+    <button class="btn primary" id="saveBtn" disabled>Save Settings</button>
+  </div>
+</section>
+</main>
+
+<div class="veil" id="verGuard" hidden><div class="dialog"><h3>Restart BinderDrop</h3><p id="verGuardText"></p>
+  <div class="btns"><button class="btn primary" id="verRestart">Quit the old one</button></div></div></div>
+<div class="toast" id="toast" role="status"></div>
+<div class="busy" id="busy" hidden><span class="spin"></span><span id="busyText">Working with InDesign…</span></div>
+<div class="quit-screen" id="quitScreen"><div><h1 style="font-weight:600">BinderDrop has quit</h1><p style="color:var(--muted)">You can close this window. Open the app again to resume watching.</p></div></div>
+
+<script>
+var UI_VERSION="1.4.3";      // must match the service; a mismatch means an old copy is still running
+var S = null, selected = {}, lastRender = "", TAB = "pages", opBusy = false;
+function $(id){return document.getElementById(id)}
+// Inside BinderDrop's own window the page can ask the window for native pickers and tell it to quit.
+var NATIVE = !!(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.bd);
+var NREQ = {}, NID = 0;
+window.BD_reply = function(id, path){ var f = NREQ[id]; delete NREQ[id]; if (f) f(path || ""); };
+function nativeSay(msg){ if (NATIVE) window.webkit.messageHandlers.bd.postMessage(JSON.stringify(msg)); }
+function pickPath(kind, prompt){
+  if (NATIVE) return new Promise(function(res){ var id = ++NID; NREQ[id] = res; nativeSay({cmd:"choose", id:id, kind:kind, prompt:prompt}); });
+  return api("/api/choose",{kind:kind==="joboptions"?"file":kind,prompt:prompt},true).then(function(r){ return r.path || ""; });
+}
+var GEN=0;
+function api(path, body, readOnly){
+  if(!readOnly) GEN++;
+  return fetch(path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body||{})}).then(function(r){return r.json()});
+}
+function toast(msg, err){var t=$("toast");t.textContent=msg;t.className="toast"+(err?" err":"");t.style.display="block";clearTimeout(t._h);t._h=setTimeout(function(){t.style.display="none"},err?6000:3400)}
+function esc(s){return String(s==null?"":s).replace(/[&<>"]/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;"}[c]})}
+function base(p){return p?p.split("/").pop():""}
+function plural(n,w){return n+" "+w+(n===1?"":"s")}
+
+// ---------- dialog
+function modal(o){
+  return new Promise(function(resolve){
+    var v=document.createElement("div"); v.className="veil";
+    var html='<div class="dialog" role="dialog" aria-modal="true"><h3>'+esc(o.title)+'</h3>'+(o.text?'<p>'+o.text+'</p>':'')+'<div class="btns"></div></div>';
+    v.innerHTML=html;
+    var box=v.querySelector(".btns");
+    (o.buttons||[{label:"OK",value:true,primary:true}]).forEach(function(b){
+      var el=document.createElement("button");
+      el.className="btn"+(b.primary?" primary":"")+(b.warn?" warn":"");
+      el.textContent=b.label;
+      el.onclick=function(){document.body.removeChild(v);document.removeEventListener("keydown",key);resolve(b.value)};
+      box.appendChild(el);
+    });
+    function key(e){if(e.key==="Escape"){document.body.removeChild(v);document.removeEventListener("keydown",key);resolve(null)}}
+    document.addEventListener("keydown",key);
+    document.body.appendChild(v);
+    var p=box.querySelector(".primary")||box.lastChild; if(p)p.focus();
+  });
+}
+var CANCEL={label:"Cancel",value:null};
+
+// ---------- page glyph (real geometry, points)
+function sheet(orient, status){
+  var photo = status==="failed" ? "#ef6a5e" : (status==="done" ? "#2fc2b4" : "#8ea4bd");
+  var s = '<rect x="0" y="0" width="792" height="612" rx="10" fill="#f4f7fa"/>';
+  s += '<circle cx="198" cy="22" r="11" fill="#0e1a2b"/><circle cx="396" cy="22" r="11" fill="#0e1a2b"/><circle cx="594" cy="22" r="11" fill="#0e1a2b"/>';
+  if (orient==="vertical"){ s += '<rect x="36" y="70" width="747" height="499" fill="'+photo+'"/><rect x="13" y="140" width="10" height="360" fill="#43566e"/>'; }
+  else { s += '<rect x="9" y="48" width="774" height="516" fill="'+photo+'"/><rect x="216" y="576" width="360" height="10" fill="#43566e"/>'; }
+  return s;
+}
+$("specH").innerHTML = sheet("horizontal","done");
+$("specV").innerHTML = sheet("vertical","done");
+
+// ---------- tabs
+function showTab(t){
+  TAB=t;
+  Array.prototype.forEach.call(document.querySelectorAll(".tabs button"),function(b){b.className=b.getAttribute("data-tab")===t?"on":""; b.setAttribute("aria-selected", b.getAttribute("data-tab")===t)});
+  $("tab-pages").hidden=t!=="pages"; $("tab-seq").hidden=t!=="seq"; $("tab-settings").hidden=t!=="settings";
+  try{localStorage.setItem("bd_tab",t)}catch(e){}
+  if(t==="seq") loadSeq(true);
+  if(t==="pages") fitList();
+}
+Array.prototype.forEach.call(document.querySelectorAll(".tabs button"),function(b){b.onclick=function(){
+  var t=b.getAttribute("data-tab"); if(t===TAB) return;
+  if(TAB==="settings") settingsSettled().then(function(ok){if(ok)showTab(t)}); else showTab(t);
+}});
+
+// ---------- binder actions
+function setBusy(on, text){opBusy=on;$("busy").hidden=!on;if(text)$("busyText").textContent=text;renderBinder();if(S&&TAB==="seq")renderSeqBar()}
+var OPMSG={edit:"Opened in InDesign. Save and close it when you're done, then click Resume Building.",resume:"Building again",close:"Binder closed",combined:"Combined PDF made",continue:"Building this binder again",update:"Updating the binder",reorder:"New order applied"};
+var OPBUSY={edit:"Opening the binder in InDesign…",resume:"Reading the binder back from InDesign…",close:"Closing the binder…",combined:"Making the combined PDF…",reorder:"Putting the pages in order…"};
+function binderOp(op, body){
+  setBusy(true, OPBUSY[op]||"Working with InDesign…");
+  return api("/api/binder/"+op, body).then(function(r){
+    setBusy(false);
+    if(r.busy){
+      return modal({title:r.error,text:"Save and close it in InDesign, then try again. Or BinderDrop can save your changes and close it for you.",
+        buttons:[CANCEL,{label:"Save and close it for me",value:"force",primary:true}]}).then(function(v){
+          if(v){var b2=JSON.parse(JSON.stringify(body||{}));b2.force=true;return binderOp(op,b2)}
+          return r;
+        });
+    }
+    if(r.error){toast(r.error,true)} else toast(OPMSG[op]||"Done");
+    poll(true);
+    return r;
+  },function(){setBusy(false);toast("BinderDrop didn't answer",true)});
+}
+function closeBinder(b){
+  var cc=S.settings.close_combine, n=plural(b.page_count,"page"), p;
+  if(cc==="ask"){
+    p=modal({title:"Close "+b.name+"?",text:"InDesign saves the binder ("+n+") and closes it. Make the combined PDF of the whole binder now?",
+      buttons:[CANCEL,{label:"Close without PDF",value:"no"},{label:"Close and make PDF",value:"yes",primary:true}]});
+  } else {
+    p=modal({title:"Close "+b.name+"?",text:cc==="always"?"InDesign saves the binder ("+n+"), makes the combined PDF and closes the binder.":"InDesign saves the binder ("+n+") and closes it. No combined PDF is made (you can change that in Settings).",
+      buttons:[CANCEL,{label:"Close Binder",value:cc==="always"?"yes":"no",primary:true}]});
+  }
+  p.then(function(v){if(v)binderOp("close",{binder:b.id,combine:v==="yes"})});
+}
+
+function binderById(id){var r=null;(S.binders||[]).forEach(function(b){if(b.id===id)r=b});return r}
+
+function renderBinder(){
+  if(!S) return;
+  var mode=S.settings.mode||"binder", cur=binderById(S.current_binder);
+  var earlier=(S.binders||[]).filter(function(b){return b.status==="closed"}).reverse();
+  var show = mode==="binder" || !!cur || earlier.length>0;
+  $("binderBox").hidden=!show;
+  if(!show) return;
+  var acts="", strip="", stripErr=false;
+  if(cur){
+    $("bName").textContent=cur.name;
+    var meta=plural(cur.page_count,"page"), cls="";
+    if(cur.status==="editing"){meta+=" · open in InDesign for editing";cls="editing"}
+    else meta+=" · building"+(S.watching?"":" (watching paused)");
+    if(cur.pending) meta+=" · "+cur.pending+" waiting to go in";
+    $("bMeta").textContent=meta; $("bMeta").className=cls;
+    var dis=opBusy?" disabled":"";
+    if(cur.status==="editing"){
+      acts='<button class="btn primary" data-op="resume"'+dis+'>Resume Building</button><button class="btn" data-op="close"'+dis+'>Close Binder</button>';
+      strip="Save and close the binder in InDesign, then click Resume Building. New photos still get their PDFs now and go into the binder when you resume.";
+    } else {
+      acts='<button class="btn" data-op="edit"'+dis+(cur.exists?'':' disabled title="No pages yet"')+'>Open for Editing</button>'+
+        (cur.pending?'<button class="btn" data-op="update"'+dis+'>Update binder</button>':'')+
+        '<button class="btn ghost" data-op="combined"'+dis+(cur.exists?'':' disabled')+'>Make combined PDF</button>'+
+        (cur.combined?'<button class="btn ghost" data-open="'+esc(cur.combined)+'">Open combined PDF</button>':'')+
+        '<button class="btn" data-op="close"'+dis+'>Close Binder</button>';
+      if(cur.error){strip=cur.error;stripErr=true}
+    }
+    acts='<button class="btn ghost" data-reveal="'+esc(cur.indd)+'" title="Show the .indd in Finder"'+(cur.exists?'':' disabled')+'>Show in Finder</button>'+acts;
+    $("bActs").setAttribute("data-b",cur.id);
+  } else {
+    $("bName").textContent=mode==="binder"?"No binder open":"Binders";
+    $("bMeta").textContent=mode==="binder"?(S.watching?"The next photo starts a new binder.":"Start watching and the next photo starts a new binder."):"Switch to binder mode in Settings to build a new one.";
+    $("bMeta").className="";
+    $("bActs").removeAttribute("data-b");
+  }
+  $("bActs").innerHTML=acts;
+  $("bStrip").hidden=!strip; $("bStrip").textContent=strip; $("bStrip").className="strip"+(stripErr?" err":"");
+  $("earlier").hidden=!earlier.length;
+  $("earlierSum").textContent="Earlier binders ("+earlier.length+")";
+  var html=earlier.map(function(b){
+    var dis=opBusy?" disabled":"";
+    return '<div class="erow" data-b="'+b.id+'"><span class="n">'+esc(b.name)+'<small>'+plural(b.page_count,"page")+(b.pending?", "+b.pending+" waiting":"")+'</small></span>'+
+      (b.combined?'<button class="btn small" data-open="'+esc(b.combined)+'">Open PDF</button>':'')+
+      '<button class="btn small ghost" data-reveal="'+esc(b.indd)+'">Show in Finder</button>'+
+      (b.pending?'<button class="btn small ghost" data-op="update"'+dis+'>Update binder</button>':'')+
+      '<button class="btn small ghost" data-op="combined"'+dis+'>'+(b.combined?"Remake combined PDF":"Make combined PDF")+'</button>'+
+      (cur?'':'<button class="btn small ghost" data-op="continue"'+dis+'>Continue building</button>')+'</div>';
+  }).join("");
+  if($("earlierList").innerHTML!==html) $("earlierList").innerHTML=html;
+}
+
+// ---------- pages tab
+function setPath(id, v, hint){var el=$(id);el.textContent=v?"‎"+v+"‎":hint;el.title=v||"";el.className="path"+(v?"":" empty")}
+function fitList(){
+  var list=$("list"), rows=list.querySelectorAll(".rec");
+  if(rows.length<=5){list.style.maxHeight="";return}
+  var h=2; for(var i=0;i<5;i++) h+=rows[i].offsetHeight;
+  if(h>2) list.style.maxHeight=h+"px";
+}
+window.addEventListener("resize",fitList);
+
+function renderPages(){
+  var st=S.settings, single=st.mode==="single", on=S.watching;
+  var c=S.counts, parts=[];
+  if(c.done) parts.push(c.done+" finished"); if(c.queued) parts.push(c.queued+" waiting");
+  if(c.working) parts.push("1 building"); if(c.failed) parts.push(c.failed+" failed");
+  $("counts").textContent=parts.join(", ");
+  $("list").className="list"+(single?"":" nosel");
+  var recs=S.records.slice().reverse();
+  var key=JSON.stringify([single,recs.map(function(r){return [r.id,r.status,r.orientation,r.error,r.caption,r.caption_note,r.rev,r.note,r.binder_pending,r.pdf,r.page_label,r.page_note]}),selected,S.current_binder,(binderById(S.current_binder)||{}).status]);
+  if(key!==lastRender){
+    lastRender=key;
+    if(!recs.length){
+      var ready=st.watch_folder&&st.output_folder&&st.preset;
+      $("list").innerHTML='<div class="empty-state"><b>No pages yet</b>'+(on?"Copy a photo into the watch folder and its page appears here.":(ready?"Click Start watching, then copy photos into the watch folder.":"Choose your folders and PDF preset in Settings, then start watching."))+'</div>';
+    } else {
+      $("list").innerHTML=recs.map(function(r){
+        var label={done:"Finished",queued:"Waiting",working:"Building",failed:"Failed"}[r.status]||r.status;
+        if(r.status==="queued"&&r.rev>0) label="Waiting to remake";
+        var shown=r.page_label?r.name:(r.pdf?base(r.pdf):r.name);
+        var b=binderById(r.binder);
+        var acts = r.status==="done"
+          ? '<button class="btn small" data-open="'+esc(r.page_pdf||r.pdf)+'">Open PDF</button><button class="btn small ghost" data-reveal="'+esc(r.page_pdf||r.pdf)+'">Show in Finder</button>'
+          : r.status==="failed" ? '<button class="btn small" data-retry="'+r.id+'">Try again</button><button class="btn small ghost" data-remove="'+r.id+'">Remove</button>' : '';
+        if(r.status==="done"&&r.binder_pending&&b&&b.status!=="editing") acts='<button class="btn small warn" data-op="update" data-bid="'+b.id+'">Update binder</button>'+acts;
+        return '<div class="rec"><input type="checkbox" data-sel="'+r.id+'" '+(selected[r.id]?"checked":"")+(r.status!=="done"||!(r.page_indd||r.indd)?" disabled":"")+' aria-label="Select for combine">'
+          +'<svg class="sheet" viewBox="0 0 792 612" aria-hidden="true">'+sheet(r.orientation||"horizontal",r.status)+'</svg>'
+          +'<div style="min-width:0"><div class="name" title="'+esc(r.source)+'">'+esc(shown)+'</div>'
+          +'<div class="meta"><span class="tag '+r.status+'">'+label+'</span> '+(r.rev>0?'<span class="tag rev" title="This photo was replaced or edited">Revision '+esc(r.suffix)+'</span> ':'')
+          +esc((r.orientation?r.orientation+" · ":"")+(r.updated||r.added).replace("T"," "))+(b&&b.id!==S.current_binder?' · '+esc(b.name):'')+'</div>'
+          +(r.page_label?'<div class="meta">On '+esc(r.page_label)+'</div>':(r.caption&&r.caption!==r.name?'<div class="meta">Caption: '+esc(r.caption)+'</div>':''))
+          +(r.page_note?'<div class="note">'+esc(r.page_note)+'</div>':'')
+          +(r.caption_note?'<div class="note">'+esc(r.caption_note)+'</div>':'')
+          +(r.note?'<div class="note">'+esc(r.note)+'</div>':'')
+          +(r.error?'<div class="err">'+esc(r.error)+'</div>':'')+'</div>'
+          +'<div class="acts">'+acts+'</div></div>';
+      }).join("");
+    }
+  }
+  fitList();
+
+  $("combineBox").hidden=!single;
+  if(single){
+    var n=Object.keys(selected).filter(function(k){return selected[k]}).length;
+    var an=n?autoName():""; $("combineName").placeholder = an ? "Will be named: "+an : "Name (automatic from the photos)";
+    $("combineBtn").disabled=!n; $("combineBtn").textContent=n?"Combine "+plural(n,"page"):"Combine selected";
+    $("combos").innerHTML=S.combines.slice().reverse().map(function(c){
+      var tail = c.status==="done" ? '<button class="btn small" data-open="'+esc(c.pdf)+'">Open PDF</button><button class="btn small ghost" data-reveal="'+esc(c.indd||c.idml)+'">Show in Finder</button>'
+        : '<span class="tag '+c.status+'">'+({queued:"Waiting",working:"Combining",failed:"Failed"}[c.status]||c.status)+'</span>';
+      return '<div><span>'+esc(c.name)+' — '+plural(c.pages,"page")+(c.error?' <span style="color:var(--red)">'+esc(c.error)+'</span>':'')+'</span>'+tail+'</div>';
+    }).join("");
+  }
+
+  var box=$("log"), atBottom=box.scrollTop+box.clientHeight>=box.scrollHeight-4;
+  box.innerHTML=S.log.map(function(l){return '<div class="'+l.level+'">'+l.t+'  '+esc(l.msg)+'</div>'}).join("");
+  if(atBottom) box.scrollTop=box.scrollHeight;
+}
+function autoName(){
+  var counts={}, best="", n=0;
+  S.records.forEach(function(r){ if(!selected[r.id]) return;
+    var stem=r.stem||r.name.replace(/\.[^.]+$/,""), j=stem.indexOf("_")>=0?stem.slice(0,stem.lastIndexOf("_")):stem;
+    counts[j]=(counts[j]||0)+1; if(counts[j]>n||(counts[j]===n&&j<best)){n=counts[j];best=j} });
+  return best;
+}
+
+// ---------- settings tab: edits go into DRAFT and only reach BinderDrop with Save Settings
+var DRAFT=null, DIRTY=false;
+var FORM_KEYS=["watch_folder","output_folder","indesign_app","mode","make_idml","copy_links","include_subfolders","extensions",
+  "preset","exclude_on","exclude_terms","replace_on","replace_terms","close_combine","after_close","settle_seconds","notify",
+  "caption_mode","caption_before","caption_keep_after","caption_after","caption_keep_ext","page_layout"];
+function copySettings(src){var d={};FORM_KEYS.forEach(function(k){d[k]=src[k]});return d}
+function changedKeys(){return FORM_KEYS.filter(function(k){return String(DRAFT[k])!==String(S.settings[k])})}
+var lastPreviewFor="";
+function sampleName(){return S&&S.records.length?S.records[S.records.length-1].name:"20261010_Doc_Public Speaker_0LA1234.psd"}
+var capTryTouched=false;
+function preview(){
+  if(!S||!DRAFT) return;
+  if(!capTryTouched) $("capTry").value=sampleName();
+  var name=$("capTry").value.trim()||sampleName();
+  var body={name:name};
+  ["caption_mode","caption_before","caption_keep_after","caption_after","caption_keep_ext","exclude_on","exclude_terms","replace_on","replace_terms"].forEach(function(k){body[k]=DRAFT[k]});
+  api("/api/preview",body,true).then(function(r){
+    var html='Caption:<b>'+esc(r.caption)+'</b>';
+    if(r.found) html+='Shot number found: '+esc(r.shot);
+    else html+='<span class="warn">No shot number found in this filename'+(DRAFT.caption_mode==="custom"?", so the caption would be the filename.":".")+'</span>';
+    html+='<br>On a 4-up or 3-up page:<b>'+esc(r.group_caption||"")+'</b>';
+    $("capPreview").innerHTML=html;
+  });
+}
+function fillForm(){
+  var st=DRAFT;
+  setPath("watch_folder", st.watch_folder, "No folder chosen");
+  setPath("output_folder", st.output_folder, "No folder chosen");
+  setPath("indesign_app", st.indesign_app, "Newest installed InDesign");
+  var ps=S.presets.slice(); if (st.preset && ps.indexOf(st.preset)<0) ps.unshift(st.preset);
+  $("preset").innerHTML='<option value="">'+(ps.length?"Choose a preset":"Reload from InDesign to list presets")+'</option>'+ps.map(function(p){return '<option>'+esc(p)+'</option>'}).join("");
+  $("preset").value=st.preset||"";
+  Array.prototype.forEach.call(document.querySelectorAll("#tab-settings [data-k]"),function(el){
+    var k=el.getAttribute("data-k");
+    if(el.type==="checkbox") el.checked=!!st[k];
+    else el.value=st[k]==null?"":String(st[k]);
+  });
+  formExtras();
+}
+function formExtras(){
+  $("exclude_terms").disabled=!DRAFT.exclude_on;
+  $("replace_terms").disabled=!DRAFT.replace_on;
+  var bad=(DRAFT.replace_terms||"").split("\n").filter(function(l){return l.trim() && !/(=|->|\u2192)/.test(l)});
+  $("replaceNote").innerHTML = DRAFT.replace_on && bad.length ? '<span class="warn">Ignored (no "="): '+esc(bad.join(", "))+'</span>' : "";
+  $("customCap").hidden = DRAFT.caption_mode!=="custom";
+  $("layoutHelp").textContent = DRAFT.page_layout==="single" ? "Each photo gets its own page. You can still put photos together on 4-up or 3-up pages in Sequencing." :
+    (DRAFT.page_layout==="4up" ? "New photos fill a 4-up page in the order they arrive, then start the next one." :
+     "New photos fill a 3-up page in the order they arrive; a vertical photo goes in the tall box.")+
+    " Photos fill their boxes (edges cropped). Each page gets one PDF, named like its caption plus a page number, e.g. 20251012_IAS Anniv_Horse Procession_p01.pdf.";
+  $("modeHelp").textContent = DRAFT.mode==="single" ? "Each photo gets its own PDF and .indd, named after the photo. Combine joins the ones you pick." :
+    "Each photo gets its own PDF. All pages go into one .indd named after the photos without the shot number (e.g. 20261010_IAS Anniv_Public Speaker.indd).";
+  $("idmlLabel").innerHTML = DRAFT.mode==="single" ? "Also make an IDML for each page<small>Every photo always gets a PDF and an .indd.</small>" : "Also make an IDML of the binder<small>Made with the combined PDF.</small>";
+  var bad=!settleOk(DRAFT.settle_seconds); $("settle").className=bad?"bad":""; $("settleErr").hidden=!bad;
+  var n=changedKeys().length;
+  DIRTY=n>0;
+  $("saveBar").className="savebar"+(DIRTY?" dirty":"");
+  $("saveState").textContent=DIRTY?(n===1?"1 unsaved change":n+" unsaved changes"):"All settings saved";
+  $("saveBtn").disabled=!DIRTY||bad; $("discardBtn").disabled=!DIRTY;
+}
+function settleOk(v){var n=String(v).trim(); return /^\d{1,3}$/.test(n)&&+n>=2&&+n<=300}
+function formKey(){return JSON.stringify([copySettings(S.settings),S.presets])}
+function renderSettings(){
+  // only refill the form when the saved settings themselves changed, and never over unsaved edits
+  if(!DIRTY && formKey()!==lastFilled){ DRAFT=copySettings(S.settings); fillForm(); lastFilled=formKey(); }
+  $("idv").textContent = S.indesign_version ? "Connected to InDesign "+S.indesign_version : "";
+  var pf=sampleName(); if(pf!==lastPreviewFor){lastPreviewFor=pf;preview()}
+}
+var lastFilled="";
+Array.prototype.forEach.call(document.querySelectorAll("#tab-settings [data-k]"),function(el){
+  var ev=(el.type==="text"||el.tagName==="TEXTAREA")?"input":"change";
+  el.addEventListener(ev,function(){
+    var k=el.getAttribute("data-k");
+    DRAFT[k]= el.type==="checkbox" ? el.checked : el.value;
+    formExtras();
+    if(k.indexOf("caption_")===0||k.indexOf("exclude_")===0||k.indexOf("replace_")===0){clearTimeout(el._t);el._t=setTimeout(preview,250)}
+  });
+});
+function saveSettings(){
+  if(!settleOk(DRAFT.settle_seconds)){toast("Enter a whole number of seconds from 2 to 300",true);return Promise.resolve(false)}
+  var body={}; changedKeys().forEach(function(k){body[k]=DRAFT[k]});
+  if(body.settle_seconds!==undefined) body.settle_seconds=parseInt(body.settle_seconds,10);
+  $("saveBtn").disabled=true;
+  return api("/api/settings",body).then(function(r){
+    if(r.error){toast(r.error,true);formExtras();return false}
+    FORM_KEYS.forEach(function(k){if(body[k]!==undefined)S.settings[k]=body[k]});
+    DRAFT=copySettings(S.settings); fillForm(); lastFilled=formKey();
+    toast("Settings saved"); render(); return true;
+  });
+}
+function discardSettings(){DRAFT=copySettings(S.settings);fillForm();lastFilled=formKey();preview()}
+$("saveBtn").onclick=saveSettings;
+$("capTry").oninput=function(){capTryTouched=true;clearTimeout(this._t);this._t=setTimeout(preview,250)};
+$("discardBtn").onclick=discardSettings;
+// asks before leaving unsaved settings; resolves true when it's fine to go on
+function settingsSettled(){
+  if(!DIRTY) return Promise.resolve(true);
+  return modal({title:"Save your settings changes?",text:"You've changed settings without saving them.",
+    buttons:[CANCEL,{label:"Discard",value:"discard"},{label:"Save Settings",value:"save",primary:true}]}).then(function(v){
+      if(v==="save") return saveSettings();
+      if(v==="discard"){discardSettings();return true}
+      return false;
+    });
+}
+$("preset").onchange=function(){DRAFT.preset=this.value;formExtras()};
+$("refreshBtn").onclick=function(){toast("Asking InDesign for its presets…");api("/api/presets/refresh").then(function(r){if(r.error)toast("InDesign didn't answer: "+r.error,true);else{toast("Presets loaded");fetch("/api/state").then(function(x){return x.json()}).then(function(st){S.presets=st.presets;fillForm()})}})};
+$("importBtn").onclick=function(){pickPath("joboptions","Choose the .joboptions file you exported from InDesign").then(function(p){if(!p)return {ok:false};return api("/api/presets/import",{path:p})}).then(function(r){if(r.error)toast(r.error,true);else if(r.preset){S.settings.preset=r.preset;DRAFT.preset=r.preset;if(r.presets)S.presets=r.presets;fillForm();formExtras();toast("Imported “"+r.preset+"” and selected it")}})};
+
+// ---------- sequencing tab
+var SEQ={which:null, items:[], orig:"", dirty:false, drag:null, loadedKey:"", sel:{}, arr:null};
+function seqOptions(){
+  var opts=[], cur=S.current_binder;
+  (S.binders||[]).slice().reverse().forEach(function(b){
+    opts.push({v:b.id,l:b.name+" — "+plural(b.page_count,"page")+(b.id===cur?" (building)":b.status==="closed"?" (closed)":"")});
+  });
+  var hasSingle=S.records.some(function(r){return r.status==="done"&&r.indd});
+  if(hasSingle||S.settings.mode==="single") opts.push({v:"",l:"Separate InDesign files (order for Combine)"});
+  return opts;
+}
+function renderSeqBar(){
+  var opts=seqOptions(), sel=$("seqWhich");
+  if(SEQ.which===null || !opts.some(function(o){return o.v===SEQ.which})) SEQ.which = opts.length?(S.current_binder&&opts.some(function(o){return o.v===S.current_binder})?S.current_binder:opts[0].v):null;
+  var html=opts.map(function(o){return '<option value="'+esc(o.v)+'"'+(o.v===SEQ.which?" selected":"")+'>'+esc(o.l)+'</option>'}).join("");
+  if(sel.innerHTML!==html && document.activeElement!==sel) sel.innerHTML=html;
+  sel.hidden=!opts.length;
+  if(document.activeElement!==$("thumbSize")) $("thumbSize").value=S.settings.thumb_size||200;
+  var b=seqBinder(), dis=opBusy?" disabled":"", eh="";
+  if(b && b.status==="editing")
+    eh='<button class="btn primary" data-op="resume" data-bid="'+esc(b.id)+'"'+dis+'>Resume Building</button>';
+  else if(b && b.status==="open")
+    eh='<button class="btn" id="seqEditBtn"'+dis+(b.exists?'':' disabled title="No pages yet"')+'>Open for Editing</button>';
+  if($("seqEdit").innerHTML!==eh) $("seqEdit").innerHTML=eh;
+  if(SEQ.lockedShown!==undefined && SEQ.lockedShown!==seqLocked()) renderGrid();   // opened / resumed: redraw
+}
+function seqBinder(){return SEQ.which?binderById(SEQ.which):null}
+function loadSeq(force){
+  if(!S) return;
+  renderSeqBar();
+  var b=seqBinder();
+  if(SEQ.which===null){SEQ.items=[];renderGrid();return}
+  if(SEQ.dirty && !force) { renderGrid(); return; }
+  api("/api/sequence",{binder:SEQ.which},true).then(function(r){
+    if(r.error){toast(r.error,true);return}
+    var k=JSON.stringify(r.items);
+    if(!force && k===SEQ.loadedKey) return;
+    if(!force && (ARRDRAG || arrChanged())) return;   // don't redraw under unapplied box changes
+    SEQ.loadedKey=k; SEQ.items=r.items; SEQ.orig=JSON.stringify(r.items.map(function(i){return i.id})); SEQ.dirty=false;
+    renderGrid();
+  });
+}
+function setDirty(){
+  SEQ.dirty = JSON.stringify(SEQ.items.map(function(i){return i.id}))!==SEQ.orig;
+  $("seqDirty").hidden=!SEQ.dirty; $("seqApply").disabled=!SEQ.dirty||seqLocked(); $("seqRevert").disabled=!SEQ.dirty;
+}
+function seqLocked(){var b=seqBinder();return !!(b&&b.status==="editing")}
+function renderGrid(){
+  var b=seqBinder(), w=parseInt(S.settings.thumb_size||200,10), grid=$("grid");
+  var locked=seqLocked(); SEQ.lockedShown=locked;
+  if(locked){ SEQ.sel={}; }
+  $("seqCount").textContent = SEQ.which===null ? "" : plural(SEQ.items.length,"page");
+  var msg="";
+  if(SEQ.which===null) msg="<b>Nothing to sequence yet</b>Pages appear here once they're made.";
+  else if(locked) msg="<b>"+esc(b.name)+" is open in InDesign for editing</b>Make your changes there, save and close it, then click Resume Building (top right). These thumbnails show the pages as they were when you opened it.";
+  else if(!SEQ.items.length) msg="<b>No pages yet</b>Pages appear here as they're made.";
+  $("seqMsg").hidden=!msg; if($("seqMsg").innerHTML!==msg) $("seqMsg").innerHTML=msg; $("seqMsg").className="seqmsg"+(locked?" editing":"");
+  $("seqHint").textContent = b ? "Drag pages into order, or select one and use Option + arrow keys. Apply order rearranges the InDesign binder"+(b.combined?" and remakes its combined PDF (the previous one moves to z_Previous Versions).":".")
+    : "Drag pages into order. Apply order saves it as the order Combine uses.";
+  grid.hidden=!SEQ.items.length;
+  if(locked) grid.classList.add("locked"); else grid.classList.remove("locked");
+  $("sortName").disabled=$("sortAdded").disabled=locked||!SEQ.items.length;
+  $("seqHint").hidden=locked||!SEQ.items.length;
+  grid.style.gridTemplateColumns="repeat(auto-fill,"+w+"px)";
+  var h=Math.round(w*612/792);
+  grid.innerHTML=SEQ.items.map(function(it,i){
+    var lab, kind="";
+    if(it.kind==="extra") lab="Added in InDesign";
+    else if(it.kind==="group"){
+      lab=esc(it.photos.map(function(p){return p.shot}).join(", ")||"(empty)");
+      kind='<span class="kind">'+(it.layout==="4up"?"4-up":"3-up")+'</span>'
+        +'<button class="undo" data-undo="'+esc(it.id)+'" draggable="false"'+(seqLocked()?" disabled":"")+' title="'
+        +(it.undo==="split"?"Give each photo its own page again":"Back to the pages this was made from")+'">Undo</button>';
+    } else lab=esc(it.shot || shotOf(it.label));
+    return '<div class="card'+(it.kind==="extra"?" extra":"")+(it.pending?" pending":"")+(SEQ.sel[it.id]?" sel":"")+'" draggable="'+(locked?"false":"true")+'" tabindex="0" data-i="'+i+'" title="'+esc(it.kind==="group"?it.caption+" ("+it.label+")":(it.label||""))+'">'
+      +'<span class="pos">'+(i+1)+'</span><img alt="" draggable="false" loading="lazy" src="'+esc(it.thumb)+'" style="height:'+h+'px">'+kind
+      +'<div class="lab">'+lab+(it.rev?' <small>'+esc(revOf(it.label))+'</small>':'')+(it.pending?' <small>· waiting to go in</small>':'')+'</div></div>';
+  }).join("");
+  setDirty();
+  renderPageTools();
+}
+// ---- selecting pages and putting photos together on 4-up / 3-up pages
+function selItems(){return SEQ.items.filter(function(it){return SEQ.sel[it.id]})}
+function photoCount(items){var n=0;items.forEach(function(it){n+=it.kind==="group"?it.photos.length:(it.kind==="photo"?1:0)});return n}
+function renderPageTools(){
+  // forget selections of pages that are gone
+  Object.keys(SEQ.sel).forEach(function(k){ if(!SEQ.items.some(function(it){return it.id===k})) delete SEQ.sel[k]; });
+  var sel=selItems(), n=photoCount(sel), locked=seqLocked(), extra=sel.some(function(it){return it.kind==="extra"});
+  var groups=sel.filter(function(it){return it.kind==="group"});
+  var why="";
+  if(locked) why="Resume building first.";
+  $("pageBar").hidden = SEQ.which===null || !SEQ.items.length;
+  $("selInfo").innerHTML = sel.length ? "<b>"+plural(sel.length,"page")+" selected</b> ("+plural(n,"photo")+")"+(why?" · "+why:"")
+    : "Click a page to select it. Shift-click selects a range, Cmd-click adds or removes one. Drag any selected page to move them all."+(why?" "+why:"");
+  var busy=!!why||extra;
+  // a 4-up page needs exactly 4 photos selected, a 3-up page exactly 3
+  $("mk4").disabled = busy || n!==4 || (sel.length===1 && groups.length===1 && sel[0].layout==="4up");
+  $("mk3").disabled = busy || n!==3 || (sel.length===1 && groups.length===1 && sel[0].layout==="3up");
+  $("mk4").title = n!==4 ? "Select 4 photos for a 4-up page"+(n?" ("+plural(n,"photo")+" selected)":"") : "";
+  $("mk3").title = n!==3 ? "Select 3 photos for a 3-up page"+(n?" ("+plural(n,"photo")+" selected)":"") : "";
+  $("splitBtn").disabled = busy || !groups.length || groups.length!==sel.length;
+  $("selClear").disabled = !sel.length;
+  renderArrange(!busy && sel.length===1 && groups.length===1 ? groups[0] : null);
+}
+// ---- arranging a 4-up / 3-up page: photos are dragged around a drawing of the page (no InDesign until Apply)
+var PG={W:792,H:612,x0:9,y0:48,w:774,h:516,g:9};
+function slotRects(layout, side){
+  var cw=(PG.w-PG.g)/2, ch=(PG.h-PG.g)/2, L=PG.x0, R=PG.x0+cw+PG.g, T=PG.y0, B=PG.y0+ch+PG.g;
+  if(layout==="4up") return [[L,T,cw,ch],[R,T,cw,ch],[L,B,cw,ch],[R,B,cw,ch]];
+  var tall=side==="right"?R:L, other=side==="right"?L:R;
+  return [[tall,T,cw,PG.h],[other,T,cw,ch],[other,B,cw,ch]];
+}
+function pct(r){return "left:"+(r[0]/PG.W*100)+"%;top:"+(r[1]/PG.H*100)+"%;width:"+(r[2]/PG.W*100)+"%;height:"+(r[3]/PG.H*100)+"%"}
+function renderArrange(g){
+  var box=$("arrange");
+  if(!g){ if(!ARRDRAG){ box.hidden=true; SEQ.arr=null; box.innerHTML=""; } return; }
+  var key=JSON.stringify([g.slots,g.side]), look=JSON.stringify([g.layout,g.label,g.caption,g.photos]);
+  if(!SEQ.arr || SEQ.arr.id!==g.id || ((SEQ.arr.key!==key || SEQ.arr.look!==look) && !arrChanged() && !ARRDRAG)){
+    SEQ.arr={id:g.id, layout:g.layout, key:key, look:look, slots:g.slots.slice(), side:g.side, g:g, built:false};
+  }
+  var a=SEQ.arr;
+  if(!a.built){
+    var html='<h3>Arrange '+esc(g.label)+'</h3><p class="ahint">Drag a photo to another box. Hold it over a photo and the two swap places. Nothing changes in InDesign until you click Apply to the page.</p>'
+      +'<div class="arrbody"><div class="pgsheet" id="sheet">'
+      +'<span class="hole" style="left:20%"></span><span class="hole" style="left:49%"></span><span class="hole" style="left:78%"></span>';
+    slotRects(g.layout,a.side).forEach(function(r,i){ html+='<div class="slotbox" data-slot="'+i+'" style="'+pct(r)+'"></div>'; });
+    g.photos.forEach(function(p){
+      html+='<div class="tile" data-id="'+esc(p.id)+'" title="'+esc(p.name)+'" style="background-image:url(\''+esc(p.img)+'\')"><span class="tlab">'+esc(p.shot)+'</span></div>';
+    });
+    html+='<div class="capline">'+esc(g.caption||"")+'</div></div><div class="arrside">'
+      +(g.layout==="3up"?'<button class="btn small" id="arrFlip"></button>':'')
+      +'<button class="btn small primary" id="arrApply">Apply to the page</button>'
+      +'<button class="btn small ghost" id="arrReset">Undo changes</button></div></div>';
+    box.innerHTML=html; a.built=true;
+  }
+  placeTiles();
+  box.hidden=false;
+}
+function arrChanged(){var a=SEQ.arr; return !!a && JSON.stringify([a.slots,a.side])!==a.key}
+function placeTiles(){
+  var a=SEQ.arr; if(!a) return;
+  var rects=slotRects(a.layout,a.side), sheet=$("sheet"); if(!sheet) return;
+  Array.prototype.forEach.call(sheet.querySelectorAll(".slotbox"),function(el){ el.setAttribute("style",pct(rects[+el.getAttribute("data-slot")])); });
+  Array.prototype.forEach.call(sheet.querySelectorAll(".tile"),function(el){
+    var id=el.getAttribute("data-id"), i=a.slots.indexOf(id);
+    if(ARRDRAG && ARRDRAG.id===id) return;          // the one under the mouse follows the mouse
+    if(i<0){ el.style.display="none"; return; }
+    el.style.display=""; var r=rects[i];
+    el.style.left=(r[0]/PG.W*100)+"%"; el.style.top=(r[1]/PG.H*100)+"%"; el.style.width=(r[2]/PG.W*100)+"%"; el.style.height=(r[3]/PG.H*100)+"%";
+  });
+  var ch=arrChanged();
+  if($("arrFlip")) $("arrFlip").textContent = a.side==="left" ? "Move the tall box to the right" : "Move the tall box to the left";
+  $("arrApply").disabled=!ch; $("arrReset").disabled=!ch;
+}
+var ARRDRAG=null;
+function sheetPoint(e){var r=$("sheet").getBoundingClientRect(); return {x:(e.clientX-r.left)/r.width*PG.W, y:(e.clientY-r.top)/r.height*PG.H, r:r}}
+$("arrange").addEventListener("mousedown",function(e){
+  var t=e.target.closest(".tile"); if(!t||e.button!==0||!SEQ.arr) return;
+  e.preventDefault();
+  var tr=t.getBoundingClientRect();
+  ARRDRAG={id:t.getAttribute("data-id"), el:t, sx:e.clientX, sy:e.clientY, fx:(e.clientX-tr.left)/tr.width, fy:(e.clientY-tr.top)/tr.height, moved:false};
+});
+document.addEventListener("mousemove",function(e){
+  var d=ARRDRAG; if(!d||!SEQ.arr) return;
+  if(!d.moved){ if(Math.abs(e.clientX-d.sx)+Math.abs(e.clientY-d.sy)<4) return; d.moved=true; d.el.classList.add("lift"); document.body.classList.add("dragging-tile"); }
+  e.preventDefault();
+  var a=SEQ.arr, p=sheetPoint(e), rects=slotRects(a.layout,a.side);
+  // which box is the mouse over? hovering a box moves the dragged photo there and the photo in it to the box it left
+  for(var i=0;i<rects.length;i++){
+    var r=rects[i];
+    if(p.x>=r[0]&&p.x<=r[0]+r[2]&&p.y>=r[1]&&p.y<=r[1]+r[3]){
+      var cur=a.slots.indexOf(d.id);
+      if(i!==cur){ var other=a.slots[i]||""; a.slots[i]=d.id; a.slots[cur]=other; placeTiles(); }
+      break;
+    }
+  }
+  var mine=rects[a.slots.indexOf(d.id)], w=mine[2]*0.92, h=mine[3]*0.92;
+  d.el.style.width=(w/PG.W*100)+"%"; d.el.style.height=(h/PG.H*100)+"%";
+  d.el.style.left=((p.x-w*d.fx)/PG.W*100)+"%"; d.el.style.top=((p.y-h*d.fy)/PG.H*100)+"%";
+});
+function endArrDrag(){
+  var d=ARRDRAG; if(!d) return; ARRDRAG=null;
+  document.body.classList.remove("dragging-tile");
+  if(d.moved){ d.el.classList.remove("lift"); }
+  placeTiles();
+}
+document.addEventListener("mouseup",endArrDrag);
+window.addEventListener("blur",endArrDrag);
+$("arrange").addEventListener("click",function(e){
+  var t=e.target.closest("button"); if(!t||!SEQ.arr) return;
+  var a=SEQ.arr;
+  if(t.id==="arrFlip"){ a.side=a.side==="left"?"right":"left"; placeTiles(); }
+  else if(t.id==="arrReset"){ a.slots=a.g.slots.slice(); a.side=a.g.side; placeTiles(); }
+  else if(t.id==="arrApply"){
+    groupOp("arrange",{id:a.id, slots:a.slots, side:a.side}, "Rearranging the page in InDesign…");
+  }
+});
+function groupOp(op, body, busyText){
+  body.binder=SEQ.which||"";
+  if(SEQ.dirty) return applyOrder().then(function(ok){ return ok ? groupOp(op, body, busyText) : {error:"order not applied"}; });
+  setBusy(true, busyText||"Building the page in InDesign…");
+  return api("/api/group/"+op, body).then(function(r){
+    setBusy(false);
+    if(r.busy) toast(r.error+" Save and close it there, then try again.",true);
+    else if(r.error) toast(r.error,true);
+    else { toast({make:"Page made",split:"Page split into singles",arrange:"Page rearranged",undo:"Page undone"}[op]||"Done"); SEQ.sel={}; SEQ.arr=null; }
+    SEQ.loadedKey=""; loadSeq(true); poll(true);
+    return r;
+  },function(){setBusy(false);toast("BinderDrop didn't answer",true)});
+}
+function undoPage(id){
+  var g=SEQ.items.filter(function(it){return it.id===id})[0]; if(!g) return;
+  if(seqLocked()){ toast("Resume building first, then Undo.",true); return; }
+  var name=g.layout==="4up"?"4-up":"3-up";
+  var text = g.undo==="pages" ? "The pages it was made from come back in its place, with the PDFs they had."
+    : g.undo==="singles" ? "Its photos go back to their own pages in its place, with the PDFs they had before."
+    : "This page filled up by itself as photos arrived, so each photo gets its own page, in its place.";
+  modal({title:"Undo the "+name+" page "+g.label+"?", text:text+" The "+name+" page's PDF moves to z_Previous Versions."+(SEQ.dirty?" Your new page order is applied first.":""),
+    buttons:[CANCEL,{label:"Undo page",value:true,primary:true}]}).then(function(ok){
+      if(ok) groupOp("undo",{id:id},"Putting the pages back in InDesign…");
+    });
+}
+function makePage(layout){
+  var ids=SEQ.items.filter(function(it){return SEQ.sel[it.id]}).map(function(it){return it.id});
+  groupOp("make",{ids:ids, layout:layout, side:"left"}, "Making the "+(layout==="4up"?"4-up":"3-up")+" page in InDesign…");
+}
+$("mk4").onclick=function(){makePage("4up")};
+$("mk3").onclick=function(){makePage("3up")};
+$("splitBtn").onclick=function(){
+  var gs=selItems().filter(function(it){return it.kind==="group"});
+  modal({title:gs.length>1?"Split "+gs.length+" pages into singles?":"Split this page into singles?",
+    text:"Each photo gets its own page again, in the same place. The "+(gs.length>1?"pages'":"page's")+" PDF moves to z_Previous Versions.",
+    buttons:[CANCEL,{label:"Split",value:true,primary:true}]}).then(function(ok){
+      if(!ok) return;
+      var chain=Promise.resolve();
+      gs.forEach(function(g){ chain=chain.then(function(){ return groupOp("split",{id:g.id},"Splitting the page in InDesign…"); }); });
+    });
+};
+$("selClear").onclick=function(){SEQ.sel={};renderGrid()};
+grid_click_setup();
+function grid_click_setup(){
+  document.getElementById("grid").addEventListener("click",function(e){
+    var u=e.target.closest(".undo");
+    if(u){ e.stopPropagation(); undoPage(u.getAttribute("data-undo")); return; }
+    var c=e.target.closest(".card"); if(!c||seqLocked()) return;
+    var it=SEQ.items[parseInt(c.getAttribute("data-i"),10)]; if(!it) return;
+    var ai=-1;
+    SEQ.items.forEach(function(x,k){ if(x.id===SEQ.anchor) ai=k; });
+    if(e.shiftKey && ai>=0){
+      // a range, from the page clicked last to this one (added to what's already selected)
+      var i=parseInt(c.getAttribute("data-i"),10), lo=Math.min(ai,i), hi=Math.max(ai,i);
+      if(!(e.metaKey||e.ctrlKey)){ var keep={}; Object.keys(SEQ.sel).forEach(function(k){keep[k]=true}); SEQ.sel=keep; }
+      for(var k=lo;k<=hi;k++) if(SEQ.items[k].kind!=="extra") SEQ.sel[SEQ.items[k].id]=true;
+    }
+    else if(e.metaKey||e.ctrlKey||e.shiftKey){ if(SEQ.sel[it.id]) delete SEQ.sel[it.id]; else SEQ.sel[it.id]=true; SEQ.anchor=it.id; }
+    else { var only=SEQ.sel[it.id] && Object.keys(SEQ.sel).length===1; SEQ.sel={}; if(!only) SEQ.sel[it.id]=true; SEQ.anchor=it.id; }
+    renderGrid();
+    var el=document.getElementById("grid").querySelector('[data-i="'+c.getAttribute("data-i")+'"]'); if(el) el.focus();
+  });
+}
+function shotOf(label){var s=label||"", r=s.replace(/_R[A-Z]*$/,""); return r.indexOf("_")>=0?r.slice(r.lastIndexOf("_")+1):r}
+function revOf(label){var m=/_R[A-Z]*$/.exec(label||"");return m?m[0]:""}
+function moveItem(from,to){
+  if(to<0||to>=SEQ.items.length||from===to) return;
+  var it=SEQ.items.splice(from,1)[0]; SEQ.items.splice(to,0,it); renderGrid();
+  var el=$("grid").querySelector('[data-i="'+to+'"]'); if(el) el.focus();
+}
+var grid=$("grid");
+grid.addEventListener("dragstart",function(e){
+  var c=e.target.closest(".card"); if(!c||seqLocked()) {e.preventDefault();return}
+  SEQ.drag=parseInt(c.getAttribute("data-i"),10);
+  var it=SEQ.items[SEQ.drag];
+  // dragging a selected page moves every selected page; otherwise just this one
+  SEQ.dragIds = SEQ.sel[it.id] ? SEQ.items.filter(function(x){return SEQ.sel[x.id]}).map(function(x){return x.id}) : [it.id];
+  SEQ.items.forEach(function(x,k){ if(SEQ.dragIds.indexOf(x.id)>=0){ var el=grid.querySelector('[data-i="'+k+'"]'); if(el) el.classList.add("dragging"); } });
+  try{
+    e.dataTransfer.setData("text/plain",String(SEQ.drag)); e.dataTransfer.effectAllowed="move";
+    if(SEQ.dragIds.length>1){
+      var g=$("dragGhost"); g.textContent=SEQ.dragIds.length+" pages"; e.dataTransfer.setDragImage(g,20,16);
+    }
+  }catch(x){}
+});
+function clearMarks(){Array.prototype.forEach.call(grid.querySelectorAll(".before,.after"),function(el){el.classList.remove("before");el.classList.remove("after")})}
+grid.addEventListener("dragover",function(e){
+  if(SEQ.drag===null) return; e.preventDefault();
+  var c=e.target.closest(".card"); clearMarks(); if(!c) return;
+  var r=c.getBoundingClientRect(); c.classList.add(e.clientX<r.left+r.width/2?"before":"after");
+});
+grid.addEventListener("drop",function(e){
+  if(SEQ.drag===null) return; e.preventDefault();
+  var c=e.target.closest(".card"); clearMarks(); if(!c) return;
+  var r=c.getBoundingClientRect(), i=parseInt(c.getAttribute("data-i"),10), after=e.clientX>=r.left+r.width/2;
+  var ids=SEQ.dragIds||[], moving={}; ids.forEach(function(id){moving[id]=true});
+  SEQ.drag=null; SEQ.dragIds=null;
+  movePages(moving, i+(after?1:0));
+});
+function movePages(moving, slot){
+  // Takes the moving pages out (keeping their order) and puts them back together at the drop point:
+  // "slot" counts positions in the full list; it's turned into a position among the pages that stay.
+  var stay=[], moved=[], at=0;
+  SEQ.items.forEach(function(x,k){
+    if(moving[x.id]) moved.push(x); else { if(k<slot) at++; stay.push(x); }
+  });
+  if(!moved.length) return;
+  var before=JSON.stringify(SEQ.items.map(function(x){return x.id}));
+  SEQ.items=stay.slice(0,at).concat(moved,stay.slice(at));
+  if(JSON.stringify(SEQ.items.map(function(x){return x.id}))===before) return;
+  renderGrid();
+  var el=$("grid").querySelector('[data-i="'+at+'"]'); if(el) el.focus();
+}
+grid.addEventListener("dragend",function(){SEQ.drag=null;SEQ.dragIds=null;clearMarks();Array.prototype.forEach.call(grid.querySelectorAll(".dragging"),function(el){el.classList.remove("dragging")})});
+grid.addEventListener("keydown",function(e){
+  var c=e.target.closest(".card"); if(!c||!e.altKey||seqLocked()) return;
+  var i=parseInt(c.getAttribute("data-i"),10);
+  if(e.key==="ArrowLeft"||e.key==="ArrowUp"){e.preventDefault();moveItem(i,i-1)}
+  else if(e.key==="ArrowRight"||e.key==="ArrowDown"){e.preventDefault();moveItem(i,i+1)}
+  else if(e.key==="Home"){e.preventDefault();moveItem(i,0)}
+  else if(e.key==="End"){e.preventDefault();moveItem(i,SEQ.items.length-1)}
+});
+$("seqWhich").onchange=function(){
+  var v=this.value;
+  var go=function(){SEQ.which=v;SEQ.dirty=false;SEQ.loadedKey="";loadSeq(true)};
+  if(SEQ.dirty){modal({title:"Discard the order changes?",text:"You haven't applied the new order yet.",buttons:[CANCEL,{label:"Discard",value:true,warn:true}]}).then(function(ok){if(ok)go();else this.value=SEQ.which}.bind(this))}else go();
+};
+$("thumbSize").oninput=function(){S.settings.thumb_size=parseInt(this.value,10);renderGrid();clearTimeout(this._t);var v=S.settings.thumb_size;this._t=setTimeout(function(){saveSetting("thumb_size",v)},400)};
+function sortBy(fn){SEQ.items.sort(function(a,b){if(a.kind!==b.kind)return a.kind==="extra"?1:-1;return fn(a,b)});renderGrid()}
+$("sortName").onclick=function(){sortBy(function(a,b){return (a.name||"").toLowerCase()<(b.name||"").toLowerCase()?-1:1})};
+$("sortAdded").onclick=function(){sortBy(function(a,b){return (a.added||"")<(b.added||"")?-1:1})};
+$("seqRevert").onclick=function(){SEQ.dirty=false;SEQ.loadedKey="";loadSeq(true)};
+function applyOrder(){
+  // Applies the new page order; resolves true when it's in (or there was nothing to apply)
+  if(!SEQ.dirty) return Promise.resolve(true);
+  var ids=SEQ.items.map(function(i){return i.id}), b=seqBinder();
+  var p = b ? binderOp("reorder",{binder:b.id,ids:ids})
+            : api("/api/sequence/apply",{ids:ids}).then(function(r){ if(!r.error) toast("Order saved for Combine"); else toast(r.error,true); return r; });
+  return p.then(function(r){
+    var ok=!!r && !r.error && !r.busy;
+    if(ok){ SEQ.orig=JSON.stringify(ids); SEQ.dirty=false; setDirty(); SEQ.loadedKey=""; }
+    return ok;
+  });
+}
+$("seqApply").onclick=function(){ applyOrder().then(function(ok){ if(ok) loadSeq(true); }); };
+$("seqEdit").addEventListener("click",function(e){
+  if(!e.target.closest("#seqEditBtn")) return;
+  var b=seqBinder(); if(!b) return;
+  modal({title:"Open "+b.name+" for editing?",text:(SEQ.dirty?"Your new page order is applied first. ":"")+"BinderDrop hands the binder to you in InDesign. Rearrange, add or delete pages, then save and close it there and click Resume Building. New photos keep getting their PDFs meanwhile.",
+    buttons:[CANCEL,{label:"Open for Editing",value:true,primary:true}]}).then(function(ok){
+      if(!ok) return;
+      applyOrder().then(function(ok2){ if(ok2) binderOp("edit",{binder:b.id}).then(function(){ SEQ.loadedKey=""; loadSeq(true); }); });
+    });
+});
+
+// ---------- render + poll
+function saveSetting(k,v){var b={};b[k]=v;S.settings[k]=v;return api("/api/settings",b)}
+function versionGuard(){
+  var bad = S.version !== UI_VERSION;
+  $("verGuard").hidden = !bad;
+  if(bad) $("verGuardText").textContent = "BinderDrop "+S.version+" from before the update is still running in the background, and this window belongs to "+UI_VERSION+". Settings and pages won't work properly until it's restarted.";
+  return bad;
+}
+function render(){
+  if(!S) return;
+  if(versionGuard()) return;
+  $("ver").textContent = "Version "+S.version+(S.dryrun?" (test mode)":"");
+  var on=S.watching;
+  $("state").className="state"+(on?" on":"");
+  $("stateText").textContent = S.busy ? "Building: "+S.busy : (on ? "Watching for new photos" : "Not watching");
+  $("startBtn").textContent = on ? "Pause" : "Start watching";
+  $("startBtn").className = "btn"+(on?"":" primary");
+  renderBinder(); renderPages(); renderSettings();
+}
+var lastSeqPoll=0;
+function poll(once){
+  var gen=GEN;
+  return fetch("/api/state").then(function(r){return r.json()}).then(function(s){
+    if(gen!==GEN && S) return;     // started before a change was sent: stale, the next poll has it
+    S=s; render();
+    if(TAB==="seq"){renderSeqBar(); if(!SEQ.dirty&&SEQ.drag===null&&Date.now()-lastSeqPoll>2500){lastSeqPoll=Date.now();loadSeq(false)} else if(SEQ.dirty) setDirty()}
+  }).catch(function(){}).then(function(){if(!once)setTimeout(poll,1500)});
+}
+
+// ---------- clicks
+document.addEventListener("click",function(e){
+  var t=e.target.closest("button,input[data-sel]"); if(!t) return;
+  if(t.getAttribute("data-choose")){
+    var k=t.getAttribute("data-choose"), kind=k==="indesign_app"?"app":"folder";
+    var prompt={watch_folder:"Choose the folder to watch for new photos",output_folder:"Choose where to save the PDFs and InDesign files",indesign_app:"Choose the InDesign application"}[k];
+    pickPath(kind,prompt).then(function(p){if(p){DRAFT[k]=p;fillForm()}});
+  } else if(t.getAttribute("data-op")){
+    var op=t.getAttribute("data-op"), holder=t.closest("[data-b]"), bid=t.getAttribute("data-bid")||(holder?holder.getAttribute("data-b"):S.current_binder), b=binderById(bid);
+    if(!b) return;
+    if(op==="close") closeBinder(b);
+    else if(op==="edit") modal({title:"Open "+b.name+" for editing?",text:"BinderDrop hands the binder to you in InDesign. Rearrange, add or delete pages, then save and close it there and click Resume Building. New photos keep getting their PDFs meanwhile.",buttons:[CANCEL,{label:"Open for Editing",value:true,primary:true}]}).then(function(ok){if(ok)binderOp("edit",{binder:b.id})});
+    else binderOp(op,{binder:b.id});
+  }
+  else if(t.getAttribute("data-open")){api("/api/open",{path:t.getAttribute("data-open")})}
+  else if(t.getAttribute("data-reveal")){api("/api/reveal",{path:t.getAttribute("data-reveal")})}
+  else if(t.getAttribute("data-retry")){api("/api/retry",{ids:[t.getAttribute("data-retry")]}).then(function(){poll(true)})}
+  else if(t.getAttribute("data-remove")){api("/api/remove",{ids:[t.getAttribute("data-remove")]}).then(function(){poll(true)})}
+  else if(t.getAttribute("data-sel")){selected[t.getAttribute("data-sel")]=t.checked;render()}
+});
+$("startBtn").onclick=function(){
+  if(S.watching){api("/api/pause").then(function(){poll(true)});return}
+  settingsSettled().then(function(ok){ if(ok) startWatching() });
+};
+function startWatching(){
+  api("/api/start",{}).then(function(r){if(r.error){toast(r.error,true);showTab("settings")}else{toast("Watching. Only photos added from now on get pages.");poll(true)}});
+}
+$("purgeBtn").onclick=function(){
+  var cur=binderById(S.current_binder);
+  var pages=S.records.length, nb=(S.binders||[]).length;
+  modal({title:"Start fresh?",
+    text:"BinderDrop forgets "+plural(pages,"page")+" and "+plural(nb,"binder")+", and deletes its thumbnails and the activity log. "
+      +(cur&&cur.status==="open"?"The binder "+cur.name+" is saved and closed in InDesign first (no combined PDF). ":"")
+      +"Your settings stay. The PDFs and InDesign files in your output folder are not touched. Photos already in the watch folder aren't made again; new photos start a new binder. This can't be undone.",
+    buttons:[CANCEL,{label:"Start fresh",value:true,primary:true}]}).then(function(ok){
+      if(!ok) return;
+      setBusy(true,"Starting fresh…");
+      api("/api/purge",{}).then(function(r){
+        setBusy(false);
+        if(r.error){toast(r.error,true);return}
+        selected={}; SEQ.items=[]; SEQ.sel={}; SEQ.arr=null; SEQ.which=null; SEQ.dirty=false; SEQ.orig=""; SEQ.loadedKey="";
+        toast("Started fresh"+(r.closed?" ("+r.closed+" saved and closed)":""));
+        poll(true);
+      },function(){setBusy(false);toast("BinderDrop didn't answer",true)});
+    });
+};
+$("existingBtn").onclick=function(){api("/api/process-existing").then(function(r){toast(r.count?plural(r.count,"photo")+" added to the queue":"No unprocessed photos in the folder");poll(true)})};
+$("clearBtn").onclick=function(){
+  modal({title:"Clear the list?",text:"Finished and failed pages leave this list. Your PDFs, InDesign files and binders stay where they are. A cleared photo that's later replaced still gets its _R page.",
+    buttons:[CANCEL,{label:"Clear list",value:true,primary:true}]}).then(function(ok){
+    if(!ok)return; api("/api/clear").then(function(r){selected={};toast(r.count?"Cleared "+plural(r.count,"page"):"Nothing to clear");poll(true)});
+  });
+};
+$("selAll").onclick=function(){S.records.forEach(function(r){if(r.status==="done"&&(r.page_indd||r.indd))selected[r.id]=true});render()};
+$("selNone").onclick=function(){selected={};render()};
+$("combineBtn").onclick=function(){
+  var ids=Object.keys(selected).filter(function(k){return selected[k]});
+  api("/api/combine",{ids:ids,name:$("combineName").value,order:$("order").value}).then(function(r){
+    if(r.error)toast(r.error,true);else{toast("Combining "+plural(ids.length,"page")+" into the Combined folder.");$("combineName").value="";poll(true)}
+  });
+};
+$("quitBtn").onclick=function(){modal({title:"Quit BinderDrop?",text:"Watching stops until you open it again. The binder is saved first.",buttons:[CANCEL,{label:"Quit",value:true,primary:true}]}).then(function(ok){if(ok){api("/api/quit").then(function(){$("quitScreen").style.display="flex";nativeSay({cmd:"quit_done"})})}})};
+
+$("verRestart").onclick=function(){fetch("/api/quit",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"}).then(function(){
+  $("verGuardText").textContent="The old BinderDrop has quit. Close this window and open BinderDrop again from Applications (or click Reload in HomeTools).";
+  $("verRestart").hidden=true;})};
+var startTab="pages"; try{startTab=localStorage.getItem("bd_tab")||"pages"}catch(e){}
+poll(true).then(function(){showTab(startTab==="seq"||startTab==="settings"?startTab:"pages");poll()});
+</script>
+</body>
+</html>

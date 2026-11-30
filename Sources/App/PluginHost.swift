@@ -432,6 +432,29 @@ final class PluginProcess {
             }
             reply(id, ["ok": true])
 
+        case "host.files.moveTo":
+            // alpha.56 (BinderDrop): an earlier version moved aside ("z_Previous Versions"), or back where it was:
+            // into `folder` (made if missing) as `name`, a free name ("name 2") if taken. Never overwrites.
+            guard let p = params["path"] as? String, let folder = params["folder"] as? String, let name = params["name"] as? String,
+                usable(p), usable(folder), !name.isEmpty, !name.contains("/"), FileOperations.nameProblem(name) == nil else {
+                fail(id, PluginProtocol.Code.refused, "not a move a plugin may ask for"); return
+            }
+            do {
+                try App.ops.ensureFolders(folder)
+                let r = App.ops.move([p], into: folder, choose: { _ in .keepBoth })
+                guard let moved = r.done.first?.to else {
+                    fail(id, PluginProtocol.Code.failed, r.failed.first?.error.description ?? "it was not moved"); return
+                }
+                var final = moved
+                if Paths.lastComponent(final) != name {
+                    let target = FileOperations.uniqueName(for: name, in: folder)
+                    if target != Paths.lastComponent(final) { final = try App.ops.rename(final, to: target).0 }
+                }
+                reply(id, ["path": final])
+            } catch {
+                fail(id, PluginProtocol.Code.failed, (error as? FileOpError)?.description ?? "\(error)")
+            }
+
         case "host.files.copy":
             // alpha.55 (File Router shortcut zones): PhotoLab's checked copy (temporary name, verified, then
             // put in place; never overwrites). conflict: keepBoth / skip / replace (the existing item goes to

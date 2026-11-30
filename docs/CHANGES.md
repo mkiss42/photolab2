@@ -1,5 +1,30 @@
 # Changes
 
+## 1.0.0-alpha.56 — BinderDrop plugin
+
+- BinderDrop is now a PhotoLab plugin ("BinderDrop.photolabplugin" in the disk image's Plugins folder),
+  with its own window and page unchanged: Pages, Sequencing (4-up / 3-up, Undo, arranging boxes), Settings,
+  Start fresh, Quit.
+- Your settings, page list and binders carry over: the plugin uses BinderDrop's own settings.json and
+  state.json. Don't run the BinderDrop app and the plugin at the same time.
+- InDesign makes the pages as before. Earlier versions still go into "z_Previous Versions", Links copies
+  into Links, but PhotoLab does the moving and copying (with its checks). Thumbnails are made on the fly.
+- Closing the window keeps BinderDrop watching, as long as PhotoLab is open (quitting PhotoLab stops it;
+  open it again from the Plugins grid). The Quit button stops it.
+- The first time it builds a page, macOS may ask to let "BinderDrop" control InDesign: click OK.
+
+Test checklist (5 minutes, on the iMac with InDesign):
+[ ] 1  Add Plugin > "BinderDrop.photolabplugin"; open it: your watch folder, output folder, preset and
+       earlier binders are there.
+[ ] 2  Settings > Reload from InDesign: the presets list fills (OK the macOS question if asked).
+[ ] 3  Start watching; copy two photos into the watch folder: two pages appear with thumbnails, a binder
+       is made, each photo has its PDF.
+[ ] 4  Copy one of them over again with a change (re-export): an _R PDF, the earlier one in
+       "z_Previous Versions".
+[ ] 5  Sequencing: Make 4-up / Undo on a few pages; Apply order.
+[ ] 6  Close the window: copy another photo in: its page is made. Reopen from the Plugins grid: it's listed.
+[ ] 7  Close Binder (combined PDF): Combined/ has it.
+
 ## 1.0.0-alpha.55 — File Router plugin
 
 - File Router is now a PhotoLab plugin ("File Router.photolabplugin" in the disk image's Plugins folder).

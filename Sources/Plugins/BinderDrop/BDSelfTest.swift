@@ -1,0 +1,206 @@
+// BDSelfTest.swift - BinderDrop plugin: `--selftest <fixture folder>` (CI; tools/build.sh makes the
+// fixture). Names and captions as BinderDrop's own tests, then whole flows through the engine with a
+// stand-in InDesign (as BinderDrop's test mode) and stand-in PhotoLab: nothing is written anywhere.
+// Foundation only.
+
+import Foundation
+
+final class BDFakeEnv: BDEnv {
+    var files = Set<String>()                 // made by the stand-in InDesign / PhotoLab
+    var binders: [String: [String]] = [:]     // binder path -> page ids
+    var editing = Set<String>()
+    var written: [String: String] = [:]
+    var moves: [(String, String)] = []
+    var copies: [String] = []
+    var thumbs: [String] = []
+    let lock = NSLock()
+
+    func exists(_ path: String) -> Bool { lock.lock(); defer { lock.unlock() }; return files.contains(path) || FileManager.default.fileExists(atPath: path) }
+    func moveTo(_ path: String, folder: String, name: String) -> String? {
+        lock.lock(); defer { lock.unlock() }
+        guard files.contains(path) else { return nil }
+        var dest = BD.join(folder, name), n = 2
+        let (stem, ext) = BD.splitext(name)
+        while files.contains(dest) { dest = BD.join(folder, "\(stem) \(n)\(ext)"); n += 1 }
+        files.remove(path); files.insert(dest)
+        moves.append((path, dest))
+        return dest
+    }
+    func copyInto(_ path: String, folder: String) -> String? {
+        lock.lock(); defer { lock.unlock() }
+        let d = BD.join(folder, BD.base(path)); files.insert(d); copies.append(d); return d
+    }
+    func makeFolders(_ paths: [String]) {}
+    func writeShared(_ path: String, _ text: String) -> Bool { lock.lock(); written[path] = text; lock.unlock(); return true }
+    func notify(_ title: String, _ text: String) {}
+    func log(_ text: String, warn: Bool) {}
+    func thumbsChanged(_ ids: [String]) { lock.lock(); thumbs += ids; lock.unlock() }
+    func indesignForward() {}
+    func open(_ path: String) {}
+    func reveal(_ path: String) {}
+    func quit() {}
+
+    /// BinderDrop's own stand-in for InDesign (server.py fake_indesign), on the in-memory files.
+    func indesign(_ job: J, timeout: Double) throws -> J {
+        lock.lock(); defer { lock.unlock() }
+        let a = BD.str(job["action"])
+        if a == "ping" { return ["ok": true, "version": "13.1 (test)", "presets": ["[High Quality Print]", "[Smallest File Size]"]] }
+        var res: J = ["ok": true, "orientation": BD.str(job["caption"]).contains("_V") ? "vertical" : "horizontal", "log": [Any]()]
+        for k in ["pdf", "idml", "indd"] where !BD.str(job[k]).isEmpty { files.insert(BD.str(job[k])) }
+        if a == "make", let pg = job["page"] as? J, BD.str(pg["layout"]) != "single" {
+            let cap = BD.str(pg["layout"]) == "4up" ? 4 : 3
+            let items: [J?] = BD.truthy(pg["auto"]) ? (pg["photos"] as? [J] ?? []).map { Optional($0) } : (pg["slots"] as? [Any] ?? []).map { $0 as? J }
+            var orient: J = [:]
+            for it in items.compactMap({ $0 }) { orient[BD.str(it["id"])] = "horizontal" }
+            res["orientations"] = orient
+            let slots = (items + [J?](repeating: nil, count: cap)).prefix(cap)
+            res["slots"] = slots.map { $0.map { BD.str($0["id"]) } ?? "" }
+            res["orientation"] = pg["layout"]
+        }
+        if a == "make", let b = job["binder"] as? J {
+            let path = BD.str(b["path"]), id = BD.str(b["id"])
+            if editing.contains(path) && !BD.truthy(b["force"]) {
+                res["binder_error"] = "The binder is open in InDesign. Save and close it there first."; res["binder_code"] = "BUSY"
+                return res
+            }
+            var ids = binders[path] ?? []
+            if ids.isEmpty { ids = [id] } else {
+                let anchor = b["at_id"].flatMap { $0 is NSNull ? nil : BD.str($0) } ?? id
+                let removes = (b["remove_ids"] as? [Any])?.map { BD.str($0) } ?? [id]
+                let pos = ids.firstIndex(of: anchor).map { $0 + 1 } ?? ids.count
+                ids.insert("\u{0}new", at: pos)
+                ids = ids.filter { !removes.contains($0) }.map { $0 == "\u{0}new" ? id : $0 }
+            }
+            binders[path] = ids
+            files.insert(path)
+            res["binderIds"] = ids
+        } else if a.hasPrefix("binder_") {
+            let path = BD.str(job["path"])
+            guard var ids = binders[path] else { throw BDError("Binder file not found") }
+            if a == "binder_edit" { editing.insert(path) }
+            else if ["binder_sync", "binder_export", "binder_close", "binder_reorder"].contains(a) { editing.remove(path) }
+            if a == "binder_reorder" {
+                let want = (job["ids"] as? [Any] ?? []).map { BD.str($0) }.filter { ids.contains($0) }
+                ids = want + ids.filter { !want.contains($0) }
+                binders[path] = ids
+            }
+            res["binderIds"] = ids; res["pages"] = ids.count
+        }
+        return res
+    }
+}
+
+enum BDSelfTest {
+    static func run(_ fixture: String) -> Int32 {
+        var passed = 0, failed = 0
+        func check(_ id: String, _ ok: Bool, _ what: String, _ detail: String = "") {
+            print("\(ok ? "PASS" : "FAIL") \(id) \(what)\(ok || detail.isEmpty ? "" : " - " + detail)")
+            if ok { passed += 1 } else { failed += 1 }
+        }
+        // T-BD-1..4: names and captions (BinderDrop's tests/test_names.py)
+        let jobs = ["20261010_IAS Anniv_Public Speaker_0LA1234": "20261010_IAS Anniv_Public Speaker",
+                    "20261010_IAS Anniv_Public Speaker_0LA1234 copy 2": "20261010_IAS Anniv_Public Speaker",
+                    "20261010_IAS Anniv_Public Speaker_0LA1234-Edit": "20261010_IAS Anniv_Public Speaker",
+                    "20261010_IAS Anniv_Public Speaker_0LA1234_Edit": "20261010_IAS Anniv_Public Speaker",
+                    "20261010_Event_Gala_DJI_20260815120456_0123_D": "20261010_Event_Gala",
+                    "20261010_Event_Gala__DSC1234": "20261010_Event_Gala", "20261010_Event_Gala_5ST_1234": "20261010_Event_Gala",
+                    "20261010_Event_Gala_DSC01234 copy": "20261010_Event_Gala", "20261010_Event_Gala_01C_1234": "20261010_Event_Gala",
+                    "Gala": "Gala"]
+        let badJobs = jobs.filter { BDNames.jobName($0.key) != $0.value }.map { $0.key }
+        check("T-BD-1", badJobs.isEmpty && (0..<5).map { BDNames.revSuffix($0) } == ["", "_R", "_RA", "_RB", "_RC"]
+              && BDNames.revSuffix(27) == "_RZ" && BDNames.revSuffix(28) == "_RAA", "binder names without the shot number; _R, _RA...", badJobs.joined(separator: " | "))
+        let shots = ["20261010_IAS Anniv_Public Speaker_0LA1234": "_0LA1234", "20261010_IAS Anniv_Public Speaker__DSC1234": "_DSC1234",
+                     "20261010_IAS Anniv_Public Speaker_5ST_1234": "_5ST_1234", "Gala 02A4599 retouched": "02A4599",
+                     "20261010_Event_Gala_IMG_1234": "_IMG_1234", "20261010_Event_Gala_DJI_20260815120456_0123_D": "_DJI_20260815120456_0123_D",
+                     "20261010_IAS2026_Gala_1ST5803": "_1ST5803", "20261010_Event_Gala": "", "20261010_Event_2026_1010": "",
+                     "20261010_Event_Gala_v12345678": ""]
+        let badShots = shots.filter { BDNames.shot($0.key) != $0.value }.map { $0.key }
+        check("T-BD-2", badShots.isEmpty, "shot names found wherever they are", badShots.joined(separator: " | "))
+        let base: J = ["caption_mode": "custom", "caption_before": "", "caption_keep_after": false, "caption_after": "",
+                       "caption_keep_ext": true, "exclude_on": false, "exclude_terms": ""]
+        func cap(_ n: String, _ c: J) -> String { return BD.str(BDNames.captionInfo(n, [:], base.merging(c) { $1 })["caption"]) }
+        let c1 = cap("20261010_IAS Anniv_Public Speaker_0LA1234 copy.jpg", ["caption_before": "IAS Anniversary - Speaker"])
+        let c2 = cap("A_B__DSC1234-Edit.psd", ["caption_before": "Gala", "caption_after": " (retouched)", "caption_keep_ext": false])
+        let c3 = cap("A_0LA1234 copy.jpg", ["caption_before": "copy desk", "caption_keep_after": true, "exclude_on": true, "exclude_terms": "copy"])
+        let c4 = BD.str(BDNames.captionInfo("20261010_Doc_Public Speaker_0LA1234.psd", [:], ["caption_mode": "filename", "exclude_on": true, "exclude_terms": "Doc, .psd"])["caption"])
+        check("T-BD-3", c1 == "IAS Anniversary - Speaker_0LA1234.jpg" && c2 == "Gala_DSC1234 (retouched)" && c3 == "copy desk_0LA1234.jpg"
+              && c4 == "20261010_Public Speaker_0LA1234", "custom captions and exclusions", [c1, c2, c3, c4].joined(separator: " | "))
+        let R = "Anniv = Anniversary\nIAS -> International Arts Society\nProc = Procession\nABC = nope\nno equals sign here"
+        let on: J = ["replace_on": true, "replace_terms": R, "caption_mode": "filename"]
+        let r1 = BD.str(BDNames.captionInfo("20251012_IAS Anniv_Horse Proc_ABC1234.psd", [:], on)["caption"])
+        let r2 = BD.str(BDNames.captionInfo("20251012_Anniversary_anniv_Procession_ABC1234.jpg", [:], on)["caption"])
+        check("T-BD-4", r1 == "20251012_International Arts Society Anniversary_Horse Procession_ABC1234.psd"
+              && r2 == "20251012_Anniversary_Anniversary_Procession_ABC1234.jpg", "caption replacements: whole words, shot name untouched", r1 + " | " + r2)
+
+        // T-BD-5: is the copy finished?
+        let full = BD.join(fixture, "complete/full.jpg"), half = BD.join(fixture, "complete/half.jpg")
+        check("T-BD-5", BDCore.looksComplete(full, fsize(full)) && !BDCore.looksComplete(half, fsize(half)), "a half-copied JPEG is not used yet")
+
+        // flows
+        let savedSupport = BDState.support, savedRead = BDState.readData
+        BDState.support = "/bd-selftest-support"
+        BDState.readData = { _ in nil }
+        defer { BDState.support = savedSupport; BDState.readData = savedRead }
+        let env = BDFakeEnv()
+        let core = BDCore(env: env)
+        core.templatePath = "/template.idml"
+        core.start(watching: false, working: false)
+        let inp = BD.join(fixture, "in"), out = "/bd-out"
+        _ = core.api("/api/settings", ["watch_folder": inp, "output_folder": out, "preset": "[High Quality Print]", "mode": "binder", "copy_links": true])
+        func add(_ name: String) { let p = BD.join(inp, name); core.enqueue(p, core.scan(inp)[p] ?? [1, 1, 1]) }
+        add("20261010_IAS Anniv_Public Speaker_0LA0001.jpg")
+        add("20261010_IAS Anniv_Public Speaker_0LA0002.jpg")
+        core.drain()
+        let recs = core.st.records
+        let b = core.currentBinder()
+        check("T-BD-6", recs.count == 2 && recs.allSatisfy { $0.s("status") == "done" } && b?.s("name") == "20261010_IAS Anniv_Public Speaker"
+              && b?.strings("pages") == recs.map { $0.s("id") } && env.files.contains(BD.join(out, "20261010_IAS Anniv_Public Speaker_0LA0001.pdf"))
+              && env.copies.count == 2, "two photos: one binder with two pages, a PDF each, Links copies",
+              recs.map { $0.s("status") + ":" + $0.s("error") }.joined(separator: ","))
+        let r0 = recs[0]
+        r0["rev"] = 1; r0["status"] = "queued"
+        core.put("make", r0.s("id"))
+        core.drain()
+        check("T-BD-7", r0.s("pdf").hasSuffix("_0LA0001_R.pdf") && env.moves.contains { $0.1.contains("/z_Previous Versions/") && $0.1.hasSuffix("_0LA0001.pdf") }
+              && b?.strings("pages").count == 2, "a changed photo: _R page in place, the earlier PDF in z_Previous Versions", r0.s("pdf"))
+        _ = core.binderAction("edit", [:])
+        add("20261010_IAS Anniv_Public Speaker_0LA0003.jpg")
+        core.drain()
+        let r3 = core.st.records[2]
+        let pendingWhileEditing = r3.s("binder_pending") == "add" && b?.strings("pages").count == 2
+        _ = core.binderAction("resume", [:])
+        core.drain()
+        check("T-BD-8", pendingWhileEditing && b?.strings("pages").count == 3 && r3.s("binder_pending").isEmpty,
+              "open for editing: a new photo waits, then goes in on Resume")
+        add("20261010_IAS Anniv_Public Speaker_0LA0004.jpg")
+        core.drain()
+        let ids = core.st.records.map { $0.s("id") }
+        let made = core.groupAction("make", ["binder": b!.s("id"), "ids": ids, "layout": "4up"])
+        let g = core.findGroup(BD.str(made["id"]))
+        check("T-BD-9", BD.truthy(made["ok"]) && g?.s("status") == "done" && b?.strings("pages") == [g!.s("id")]
+              && g!.s("pdf").hasSuffix("_p01.pdf"), "Make 4-up: four pages become one", BD.str(made["error"]))
+        let undone = core.groupAction("undo", ["binder": b!.s("id"), "id": g!.s("id")])
+        check("T-BD-10", BD.truthy(undone["ok"]) && b?.strings("pages") == ids && core.st.records.allSatisfy { $0.s("group").isEmpty && !$0.s("pdf").isEmpty },
+              "Undo: the four pages come back, their PDFs back out of z_Previous Versions", BD.str(undone["error"]))
+        let closed = core.binderAction("close", ["combine": true])
+        check("T-BD-11", BD.truthy(closed["ok"]) && b?.s("status") == "closed" && env.files.contains(BD.join(out, "Combined/20261010_IAS Anniv_Public Speaker.pdf"))
+              && core.currentBinder() == nil, "Close Binder with the combined PDF", BD.str(closed["error"]))
+        let state = env.written[BDState.statePath] ?? ""
+        let reread = BDStore()
+        BDState.readData = { $0 == BDState.statePath ? state.data(using: .utf8) : nil }
+        _ = reread.load()
+        BDState.readData = { _ in nil }
+        check("T-BD-12", reread.records.count == 4 && reread.binders.count == 1 && reread.groups.count == 1,
+              "state.json is saved through PhotoLab and reads back")
+        let fresh = core.purge()
+        check("T-BD-13", BD.truthy(fresh["ok"]) && core.st.records.isEmpty && core.st.binders.isEmpty, "Start fresh forgets pages and binders")
+        let p = core.api("/api/preview", ["name": "20261010_IAS Anniv_Public Speaker_0LA1234.jpg"]) ?? [:]
+        check("T-BD-14", BD.str(p["job"]) == "20261010_IAS Anniv_Public Speaker" && BD.str(p["shot"]) == "_0LA1234", "Try a filename (Settings)")
+        print("PASSED \(passed) FAILED \(failed)")
+        return failed == 0 ? 0 : 1
+    }
+
+    static func fsize(_ p: String) -> Int64 {
+        return ((try? FileManager.default.attributesOfItem(atPath: p))?[.size] as? NSNumber)?.int64Value ?? 0
+    }
+}

@@ -177,16 +177,21 @@ final class PluginKit {
 /// The plugin program's start: an app with no Dock icon whose window PhotoLab opens.
 enum PluginApp {
     final class Delegate: NSObject, NSApplicationDelegate {
-        func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { return true }
+        /// alpha.56: a plugin that works in the background (BinderDrop watching a folder) keeps running
+        /// with its window closed, until PhotoLab quits or the plugin quits itself.
+        var keepRunning = false
+        func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { return !keepRunning }
     }
     private static let delegate = Delegate()
 
     /// `selfTest`: run by `--selftest` (CI), returns the exit code.
-    static func run(name: String, version: String, onRun: @escaping ([String: Any]) -> Void, selfTest: (() -> Int32)? = nil) -> Never {
+    static func run(name: String, version: String, onRun: @escaping ([String: Any]) -> Void, selfTest: (() -> Int32)? = nil,
+                    keepRunningWithoutWindows: Bool = false) -> Never {
         if CommandLine.arguments.contains("--selftest") { exit(selfTest?() ?? 0) }
         if CommandLine.arguments.contains("--version") { print("\(name) \(version)"); exit(0) }
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
+        delegate.keepRunning = keepRunningWithoutWindows
         app.delegate = delegate
         app.mainMenu = menu(name)
         let kit = PluginKit.shared

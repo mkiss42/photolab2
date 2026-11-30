@@ -1,0 +1,9 @@
+{
+  "id": "com.smp.photolab.plugin.binderdrop",
+  "name": "BinderDrop",
+  "version": "__VERSION__",
+  "protocol": 2,
+  "executable": "BinderDrop",
+  "icon": "icon.png",
+  "summary": "Watches a folder of photos; InDesign makes a binder page for each"
+}
