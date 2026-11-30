@@ -1,5 +1,26 @@
 # Changes
 
+## 1.0.0-alpha.32 — big moves on a share without the slowdown; list view rows apart; menus without "..."
+
+- Moving several hundred files on a share took from 30 s to 4 minutes for the same files (user log):
+  while files landed, the folder watchers fired again and again, the panes read the whole folder from
+  the share each time, and Photography mode read every picture's details again - all over the same
+  connection as the move. Now the panes leave the folders a move or copy works in alone, and read
+  them once when it is done. Moved pictures keep the details already read (no reading them again in
+  the new folder). The log has DROP-T progress lines every 10 s.
+- List view no longer puts a RAW, its JPEG and its sidecar in one row by default: that was its own
+  setting (Settings, "List view: a RAW, its JPEG and its .xmp sidecar are one row"), now off; tick it
+  to have it back. Photography Mode's RAW + JPEG setting is unchanged.
+- Menus: no "..." after the names (menu bar and right-click menus).
+
+Test checklist (5 minutes; the share):
+[ ] 1  About says 1.0.0-alpha.32. List view shows NEF, JPG and XMP as separate rows.
+[ ] 2  The menus (File, Go, Window, Help, Faces, right-click) have no "..." after the names.
+[ ] 3  600 files (NEF+JPG+XMP), Photography pane -> list view pane on the share: note the time.
+[ ] 4  The same files back, list view -> Photography pane; then list view -> list view. Each about the
+       same time as 3, and the files keep going at the same pace to the end.
+[ ] 5  The DROP-T lines of the slowest one, if one is still slow.
+
 ## 1.0.0-alpha.31 — moved pictures leave Photography mode at once
 
 - Moving pictures out of a Photography-mode pane still took seconds (user, alpha.28): after the move

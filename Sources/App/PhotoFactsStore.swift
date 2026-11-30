@@ -55,8 +55,16 @@ final class PhotoFactsStore {
                 }
                 return nil
             }
+            var waited = false
             while let e = next() {
                 if flag.value != token { return }
+                // alpha.32: a move or copy of ours is working in this folder: wait until it is done
+                // (reading here meanwhile slowed the move down many times on a share).
+                while BusyFolders.isBusy(Paths.parent(e.path), holding: !waited) {
+                    waited = true
+                    if flag.value != token { return }
+                    usleep(200_000)
+                }
                 let sc = Sidecars.find(for: e.path)
                 var scStamp = -1.0
                 if let sc = sc {
@@ -115,6 +123,13 @@ final class PhotoFactsStore {
     }
 
     func cancel() { running.value += 1 }
+
+    /// alpha.32: moved pictures keep the details already read (a move changes neither size nor date).
+    func moved(_ pairs: [(from: String, to: String)]) {
+        lock.lock()
+        for (a, b) in pairs { if let m = memo.removeValue(forKey: a) { memo[b] = m } }
+        lock.unlock()
+    }
 
     /// Clear All Disposable Caches: forget remembered ratings/labels (read again when needed).
     func clearMemory() {

@@ -15,10 +15,10 @@ struct SetRow {
 }
 
 enum FileSets {
-    /// Settings: show sets as one row (default on).
+    /// Settings: show sets as one row in list view (default off since alpha.32).
     static var enabled: Bool {
-        get { return UserDefaults.standard.object(forKey: "fileSets") as? Bool ?? true }
-        set { UserDefaults.standard.set(newValue, forKey: "fileSets") }
+        get { return UserDefaults.standard.object(forKey: "fileSets2") as? Bool ?? false }   // alpha.32 (user): off by default; a new key, so an old default "on" does not stay
+        set { UserDefaults.standard.set(newValue, forKey: "fileSets2") }
     }
 
     static let others: Set<String> = ["xmp", "acr", "jpg", "jpeg", "heic", "heif"]

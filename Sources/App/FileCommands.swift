@@ -800,10 +800,26 @@ extension BrowserPane {
         let move = moveNow
         let verb = move ? "Moving" : "Copying"
         let what = sources.count == 1 ? "\"\(Paths.lastComponent(sources[0]))\"" : "\(sources.count) items"
+        // alpha.32: the panes leave these folders alone until the transfer is done (BusyFolders).
+        let busy = Array(Set(sources.map { Paths.parent($0) } + [dest]))
+        BusyFolders.begin(busy)
         runTask(title: "\(verb) \(what) to \"\(Paths.lastComponent(dest))\"", work: { t in
             // A clash that appears after the questions (something new arrived) is skipped, never overwritten.
             let choose: (String) -> ConflictChoice = { n in decisions[n] ?? .skip }
             t.progress.plan(sources)
+            App.log.info("DROP-T planned at \(Int(Date().timeIntervalSince(t0) * 1000)) ms")
+            // alpha.32: the pace, every 10 s while it runs (a slow move shows whether it slows down).
+            let finished = AtomicInt()
+            func pace() {
+                DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 10) {
+                    if finished.value != 0 { return }
+                    let p = t.progress.snapshot()
+                    App.log.info("DROP-T progress \(p.filesDone)/\(p.filesTotal) at \(Int(Date().timeIntervalSince(t0) * 1000)) ms")
+                    pace()
+                }
+            }
+            pace()
+            defer { finished.value = 1 }
             if move {
                 return App.ops.move(sources, into: dest, choose: choose, isCancelled: t.isCancelled, progress: t.progress,
                                     replaceWithoutTrash: replaceWithoutTrash, deleteOriginalsWithoutTrash: deleteOriginals)
@@ -816,7 +832,10 @@ extension BrowserPane {
             r.notes.append(contentsOf: sidecarNotes)
             if let u = r.undo { s.registerUndo(u) }
             App.log.info("DROP-T done: \(r.done.count) moved/copied at \(Int(Date().timeIntervalSince(t0) * 1000)) ms")
+            let held = BusyFolders.end(busy)
+            if held > 0 { App.log.info("DROP-T \(held) folder reload(s) / detail read(s) waited for the transfer") }
             if move && !r.done.isEmpty {
+                PhotoFactsStore.shared.moved(r.done)   // details already read go with the moved pictures
                 NotificationCenter.default.post(name: .findItemsMoved, object: s, userInfo: ["paths": r.done.map { $0.from }])
             }
             s.refreshList(select: r.done.map { $0.to })
@@ -1035,7 +1054,7 @@ extension BrowserPane {
             hid.state = Prefs.showHidden ? .on : .off
             m.addItem(hid)
             m.addItem(NSMenuItem.separator())
-            m.addItem(menuItem("Search in This Folder\u{2026}", #selector(searchHere(_:))))
+            m.addItem(menuItem("Search in This Folder", #selector(searchHere(_:))))
             m.addItem(menuItem("Copy Path of This Folder", #selector(copyPath(_:))))
             m.addItem(menuItem("Open in Terminal", #selector(openInTerminal(_:))))
             m.addItem(menuItem("Show This Folder in Finder", #selector(revealInFinder(_:))))
@@ -1074,7 +1093,7 @@ extension BrowserPane {
                 if i == 0 && apps.count > 1 { sub.addItem(NSMenuItem.separator()) }
             }
             if !apps.isEmpty { sub.addItem(NSMenuItem.separator()) }
-            sub.addItem(menuItem("Other\u{2026}", #selector(openWithOther(_:))))
+            sub.addItem(menuItem("Other", #selector(openWithOther(_:))))
             addSub(m, "Open With", sub)
         }
         if let e = one, isPackageLike(e) {
@@ -1085,19 +1104,19 @@ extension BrowserPane {
         }
         m.addItem(NSMenuItem.separator())
         m.addItem(menuItem("Move to Trash", #selector(trashSelected(_:))))
-        let di = menuItem("Delete Immediately\u{2026}", #selector(deleteImmediatelySelected(_:)))
+        let di = menuItem("Delete Immediately", #selector(deleteImmediatelySelected(_:)))
         di.isAlternate = true                  // shown instead of Move to Trash while Option is held (Finder)
         di.keyEquivalentModifierMask = [.option]
         m.addItem(di)
         m.addItem(NSMenuItem.separator())
         m.addItem(menuItem("Get Info", #selector(getInfo(_:))))
         if one != nil {
-            m.addItem(menuItem("Rename\u{2026}", #selector(renameSelected(_:))))
+            m.addItem(menuItem("Rename", #selector(renameSelected(_:))))
         } else if sel.count > 1 {
-            m.addItem(menuItem("Rename \(sel.count) Items\u{2026}", #selector(renameSelected(_:))))
+            m.addItem(menuItem("Rename \(sel.count) Items", #selector(renameSelected(_:))))
         }
         if !list.resultsMode || subfoldersOn {
-            m.addItem(menuItem("Find and Replace\u{2026}", #selector(findAndReplace(_:))))
+            m.addItem(menuItem("Find and Replace", #selector(findAndReplace(_:))))
         }
         m.addItem(menuItem(("Compress " + quoted).trimmingCharacters(in: .whitespaces), #selector(compressSelected(_:))))
         m.addItem(menuItem("Duplicate", #selector(duplicateSelected(_:))))
@@ -1125,7 +1144,7 @@ extension BrowserPane {
             m.addItem(menuItem("Select All .\(e.ext) Files", #selector(selectAllOfKind(_:))))
         }
         if hasFolders {
-            m.addItem(menuItem("Search in This Folder\u{2026}", #selector(searchHere(_:))))
+            m.addItem(menuItem("Search in This Folder", #selector(searchHere(_:))))
             m.addItem(menuItem("Add to Sidebar", #selector(addToSidebar(_:))))
         }
         m.addItem(menuItem("Open in Terminal", #selector(openInTerminal(_:))))

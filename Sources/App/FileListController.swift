@@ -1072,6 +1072,8 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
         }
     }
 
+    private var heldForBusy = Set<String>()
+
     private func scheduleReload(_ p: String) {
         if reloadScheduled.contains(p) { return }
         reloadScheduled.insert(p)
@@ -1081,6 +1083,9 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
             if s.resultsMode { return }
             // 0.17: not while a name is being typed in place (the new rows would cover the field).
             if s.holdReloads?() == true { s.scheduleReload(p); return }
+            // alpha.32: a move or copy of ours is working in this folder: read it once it is done.
+            if BusyFolders.isBusy(p, holding: s.heldForBusy.insert(p).inserted) { s.scheduleReload(p); return }
+            s.heldForBusy.remove(p)
             if p == s.path {
                 s.load(s.path, selectPaths: [], showHidden: Prefs.showHidden)
             } else if let node = s.node(forPath: p), node.children != nil {

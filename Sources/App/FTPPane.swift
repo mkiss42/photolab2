@@ -782,7 +782,7 @@ final class FTPBrowser: NSObject, NSTableViewDataSource, NSTableViewDelegate {
         }
         if !sel.isEmpty { m.addItem(NSMenuItem.separator()) }
         add("Rename", #selector(renameSelected(_:)), enabled: sel.count == 1 && !busy)
-        add("Delete\u{2026}", #selector(deleteSelected(_:)), enabled: !sel.isEmpty && !busy)
+        add("Delete", #selector(deleteSelected(_:)), enabled: !sel.isEmpty && !busy)
         m.addItem(NSMenuItem.separator())
         add("New Folder", #selector(newFolderCommand(_:)))
         if sel.count == 1 && sel[0].isDir {
@@ -790,7 +790,7 @@ final class FTPBrowser: NSObject, NSTableViewDataSource, NSTableViewDelegate {
         } else {
             add("Add This Folder to Favorites", #selector(addCurrentToFavorites(_:)))
         }
-        add("Upload\u{2026}", #selector(chooseUpload(_:)))
+        add("Upload", #selector(chooseUpload(_:)))
         if !FileDragPasteCheck.localPaths().isEmpty { add("Paste (Upload Here)", #selector(pasteHere(_:))) }
         add("Refresh", #selector(refreshCommand(_:)))
         if busy { add("Stop", #selector(stopCommand(_:))) }

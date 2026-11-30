@@ -47,16 +47,16 @@ final class Faces: NSObject {
 
     func menu() -> NSMenu {
         let m = NSMenu(title: "Faces")
-        let idf = NSMenuItem(title: "Identify from Screen\u{2026}", action: #selector(identifyFromScreen(_:)), keyEquivalent: "f")
+        let idf = NSMenuItem(title: "Identify from Screen", action: #selector(identifyFromScreen(_:)), keyEquivalent: "f")
         idf.keyEquivalentModifierMask = [.command, .option, .control]
         idf.target = self
         m.addItem(idf)
-        let file = NSMenuItem(title: "Identify Faces in Picture\u{2026}", action: #selector(identifyFile(_:)), keyEquivalent: "")
+        let file = NSMenuItem(title: "Identify Faces in Picture", action: #selector(identifyFile(_:)), keyEquivalent: "")
         file.target = self
         m.addItem(file)
         m.addItem(NSMenuItem.separator())
-        for (t, s) in [("Face Database Info", #selector(info(_:))), ("Import Face Database\u{2026}", #selector(importDB(_:))),
-                       ("Export Face Database\u{2026}", #selector(exportDB(_:))), ("Face Models Folder\u{2026}", #selector(chooseModels(_:)))] {
+        for (t, s) in [("Face Database Info", #selector(info(_:))), ("Import Face Database", #selector(importDB(_:))),
+                       ("Export Face Database", #selector(exportDB(_:))), ("Face Models Folder", #selector(chooseModels(_:)))] {
             let it = NSMenuItem(title: t, action: s, keyEquivalent: "")
             it.target = self
             m.addItem(it)

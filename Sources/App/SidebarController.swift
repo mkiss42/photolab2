@@ -510,10 +510,10 @@ final class SidebarController: NSObject, NSTableViewDataSource, NSTableViewDeleg
         m.addItem(NSMenuItem.separator())
         let auto = add("Connect When PhotoLab Starts", #selector(toggleAutoConnect(_:)), s.id)
         auto.state = s.autoConnect ? .on : .off
-        _ = add("Edit\u{2026}", #selector(editServer(_:)), s.id)
-        _ = add("Remove Saved Server\u{2026}", #selector(removeServer(_:)), s.id)
+        _ = add("Edit", #selector(editServer(_:)), s.id)
+        _ = add("Remove Saved Server", #selector(removeServer(_:)), s.id)
         m.addItem(NSMenuItem.separator())
-        _ = add("Add Server\u{2026}", #selector(addServer(_:)), nil)
+        _ = add("Add Server", #selector(addServer(_:)), nil)
         return m
     }
 
@@ -560,7 +560,7 @@ final class SidebarController: NSObject, NSTableViewDataSource, NSTableViewDeleg
         if case .header(let title, let section, _) = items[row] {
             let m = NSMenu()
             if section == "srv" || section == "net" {
-                let add = NSMenuItem(title: "Add Server\u{2026}", action: #selector(addServer(_:)), keyEquivalent: "")
+                let add = NSMenuItem(title: "Add Server", action: #selector(addServer(_:)), keyEquivalent: "")
                 add.target = self
                 m.addItem(add)
                 m.addItem(NSMenuItem.separator())
@@ -569,7 +569,7 @@ final class SidebarController: NSObject, NSTableViewDataSource, NSTableViewDeleg
             hide.target = self
             hide.representedObject = section
             m.addItem(hide)
-            let settings = NSMenuItem(title: "Sidebar Settings\u{2026}", action: #selector(AppDelegate.openSidebarSettings(_:)), keyEquivalent: "")
+            let settings = NSMenuItem(title: "Sidebar Settings", action: #selector(AppDelegate.openSidebarSettings(_:)), keyEquivalent: "")
             settings.target = NSApp.delegate
             m.addItem(settings)
             return m
@@ -588,7 +588,7 @@ final class SidebarController: NSObject, NSTableViewDataSource, NSTableViewDeleg
             return m
         }
         if section == "net", let v = VolumeRegistry.shared.volumes.first(where: { $0.path == path }), ServerList.entry(forMounted: v) != nil {
-            let save = NSMenuItem(title: "Save as Server\u{2026}", action: #selector(saveAsServer(_:)), keyEquivalent: "")
+            let save = NSMenuItem(title: "Save as Server", action: #selector(saveAsServer(_:)), keyEquivalent: "")
             save.target = self
             save.representedObject = path
             m.addItem(save)
@@ -605,7 +605,7 @@ final class SidebarController: NSObject, NSTableViewDataSource, NSTableViewDeleg
         open.representedObject = path
         m.addItem(open)
         if section == "fav" {
-            let rn = NSMenuItem(title: "Name in Sidebar\u{2026}", action: #selector(nameFavorite(_:)), keyEquivalent: "")
+            let rn = NSMenuItem(title: "Name in Sidebar", action: #selector(nameFavorite(_:)), keyEquivalent: "")
             rn.target = self
             rn.representedObject = path
             m.addItem(rn)
