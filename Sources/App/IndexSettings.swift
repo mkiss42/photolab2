@@ -141,13 +141,8 @@ final class IndexSettingsController: NSObject {
     }
 
     @objc private func addFolder(_ sender: Any?) {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = false
-        panel.canChooseDirectories = true
-        panel.allowsMultipleSelection = false
-        panel.prompt = "Index This Folder"
-        panel.message = "Choose a folder you search often (on this Mac's drives, not a network location)."
-        guard panel.runModal() == .OK, let p = panel.url?.path else { return }
+        guard let p = FolderChooser.choose(title: "Index a Folder", prompt: "Index This Folder", start: nil,
+                                           message: "Choose a folder you search often (on this Mac's drives, not a network location).") else { return }
         let vroot = Sys.volumeRoot(of: p)
         if let v = Volumes.mounted().first(where: { $0.path == vroot }), !v.isLocal {
             message("Network locations can't be indexed", "Changes made on the server by other computers can't be detected reliably, so network searches always read folders directly.")
@@ -216,14 +211,10 @@ final class IndexSettingsController: NSObject {
 
     @objc private func exclude(_ sender: NSButton) {
         guard let root = sender.identifier?.rawValue else { return }
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = false
-        panel.canChooseDirectories = true
-        panel.allowsMultipleSelection = false
-        panel.directoryURL = URL(fileURLWithPath: root)
-        panel.prompt = "Exclude"
-        panel.message = "Choose a folder inside \(Paths.lastComponent(root)) to leave out of the index (it is still searched, directly)."
-        guard panel.runModal() == .OK, let p = panel.url?.path else { return }
+        var eo = FolderChooser.folderOptions("Exclude a Folder", prompt: "Exclude",
+                                             message: "Choose a folder inside \(Paths.lastComponent(root)) to leave out of the index (it is still searched, directly).")
+        eo.start = root
+        guard let p = FolderChooser.run(eo).first else { return }
         guard Paths.isInside(p, root: root), p != root else {
             message("Choose a folder inside the indexed folder", root)
             return

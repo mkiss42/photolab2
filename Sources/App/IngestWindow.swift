@@ -398,13 +398,7 @@ final class IngestWindow: NSWindowController, NSWindowDelegate, NSTextFieldDeleg
     }
 
     private func pickFolder(_ msg: String) -> String? {
-        let p = NSOpenPanel()
-        p.canChooseDirectories = true
-        p.canChooseFiles = false
-        p.canCreateDirectories = true
-        p.allowsMultipleSelection = false
-        p.message = msg
-        return p.runModal() == .OK ? p.url?.path : nil
+        return FolderChooser.choose(title: "Choose a Folder", prompt: "Choose", start: nil, message: msg)
     }
 
     private var tickedSources: [String] { return sourceChecks.filter { $0.check.state == .on }.map { $0.path } }

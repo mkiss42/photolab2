@@ -497,8 +497,12 @@ enum MetaPlan {
                 out.append(MetaTarget(image: img, file: img, kind: .embedded(iptc: true)))
             } else if embeddedXMPOnly.contains(ext) {
                 out.append(MetaTarget(image: img, file: img, kind: .embedded(iptc: false)))
+            } else if ext == "psd" {
+                // alpha.60 (user): PSDs hold XMP and IPTC inside, as TIFFs do; their picture is checked
+                // natively after the write (PSDImageCheck).
+                out.append(MetaTarget(image: img, file: img, kind: .embedded(iptc: true)))
             } else if PhotoFormats.photoshop.contains(ext) {
-                out.append(MetaTarget(image: img, file: img, kind: .unsupported("Photoshop files are not written yet: PhotoLab can't verify their picture data after a change")))
+                out.append(MetaTarget(image: img, file: img, kind: .unsupported("PSB (large document) files are not written")))
             } else {
                 out.append(MetaTarget(image: img, file: img, kind: .unsupported("\(ext.uppercased()) files are not written")))
             }

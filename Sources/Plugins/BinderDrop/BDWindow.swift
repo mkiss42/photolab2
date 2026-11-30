@@ -200,18 +200,14 @@ final class BDWindow: NSObject, WKScriptMessageHandler, WKUIDelegate, WKNavigati
     }
 
     private func choose(_ kind: String, _ prompt: String) -> String {
-        let panel = NSOpenPanel()
-        panel.message = prompt
-        panel.allowsMultipleSelection = false
-        if kind == "folder" {
-            panel.canChooseDirectories = true; panel.canChooseFiles = false; panel.canCreateDirectories = true
-        } else {
-            panel.canChooseDirectories = false; panel.canChooseFiles = true
-            if kind == "app" { panel.allowedFileTypes = ["app"]; panel.directoryURL = URL(fileURLWithPath: "/Applications") }
-            else if kind == "joboptions" { panel.allowedFileTypes = ["joboptions"] }
+        // alpha.60: PhotoLab's own chooser, never the system's open panel.
+        var o: [String: Any] = ["title": kind == "folder" ? "Choose a Folder" : "Choose a File", "prompt": "Choose", "message": prompt]
+        if kind != "folder" {
+            o["files"] = true
+            if kind == "app" { o["types"] = ["app"]; o["start"] = "/Applications" }
+            else if kind == "joboptions" { o["types"] = ["joboptions"] }
         }
-        guard panel.runModal() == .OK, let u = panel.urls.first else { return "" }
-        return u.path
+        return PluginKit.shared.choose(o).first ?? ""
     }
 
     // MARK: Closing keeps BinderDrop watching

@@ -279,6 +279,7 @@ PPLIST
   fi
   if [ "$PN" = FileRouter ] && [ -n "$ICONTOOL" ]; then "$ICONTOOL" "$PB/Contents/Resources/icon.png" "FR" "3E6FA8" >> "$RAW" 2>&1; fi
   if [ "$PN" = BinderDrop ] && [ -n "$ICONTOOL" ]; then "$ICONTOOL" "$PB/Contents/Resources/icon.png" "BD" "2FA89C" >> "$RAW" 2>&1; fi
+  if [ "$PN" = Deliver ] && [ -n "$ICONTOOL" ]; then "$ICONTOOL" "$PB/Contents/Resources/icon.png" "DL" "B4632E" >> "$RAW" 2>&1; fi
   if [ "$EMBED_SWIFT_RUNTIME" = 1 ]; then
     xcrun swift-stdlib-tool --copy --scan-executable "$PB/Contents/MacOS/$PEXE" --platform macosx --destination "$PB/Contents/Frameworks" >> "$RAW" 2>&1
   fi
@@ -338,6 +339,9 @@ if [ "$WITH_SELFTEST" = 1 ]; then
   for n in 1 2 3 4; do printf x > "$BDF/in/20261010_IAS Anniv_Public Speaker_0LA000$n.jpg"; done
   printf '\377\330\377\340 some jpeg body \377\331' > "$BDF/complete/full.jpg"
   printf '\377\330\377\340 some jpeg body' > "$BDF/complete/half.jpg"
+  # Deliver's made-up drop (its self-test uses a stand-in Photoshop, DNG Converter and PhotoLab: nothing is made)
+  DLF="$BUILD/dl-fixture"; rm -rf "$DLF"; mkdir -p "$DLF/in" "$DLF/out"
+  for x in in/A.NEF in/A.JPG in/B.CR2 in/C.dng in/notes.txt in/.hidden.jpg out/A_Inet.jpg; do printf x > "$DLF/$x"; done
   for PB in "$BUILD"/Plugins/*.photolabplugin; do
     [ -d "$PB" ] || continue
     PNM="$(basename "$PB" .photolabplugin)"; PEXE="$(plutil -extract executable raw -o - "$PB/Contents/Resources/plugin.json")"
@@ -351,6 +355,14 @@ if [ "$WITH_SELFTEST" = 1 ]; then
       if [ "$PEXE" = BinderDrop ]; then
         ST="$BUILD/plugin-selftest-$PEXE-$R.txt"
         if [ "$R" = native ]; then "$PB/Contents/MacOS/$PEXE" --selftest "$BDF" > "$ST" 2>&1; else arch -x86_64 "$PB/Contents/MacOS/$PEXE" --selftest "$BDF" > "$ST" 2>&1; fi
+        RC=$?
+        note "[$R] $PNM self-test rc=$RC $(grep -E 'PASSED|FAILED' "$ST" | tail -n 1)"
+        grep -E '^FAIL' "$ST" | head -n 20 | while IFS= read -r l; do note "[$R]   $l"; done
+        [ $RC -ne 0 ] && { tail -n 30 "$ST" >> "$RAW"; fail "E-BUILD-17" "plugin $PNM self-test failed ($R)"; }
+      fi
+      if [ "$PEXE" = Deliver ]; then
+        ST="$BUILD/plugin-selftest-$PEXE-$R.txt"
+        if [ "$R" = native ]; then "$PB/Contents/MacOS/$PEXE" --selftest "$DLF" > "$ST" 2>&1; else arch -x86_64 "$PB/Contents/MacOS/$PEXE" --selftest "$DLF" > "$ST" 2>&1; fi
         RC=$?
         note "[$R] $PNM self-test rc=$RC $(grep -E 'PASSED|FAILED' "$ST" | tail -n 1)"
         grep -E '^FAIL' "$ST" | head -n 20 | while IFS= read -r l; do note "[$R]   $l"; done

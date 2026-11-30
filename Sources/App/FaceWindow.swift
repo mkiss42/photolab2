@@ -688,14 +688,9 @@ final class FaceWindow: NSWindowController, NSWindowDelegate, NSTableViewDataSou
         let rows = facesTable.selectedRowIndexes
         let chosen = j.faces.enumerated().filter { rows.contains($0.offset) }.map { $0.element }
         guard !chosen.isEmpty, let win = window else { NSSound.beep(); return }
-        let p = NSOpenPanel()
-        p.canChooseDirectories = true
-        p.canChooseFiles = false
-        p.canCreateDirectories = true
-        p.prompt = "Save Here"
-        p.message = "Where the face grabs go"
-        p.beginSheetModal(for: win) { resp in
-            guard resp == .OK, let dir = p.url?.path else { return }
+        _ = win
+        FolderChooser.begin(FolderChooser.folderOptions("Save Face Grabs", prompt: "Save Here", message: "Where the face grabs go")) { resp in
+            guard let dir = resp.first else { return }
             let path = j.path, full0 = j.full, picW = j.picW
             Faces.shared.queue.async {
                 let full = full0 ?? path.flatMap { FacePixels.picture(file: $0, maxSide: 0) }

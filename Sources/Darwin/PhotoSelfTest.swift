@@ -484,6 +484,23 @@ final class PhotoSelfTest {
                   "\(back) native=\(String(describing: native))")
             check("T-PHOTO-26", "the picture data is bit-for-bit unchanged after writing metadata",
                   hashBefore != nil && tool.imageHashes([rate])[rate] == hashBefore, safety: true)
+            // alpha.60 (user): a PSD's metadata is written; its picture and other resources are proven unchanged.
+            let psd = p("layered.psd"), psb = p("large.psb")
+            let psdData = PSDImageCheck.sample(xmp: "<?xpacket begin='' id='W5M0MpCehiHzreSzNTczkc9d'?><x:xmpmeta xmlns:x='adobe:ns:meta/'></x:xmpmeta><?xpacket end='w'?>", pixel: 0x40)
+            files.writeData(psdData, to: psd)
+            var psbData = psdData; psbData[5] = 2
+            files.writeData(psbData, to: psb)
+            var pc = MetaChange()
+            pc.rating = 4
+            pc.set[.headline] = "PSD self-test headline"
+            let pw = ops.writeMetadata([psd, psb], change: pc)
+            let pback = tool.read(MetaPlan.readTags(for: MetaTarget(image: "", file: "", kind: .embedded(iptc: true))), files: [psd])[psd] ?? [:]
+            let pnow = (try? Data(contentsOf: URL(fileURLWithPath: psd))) ?? Data()
+            check("T-PHOTO-91", "PSD: rating and headline written inside (XMP + IPTC), picture and colour profile unchanged; a PSB is left alone",
+                  pw.done.count == 1 && MetaPlan.verify(pc, readBack: pback, target: MetaTarget(image: psd, file: psd, kind: .embedded(iptc: true))) == nil
+                    && PSDImageCheck.samePicture(psdData, pnow) == true && pnow != psdData
+                    && ((try? Data(contentsOf: URL(fileURLWithPath: psb))) ?? Data()) == psbData,
+                  pw.summaryLines.joined(separator: " | ") + " \(pback)", safety: true)
             check("T-PHOTO-27", "Finder tag kept", platform.tagNames(rate).contains("Red"), "\(platform.tagNames(rate))")
             // 0.18: the RAW's own IPTC/XMP is written (not its picture data); no new sidecar; the previous
             // version kept (in the test's own Trash folder, as it would be in yours).

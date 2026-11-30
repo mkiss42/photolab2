@@ -226,8 +226,13 @@ final class MetadataEditorWindow: NSWindowController, NSWindowDelegate, NSTextFi
             let fromXMP = NSButton(title: "Fill from XMP File", target: self, action: #selector(fillFromXMP(_:)))
             fromXMP.bezelStyle = .rounded
             fromXMP.toolTip = "Fill the template from an .xmp file - a Photo Mechanic IPTC template or a picture's sidecar. Its fields replace the template's and are ticked."
+            // alpha.60 (user): the template saved as an .xmp file, into a folder chosen in PhotoLab's own window.
+            let saveXMP = NSButton(title: "Save XMP\u{2026}", target: self, action: #selector(saveXMP(_:)))
+            saveXMP.bezelStyle = .rounded
+            saveXMP.toolTip = "Save the ticked fields (and the rating) as an .xmp file - a template Photo Mechanic and Bridge can load, or a sidecar to copy."
             buttonViews.append(fromXMP)
             buttonViews.append(clear)
+            buttonViews.append(saveXMP)
             ratingPopup.target = self
             ratingPopup.action = #selector(templateEdited(_:))
             addKeywords.target = self
@@ -652,14 +657,9 @@ final class MetadataEditorWindow: NSWindowController, NSWindowDelegate, NSTextFi
     }
 
     @objc private func fillFromXMP(_ sender: Any?) {
-        let p = NSOpenPanel()
-        p.allowedFileTypes = ["xmp", "XMP"]
-        p.allowsMultipleSelection = false
-        p.canChooseDirectories = false
-        p.canChooseFiles = true
-        p.message = "Choose an XMP file to fill the template from (a Photo Mechanic template or a picture's sidecar)"
-        guard p.runModal() == .OK, let url = p.url else { return }
-        let path = url.path
+        guard let path = FolderChooser.chooseFiles(title: "Fill from XMP File", prompt: "Fill",
+                                                   message: "Choose an XMP file to fill the template from (a Photo Mechanic template or a picture's sidecar)",
+                                                   start: UserDefaults.standard.string(forKey: "templateXMPFolder"), types: ["xmp"]).first else { return }
         status.stringValue = "Reading \(Paths.lastComponent(path))\u{2026}"
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             // Find's own reader, ExifTool for a file it can't read for sure. Only read, never written.
@@ -693,6 +693,59 @@ final class MetadataEditorWindow: NSWindowController, NSWindowDelegate, NSTextFi
         var o = ""
         o.unicodeScalars.append(contentsOf: u)
         return o
+    }
+
+    // MARK: Save XMP (alpha.60)
+
+    /// The template as an XMP packet: the ticked fields and the rating, written by PhotoLab's own XMP
+    /// writer (as for sidecars) and read back before it is used. nil = nothing ticked or it didn't read back.
+    static func templateXMP(_ c: MetaChange) -> Data? {
+        var full = c
+        if !c.addKeywords.isEmpty {
+            var kw = MetaPlan.listValues(full.set[.keywords] ?? "")
+            for k in c.addKeywords where !kw.contains(k) { kw.append(k) }
+            full.set[.keywords] = kw.joined(separator: ", ")
+            full.addKeywords = []
+        }
+        // Empty ticked fields mean "clear" when applying; a file has nothing to clear, so they are left out.
+        for (f, v) in full.set where v.trimmingCharacters(in: .whitespaces).isEmpty { full.set[f] = nil }
+        if full.isEmpty { return nil }
+        guard let data = XMPEditor.edit(nil, InPlaceValues(full, current: [:]).xmpChanges()),
+            let text = String(data: data, encoding: .utf8), let rec = XMPEditor.read(text),
+            MetaPlan.verify(full, readBack: rec, target: MetaTarget(image: "", file: "", kind: .sidecarNew)) == nil else { return nil }
+        return data
+    }
+
+    @objc private func saveXMP(_ sender: Any?) {
+        let c = templateChange()
+        for f in MetaField.all {
+            if let v = c.set[f], !v.isEmpty, let p = f.problem(v) { status.stringValue = p; return }
+        }
+        guard let data = MetadataEditorWindow.templateXMP(c) else {
+            status.stringValue = "Nothing to save: tick the fields (with values) to put in the XMP file."
+            return
+        }
+        let last = UserDefaults.standard.string(forKey: "templateXMPFolder")
+        guard var target = FolderChooser.saveFile(title: "Save XMP", prompt: "Save",
+                                                  message: "The template\u{2019}s ticked fields with a value, and the rating if one is set, as an .xmp file.",
+                                                  start: last, name: UserDefaults.standard.string(forKey: "templateXMPName") ?? "Metadata Template.xmp") else { return }
+        if Paths.fileExtension(target).lowercased() != "xmp" { target += ".xmp" }
+        let dir = Paths.parent(target), name = Paths.lastComponent(target)
+        UserDefaults.standard.set(name, forKey: "templateXMPName")
+        UserDefaults.standard.set(dir, forKey: "templateXMPFolder")
+        status.stringValue = "Saving \(name)\u{2026}"
+        // Off the main thread (the folder may be on a share). A new file: temporary name, read back, then
+        // put in place - never over another file (FileOperations.writeNewFile).
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            var msg: String
+            do {
+                let (path, _) = try App.ops.writeNewFile(data, in: dir, name: name)
+                msg = "Saved \(Paths.lastComponent(path)) in \(Paths.lastComponent(dir))."
+            } catch {
+                msg = "The XMP file could not be saved: " + ((error as? FileOpError)?.description ?? "\(error)") + ". Nothing was changed."
+            }
+            DispatchQueue.main.async { self?.status.stringValue = msg }
+        }
     }
 
     @objc private func clearTemplate(_ sender: Any?) {

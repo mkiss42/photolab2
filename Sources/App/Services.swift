@@ -5,7 +5,7 @@ import AppKit
 import CoreServices
 
 enum App {
-    static let version = "1.0.0-alpha.59"   // must match VERSION (the build checks: E-BUILD-14)
+    static let version = "1.0.0-alpha.60"   // must match VERSION (the build checks: E-BUILD-14)
     static var files: AppFiles!
     static var log: Log!
     static var ops: FileOperations!
@@ -38,7 +38,9 @@ enum App {
             // alpha.56: BinderDrop's settings and its page list / binders (shared with the BinderDrop app)
             Paths.join(NSHomeDirectory(), "Library/Application Support/BinderDrop"): ["settings.json", "state.json"],
             // alpha.59: Turnover QC's Paperwork templates folder (the Job Paperwork Generator's setting, shared)
-            Paths.join(NSHomeDirectory(), "Library/Application Support/Job Paperwork Generator"): ["settings.json"]]
+            Paths.join(NSHomeDirectory(), "Library/Application Support/Job Paperwork Generator"): ["settings.json"],
+            // alpha.60: the Deliver plugin's formats and output folder
+            Paths.join(NSHomeDirectory(), "Library/Application Support/PhotoLab Deliver"): ["settings.json"]]
         log = Log(files: files)
         Log.shared = log
         let platform = DarwinPlatform()

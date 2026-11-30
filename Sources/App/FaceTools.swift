@@ -213,11 +213,9 @@ final class FaceToolWindow: NSWindowController, NSWindowDelegate, NSTableViewDat
 
     @objc private func chooseFolder(_ sender: Any?) {
         guard let win = window else { return }
-        let p = NSOpenPanel()
-        p.canChooseDirectories = true
-        p.canChooseFiles = false
-        p.beginSheetModal(for: win) { r in
-            if r == .OK, let path = p.url?.path { self.folderField.stringValue = path; self.touched = true }
+        _ = win
+        FolderChooser.begin(FolderChooser.folderOptions("Choose a Folder", start: folderField.stringValue)) { r in
+            if let path = r.first { self.folderField.stringValue = path; self.touched = true }
         }
     }
 
@@ -268,7 +266,7 @@ final class FaceToolWindow: NSWindowController, NSWindowDelegate, NSTableViewDat
         guard kind == .findPerson, r >= 0, r < found.count else { return }
         let p = Paths.join(folderField.stringValue, found[r])
         if let pane = Faces.frontPane { pane.navigate(to: Paths.parent(p), select: [p]); pane.view.window?.makeKeyAndOrderFront(nil) }
-        else { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: p)]) }
+        else { PhotoLabReveal.show(p) }
     }
 
     // MARK: The run

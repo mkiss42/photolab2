@@ -107,8 +107,12 @@ final class BDMacEnv: BDEnv {
     }
 
     func log(_ text: String, warn: Bool) { kit.log(BD.ascii(text), warn: warn) }
-    func open(_ path: String) { DispatchQueue.main.async { _ = NSWorkspace.shared.open(URL(fileURLWithPath: path)) } }
-    func reveal(_ path: String) { DispatchQueue.main.async { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)]) } }
+    func open(_ path: String) {
+        // alpha.60: a folder opens in PhotoLab, not the Finder; a file opens in its app.
+        if BD.isDir(path) { PluginKit.shared.reveal(path, open: true); return }
+        DispatchQueue.main.async { _ = NSWorkspace.shared.open(URL(fileURLWithPath: path)) }
+    }
+    func reveal(_ path: String) { PluginKit.shared.reveal(path) }       // alpha.60: in PhotoLab, not the Finder
     func quit() { DispatchQueue.main.async { NSApp.terminate(nil) } }
     func thumbsChanged(_ ids: [String]) { BDThumbs.shared.forget(ids) }
 }

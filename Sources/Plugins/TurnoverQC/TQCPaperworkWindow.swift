@@ -228,22 +228,20 @@ final class TQCPaperworkWindow: NSWindowController {
                 let r = PluginKit.shared.callAndWait("host.files.makeFolders", ["paths": [folder]], timeout: 60)
                 if r.result == nil { DispatchQueue.main.async { self?.setNotice("The templates folder could not be made: \(r.message ?? "")", "error") }; return }
             }
-            DispatchQueue.main.async { _ = NSWorkspace.shared.open(URL(fileURLWithPath: folder)); self?.refreshTemplates() }
+            PluginKit.shared.reveal(folder, open: true)      // alpha.60: in PhotoLab, not the Finder
+            DispatchQueue.main.async { self?.refreshTemplates() }
         }
     }
 
     @objc private func changeTemplates(_ sender: Any?) {
-        guard let w = window else { return }
-        let p = NSOpenPanel()
-        p.message = "Choose the folder with Turnover.pdf, Archive.pdf and Alert.pdf"
-        p.canChooseDirectories = true
-        p.canChooseFiles = false
         let cur = TQCPaperwork.templatesDir
-        p.directoryURL = URL(fileURLWithPath: TQC.isDir(cur) ? cur : NSHomeDirectory())
-        p.beginSheetModal(for: w) { [weak self] r in
-            guard r == .OK, let path = p.url?.path else { return }
+        // alpha.60: PhotoLab's own chooser.
+        let picked = PluginKit.shared.choose(["title": "Templates Folder", "prompt": "Choose", "start": TQC.isDir(cur) ? cur : NSHomeDirectory(),
+                                              "message": "Choose the folder with Turnover.pdf, Archive.pdf and Alert.pdf"])
+        do {
+            guard let path = picked.first else { return }
             let text = TQCPaperwork.jpgSettingsText(templatesDir: path)
-            DispatchQueue.global(qos: .userInitiated).async {
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
                 let ok = PluginKit.shared.callAndWait("host.sharedText.write", ["path": TQCPaperwork.jpgSettingsPath, "text": text], timeout: 30).result != nil
                 DispatchQueue.main.async {
                     if !ok { self?.setNotice("The templates folder could not be saved. Nothing was changed.", "error") }
@@ -258,12 +256,7 @@ final class TQCPaperworkWindow: NSWindowController {
 
     private func choose() {
         if working { return }
-        guard let w = window else { return }
-        let p = NSOpenPanel()
-        p.message = "Choose the finished job folder"
-        p.canChooseDirectories = true
-        p.canChooseFiles = false
-        p.beginSheetModal(for: w) { [weak self] r in if r == .OK, let path = p.url?.path { self?.load(path) } }
+        if let path = PluginKit.shared.choose(["title": "Job Folder", "prompt": "Choose", "message": "Choose the finished job folder"]).first { load(path) }
     }
 
     private func hideResult() {
@@ -372,7 +365,7 @@ final class TQCPaperworkWindow: NSWindowController {
     }
 
     @objc private func reveal(_ sender: Any?) {
-        if let p = savedPath, Sys.exists(p) { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: p)]) }
+        if let p = savedPath, Sys.exists(p) { PluginKit.shared.reveal(p) }      // alpha.60: in PhotoLab
     }
 
     @objc private func clear(_ sender: Any?) {

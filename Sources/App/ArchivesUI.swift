@@ -379,15 +379,10 @@ final class ManageIndexesWindow: NSObject, NSTableViewDataSource, NSTableViewDel
     }
 
     @objc private func addLibrary(_ sender: Any?) {
-        let p = NSOpenPanel()
-        p.canChooseDirectories = true
-        p.canChooseFiles = false
-        p.allowsMultipleSelection = false
-        p.message = "Choose a Find Anything data folder (it holds settings.json and an \"indexes\" folder)."
-        p.directoryURL = URL(fileURLWithPath: Paths.parent(ArchiveCatalog.defaultLibrary))
-        p.beginSheetModal(for: panel) { [weak self] resp in
-            guard let s = self, resp == .OK, let u = p.url else { return }
-            let src = ArchiveSource(kind: "library", path: u.path)
+        FolderChooser.begin(FolderChooser.folderOptions("Add Find Anything Data", message: "Choose a Find Anything data folder (it holds settings.json and an \"indexes\" folder).",
+                                                        start: ArchiveCatalog.defaultLibrary)) { [weak self] resp in
+            guard let s = self, let u = resp.first else { return }
+            let src = ArchiveSource(kind: "library", path: u)
             if s.sources.contains(src) { NSSound.beep(); return }
             s.sources.append(src)
             s.reload()
@@ -395,16 +390,12 @@ final class ManageIndexesWindow: NSObject, NSTableViewDataSource, NSTableViewDel
     }
 
     @objc private func addFile(_ sender: Any?) {
-        let p = NSOpenPanel()
-        p.canChooseDirectories = false
-        p.canChooseFiles = true
-        p.allowsMultipleSelection = true
-        p.allowedFileTypes = ["saindex", "sqlite3"]
-        p.message = "Choose index files exported from Find Anything (.saindex) or copied (.sqlite3)."
-        p.beginSheetModal(for: panel) { [weak self] resp in
-            guard let s = self, resp == .OK else { return }
-            for u in p.urls {
-                let src = ArchiveSource(kind: "file", path: u.path)
+        FolderChooser.begin(FolderChooser.fileOptions("Add Index Files", prompt: "Add",
+                                                      message: "Choose index files exported from Find Anything (.saindex) or copied (.sqlite3).",
+                                                      types: ["saindex", "sqlite3"], multiple: true)) { [weak self] resp in
+            guard let s = self, !resp.isEmpty else { return }
+            for u in resp {
+                let src = ArchiveSource(kind: "file", path: u)
                 if !s.sources.contains(src) { s.sources.append(src) }
             }
             s.reload()

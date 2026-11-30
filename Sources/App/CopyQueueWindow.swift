@@ -537,13 +537,9 @@ final class QueueDestinationPicker: NSObject {
     }
 
     @objc private func choose(_ sender: Any?) {
-        let p = NSOpenPanel()
-        p.canChooseDirectories = true
-        p.canChooseFiles = false
-        p.canCreateDirectories = true
-        p.prompt = "Copy Here"
-        p.message = "Where should the queued copy go?"
-        if let cur = path { p.directoryURL = URL(fileURLWithPath: cur) }
-        if p.runModal() == .OK, let u = p.url { path = u.path; update() }
+        // alpha.60: PhotoLab's own chooser, not the system panel.
+        if let p = FolderChooser.choose(title: "Copy Destination", prompt: "Copy Here", start: path, message: "Where should the queued copy go?") {
+            path = p; update()
+        }
     }
 }

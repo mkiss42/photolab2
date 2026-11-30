@@ -90,17 +90,13 @@ final class PluginStore {
     // MARK: Adding and removing
 
     @objc func addPluginFromPanel(_ sender: Any?) {
-        let panel = NSOpenPanel()
-        panel.title = "Add Plugin"
-        panel.message = "Choose a plugin (\u{201C}.photolabplugin\u{201D}) - the PhotoLab disk image has them in its Plugins folder."
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = true
-        panel.treatsFilePackagesAsDirectories = false
-        panel.allowsMultipleSelection = true
-        panel.allowedFileTypes = [PluginProtocol.fileExtension]
-        if FileManager.default.fileExists(atPath: "/Volumes/PhotoLab/Plugins") { panel.directoryURL = URL(fileURLWithPath: "/Volumes/PhotoLab/Plugins") }
-        guard panel.runModal() == .OK else { return }
-        add(panel.urls.map { $0.path })
+        let dmg = "/Volumes/PhotoLab/Plugins"
+        let picked = FolderChooser.chooseFiles(title: "Add Plugin", prompt: "Add",
+                                               message: "Choose a plugin (\u{201C}.photolabplugin\u{201D}) - the PhotoLab disk image has them in its Plugins folder.",
+                                               start: FileManager.default.fileExists(atPath: dmg) ? dmg : nil,
+                                               types: [PluginProtocol.fileExtension], multiple: true)
+        guard !picked.isEmpty else { return }
+        add(picked)
     }
 
     func add(_ sources: [String]) {
@@ -356,12 +352,9 @@ final class PluginProcess {
 
         case "host.reveal":
             guard let p = params["path"] as? String, p.hasPrefix("/") else { fail(id, PluginProtocol.Code.badParams, "path"); return }
-            DispatchQueue.main.async {
-                if let c = (NSApp.delegate as? AppDelegate)?.newWindow(path: Paths.parent(p)), let pane = c.panes.first {
-                    pane.navigate(to: Paths.parent(p), select: [Paths.lastComponent(p)], addHistory: false)
-                    NSApp.activate(ignoringOtherApps: true)
-                }
-            }
+            // alpha.60: open: true shows the folder's own contents (instead of the Finder).
+            let openIt = (params["open"] as? NSNumber)?.boolValue ?? false
+            DispatchQueue.main.async { PhotoLabReveal.show(p, open: openIt) }
             reply(id, ["ok": true])
 
         case "host.exif.read":
@@ -478,6 +471,28 @@ final class PluginProcess {
             reply(id, ["embedded": r.embedded, "failed": r.failed.map { ["path": $0.path, "why": $0.why] }, "notes": r.notes, "cancelled": r.cancelled])
 
         // MARK: alpha.57 (protocol 3): what PhotoLab hands a plugin, from what it already holds.
+
+        case "host.chooseFolder", "host.choose":
+            // alpha.60: PhotoLab's own chooser (FolderChooser), never the system's open/save panels (the user).
+            // host.chooseFolder {title, prompt, message, start} -> {path} | {cancelled}
+            // host.choose {title, prompt, message, start, folders, files, types, multiple, saveName} -> {paths} ([] = cancelled)
+            // Only answers where to read or save: nothing is changed here (a plugin's own files still go through host.files.*).
+            var o = FolderChooser.Options()
+            o.title = "\(plugin.manifest.name): " + ((params["title"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? (method == "host.choose" ? "Choose" : "Choose a Folder"))
+            o.prompt = (params["prompt"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "Choose"
+            o.message = params["message"] as? String ?? ""
+            o.start = params["start"] as? String
+            if method == "host.choose" {
+                o.files = (params["files"] as? NSNumber)?.boolValue ?? false
+                o.folders = (params["folders"] as? NSNumber)?.boolValue ?? !o.files
+                o.types = (params["types"] as? [Any] ?? []).compactMap { $0 as? String }
+                o.multiple = (params["multiple"] as? NSNumber)?.boolValue ?? false
+                o.saveName = params["saveName"] as? String
+            }
+            var chosen: [String] = []
+            DispatchQueue.main.sync { chosen = FolderChooser.run(o) }
+            if method == "host.choose" { reply(id, ["paths": chosen]) }
+            else if let c = chosen.first { reply(id, ["path": c]) } else { reply(id, ["cancelled": true]) }
 
         case "host.selection":
             var sel: [String: Any] = [:]

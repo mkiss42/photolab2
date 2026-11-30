@@ -1439,6 +1439,8 @@ final class FileOperations {
             // 1. Old values (for Undo) and picture fingerprints of the originals (as the setting asks).
             let mode = MetaPlan.writeMode
             func needsPrint(_ file: String) -> Bool {
+                // alpha.60: a PSD (layered work) is always checked, whatever the speed setting.
+                if PSDImageCheck.isPSD(file) { return true }
                 switch mode {
                 case .workingCopy, .fingerprint: return true
                 case .fingerprintLocal: return !IOLog.isNetworkPath(file)
@@ -1540,7 +1542,7 @@ final class FileOperations {
             }
             // 0.18.7: JPEGs are checked natively after writing (JPEGImageCheck), not with ExifTool's slow hash.
             let picFiles = group.filter { if case .embedded = $0.t.kind { return true }; return $0.t.kind == .embeddedRaw }
-                .map { $0.t.file }.filter { needsPrint($0) && !JPEGImageCheck.isJPEG($0) }
+                .map { $0.t.file }.filter { needsPrint($0) && !NativePictureCheck.handles($0) }
             let hashBefore = picFiles.isEmpty ? [:] : timed("picture fingerprints before", picFiles.count) { tool.imageHashes(picFiles) }
             // 2. The working copies (0.18.5: only in the "working copy" mode; otherwise ExifTool writes the new
             //    version straight beside the original in step 3, under the same kind of hidden name).
@@ -1552,7 +1554,7 @@ final class FileOperations {
                 let t = w.t
                 let dir = Paths.parent(t.file)
                 let temp = Paths.join(dir, groupPrefix + Paths.lastComponent(t.file))
-                if case .embedded = t.kind, needsPrint(t.file), !JPEGImageCheck.isJPEG(t.file), hashBefore[t.file] == nil {
+                if case .embedded = t.kind, needsPrint(t.file), !NativePictureCheck.handles(t.file), hashBefore[t.file] == nil {
                     report.failed.append((t.image, .refused("\(Paths.lastComponent(t.image)): its picture data could not be fingerprinted, so a change could not be verified. Nothing was written.")))
                     continue
                 }
@@ -1659,7 +1661,7 @@ final class FileOperations {
             var after = temps.isEmpty ? [:] : timed("ExifTool read-back", temps.count) { tool.read(readTags, files: temps) }
             for (k, v) in nativeAfter where after[k] == nil && !MetaPlan.nativeExifToolDoubleCheck { after[k] = v }
             let picTemps = jobs.filter { if case .embedded = $0.t.kind { return true }; return $0.t.kind == .embeddedRaw }
-                .filter { needsPrint($0.t.file) && !JPEGImageCheck.isJPEG($0.t.file) }.map { $0.temp }.filter { Sys.exists($0) }
+                .filter { needsPrint($0.t.file) && !NativePictureCheck.handles($0.t.file) }.map { $0.temp }.filter { Sys.exists($0) }
             let hashAfter = picTemps.isEmpty ? [:] : timed("picture fingerprints after", picTemps.count) { tool.imageHashes(picTemps) }
             let tSwap = Date()
             defer { tm["check + swap in", default: 0] += Date().timeIntervalSince(tSwap); tmCount["check + swap in", default: 0] += jobs.count }
@@ -1685,6 +1687,13 @@ final class FileOperations {
                     var same: Bool
                     if JPEGImageCheck.isJPEG(j.t.file), let native = timed("JPEG picture check", 1, { JPEGImageCheck.samePicture(j.t.file, j.temp) }) {
                         same = native     // the original is still untouched, so it can be compared now
+                    } else if PSDImageCheck.isPSD(j.t.file) {
+                        // alpha.60: PSDs are only ever checked natively (ExifTool can't fingerprint them).
+                        guard let native = timed("PSD picture check", 1, { PSDImageCheck.samePicture(j.t.file, j.temp) }) else {
+                            fail("its picture data could not be checked, so nothing was written")
+                            continue
+                        }
+                        same = native
                     } else if let h0 = hashBefore[j.t.file], let h1 = hashAfter[j.temp] {
                         same = h0 == h1
                     } else {

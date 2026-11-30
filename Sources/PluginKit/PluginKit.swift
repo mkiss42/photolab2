@@ -184,6 +184,31 @@ final class PluginKit {
         return (r["folder"] as? String, r["selection"] as? [String] ?? [])
     }
 
+    /// alpha.60: shows a file (in its folder) or, with open, a folder's contents in a PhotoLab window.
+    func reveal(_ path: String, open: Bool = false) {
+        call("host.reveal", ["path": path, "open": open], done: { _ in })
+    }
+
+    /// alpha.60: PhotoLab's own chooser (never the system's open panel - the user's rule). Options as host.choose:
+    /// title, prompt, message, start, folders, files, types, multiple, saveName. Returns the chosen paths
+    /// ([] = cancelled). Safe on the main thread: the plugin's windows keep drawing while PhotoLab asks.
+    func choose(_ options: [String: Any]) -> [String] {
+        if !Thread.isMainThread {
+            return callAndWait("host.choose", options, timeout: 3600).result?["paths"] as? [String] ?? []
+        }
+        let done = PluginAtomicInt()
+        var out: [String] = []
+        let lockOut = NSLock()
+        call("host.choose", options) { r in
+            lockOut.lock(); out = r.result?["paths"] as? [String] ?? []; lockOut.unlock()
+            done.value = 1
+        }
+        while done.value == 0 { _ = RunLoop.current.run(mode: .default, before: Date(timeIntervalSinceNow: 0.05)) }
+        NSApp.activate(ignoringOtherApps: true)
+        lockOut.lock(); defer { lockOut.unlock() }
+        return out
+    }
+
     /// A picture as PhotoLab has it (its thumbnail / preview cache, else the embedded preview), JPEG.
     func picture(_ path: String, maxPixels: Int = 1024) -> NSImage? {
         guard hostProtocol >= 3, let r = callAndWait("host.picture", ["path": path, "maxPixels": maxPixels], timeout: 60).result,

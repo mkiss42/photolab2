@@ -329,11 +329,8 @@ final class Faces: NSObject {
     }
 
     @objc func chooseModels(_ sender: Any?) {
-        let p = NSOpenPanel()
-        p.canChooseDirectories = true
-        p.canChooseFiles = false
-        p.message = "Choose the buffalo_l folder (with det_10g.onnx and w600k_r50.onnx)"
-        guard p.runModal() == .OK, let path = p.url?.path else { return }
+        guard let path = FolderChooser.choose(title: "Face Models", prompt: "Choose", start: modelsDir.isEmpty ? nil : modelsDir,
+                                              message: "Choose the buffalo_l folder (with det_10g.onnx and w600k_r50.onnx)") else { return }
         guard FileManager.default.fileExists(atPath: Paths.join(path, "det_10g.onnx")), FileManager.default.fileExists(atPath: Paths.join(path, "w600k_r50.onnx")) else {
             let a = NSAlert()
             a.messageText = "That folder has no buffalo_l models"
@@ -345,10 +342,9 @@ final class Faces: NSObject {
     }
 
     @objc func importDB(_ sender: Any?) {
-        let p = NSOpenPanel()
-        p.canChooseFiles = true
-        p.message = "Choose a PhotoLab face database file (.plfaces: exported, or made by the migration tool)"
-        guard p.runModal() == .OK, let path = p.url?.path else { return }
+        guard let path = FolderChooser.chooseFiles(title: "Import Face Database", prompt: "Import",
+                                                   message: "Choose a PhotoLab face database file (.plfaces: exported, or made by the migration tool)",
+                                                   types: ["plfaces"]).first else { return }
         queue.async {
             guard let recs = FaceDB.records(fromFile: path) else {
                 DispatchQueue.main.async { FaceWindow.alert("That file is not a PhotoLab face database.", "Nothing was changed.") }
@@ -365,10 +361,8 @@ final class Faces: NSObject {
     }
 
     @objc func exportDB(_ sender: Any?) {
-        let p = NSSavePanel()
-        p.nameFieldStringValue = "Faces.plfaces"
-        p.message = "Where the face database goes (for the road, or to merge at home)"
-        guard p.runModal() == .OK, let path = p.url?.path else { return }
+        guard let path = FolderChooser.saveFile(title: "Export Face Database", message: "Where the face database goes (for the road, or to merge at home)",
+                                                name: "Faces.plfaces") else { return }
         queue.async {
             let tmp = Paths.join(App.files.tempDir, "export-\(UUID().uuidString).plfaces")
             _ = App.files.makeDir(App.files.tempDir)

@@ -26,13 +26,8 @@ final class CompareFoldersWindow: NSWindowController, NSWindowDelegate, NSTableV
         let left = pane.currentPath
         var right = pane.otherPane?.currentPath
         if right == nil || right == left {
-            let p = NSOpenPanel()
-            p.canChooseFiles = false
-            p.canChooseDirectories = true
-            p.allowsMultipleSelection = false
-            p.prompt = "Compare"
-            p.message = "Compare \"\(Paths.lastComponent(left))\" with which folder?"
-            guard p.runModal() == .OK, let u = p.url?.path else { return }
+            guard let u = FolderChooser.choose(title: "Compare Folders", prompt: "Compare", start: left,
+                                               message: "Compare \"\(Paths.lastComponent(left))\" with which folder?") else { return }
             right = u
         }
         guard let r = right else { return }

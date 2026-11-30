@@ -135,10 +135,10 @@ final class FaceReviewWindow: NSWindowController, NSWindowDelegate, NSTableViewD
 
     @objc private func choose(_ sender: Any?) {
         guard let win = window else { return }
-        let p = NSOpenPanel()
-        p.canChooseDirectories = true
-        p.canChooseFiles = false
-        p.beginSheetModal(for: win) { r in if r == .OK, let path = p.url?.path { self.folderField.stringValue = path; self.selection = [] } }
+        _ = win
+        FolderChooser.begin(FolderChooser.folderOptions("Choose a Folder", start: folderField.stringValue)) { r in
+            if let path = r.first { self.folderField.stringValue = path; self.selection = [] }
+        }
     }
 
     @objc private func stop(_ sender: Any?) {

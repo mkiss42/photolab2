@@ -61,12 +61,10 @@ final class PhotoLabData: NSObject {
         a.addButton(withTitle: "Cancel")
         guard a.runModal() == .alertFirstButtonReturn else { return }
         let pick = buttons.map { $0.state == .on }
-        let sp = NSSavePanel()
         let f = DateFormatter()
         f.dateFormat = "yyyy-MM-dd"
-        sp.nameFieldStringValue = "PhotoLab Data \(f.string(from: Date())).\(DataTransfer.fileExtension)"
-        sp.message = "Where the PhotoLab data file goes (a memory stick, say)"
-        guard sp.runModal() == .OK, let dest = sp.url?.path else { return }
+        guard let dest = FolderChooser.saveFile(title: "Export PhotoLab Data", prompt: "Export", message: "Where the PhotoLab data file goes (a memory stick, say)",
+                                                name: "PhotoLab Data \(f.string(from: Date())).\(DataTransfer.fileExtension)") else { return }
         let settings = UserDefaults.standard.persistentDomain(forName: bundleID) ?? [:]
         let models = modelsLocal
         let current = Faces.shared.databaseName
@@ -176,11 +174,9 @@ final class PhotoLabData: NSObject {
     }
 
     @objc func importData(_ sender: Any?) {
-        let p = NSOpenPanel()
-        p.canChooseFiles = true
-        p.allowsMultipleSelection = false
-        p.message = "Choose a PhotoLab data file (.\(DataTransfer.fileExtension), made by File > Export PhotoLab Data)"
-        guard p.runModal() == .OK, let path = p.url?.path else { return }
+        guard let path = FolderChooser.chooseFiles(title: "Import PhotoLab Data", prompt: "Import",
+                                                   message: "Choose a PhotoLab data file (.\(DataTransfer.fileExtension), made by File > Export PhotoLab Data)",
+                                                   types: [DataTransfer.fileExtension]).first else { return }
         Progress.show("Opening the PhotoLab data file\u{2026}")
         queue.async {
             let work = Paths.join(App.files.tempDir, "import-\(UUID().uuidString)")

@@ -299,24 +299,20 @@ final class FRWindow: NSObject, WKScriptMessageHandler, WKUIDelegate, WKNavigati
     private func host(_ command: String, _ a: J) throws -> Any {
         switch command {
         case "choose_files":
-            let panel = NSOpenPanel()
+            // alpha.60: PhotoLab's own chooser, never the system's open panel.
             let folders = FR.truthy(a["folders"]), both = FR.truthy(a["both"])
-            panel.canChooseFiles = both || !folders
-            panel.canChooseDirectories = folders || both
-            panel.allowsMultipleSelection = a["multiple"] == nil || FR.truthy(a["multiple"])
-            if FR.truthy(a["create"]) { panel.canCreateDirectories = true }
             let types = (a["types"] as? [Any] ?? []).map { FR.str($0) }
-            if !types.isEmpty { panel.allowedFileTypes = types + types.map { $0.uppercased() } }
-            if let m = a["prompt"] as? String { panel.message = m }
-            guard panel.runModal() == .OK else { return ["paths": [String]()] as J }
-            return ["paths": panel.urls.map { $0.path }] as J
+            let picked = PluginKit.shared.choose(["title": folders && !both ? "Choose Folders" : "Choose Files", "prompt": "Choose",
+                                                  "message": FR.str(a["prompt"]), "files": both || !folders, "folders": folders || both,
+                                                  "multiple": a["multiple"] == nil || FR.truthy(a["multiple"]), "types": types])
+            return ["paths": picked] as J
         case "open_folder":
             let p = FRConfig.expandLocal(FR.str(a["path"]))
             var d: ObjCBool = false
             guard !p.isEmpty, FileManager.default.fileExists(atPath: p, isDirectory: &d), d.boolValue else {
                 throw FRJobError("“\(FR.str(a["path"]))” isn't available. If it's on a server, connect to it first.")
             }
-            _ = NSWorkspace.shared.open(URL(fileURLWithPath: p))
+            PluginKit.shared.reveal(p, open: true)       // alpha.60: in PhotoLab, not the Finder
             return ["ok": true] as J
         case "targets":
             return ["targets": FRMacServices.targets()] as J

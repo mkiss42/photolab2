@@ -935,12 +935,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         case 1:
             Prefs.d.set("last", forKey: Prefs.Key.startMode)
         case 2:
-            let panel = NSOpenPanel()
-            panel.canChooseFiles = false
-            panel.canChooseDirectories = true
-            panel.allowsMultipleSelection = false
-            panel.prompt = "Choose"
-            if panel.runModal() == .OK, let p = panel.url?.path {
+            if let p = FolderChooser.choose(title: "Start Folder", prompt: "Choose", start: Prefs.d.string(forKey: Prefs.Key.startPath),
+                                            message: "The folder new PhotoLab windows open in") {
                 Prefs.d.set("custom", forKey: Prefs.Key.startMode)
                 Prefs.d.set(p, forKey: Prefs.Key.startPath)
             }

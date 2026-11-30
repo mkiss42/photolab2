@@ -841,15 +841,12 @@ final class FTPBrowser: NSObject, NSTableViewDataSource, NSTableViewDelegate {
 
     @objc func chooseUpload(_ sender: Any?) {
         guard let w = table.window else { return }
-        let p = NSOpenPanel()
-        p.canChooseFiles = true
-        p.canChooseDirectories = true
-        p.allowsMultipleSelection = true
-        p.prompt = "Upload"
-        p.message = "Upload to \((path.isEmpty ? [serverName] : path).joined(separator: "/")) (nothing on the server is overwritten)"
-        p.beginSheetModal(for: w) { [weak self] resp in
-            guard resp == .OK, let s = self else { return }
-            s.upload(p.urls.map { $0.path }, into: s.path)
+        _ = w
+        FolderChooser.begin(FolderChooser.fileOptions("Upload", prompt: "Upload",
+                                                      message: "Upload to \((path.isEmpty ? [serverName] : path).joined(separator: "/")) (nothing on the server is overwritten)",
+                                                      multiple: true, foldersToo: true)) { [weak self] resp in
+            guard !resp.isEmpty, let s = self else { return }
+            s.upload(resp, into: s.path)
         }
     }
 

@@ -303,11 +303,9 @@ final class GoodbyeDrillWindow: NSWindowController, NSWindowDelegate, NSTableVie
 
     @objc private func chooseFolder(_ sender: Any?) {
         guard let win = window else { return }
-        let p = NSOpenPanel()
-        p.canChooseDirectories = true
-        p.canChooseFiles = false
-        p.beginSheetModal(for: win) { r in
-            if r == .OK, let path = p.url?.path { self.folderField.stringValue = path; self.touched = true; self.selection = []; self.updateSource() }
+        _ = win
+        FolderChooser.begin(FolderChooser.folderOptions("Choose a Folder", start: folderField.stringValue)) { r in
+            if let path = r.first { self.folderField.stringValue = path; self.touched = true; self.selection = []; self.updateSource() }
         }
     }
 
@@ -343,7 +341,7 @@ final class GoodbyeDrillWindow: NSWindowController, NSWindowDelegate, NSTableVie
         guard r >= 0, r < hits.count else { return }
         let p = hits[r].path
         if let pane = Faces.frontPane { pane.navigate(to: Paths.parent(p), select: [p]); pane.view.window?.makeKeyAndOrderFront(nil) }
-        else { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: p)]) }
+        else { PhotoLabReveal.show(p) }
     }
 
     /// The colour class off the selected pictures (a false alarm).

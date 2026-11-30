@@ -507,6 +507,21 @@ final class SafetySelfCheck {
                   refused && read(p("shared-user.txt")) == "user" && !Sys.exists(Paths.join(tool, "other.json")))
         }
 
+        // 59 alpha.60: a PSD's metadata may change, nothing else (PSDImageCheck).
+        do {
+            let a = PSDImageCheck.sample(xmp: "<x>one</x>", pixel: 0x40)
+            let sameMeta = PSDImageCheck.samePicture(a, PSDImageCheck.sample(xmp: "<x>two, longer now</x>", iptc: true, pixel: 0x40))
+            let pixel = PSDImageCheck.samePicture(a, PSDImageCheck.sample(xmp: "<x>one</x>", pixel: 0x41))
+            let icc = PSDImageCheck.samePicture(a, PSDImageCheck.sample(xmp: "<x>one</x>", pixel: 0x40, icc: 0x02))
+            var cut = a; cut.removeLast(40)
+            let broken = PSDImageCheck.samePicture(a, cut)
+            var psb = a; psb[5] = 2
+            check("T-SAFE-59", "PSD: a metadata-only change passes; a changed pixel, a changed colour profile or a cut file fails; a PSB is not read",
+                  sameMeta == true && pixel == false && icc == false && broken != true && PSDImageCheck.layout(psb) == nil
+                    && !NativePictureCheck.handles("/Volumes/Share/Job/a.psb") && NativePictureCheck.handles("/Volumes/Share/Job/a.PSD"),
+                  "meta \(String(describing: sameMeta)) pixel \(String(describing: pixel)) icc \(String(describing: icc)) cut \(String(describing: broken))")
+        }
+
         // 25-26 Cleanup guard refuses paths outside Find's folders
         let outside = Paths.join(Paths.parent(files.cachesDir), "find-guard-test-should-not-exist")
         check("T-SAFE-25", "cleanup refuses a path outside PhotoLab's folders", files.removeOwned(outside) == false && files.isOwned(outside) == false)

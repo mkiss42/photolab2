@@ -1,5 +1,42 @@
 # Changes
 
+## 1.0.0-alpha.60 — Deliver plugin; PhotoLab's own chooser everywhere; PSD metadata; Save XMP
+
+- New plugin: Deliver. Pick a format, pick an output folder, drop pictures (from PhotoLab or the Finder,
+  files or folders) or click "Deliver PhotoLab's Selection". Photoshop makes JPGs and PSDs (raws open
+  through Camera Raw with their own adjustments - the .xmp sidecar or the DNG's); Adobe DNG Converter
+  makes DNGs (camera raws only). Built in, as asked: DNG (Camera Raw 7.1 and later, full-size preview,
+  fast load data), JPG_Inet (sRGB, q12, 3600 px, "_Inet"), JPG_Print (Adobe RGB, q12, full size),
+  JPG_Light (Adobe RGB, q10, 3000 px), PSD_Smart (raw as smart object, Adobe RGB, 16-bit, "_Layer"),
+  PSD_Flat (flattened, Adobe RGB, 16-bit, "_Flat"), PSD_CMYK Flat (your action, flattened, "_CMYK_Flat").
+  Edit Formats… adds, changes, duplicates and removes formats (Load from Photoshop lists your actions;
+  pick the CMYK one for PSD_CMYK Flat). Never enlarged. Outputs already in the folder: asked once per drop -
+  Keep Both ("name 2"), Replace (the earlier ones to the Trash first) or Skip. Photoshop is told to Save As
+  a copy and close without saving, so a dropped file is never changed.
+- PhotoLab's own chooser replaces every system open/save panel in PhotoLab and its plugins (Copy To / Move
+  To, Open With, Settings, Ingest, Faces, Archives, FTP upload, Add Plugin, Import/Export PhotoLab Data,
+  Turnover QC, File Router, BinderDrop, Deliver): Favorites, Devices, Network and home folders on the left,
+  folders listed in the background (a slow share never freezes PhotoLab), New Folder. "Show" buttons in the
+  plugins and the face tools open a PhotoLab window instead of the Finder. (Show in Finder in the menus
+  still means the Finder.)
+- Metadata now writes to PSDs (XMP and IPTC inside, as for TIFFs). PhotoLab checks every PSD itself after
+  the write: header, colour data, every non-metadata resource (ICC profile, paths...) and all layers and
+  pixels must be byte-for-byte the same, or nothing is replaced. Always checked, whatever the speed
+  setting. PSBs are still not written.
+- Metadata Template window: Save XMP… (next to Clear Template) saves the ticked fields with a value and the
+  rating as an .xmp file, wherever you choose; Fill from XMP File reads one back.
+
+Test checklist (5 minutes, on the iMac with Photoshop and DNG Converter):
+[ ] 1  Add the Deliver plugin (Add Plugin: PhotoLab's chooser opens on the disk image's Plugins folder).
+       Deliver > Choose…: PhotoLab's chooser (not the Finder); make a test folder with New Folder.
+[ ] 2  Edit Formats… > PSD_CMYK Flat > Load from Photoshop: pick your CMYK action. Done.
+[ ] 3  JPG_Inet: drop 2 adjusted NEFs: two "_Inet" JPGs, 3600 px, sRGB, the ACR adjustments visible.
+       Drop them again: asked Keep Both / Replace / Skip; try Keep Both ("name 2").
+[ ] 4  PSD_Smart and PSD_CMYK Flat on one NEF each: a 16-bit layered PSD with the raw as a smart object;
+       a flattened CMYK PSD. DNG on a NEF and a JPG: one DNG; the JPG skipped with a reason.
+[ ] 5  Metadata template: tick Headline, type one, Apply to a PSD: written (Photoshop's File Info shows it).
+       Save XMP…: saved where you chose; Fill from XMP File reads it back.
+
 ## 1.0.0-alpha.59 — Turnover QC plugin: Paperwork and Add to Dashboard
 
 - Turnover QC's Paperwork, as in the Turnover QC app: "Paperwork…" in the plugin's start window, or in a

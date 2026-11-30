@@ -61,16 +61,11 @@ final class TQCStartWindow: NSWindowController {
     @objc private func paperwork(_ sender: Any?) { TQCPaperworkWindow.show(loading: nil) }
 
     @objc private func choose(_ sender: Any?) {
-        let p = NSOpenPanel()
-        p.title = "Turnover QC"
-        p.message = "Choose a job folder (the one with \u{201C}\(TQCConfig.rawsFolder)\u{201D} and \u{201C}\(TQCConfig.selectsFolder)\u{201D})."
-        p.canChooseDirectories = true
-        p.canChooseFiles = false
-        p.allowsMultipleSelection = true
         guard let w = window else { return }
-        p.beginSheetModal(for: w) { r in
-            if r == .OK { TurnoverQCWindow.open(for: p.urls.map { $0.path }, from: w) }
-        }
+        // alpha.60: PhotoLab's own chooser.
+        let picked = PluginKit.shared.choose(["title": "Job Folder", "prompt": "Open", "multiple": true,
+                                              "message": "Choose a job folder (the one with \u{201C}\(TQCConfig.rawsFolder)\u{201D} and \u{201C}\(TQCConfig.selectsFolder)\u{201D})."])
+        if !picked.isEmpty { TurnoverQCWindow.open(for: picked, from: w) }
     }
 }
 

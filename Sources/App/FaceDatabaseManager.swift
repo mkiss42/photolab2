@@ -331,14 +331,9 @@ final class FaceDatabaseManager: NSWindowController, NSWindowDelegate, NSTableVi
     /// The whole database as a .plfaces file, YYYYMMDD_Face_Database_Backup.plfaces (never replacing one).
     @objc private func backup(_ sender: Any?) {
         guard let win = window else { return }
-        let p = NSOpenPanel()
-        p.canChooseDirectories = true
-        p.canChooseFiles = false
-        p.canCreateDirectories = true
-        p.prompt = "Back Up Here"
-        p.message = "Where the backup of the face database goes"
-        p.beginSheetModal(for: win) { r in
-            guard r == .OK, let dir = p.url?.path else { return }
+        _ = win
+        FolderChooser.begin(FolderChooser.folderOptions("Back Up Face Database", prompt: "Back Up Here", message: "Where the backup of the face database goes")) { r in
+            guard let dir = r.first else { return }
             let f = DateFormatter()
             f.dateFormat = "yyyyMMdd"
             let name = "\(f.string(from: Date()))_Face_Database_Backup.plfaces"

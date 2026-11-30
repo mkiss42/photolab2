@@ -314,15 +314,9 @@ extension BrowserPane {
     @objc func openWithOther(_ sender: Any?) {
         let sel = selection
         if sel.isEmpty { NSSound.beep(); return }
-        let panel = NSOpenPanel()
-        panel.directoryURL = URL(fileURLWithPath: "/Applications")
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = false
-        panel.allowedFileTypes = ["app"]
-        panel.prompt = "Open"
-        panel.message = "Choose an application to open the selected item\(sel.count == 1 ? "" : "s")"
-        if panel.runModal() == .OK, let app = panel.url?.path {
+        if let app = FolderChooser.chooseFiles(title: "Open With", prompt: "Open",
+                                               message: "Choose an application to open the selected item\(sel.count == 1 ? "" : "s")",
+                                               start: "/Applications", types: ["app"]).first {
             openFiles(sel, with: app)
         }
     }
@@ -690,15 +684,8 @@ extension BrowserPane {
     private func chooseDestination(move: Bool) {
         let sel = selection
         if sel.isEmpty { NSSound.beep(); return }
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = false
-        panel.canChooseDirectories = true
-        panel.canCreateDirectories = false
-        panel.allowsMultipleSelection = false
-        panel.directoryURL = URL(fileURLWithPath: currentPath)
-        panel.prompt = move ? "Move Here" : "Copy Here"
-        panel.message = "\(move ? "Move" : "Copy") \(sel.count) item\(sel.count == 1 ? "" : "s") to:"
-        guard panel.runModal() == .OK, let dest = panel.url?.path else { return }
+        guard let dest = FolderChooser.choose(title: move ? "Move To" : "Copy To", prompt: move ? "Move Here" : "Copy Here", start: currentPath,
+                                              message: "\(move ? "Move" : "Copy") \(sel.count) item\(sel.count == 1 ? "" : "s") to:") else { return }
         transfer(sel.map { $0.path }, into: dest, move: move, withSidecars: viewMode == "photo")
     }
 

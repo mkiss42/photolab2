@@ -88,7 +88,9 @@ The plugin may ask PhotoLab (host requests; PhotoLab answers on the plugin's std
 | `host.log` | level, text | - (notification) | ASCII, no file or folder names |
 | `host.foldersChanged` | folders | - (notification) | panes read them again |
 | `host.cancel` | call | - (notification) | stops a running request between files |
-| `host.reveal` | path | ok | a PhotoLab window on its folder, the item selected |
+| `host.reveal` | path, open | ok | a PhotoLab window on its folder, the item selected; (alpha.60) open: true shows the folder's own contents |
+| `host.chooseFolder` | title, prompt, message, start | path, or cancelled | (alpha.60) PhotoLab's own folder chooser (never the system's panel) |
+| `host.choose` | title, prompt, message, start, folders, files, types, multiple, saveName | paths ([] = cancelled) | (alpha.60) PhotoLab's own chooser: folders, files of `types`, or a save location (saveName: the name field; never an existing file - Keep Both gives a free name). Nothing is changed. PluginKit.choose works from the main thread |
 | `host.exif.read` | files, args | records | reading arguments only (PluginProtocol.exifArgsAllowed) |
 | `host.files.rename` | path, name | path | FileOperations.rename |
 | `host.meta.write` | items [{path, set {field: value}}] | done, failed, notes, cancelled, summary | the checked writer; fields = MetaField names |
