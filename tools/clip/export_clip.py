@@ -21,7 +21,7 @@ class Visual(torch.nn.Module):
 
 def main():
     out = sys.argv[1]
-    m = CLIPVisionModelWithProjection.from_pretrained('openai/clip-vit-base-patch32').eval()
+    m = CLIPVisionModelWithProjection.from_pretrained('openai/clip-vit-base-patch32', attn_implementation='eager').eval()
     kw = dict(input_names=['pixel_values'], output_names=['image_embeds'], opset_version=13,
               dynamic_axes={'pixel_values': {0: 'n'}, 'image_embeds': {0: 'n'}})
     with torch.no_grad():

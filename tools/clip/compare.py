@@ -27,7 +27,7 @@ ref = norm(s.run(None, {'pixel_values': px.astype(np.float32)})[0])
 try:
     import torch
     from transformers import CLIPVisionModelWithProjection
-    m = CLIPVisionModelWithProjection.from_pretrained('openai/clip-vit-base-patch32').eval()
+    m = CLIPVisionModelWithProjection.from_pretrained('openai/clip-vit-base-patch32', attn_implementation='eager').eval()
     with torch.no_grad():
         pt = norm(m(pixel_values=torch.from_numpy(px)).image_embeds.numpy())
     print(f'ONNX vs PyTorch: {float(ref @ pt):.5f}')
