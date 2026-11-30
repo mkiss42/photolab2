@@ -121,6 +121,40 @@ final class FaceSelfTest {
         check("T-FACE-16", "one picture per RAW+JPEG pair (the JPEG), selection order kept",
               chosen == ["/V/Job/A.JPG", "/V/Job/B.NEF", "/V/Job/C.jpg", "/V/Job/a.xmp.jpg"], "\(chosen)")
 
+        // ---- The face tool's rules (FaceRules.swift).
+        let rules = FaceRules.accept(distance: 0.3, score: 0.9, eyesInside: true) &&
+            !FaceRules.accept(distance: 0.65, score: 0.9, eyesInside: true) &&          // too far
+            !FaceRules.accept(distance: 0.45, score: 0.6, eyesInside: true) &&          // weak detection, not close
+            FaceRules.accept(distance: 0.35, score: 0.6, eyesInside: true) &&
+            !FaceRules.accept(distance: 0.2, score: 0.5, eyesInside: true) &&           // very weak detection
+            !FaceRules.accept(distance: 0.3, score: 0.75, eyesInside: false) &&         // bogus face
+            FaceRules.accept(distance: 0.3, score: 0.85, eyesInside: false) &&          // ...unless very sure
+            !FaceRules.accept(distance: 0.3, score: 0.75, eyesInside: nil)
+        check("T-FACE-17", "names only by the face tool's rules (distance, detection score, bogus-face check)", rules)
+        let sq: [(Double, Double)] = [(0, 0), (10, 0), (10, 10), (0, 10)]
+        let pd = [FaceRules.polygonDistance(sq, (5, 5)), FaceRules.polygonDistance(sq, (5, -3)), FaceRules.polygonDistance(sq, (12, 5))]
+        let eyeOpen: [[Float]] = [[0, 0, 0], [3, -2, 0], [7, -2, 0], [10, 0, 0], [7, 2, 0], [3, 2, 0]]
+        let eyeShut: [[Float]] = [[0, 0, 0], [3, -0.5, 0], [7, -0.5, 0], [10, 0, 0], [7, 0.5, 0], [3, 0.5, 0]]
+        check("T-FACE-18", "eye aspect ratio (open 0.4, closed 0.1) and the polygon distance (cv2's)",
+              abs(FaceRules.ear(eyeOpen) - 0.4) < 0.001 && FaceRules.eye(FaceRules.ear(eyeOpen)) == .open &&
+              FaceRules.eye(FaceRules.ear(eyeShut)) == .closed && pd == [5, -3, -2], "\(pd)")
+        // Pose: a made-up face turned by known angles comes back as those angles.
+        var mean: [[Double]] = []
+        var ps: UInt64 = 7
+        for _ in 0..<68 { mean.append((0..<3).map { _ in Double(randomVector(&ps)[0]) * 100 }) }
+        let (ax, ay, az) = (10.0 * Double.pi / 180, -20.0 * Double.pi / 180, 5.0 * Double.pi / 180)
+        func rot(_ p: [Double]) -> [Float] {
+            // R = Rz * Ry * Rx (matrix2angle's order), then scale 2 and a shift.
+            let (cx, sx, cy, sy, cz, sz) = (cos(ax), sin(ax), cos(ay), sin(ay), cos(az), sin(az))
+            let r: [[Double]] = [[cz * cy, cz * sy * sx - sz * cx, cz * sy * cx + sz * sx],
+                                 [sz * cy, sz * sy * sx + cz * cx, sz * sy * cx - cz * sx],
+                                 [-sy, cy * sx, cy * cx]]
+            return (0..<3).map { k in Float(2 * (r[k][0] * p[0] + r[k][1] * p[1] + r[k][2] * p[2]) + [50, 60, 0][k]) }
+        }
+        let pose = FaceRules.pose(mean: mean, lmk: mean.map(rot)) ?? []
+        check("T-FACE-19", "head pose from the 68 points: pitch 10, yaw -20, roll 5 found again",
+              pose.count == 3 && abs(pose[0] - 10) < 0.1 && abs(pose[1] + 20) < 0.1 && abs(pose[2] - 5) < 0.1, "\(pose)")
+
         // ---- The engine (CI gives the models and InsightFace's test picture).
         let ver = FaceEngine.runtimeVersion
         check("T-FACE-10", "the face engine (onnxruntime) is in this build", ver != nil, "no onnxruntime")
@@ -142,6 +176,11 @@ final class FaceSelfTest {
                       self0.isMatch && self0.distance < 0.01 && others.allSatisfy { !$0.isMatch },
                       "self \(self0.distance), others \(others.map { String(format: "%.2f", $0.distance) })")
                 check("T-FACE-13", "a face picture for the panels can be made", FaceEngine.faceImage(im, points: found[0].points) != nil)
+                if FaceEngine.shared.hasLandmarks {
+                    let all = found.allSatisfy { $0.landmarks.count == 68 && $0.eyeLeft > 0 && $0.age >= 0 && $0.eyesInside != nil }
+                    check("T-FACE-20", "landmarks, eyes, gender and age for every face (pose: \(FaceEngine.meanShape == nil ? "no mean shape" : "yes"))",
+                          all && (FaceEngine.meanShape == nil || found.allSatisfy { $0.pose.count == 3 }))
+                }
             }
         } else {
             report.add("SKIP T-FACE-11..13 engine: no models / picture given")
@@ -150,5 +189,22 @@ final class FaceSelfTest {
         report.addSummary(failed == 0 ? "RESULT ALL PASSED" : "RESULT FAILURES PRESENT")
         report.addSummary("PASSED \(passed) FAILED \(failed)")
         return report.render()
+    }
+
+    /// --faceattrs MODELS PICTURE: every face with box, score, 5 points, landmarks' eyes, pose, check,
+    /// gender, age and the vector (tools/faceref/attributes.py compares these with the face tool's code).
+    static func attributesJSON(models: String, picture: String) -> String {
+        guard let im = FacePixels.from(file: picture), let found = FaceEngine.shared.faces(in: im, models: models) else {
+            return "ERROR " + FaceEngine.shared.lastError
+        }
+        let faces: [[String: Any]] = found.map { f in
+            ["box": f.box.map { Double($0) }, "score": Double(f.score), "kps": f.points.map { $0.map { Double($0) } },
+             "eye_left": Double(f.eyeLeft), "eye_right": Double(f.eyeRight), "pose": f.pose.map { Double($0) },
+             "eyes_inside": f.eyesInside.map { $0 as Any } ?? NSNull(), "gender": f.gender, "age": f.age,
+             "lmk68": f.landmarks.map { $0.map { Double($0) } }, "vector": f.vector.map { Double($0) }]
+        }
+        let doc: [String: Any] = ["size": [im.w, im.h], "meanshape": FaceEngine.meanShape != nil, "faces": faces]
+        guard let d = try? JSONSerialization.data(withJSONObject: doc), let t = String(data: d, encoding: .utf8) else { return "ERROR json" }
+        return t
     }
 }

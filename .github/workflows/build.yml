@@ -41,8 +41,14 @@ jobs:
           nohup python3 -m pyftpdlib -p 2121 -w -d /tmp/ftproot > /tmp/ftpd.log 2>&1 &
           sleep 2
           echo "PHOTOLAB_FTP_TEST=127.0.0.1:2121" >> "$GITHUB_ENV"
-      - name: Face engine runtime (onnxruntime, NuGet)
-        run: tools/fetch_onnxruntime.sh
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Face engine runtime (onnxruntime, NuGet) and InsightFace's mean face
+        run: |
+          tools/fetch_onnxruntime.sh
+          python -m pip install -q numpy onnx onnxruntime opencv-python-headless pillow
+          tools/fetch_meanshape.sh
       - name: Face models and test picture (InsightFace's own; not in the repo)
         run: |
           mkdir -p /tmp/faces && cd /tmp/faces
@@ -53,6 +59,17 @@ jobs:
           echo "PHOTOLAB_FACE_PICTURE=/tmp/faces/t1.jpg" >> "$GITHUB_ENV"
       - name: Build (legacy profile)
         run: ./build-legacy.sh
+      - name: Face attributes against the face tool's code (eyes, pose, bogus-face check, gender, age)
+        run: |
+          set -e
+          EXE=build/PhotoLab.app/Contents/MacOS/PhotoLab
+          "$EXE" --faceattrs /tmp/faces/buffalo_l /tmp/faces/t1.jpg > build/faceattrs-native.json
+          arch -x86_64 "$EXE" --faceattrs /tmp/faces/buffalo_l /tmp/faces/t1.jpg > build/faceattrs-x86_64.json
+          for R in native x86_64; do
+            echo "== $R"
+            python tools/faceref/attributes.py --models /tmp/faces/buffalo_l --image /tmp/faces/t1.jpg \
+              --meanshape Vendor/insightface/meanshape_68.json --swift build/faceattrs-$R.json
+          done
       - name: Build log
         if: always()
         run: cat build/build-log.txt || true
@@ -65,6 +82,7 @@ jobs:
             build/build-log.txt
             build/build-raw.txt
             build/*test-*.txt
+            build/faceattrs-*.json
             build/selfcheck-*.txt
           if-no-files-found: ignore
 
@@ -101,8 +119,14 @@ jobs:
           X=$(ls -d /Applications/Xcode_*.app 2>/dev/null | grep -v beta | sort -V | tail -1)
           echo "DEVELOPER_DIR=$X/Contents/Developer" >> "$GITHUB_ENV"
           echo "Using $X"
-      - name: Face engine runtime (onnxruntime, NuGet)
-        run: tools/fetch_onnxruntime.sh
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Face engine runtime (onnxruntime, NuGet) and InsightFace's mean face
+        run: |
+          tools/fetch_onnxruntime.sh
+          python -m pip install -q numpy
+          tools/fetch_meanshape.sh
       - name: Build (modern profile)
         run: ./build-modern.sh --no-dmg
       - name: Build log

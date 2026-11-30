@@ -3,6 +3,9 @@
 // (Vendor/ORTGlue): SCRFD det_10g for faces and 5 points, ArcFace w600k_r50 for the 512-number
 // vector. The same steps as the lab's face tool (tools/facespike: 0.9995 alike, also on 10.13).
 // CPU only. Models are not bundled: the folder is chosen in Faces > Face Models Folder.
+// When the folder also has 1k3d68.onnx and genderage.onnx (buffalo_l has them), each face also gets
+// the face tool's 68 3D landmarks (eyes open / closed, head pose, the bogus-face check) and its
+// gender and age, with if_compact.py's steps (crop 1.5 x the box, 192 / 96 px, raw pixel values).
 // Thread-safe: one engine, one call at a time (a lock); call it off the main thread.
 
 import Foundation
@@ -15,6 +18,15 @@ struct FoundFace {
     var score: Float          // detection confidence
     var points: [[Float]]     // eyes, nose, mouth corners
     var vector: [Float] = []  // 512, length 1
+    // With 1k3d68 / genderage (empty / -1 without):
+    var landmarks: [[Float]] = []   // 68 x (x, y, z) in the picture's pixels
+    var pose: [Float] = []          // pitch, yaw, roll (degrees)
+    var eyeLeft: Float = -1, eyeRight: Float = -1     // eye aspect ratios
+    var eyesInside: Bool?           // the face tool's bogus-face check
+    var gender = -1                 // 0 female, 1 male (the model's guess)
+    var age = -1
+
+    var eyes: FaceRules.Eye? { return eyeLeft < 0 ? nil : FaceRules.eye(min(eyeLeft, eyeRight)) }
 }
 
 /// RGB bytes of a picture (longest side limited).
@@ -78,6 +90,8 @@ final class FaceEngine {
     private let lock = NSLock()
     private var det: UnsafeMutableRawPointer?
     private var rec: UnsafeMutableRawPointer?
+    private var lmk: UnsafeMutableRawPointer?      // 1k3d68 (optional)
+    private var ga: UnsafeMutableRawPointer?       // genderage (optional)
     private var loadedFrom = ""
     private(set) var lastError = ""
 
@@ -94,6 +108,8 @@ final class FaceEngine {
         if dir == loadedFrom && det != nil && rec != nil { return true }
         if let d = det { pl_ort_close(d); det = nil }
         if let r = rec { pl_ort_close(r); rec = nil }
+        if let x = lmk { pl_ort_close(x); lmk = nil }
+        if let x = ga { pl_ort_close(x); ga = nil }
         loadedFrom = ""
         guard FaceEngine.runtimeVersion != nil else { lastError = "This PhotoLab has no face engine."; return false }
         var err = [CChar](repeating: 0, count: 512)
@@ -104,6 +120,9 @@ final class FaceEngine {
         }
         guard let d = pl_ort_open(dp, 0, &err, 512) else { lastError = "Face detection model: " + String(cString: err); return false }
         guard let r = pl_ort_open(rp, 0, &err, 512) else { pl_ort_close(d); lastError = "Face recognition model: " + String(cString: err); return false }
+        let lp = Paths.join(dir, "1k3d68.onnx"), gp = Paths.join(dir, "genderage.onnx")
+        if FileManager.default.fileExists(atPath: lp) { lmk = pl_ort_open(lp, 0, &err, 512) }
+        if FileManager.default.fileExists(atPath: gp) { ga = pl_ort_open(gp, 0, &err, 512) }
         det = d; rec = r; loadedFrom = dir; lastError = ""
         return true
     }
@@ -131,12 +150,14 @@ final class FaceEngine {
         for i in found.indices {
             guard let v = embed(rec, im, found[i].points) else { return nil }
             found[i].vector = v
+            attributes(&found[i], im)
         }
         // Back to the picture's own pixels.
         if im.factor != 1 {
             for i in found.indices {
                 found[i].box = found[i].box.map { $0 * im.factor }
                 found[i].points = found[i].points.map { $0.map { $0 * im.factor } }
+                found[i].landmarks = found[i].landmarks.map { $0.map { $0 * im.factor } }
             }
         }
         return found
@@ -205,6 +226,59 @@ final class FaceEngine {
             if !over { keep.append(f) }
         }
         return keep
+    }
+
+    /// Whether this folder's extra models are loaded (landmarks: eyes and pose; gender and age).
+    var hasLandmarks: Bool { lock.lock(); defer { lock.unlock() }; return lmk != nil }
+
+    /// InsightFace's mean face (68 x 3), bundled as meanshape_68.json (or next to the models).
+    static let meanShape: [[Double]]? = {
+        var paths: [String] = []
+        if let p = Bundle.main.path(forResource: "meanshape_68", ofType: "json") { paths.append(p) }
+        paths.append(Paths.join(UserDefaults.standard.string(forKey: "faces.models") ?? "", "meanshape_68.json"))
+        for p in paths {
+            if let d = FileManager.default.contents(atPath: p), let a = try? JSONSerialization.jsonObject(with: d) as? [[Double]], a.count == 68 { return a }
+        }
+        return nil
+    }()
+
+    /// if_compact.py Landmark.get / Attribute.get: the face's box 1.5 x, centred, scaled to the model's
+    /// size (192 landmarks, 96 gender/age), raw 0-255 RGB values.
+    private func attributes(_ f: inout FoundFace, _ im: FacePixels) {
+        let b = f.box
+        let w = b[2] - b[0], h = b[3] - b[1]
+        let cx = Double(b[2] + b[0]) / 2, cy = Double(b[3] + b[1]) / 2
+        func blob(_ size: Int) -> ([Float], Double, Double, Double) {
+            let s = Double(size) / (Double(max(w, h)) * 1.5)
+            let tx = Double(size) / 2 - cx * s, ty = Double(size) / 2 - cy * s
+            let crop = FaceEngine.warp(im, [s, 0, tx, 0, s, ty], size)
+            var out = [Float](repeating: 0, count: 3 * size * size)
+            for i in 0..<(size * size) { for c in 0..<3 { out[c * size * size + i] = crop[i * 3 + c] } }
+            return (out, s, tx, ty)
+        }
+        if let m = lmk {
+            let (bl, s, tx, ty) = blob(192)
+            if let pred = run(m, bl, [1, 3, 192, 192])?.first, pred.count >= 68 * 3 {
+                let start = (pred.count / 3 - 68) * 3          // the last 68 points
+                var pts: [[Float]] = []
+                for k in 0..<68 {
+                    let x = (Double(pred[start + k * 3]) + 1) * 96, y = (Double(pred[start + k * 3 + 1]) + 1) * 96
+                    let z = Double(pred[start + k * 3 + 2]) * 96
+                    pts.append([Float((x - tx) / s), Float((y - ty) / s), Float(z / s)])
+                }
+                f.landmarks = pts
+                if let e = FaceRules.eyes(pts) { f.eyeLeft = e.left; f.eyeRight = e.right }
+                f.eyesInside = FaceRules.eyesInside(lmk: pts, kps: f.points)
+                if let mean = FaceEngine.meanShape, let p = FaceRules.pose(mean: mean, lmk: pts) { f.pose = p }
+            }
+        }
+        if let g = ga {
+            let (bl, _, _, _) = blob(96)
+            if let pred = run(g, bl, [1, 3, 96, 96])?.first, pred.count >= 3 {
+                f.gender = pred[0] >= pred[1] ? 0 : 1
+                f.age = Int((Double(pred[2]) * 100).rounded())
+            }
+        }
     }
 
     static let arcface: [(Double, Double)] = [(38.2946, 51.6963), (73.5318, 51.5014), (56.0252, 71.7366), (41.5493, 92.3655), (70.7299, 92.2041)]

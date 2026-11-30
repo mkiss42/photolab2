@@ -34,7 +34,7 @@ final class FaceJob {
     }
 }
 
-final class FaceWindow: NSWindowController, NSWindowDelegate, NSTableViewDataSource, NSTableViewDelegate, NSTextFieldDelegate {
+final class FaceWindow: NSWindowController, NSWindowDelegate, NSTableViewDataSource, NSTableViewDelegate, NSTextFieldDelegate, NSSplitViewDelegate {
     private static var instance: FaceWindow?
     static var shared: FaceWindow {
         if let w = instance { return w }
@@ -225,15 +225,8 @@ final class FaceWindow: NSWindowController, NSWindowDelegate, NSTableViewDataSou
             statusLabel.leadingAnchor.constraint(equalTo: bottom.leadingAnchor, constant: 7),
             statusLabel.trailingAnchor.constraint(lessThanOrEqualTo: stopButton.leadingAnchor, constant: -8),
         ])
-        split.autosaveName = "PhotoLabFaceWindowColumns"
-        DispatchQueue.main.async {
-            // The face tool's proportions the first time (700 wide: 219 / 269 / 219).
-            if UserDefaults.standard.object(forKey: "NSSplitView Subview Frames PhotoLabFaceWindowColumns") == nil {
-                let wd = self.split.bounds.width
-                self.split.setPosition(wd / 3.2, ofDividerAt: 0)
-                self.split.setPosition(wd / 3.2 + wd / 2.6, ofDividerAt: 1)
-            }
-        }
+        split.delegate = self
+        split.autosaveName = "PhotoLabFaceWindowThirds"
         showFace()
     }
 
@@ -243,6 +236,36 @@ final class FaceWindow: NSWindowController, NSWindowDelegate, NSTableViewDataSou
     func present() {
         showWindow(nil)
         window?.orderFrontRegardless()
+        if !columnsSet {
+            // Equal thirds the first time (then the user's own widths, kept by the autosave).
+            columnsSet = true
+            window?.contentView?.layoutSubtreeIfNeeded()
+            if UserDefaults.standard.object(forKey: "NSSplitView Subview Frames PhotoLabFaceWindowThirds") == nil { equalColumns() }
+        }
+    }
+
+    private var columnsSet = false
+
+    func equalColumns() {
+        let wd = split.bounds.width - split.dividerThickness * 2
+        guard wd > 300 else { return }
+        split.setPosition(wd / 3, ofDividerAt: 0)
+        split.setPosition(wd * 2 / 3 + split.dividerThickness, ofDividerAt: 1)
+    }
+
+    // Columns keep their proportions when the window is resized; none narrower than 140.
+    func splitView(_ splitView: NSSplitView, resizeSubviewsWithOldSize oldSize: NSSize) {
+        splitView.adjustSubviews()
+    }
+
+    func splitView(_ splitView: NSSplitView, constrainMinCoordinate proposedMinimumPosition: CGFloat, ofSubviewAt dividerIndex: Int) -> CGFloat {
+        let before = dividerIndex == 0 ? 0 : splitView.subviews[0].frame.maxX + splitView.dividerThickness
+        return before + 140
+    }
+
+    func splitView(_ splitView: NSSplitView, constrainMaxCoordinate proposedMaximumPosition: CGFloat, ofSubviewAt dividerIndex: Int) -> CGFloat {
+        let after = dividerIndex == 0 ? splitView.subviews[1].frame.maxX : splitView.bounds.width
+        return after - 140 - splitView.dividerThickness
     }
 
     private func setFilmstrip(_ on: Bool) {
@@ -522,6 +545,11 @@ final class FaceWindow: NSWindowController, NSWindowDelegate, NSTableViewDataSou
             if let s = f.match.second { tip += String(format: "\nnext: %@ (%.2f)", s.name, f.match.secondDistance) }
             let b = f.face.box.map { Int($0) }
             if b.count == 4 { tip += "\nface: \(b[2] - b[0]) x \(b[3] - b[1]) px" }
+            // The face tool's tooltip: gender, age, head pose, eyes.
+            if f.face.gender >= 0 { tip += "\ngender: \(f.face.gender == 1 ? "Male" : "Female")\nage: \(f.face.age)" }
+            if f.face.pose.count == 3 { tip += "\nhead: " + FaceRules.poseWords(f.face.pose) + String(format: " (%.0f / %.0f / %.0f)", f.face.pose[0], f.face.pose[1], f.face.pose[2]) }
+            if let e = f.face.eyes { tip += String(format: "\neyes: %@ - %.3f", e.rawValue, min(f.face.eyeLeft, f.face.eyeRight)) }
+            if f.face.eyesInside == false { tip += "\n(the eyes do not fit the face: not named)" }
             cell.toolTip = tip
             return cell
         }

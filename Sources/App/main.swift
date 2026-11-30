@@ -51,6 +51,14 @@ if let i = arguments.index(of: "--facetest") {
     exit(t.failed == 0 ? 0 : 1)
 }
 
+// PhotoLab P22: the face engine's numbers for one picture as JSON (CI compares them with the face tool's code).
+if let i = arguments.index(of: "--faceattrs"), i + 2 < arguments.count {
+    App.start()
+    let out = FaceSelfTest.attributesJSON(models: arguments[i + 1], picture: arguments[i + 2])
+    print(out)
+    exit(out.hasPrefix("{") ? 0 : 1)
+}
+
 if let i = arguments.index(of: "--ftptest") {
     App.start()
     let addr = i + 1 < arguments.count ? arguments[i + 1] : "127.0.0.1:2121"

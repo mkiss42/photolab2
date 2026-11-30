@@ -156,7 +156,7 @@ final class Faces: NSObject {
         let db = self.db
         // Left to right, as they are in the picture.
         r.faces = found.sorted { $0.box[0] < $1.box[0] }.map { f in
-            IdentifiedFace(face: f, match: db.match(f.vector), image: FaceEngine.faceImage(px, points: f.points),
+            IdentifiedFace(face: f, match: self.identify(f, db), image: FaceEngine.faceImage(px, points: f.points),
                            crop: Faces.crop(p, f.box.map { Double($0) }, maxSide: 120), namedAs: nil)
         }
         App.log.info("FACES identify \(it.screen ? "screen" : "file"): \(r.faces.count) face(s), \(r.faces.filter { $0.match.isMatch }.count) known, \(String(format: "%.2f", Date().timeIntervalSince(t0))) s")
@@ -259,7 +259,17 @@ final class Faces: NSObject {
     func name(_ f: IdentifiedFace, as name: String, source: String) -> FaceMatch {
         db.addFace(person: name, vector: f.face.vector, source: source, box: f.face.box, score: f.face.score)
         App.log.info("FACES named a face (\(source.hasPrefix("/") ? "file" : source))")
-        return db.match(f.face.vector)
+        return identify(f.face, db)
+    }
+
+    /// The closest people, and a name only by the face tool's rules (distance, detection score,
+    /// the bogus-face check from the landmarks).
+    func identify(_ f: FoundFace, _ db: FaceDB) -> FaceMatch {
+        var m = db.match(f.vector)
+        if m.isMatch && !FaceRules.accept(distance: m.distance, score: f.score, eyesInside: f.landmarks.isEmpty ? nil : f.eyesInside) {
+            m.isMatch = false
+        }
+        return m
     }
 }
 

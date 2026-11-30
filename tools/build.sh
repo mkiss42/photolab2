@@ -175,6 +175,13 @@ if [ "$HAVE_ORT" = 1 ]; then
     cp "$ORT/$ORT_ARCH/$ORT_NAME" "$APP/Contents/Frameworks/$ORT_NAME" || fail "E-BUILD-3" "onnxruntime ($ORT_ARCH) could not be bundled"
   done
   cp "$ORT/LICENSE.txt" "$APP/Contents/Resources/onnxruntime-LICENSE.txt" 2>/dev/null || true
+  # InsightFace's mean face for the head pose (tools/fetch_meanshape.sh).
+  if [ -f Vendor/insightface/meanshape_68.json ]; then
+    cp Vendor/insightface/meanshape_68.json "$APP/Contents/Resources/meanshape_68.json"
+    note "face engine: mean face shape bundled (head pose)"
+  else
+    note "WARN face engine: no Vendor/insightface/meanshape_68.json (tools/fetch_meanshape.sh) - no head pose"
+  fi
   note "face engine: onnxruntime bundled (models are not: Faces > Face Models Folder)"
 fi
 
