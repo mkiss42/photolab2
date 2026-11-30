@@ -801,6 +801,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         file.addItem(item("Import PhotoLab Data", #selector(PhotoLabData.importData(_:)), "", target: PhotoLabData.shared))
         file.addItem(item("Compare Folders", #selector(BrowserPane.compareFolders(_:)), "k", [.command, .control]))
         file.addItem(item("Find Duplicates", #selector(BrowserPane.findDuplicates(_:)), ""))
+        file.addItem(item("Turnover QC", #selector(BrowserPane.turnoverQC(_:)), ""))     // alpha.47 (P27)
         file.addItem(item("Rename", #selector(BrowserPane.renameSelected(_:)), ""))
         file.addItem(item("Find and Replace", #selector(BrowserPane.findAndReplace(_:)), "f", [.command, .option]))
         file.addItem(item("Compress", #selector(BrowserPane.compressSelected(_:)), ""))

@@ -131,6 +131,40 @@ final class PhotoSelfTest {
             check("T-PHOTO-60", "no-colour dot: shows pictures without a colour class or class label, hides coloured ones; with a colour dot: both",
                   v == [.show, .hide, .hide, .show] && both, "\(v)")
         }
+        // 61 alpha.47 (P27): Turnover QC's job check, on a made-up job (sidecars read directly, the select
+        // through ExifTool): placeholders, Supp Cat capitalisation, a JPG without a raw, a raw without a
+        // sidecar, illegal names; the job folder found from a picture inside it; nothing changed.
+        do {
+            let job = p("tqc/20260101_Event_Test")
+            let raws = Paths.join(job, TQCConfig.rawsFolder), sels = Paths.join(job, TQCConfig.selectsFolder)
+            _ = files.makeDir(p("tqc")); _ = files.makeDir(job); _ = files.makeDir(raws); _ = files.makeDir(sels)
+            func xmp(_ cats: [String], _ desc: String) -> Data {
+                let lis = cats.map { "<rdf:li>\($0)</rdf:li>" }.joined()
+                return Data(("<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">"
+                    + "<rdf:Description rdf:about=\"\" xmlns:photoshop=\"http://ns.adobe.com/photoshop/1.0/\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\" photoshop:Headline=\"Test\">"
+                    + "<photoshop:SupplementalCategories><rdf:Bag>\(lis)</rdf:Bag></photoshop:SupplementalCategories>"
+                    + "<dc:description><rdf:Alt><rdf:li xml:lang=\"x-default\">\(desc)</rdf:li></rdf:Alt></dc:description>"
+                    + "</rdf:Description></rdf:RDF></x:xmpmeta>").utf8)
+            }
+            _ = files.writeData(Data("x".utf8), to: Paths.join(raws, "DSC_0001.NEF"))
+            _ = files.writeData(xmp(["Event", "Test"], "A picture"), to: Paths.join(raws, "DSC_0001.xmp"))
+            _ = files.writeData(Data("x".utf8), to: Paths.join(raws, "DSC_0002.NEF"))
+            _ = files.writeData(xmp(["event", "Test"], "#####FILL#####"), to: Paths.join(raws, "DSC_0002.xmp"))
+            _ = files.writeData(Data("x".utf8), to: Paths.join(raws, "DSC_0003.NEF"))
+            _ = files.writeData(Data("x".utf8), to: Paths.join(raws, "DSC_0009.JPG"))
+            _ = files.writeData(jpeg, to: Paths.join(sels, "Best shot!.jpg"))
+            let before = (try? FileManager.default.contentsOfDirectory(atPath: raws))?.sorted() ?? []
+            let rules: [String: Any] = TQCSettings.defaults()
+            let r = TQCScanner.scan(job, settings: rules, readExif: { f, prog, stop in TQCEngine.readExif(f, progress: prog, stop: stop) }, spell: nil)
+            let after = (try? FileManager.default.contentsOfDirectory(atPath: raws))?.sorted() ?? []
+            let keys = Set(r?.allIssues.map { $0.key } ?? [])
+            let readSelect = r?.meta[Paths.join(sels, "Best shot!.jpg")] != nil
+            let root = TQCScanner.jobRoot(for: Paths.join(raws, "DSC_0001.NEF"))
+            let ok = keys.contains("fill:Description/Caption") && keys.contains("suppcat:1:event") && keys.contains("orphan:all")
+                && keys.contains("sidecar:all") && keys.contains("name:all") && readSelect && root == TQC.normPath(job) && before == after
+            check("T-PHOTO-61", "Turnover QC: placeholders, Supp Cat capitalisation, unmatched JPG, missing sidecar, illegal names found; select read by ExifTool; job folder found; nothing changed",
+                  ok, "issues \(keys.sorted().joined(separator: ",")) select \(readSelect) root \(root == TQC.normPath(job)) unchanged \(before == after)", safety: false)
+        }
         // 48 PhotoLab: sets (RAW + JPEG + sidecar as one row).
         let setDir = p("sets")
         _ = files.makeDir(setDir)

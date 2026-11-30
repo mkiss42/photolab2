@@ -192,6 +192,12 @@ if [ -f Resources/exiftool/exiftool ] && cp -R Resources/exiftool "$APP/Contents
 else
   fail "E-BUILD-3" "ExifTool could not be bundled"
 fi
+# alpha.47 Turnover QC: the spell checker's word list (an English word list, unpacked into the app).
+if [ -f Resources/TurnoverQC/words.txt.gz ] && gunzip -c Resources/TurnoverQC/words.txt.gz > "$APP/Contents/Resources/tqc-words.txt"; then
+  note "Turnover QC word list: $(wc -l < "$APP/Contents/Resources/tqc-words.txt" | tr -d ' ') words"
+else
+  fail "E-BUILD-15" "the Turnover QC word list is missing (Resources/TurnoverQC/words.txt.gz)"
+fi
 if iconutil -c icns Resources/PhotoLab.iconset -o "$APP/Contents/Resources/PhotoLab.icns" >> "$RAW" 2>&1; then
   note "icon: ok"
 else

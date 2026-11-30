@@ -1,5 +1,32 @@
 # Changes
 
+## 1.0.0-alpha.47 — Turnover QC in PhotoLab (the check)
+
+- Right-click a job folder (or pictures in one, or the empty part of a job folder, or a folder in the
+  path bar) > Turnover QC; also File > Turnover QC. The job folder is the one with "01 Raws" and
+  "02 Selects"; picking a picture or "01 Raws" opens the job it is in.
+- The same check as the Turnover QC and Archive Prep app (2.2.3, its own code ported): every metadata
+  field of the Photo Mechanic template (raws through their sidecars, selects through their own
+  metadata), #####FILL##### placeholders, illegal characters in names, paths over 230 characters, Supp
+  Cat 1 against the accepted categories (with the app's suggestions), Supp Cat gaps, raws without a
+  sidecar, camera JPGs without a raw, unreadable files, spelling (the app's word list, its custom
+  dictionary and the Mac's spell checker).
+- The categories come from the Turnover QC app's own settings file on this Mac (shared: nothing to
+  move or copy). Without the app's settings, example categories are used and the window says so.
+- The window lists the problems by kind, as the app does; a problem shows its files (double-click: shown
+  in PhotoLab). Confirm empty fields (one or all), missing sidecars, folder structure, unreadable files,
+  spelled correctly (one or all), keep / delete-at-archive for unmatched JPGs, Undo; kept across Rescan.
+- Nothing in the job is changed. Next: fixing names, Supp Cats and spelling in the files, Prepare for
+  Archive, Paperwork and Add to Dashboard, then File Router and BinderDrop.
+
+Test checklist (5 minutes; a real job folder, the office iMac with the Turnover QC app's settings):
+[ ] 1  About says 1.0.0-alpha.47. Right-click a job folder > Turnover QC: the window opens and scans.
+[ ] 2  The same problems as the Turnover QC app shows for that job (open it there too to compare).
+[ ] 3  The counts line names your raws, sidecars, camera JPGs and selects; no "example categories" note.
+[ ] 4  Confirm an empty field, Rescan: it stays confirmed. Undo works.
+[ ] 5  Double-click a file in a problem: PhotoLab shows it in its folder.
+[ ] 6  Right-click a picture inside "01 Raws" > Turnover QC: the same job opens.
+
 ## 1.0.0-alpha.46 — the path bar starts at the left again
 
 - alpha.38's path bar left a gap after the first folder in a wide pane (the first folder at the left,
