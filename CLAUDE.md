@@ -62,6 +62,9 @@ verdicts, the phases and the Decision Log. `docs/PROTOCOL.md` holds the peer (Ph
 ```
 Sources/App       AppKit UI (windows, panes, menus) - Find's
 Sources/Core      platform-independent logic (much of it tested on Linux by Find's author)
+Sources/Plugins   plugins: each folder its own program (.photolabplugin), built with Sources/PluginKit
+                  and Sources/Core/PluginProtocol.swift; reads files, asks PhotoLab for every change
+Sources/PluginKit the plugin side of the plugin protocol (shared by every plugin)
 Sources/Darwin    macOS-only code: BulkLister, DarwinPlatform (the only primitives that change
                   files), ExifToolServer, ImageMeta, PhotoSelfTest
 Resources         exiftool (bundled, run by /usr/bin/perl), PhotoLab.iconset

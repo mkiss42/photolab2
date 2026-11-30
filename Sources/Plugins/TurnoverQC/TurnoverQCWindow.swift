@@ -17,7 +17,7 @@ enum TQCEngine {
     static func spell() -> TQCSpell {
         lock.lock(); defer { lock.unlock() }
         if let s = spellStore { return s }
-        let s = TQCSpell(wordList: Bundle.main.path(forResource: "tqc-words", ofType: "txt"))
+        let s = TQCSpell(wordList: Bundle.main.path(forResource: "tqc-words", ofType: "txt"))   // in the plugin's Resources
         s.systemCheck = { list in
             var out: [String: [String]] = [:]
             let work = {
@@ -38,27 +38,25 @@ enum TQCEngine {
         return s
     }
 
-    /// ExifTool, as the app read: -json -struct -G1 for XMP and IPTC, 20 files at a time, in parallel.
+    /// ExifTool, as the app read (-json -struct -G1 for XMP and IPTC), asked of PhotoLab (its ExifTool,
+    /// host.exif.read - reading only): 40 files a request, up to 4 at once.
     static func readExif(_ files: [String], progress: @escaping (Int, Int) -> Void, stop: @escaping () -> Bool) -> [String: [String: Any]] {
         var jobs: [([String], String)] = []
         let png = files.filter { $0.lowercased().hasSuffix(".png") }, other = files.filter { !$0.lowercased().hasSuffix(".png") }
-        for i in stride(from: 0, to: other.count, by: 20) { jobs.append((Array(other[i..<min(i + 20, other.count)]), "-fast2")) }
-        for i in stride(from: 0, to: png.count, by: 20) { jobs.append((Array(png[i..<min(i + 20, png.count)]), "-fast")) }
+        for i in stride(from: 0, to: other.count, by: 40) { jobs.append((Array(other[i..<min(i + 40, other.count)]), "-fast2")) }
+        for i in stride(from: 0, to: png.count, by: 40) { jobs.append((Array(png[i..<min(i + 40, png.count)]), "-fast")) }
         var result: [String: [String: Any]] = [:]
         let lock = NSLock()
         var done = 0
-        let workers = max(1, min(ExifToolPool.count, 4))
         let q = OperationQueue()
-        q.maxConcurrentOperationCount = workers
+        q.maxConcurrentOperationCount = 4
         for (chunk, flag) in jobs {
             q.addOperation {
                 if stop() { return }
-                let data = ExifTool.runBatch(["-json", "-struct", "-G1", "-a", "-XMP:all", "-IPTC:all", flag], files: chunk,
-                                             timeout: 60 + Double(chunk.count) * 3)
+                let r = PluginKit.shared.callAndWait("host.exif.read", ["files": chunk, "args": ["-struct", "-G1", "-a", "-XMP:all", "-IPTC:all", flag]],
+                                                     timeout: 120 + Double(chunk.count) * 3)
                 var got: [String: [String: Any]] = [:]
-                if let d = data, let arr = (try? JSONSerialization.jsonObject(with: d, options: [])) as? [Any] {
-                    for case let rec as [String: Any] in arr { got[TQC.normPath(TQC.str(rec["SourceFile"]))] = rec }
-                }
+                for case let rec as [String: Any] in (r.result?["records"] as? [Any] ?? []) { got[TQC.normPath(TQC.str(rec["SourceFile"]))] = rec }
                 lock.lock()
                 for (k, v) in got { result[k] = v }
                 done += chunk.count
@@ -77,7 +75,7 @@ final class TurnoverQCWindow: NSWindowController, NSWindowDelegate, NSOutlineVie
 
     private static var open: [String: TurnoverQCWindow] = [:]
 
-    /// Right-click > Turnover QC: the job folder(s) of these paths (found in the background).
+    /// The job folder(s) of these paths (dropped or chosen; found in the background).
     static func open(for paths: [String], from window: NSWindow?) {
         DispatchQueue.global(qos: .userInitiated).async {
             var roots: [String] = []
@@ -86,7 +84,7 @@ final class TurnoverQCWindow: NSWindowController, NSWindowDelegate, NSOutlineVie
                 if roots.isEmpty {
                     let a = ThemedAlert()
                     a.messageText = "Not a job folder"
-                    a.informativeText = "Turnover QC checks a job folder: the one that contains \u{201C}\(TQCConfig.rawsFolder)\u{201D} and \u{201C}\(TQCConfig.selectsFolder)\u{201D}. Right-click a job folder (or one of the pictures in it). Nothing was changed."
+                    a.informativeText = "Turnover QC checks a job folder: the one that contains \u{201C}\(TQCConfig.rawsFolder)\u{201D} and \u{201C}\(TQCConfig.selectsFolder)\u{201D}. Drop a job folder (or one of the pictures in it). Nothing was changed."
                     a.addButton(withTitle: "OK")
                     a.runModal()
                     return
@@ -299,8 +297,6 @@ final class TurnoverQCWindow: NSWindowController, NSWindowDelegate, NSOutlineVie
         let started = Date()
         App.log.info("TQC-3 scan started")
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            ExifToolPool.shared.hold("turnover-qc")
-            defer { ExifToolPool.shared.release("turnover-qc") }
             let settings = TQCSettings.load()
             let spell = TQCEngine.spell()
             let res = TQCScanner.scan(root, settings: settings, readExif: { files, prog, stop in
@@ -802,14 +798,32 @@ final class TurnoverQCWindow: NSWindowController, NSWindowDelegate, NSOutlineVie
         let started = Date()
         App.log.info("TQC-10 prepare for archive: \(plan.pairs.count) raw(s) to embed, \(plan.noSidecar.count) without a sidecar")
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            ExifToolPool.shared.hold("turnover-qc")
-            defer { ExifToolPool.shared.release("turnover-qc") }
-            let emb = App.ops.embedSidecars(plan.pairs, isCancelled: { flag.value != 0 }, progress: { n, t in
+            // PhotoLab embeds (its checked swap: new version beside, read back, then in place).
+            let kit = PluginKit.shared
+            var callID = 0
+            let sem = DispatchSemaphore(value: 0)
+            var reply: PluginReply = .failure(code: PluginProtocol.Code.gone, message: "PhotoLab did not answer")
+            callID = kit.call("host.files.embedSidecars", ["pairs": plan.pairs.map { ["image": $0.image, "sidecar": $0.sidecar] }], progress: { p in
+                let n = (p["done"] as? NSNumber)?.intValue ?? 0, t = (p["total"] as? NSNumber)?.intValue ?? 0
                 DispatchQueue.main.async {
                     self?.statusLine.stringValue = "Embedding metadata \(min(n + 1, t)) of \(t)\u{2026}"
                     self?.progressBar.doubleValue = t > 0 ? 0.9 * Double(n) / Double(t) : 0.9
                 }
-            })
+            }) { r in reply = r; sem.signal() }
+            // Stop asks PhotoLab to stop between raws.
+            while sem.wait(timeout: .now() + 0.25) == .timedOut {
+                if flag.value == 1 { kit.cancel(callID); flag.value = 2 }
+            }
+            var emb = TQCEmbedResult()
+            if let res = reply.result {
+                emb.embedded = res["embedded"] as? [String] ?? []
+                emb.failed = (res["failed"] as? [[String: Any]] ?? []).map { (path: $0["path"] as? String ?? "", why: $0["why"] as? String ?? "") }
+                emb.notes = res["notes"] as? [String] ?? []
+                emb.cancelled = (res["cancelled"] as? Bool) ?? false
+            } else {
+                emb.cancelled = true
+                emb.notes = ["PhotoLab could not embed: " + (reply.message ?? "no answer") + ". Nothing was removed."]
+            }
             var removed = (sidecars: [String](), jpgs: [String](), orphans: [String]())
             var kept: [String] = []
             var removeFailed: [(String, String)] = []
@@ -820,21 +834,25 @@ final class TurnoverQCWindow: NSWindowController, NSWindowDelegate, NSOutlineVie
                 kept = rem.keptSidecars
                 DispatchQueue.main.async { self?.statusLine.stringValue = "Moving sidecars and camera JPGs to the Trash\u{2026}" }
                 let list = rem.sidecars + rem.jpgs + rem.orphans
-                let tr = App.ops.trash(list)
                 var noTrash: [String] = []
-                for f in tr.failed {
-                    if case .trashUnavailable = f.error { noTrash.append(f.path) } else { removeFailed.append((f.path, f.error.description)) }
+                if !list.isEmpty {
+                    let tr = kit.callAndWait("host.files.trash", ["paths": list])
+                    if let res = tr.result {
+                        for f in res["failed"] as? [[String: Any]] ?? [] {
+                            let path = f["path"] as? String ?? ""
+                            if (f["noTrash"] as? Bool) == true { noTrash.append(path) } else { removeFailed.append((path, f["why"] as? String ?? "")) }
+                        }
+                    } else {
+                        for p in list { removeFailed.append((p, tr.message ?? "PhotoLab did not answer")) }
+                    }
                 }
                 if !noTrash.isEmpty {
-                    // PhotoLab S1: a volume without a Trash - deleted only after this explicit confirmation.
-                    var yes = false
-                    DispatchQueue.main.sync {
-                        yes = self?.ask("\(noTrash.count) file(s) can\u{2019}t go to the Trash: the volume they are on has no Trash. They are the sidecars and camera JPGs of raws whose metadata was embedded and checked.\n\nDelete them permanently? This can\u{2019}t be undone. Keep them leaves them where they are.", "Delete Permanently") ?? false
-                    }
-                    if yes {
-                        let d = App.ops.deleteImmediately(noTrash)
-                        deletedPermanently = d.done.count
-                        for f in d.failed { removeFailed.append((f.path, f.error.description)) }
+                    // PhotoLab S1: a volume without a Trash - PhotoLab itself asks before deleting permanently.
+                    let d = kit.callAndWait("host.files.deletePermanently", ["paths": noTrash,
+                        "reason": "They are the sidecars and camera JPGs of raws whose metadata was embedded into the raw and checked."], timeout: 3600)
+                    if let res = d.result, (res["declined"] as? Bool) != true {
+                        deletedPermanently = (res["done"] as? [String] ?? []).count
+                        for f in res["failed"] as? [[String: Any]] ?? [] { removeFailed.append((f["path"] as? String ?? "", f["why"] as? String ?? "")) }
                     } else {
                         for p in noTrash { removeFailed.append((p, "kept (no Trash on that volume)")) }
                     }
@@ -855,14 +873,14 @@ final class TurnoverQCWindow: NSWindowController, NSWindowDelegate, NSOutlineVie
                 s.stopButton.isEnabled = false
                 s.progressBar.isHidden = true
                 let folders = Array(Set((removed.sidecars + removed.jpgs + removed.orphans + emb.embedded).map { TQC.dir($0) }))
-                NotificationCenter.default.post(name: .findFoldersChanged, object: nil, userInfo: ["folders": folders])
+                PluginKit.shared.foldersChanged(folders)
                 s.showReadyForArchive(emb: emb, noSidecar: plan.noSidecar.count, removed: removed, kept: kept, removeFailed: removeFailed,
                                       permanently: deletedPermanently)
             }
         }
     }
 
-    private func showReadyForArchive(emb: FileOperations.EmbedResult, noSidecar: Int, removed: (sidecars: [String], jpgs: [String], orphans: [String]),
+    private func showReadyForArchive(emb: TQCEmbedResult, noSidecar: Int, removed: (sidecars: [String], jpgs: [String], orphans: [String]),
                                      kept: [String], removeFailed: [(String, String)], permanently: Int) {
         let tm = ThemeManager.shared
         let ok = !emb.cancelled && emb.failed.isEmpty && removeFailed.isEmpty
@@ -967,17 +985,17 @@ final class TurnoverQCWindow: NSWindowController, NSWindowDelegate, NSOutlineVie
         var newRoot: String?
         var done = 0
         for it in sorted {
-            do {
-                let (np, _) = try App.ops.rename(it.path, to: it.name)
+            let r = PluginKit.shared.callAndWait("host.files.rename", ["path": it.path, "name": it.name], timeout: 120)
+            if let np = r.result?["path"] as? String {
                 done += 1
                 if it.path == root { newRoot = np }
-            } catch {
-                errors.append("\u{201C}\(TQC.base(it.path))\u{201D}: \((error as? FileOpError)?.description ?? "\(error)")")
+            } else {
+                errors.append("\u{201C}\(TQC.base(it.path))\u{201D}: \(r.message ?? "not renamed")")
             }
         }
         App.log.info("TQC-7 renamed \(done) of \(items.count) item(s)\(errors.isEmpty ? "" : ", \(errors.count) failed")")
         let folders = Array(Set(items.map { TQC.dir($0.path) }))
-        DispatchQueue.main.async { NotificationCenter.default.post(name: .findFoldersChanged, object: nil, userInfo: ["folders": folders]) }
+        PluginKit.shared.foldersChanged(folders)
         return (errors, newRoot)
     }
 
@@ -1016,16 +1034,20 @@ final class TurnoverQCWindow: NSWindowController, NSWindowDelegate, NSOutlineVie
     }
 
     /// TQC field label -> the field PhotoLab writes.
-    private static let writable: [String: MetaField] = ["Description/Caption": .caption, "Headline": .headline, "Keywords": .keywords,
-                                                        "Copyright": .copyright, "Rights Usage Terms": .usageTerms,
-                                                        "Title/Object Name": .title, "Event": .event]
+    /// TQC field label -> PhotoLab's field name (host.meta.write).
+    private static let writable: [String: String] = ["Description/Caption": "caption", "Headline": "headline", "Keywords": "keywords",
+                                                     "Copyright": "copyright", "Rights Usage Terms": "usageTerms",
+                                                     "Title/Object Name": "title", "Event": "event"]
 
-    private func write(_ items: [(image: String, change: MetaChange)], what: String) -> String? {
+    private func write(_ items: [(image: String, change: [String: String])], what: String) -> String? {
         if items.isEmpty { return "Nothing needed changing (the files may have been changed meanwhile). Rescan to see their state." }
-        let r = App.ops.writeMetadata(items)
-        App.log.info("TQC-8 \(what): \(r.done.count) of \(items.count) picture(s) written\(r.failed.isEmpty ? "" : ", \(r.failed.count) failed")")
-        if r.failed.isEmpty && r.cancelled == false { return nil }
-        return r.dialogSummary
+        // PhotoLab writes (its checked metadata writer, where its settings say: sidecar and/or inside the raw).
+        let reply = PluginKit.shared.callAndWait("host.meta.write", ["items": items.map { ["path": $0.image, "set": $0.change] }], timeout: 3600)
+        guard let r = reply.result else { return "PhotoLab did not write: " + (reply.message ?? "no answer") + ". Nothing was changed." }
+        let done = (r["done"] as? [String] ?? []).count, failed = (r["failed"] as? [Any] ?? []).count
+        App.log.info("TQC-8 \(what): \(done) of \(items.count) picture(s) written\(failed == 0 ? "" : ", \(failed) failed")")
+        if failed == 0 && (r["cancelled"] as? Bool) != true { return nil }
+        return r["summary"] as? String ?? "\(failed) picture(s) could not be written."
     }
 
     @objc private func replaceTypo(_ sender: Any?) {
@@ -1035,11 +1057,11 @@ final class TurnoverQCWindow: NSWindowController, NSWindowDelegate, NSOutlineVie
         if nw.isEmpty || nw == old { return }
         guard ask("Replace \u{201C}\(old)\u{201D} with \u{201C}\(nw)\u{201D} in \(i.files.count) file(s)?", "Replace") else { return }
         let fields = i.data["fields"] as? [String] ?? []
-        var items: [(image: String, change: MetaChange)] = []
+        var items: [(image: String, change: [String: String])] = []
         var skipped = 0
         for path in i.data["paths"] as? [String] ?? [] {
             guard let fm = r.meta[path] else { continue }
-            var ch = MetaChange()
+            var ch: [String: String] = [:]
             for label in fields {
                 guard let mf = TurnoverQCWindow.writable[label], let spec = TQCConfig.fields.first(where: { $0.label == label }) else { continue }
                 for src in spec.sources {
@@ -1050,10 +1072,10 @@ final class TurnoverQCWindow: NSWindowController, NSWindowDelegate, NSOutlineVie
                         let vals = a.map { TQC.str($0) }
                         if vals != ((v as? [Any]) ?? [v]).map({ TQC.str($0) }) {
                             // A list item with a comma or semicolon would be split in two: left for Photo Mechanic.
-                            if vals.contains(where: { $0.contains(",") || $0.contains(";") }) { skipped += 1 } else { ch.set[mf] = vals.joined(separator: "; ") }
+                            if vals.contains(where: { $0.contains(",") || $0.contains(";") }) { skipped += 1 } else { ch[mf] = vals.joined(separator: "; ") }
                         }
                     } else if TQC.str(nv) != TQC.str(v) {
-                        ch.set[mf] = TQC.str(nv)
+                        ch[mf] = TQC.str(nv)
                     }
                     break
                 }
@@ -1071,7 +1093,14 @@ final class TurnoverQCWindow: NSWindowController, NSWindowDelegate, NSOutlineVie
     @objc private func addToDictionary(_ sender: Any?) {
         guard let i = current else { return }
         let w = i.data["word"] as? String ?? ""
-        let ok = TQCEngine.spell().addToDictionary(w) { text, path in App.files.appendSharedToolText(text, to: path) }
+        // The app's dictionary file is written by PhotoLab (the plugin changes no file itself).
+        let ok = TQCEngine.spell().addToDictionary(w) { text, path in
+            var done = false
+            let sem = DispatchSemaphore(value: 0)
+            PluginKit.shared.call("host.sharedText.append", ["path": path, "text": text]) { r in done = r.result != nil; sem.signal() }
+            _ = sem.wait(timeout: .now() + 10)
+            return done
+        }
         App.log.info(ok ? "TQC-9 a word added to the dictionary" : "W-TQC-2 the dictionary could not be written")
         if !ok { inform("Not added to the dictionary", "The Turnover QC app's dictionary file could not be written. The word counts as spelled correctly for this job. Nothing else was changed.") }
         ignoreWords.insert(w.lowercased())
@@ -1097,14 +1126,14 @@ final class TurnoverQCWindow: NSWindowController, NSWindowDelegate, NSOutlineVie
             inform("Can\u{2019}t write this category here", "A Supp Cat with a comma or semicolon would be split in two by PhotoLab. Set it in Photo Mechanic, then Rescan. Nothing was changed.")
             return
         }
-        var items: [(image: String, change: MetaChange)] = []
+        var items: [(image: String, change: [String: String])] = []
         var skipped = 0
         for path in i.data["paths"] as? [String] ?? [] {
             guard let fm = r.meta[path] else { continue }
             let lst = TQCScanner.suppCatList(fm.rec)
             if lst.contains(where: { $0.contains(",") || $0.contains(";") }) { skipped += 1; continue }
-            var ch = MetaChange()
-            ch.set[.suppCategories] = TQC.suppCatsAfterFix(lst, position: pos, value: value, insert: insert).joined(separator: "; ")
+            var ch: [String: String] = [:]
+            ch["suppCategories"] = TQC.suppCatsAfterFix(lst, position: pos, value: value, insert: insert).joined(separator: "; ")
             items.append((image: path, change: ch))
         }
         let note = skipped == 0 ? nil : "\(skipped) file(s) were left as they are: one of their Supp Cats has a comma or semicolon, which PhotoLab would split in two. Fix those in Photo Mechanic."
@@ -1157,13 +1186,12 @@ final class TurnoverQCWindow: NSWindowController, NSWindowDelegate, NSOutlineVie
     }
 
     private func reveal(_ path: String) {
-        guard let c = (NSApp.delegate as? AppDelegate)?.newWindow(path: Paths.parent(path)), let p = c.panes.first else { return }
-        // alpha.49 (user): the file itself selected (select takes names in the folder).
-        p.navigate(to: Paths.parent(path), select: [Paths.lastComponent(path)], addHistory: false)
+        // PhotoLab opens the folder with the file selected.
+        PluginKit.shared.call("host.reveal", ["path": path]) { _ in }
     }
 
     @objc private func showJob(_ sender: Any?) {
-        _ = (NSApp.delegate as? AppDelegate)?.newWindow(path: root)
+        PluginKit.shared.call("host.reveal", ["path": root]) { _ in }
     }
 }
 

@@ -8,6 +8,7 @@
 //   --indextest   run the Index Self-Test the same way
 //   --phototest   run the Photo Metadata Self-Test (exit 0 passed, 1 warnings, 2 a file changed)
 //   --archivetest run the Archives Self-Test (Find Anything indexes, read-only; exit 0 passed)
+//   --plugintest <bundle>  PhotoLab and a built plugin agree (alpha.53)
 
 import AppKit
 
@@ -92,6 +93,16 @@ if arguments.contains("--indextest") {
     App.log.flush()
     print(text, terminator: "")
     exit(t.failed == 0 ? 0 : 1)
+}
+
+if let i = arguments.firstIndex(of: "--plugintest"), i + 1 < arguments.count {
+    // alpha.53 (P23): PhotoLab and a built plugin agree (manifest, start, describe, shutdown).
+    App.start()
+    let r = PluginSelfTest.run(bundle: arguments[i + 1])
+    App.log.info("Command-line plugin self-test: failed \(r.failed)")
+    App.log.flush()
+    print(r.text, terminator: "")
+    exit(r.failed == 0 ? 0 : 1)
 }
 
 if arguments.contains("--archivetest") {

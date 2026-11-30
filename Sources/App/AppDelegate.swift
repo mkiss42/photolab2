@@ -250,6 +250,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        PluginStore.shared.quitAll()     // alpha.53: plugin programs end with PhotoLab
         saveWindows("quit")
         ShareListings.saveIfChanged(wait: true)
         if let d = FTPMemory.shared.encode() { _ = App.files.writeData(d, to: FTPMemory.file) }
@@ -801,7 +802,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         file.addItem(item("Import PhotoLab Data", #selector(PhotoLabData.importData(_:)), "", target: PhotoLabData.shared))
         file.addItem(item("Compare Folders", #selector(BrowserPane.compareFolders(_:)), "k", [.command, .control]))
         file.addItem(item("Find Duplicates", #selector(BrowserPane.findDuplicates(_:)), ""))
-        file.addItem(item("Turnover QC", #selector(BrowserPane.turnoverQC(_:)), ""))     // alpha.47 (P27)
         file.addItem(item("Rename", #selector(BrowserPane.renameSelected(_:)), ""))
         file.addItem(item("Find and Replace", #selector(BrowserPane.findAndReplace(_:)), "f", [.command, .option]))
         file.addItem(item("Compress", #selector(BrowserPane.compressSelected(_:)), ""))
@@ -965,6 +965,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         win.addItem(NSMenuItem.separator())
         win.addItem(item("Bring All to Front", #selector(NSApplication.arrangeInFront(_:)), ""))
         addSubmenu(main, "Faces", Faces.shared.menu())   // PhotoLab P22
+        main.addItem(PluginsUI.makeMenuItem())            // alpha.53 (P23): the added plugins, Add / Remove
         addSubmenu(main, "Window", win)
         NSApp.windowsMenu = win
 

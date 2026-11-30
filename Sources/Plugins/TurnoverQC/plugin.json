@@ -1,0 +1,9 @@
+{
+  "id": "com.smp.photolab.plugin.turnoverqc",
+  "name": "Turnover QC",
+  "version": "__VERSION__",
+  "protocol": 2,
+  "executable": "TurnoverQC",
+  "icon": "icon.png",
+  "summary": "Job folder QC, fixes and Prepare for Archive"
+}

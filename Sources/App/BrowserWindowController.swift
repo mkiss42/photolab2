@@ -78,7 +78,21 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSSpl
         if !isContactSheet { outer.addSubview(sidebarPane) }
         outer.addSubview(workArea)
         sidebarPane.addSubview(sidebar.scroll)
-        sidebar.scroll.pinEdges(to: sidebarPane)
+        // alpha.53 (P23): the Plugins icon at the bottom left, under the sidebar.
+        let plugins = PluginsButton()
+        plugins.translatesAutoresizingMaskIntoConstraints = false
+        sidebar.scroll.translatesAutoresizingMaskIntoConstraints = false
+        sidebarPane.addSubview(plugins)
+        NSLayoutConstraint.activate([
+            sidebar.scroll.topAnchor.constraint(equalTo: sidebarPane.topAnchor),
+            sidebar.scroll.leadingAnchor.constraint(equalTo: sidebarPane.leadingAnchor),
+            sidebar.scroll.trailingAnchor.constraint(equalTo: sidebarPane.trailingAnchor),
+            sidebar.scroll.bottomAnchor.constraint(equalTo: sidebarPane.bottomAnchor, constant: -28),
+            plugins.leadingAnchor.constraint(equalTo: sidebarPane.leadingAnchor, constant: 10),
+            plugins.bottomAnchor.constraint(equalTo: sidebarPane.bottomAnchor, constant: -4),
+            plugins.widthAnchor.constraint(equalToConstant: 24),
+            plugins.heightAnchor.constraint(equalToConstant: 22),
+        ])
         sidebarGlass = GlassBacking(in: sidebarPane)
         sidebar.delegate = self
 

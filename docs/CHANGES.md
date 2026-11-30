@@ -1,5 +1,33 @@
 # Changes
 
+## 1.0.0-alpha.54 — Plugins; Turnover QC is the first
+
+- Plugins (user's design): the icon at the bottom left of a PhotoLab window (a rounded box with four
+  small boxes) opens a grid of the plugins added on this Mac, in the style of the Dock's stacks; the
+  menu bar has a Plugins menu with the same list. Both have Add Plugin and Remove Plugin.
+- A plugin is its own small program: the PhotoLab disk image has them in its Plugins folder ("Turnover
+  QC.photolabplugin"). Add Plugin copies one onto this Mac; Remove Plugin moves it to the Trash. Macs
+  that don't need a plugin simply don't add it. Each plugin opens in its own window; PhotoLab stays
+  usable. A plugin never changes a file itself: it asks PhotoLab, which does it with its checks.
+  New PhotoLab versions keep working with the plugins already added.
+- Turnover QC is now a plugin (no more right-click or File menu item): open it from the grid or the
+  Plugins menu, then drop a job folder (from PhotoLab or the Finder, or a picture inside one) on its
+  window, or Choose Job Folder. Everything else is as in alpha.50 (checks, fixes, Prepare for
+  Archive); its settings are still shared with the Turnover QC app. On a volume without a Trash,
+  PhotoLab itself asks before deleting anything permanently.
+- Next: File Router, then BinderDrop, as plugins.
+
+Test checklist (5 minutes):
+[ ] 1  About says 1.0.0-alpha.54. Bottom left of a window: the Plugins icon; click: an empty grid
+       ("No plugins on this Mac yet") with Add Plugin. The menu bar has Plugins.
+[ ] 2  Add Plugin: the PhotoLab disk image's Plugins folder opens; pick "Turnover QC.photolabplugin":
+       its icon is in the grid and in the Plugins menu.
+[ ] 3  Click it: the Turnover QC window opens; PhotoLab's windows still work. Drag a job folder from a
+       PhotoLab pane onto it: the job window opens and scans as before.
+[ ] 4  A fix (e.g. Supp Cat Replace) and double-click a file: PhotoLab opens it with the file selected.
+[ ] 5  Remove Plugin > Turnover QC: gone from the grid and menu; Add it again: back.
+[ ] 6  (MacBook Pro) the plugin opens after adding it (no "can't be opened" message).
+
 ## 1.0.0-alpha.53 — faces on the preview; Review Unknown Faces
 
 - Faces on the preview: F in the preview (or Faces > Faces on the Preview, ticked while on) marks the

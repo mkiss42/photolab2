@@ -61,7 +61,7 @@ Each item: verify Find's version first (keep it if it is as good), else port.
 | P20 | Lab network 1: local databases per Mac, change log, sync between PhotoLabs on the subnet (section 7) | user + PL1 asset_sync | todo (next after the face engine spike) |
 | P21 | Lab network 2: server mode on the Mac that hosts the drive (section 7) | user + PL1 server_mode | todo |
 | P22 | Faces: native engine (onnxruntime C API, buffalo_l), Identify from Screen / Camera, faces on the preview, review, Auto Tag, FaceGrabber, sorter, database manager; migration tool (section 8) | user's face tool | spike 2026-11-29 (tools/facespike, own CI job): Swift + onnxruntime C API (NuGet 1.8.1 x86_64, minos 10.12; 1.16.3 arm64) finds the same 6 faces as the face tool's code with vectors 0.9995 alike, on arm64 and x86_64 (Rosetta). **Runs on a real 10.13.6 Mac** (onnxruntime 1.8.1, Swift runtime embedded): detect 0.33 s, recognise 0.95 s, models 1.3 s at 1600 px ; alpha.27: engine in the app (FaceEngine, Vendor/ORTGlue, tools/fetch_onnxruntime.sh), face database (FaceDB; SQLite since alpha.29, .plfaces for exchange), Identify from Screen / in Picture, naming, import/export, migration tool (tools/facedb_migrate), --facetest; alpha.29: SQLite; alpha.34: the face tool's window (FaceWindow: three columns + filmstrip and queue with Stop for several pictures), Identify Faces in Selected Pictures (menu + right-click), Identify Full Screen, Save Grabs; alpha.37: 1k3d68 + genderage (eyes, pose, bogus-face check, gender/age; CI compares with the face tool's code), names by all its rules, Database Manager (the face tool's), Auto Tag, Sort by Person, FaceGrabber, Find a Person, Identify from Camera; 1.0.0-alpha.53: faces and names on the preview (PreviewFaces: the preview's own picture, no extra reads, remembered per file), Review Unknown Faces (FaceClustering < 0.45, named once per person, optional Persons Shown). Next: P20 sync |
-| P23 | Plugins: external tools in any language (Python first) behind a versioned protocol (section 9) | user | todo |
+| P23 | Plugins: separate programs added per Mac, behind a versioned protocol; Plugins grid + menu (section 9) | user | alpha.53: host, grid, menu, Add/Remove, Turnover QC as the first plugin |
 | P24 | Culling / Goodbye Drill: closed eyes, pose, sharpness, exposure, expressions; rules the user sets | user | alpha.45: unusual-for-that-person (landmark mouth geometry + CLIP, per person in the job), saved trainings (Goodbye folder, Teach from the right-click menu), whole-job judgement. alpha.37: Goodbye Drill window (GoodbyeRules: closed eyes as the face tool's Tag on Ingest 0.25, only-these-people, looking away, no sharp face, exposure; colour class or list; folder, selection or Keep watching). Todo: limits measured on the lab's pictures, expressions |
 | P25 | Semantic search (PL1 semantic_search / embed_service) | PL1 | todo; CLIP ViT-B/32 image encoder proven in PhotoLab (ClipEngine, clip workflow: 0.9965 vs Hugging Face on 1.8.1 x86_64 and 1.16.3 arm64; the text encoder still to export) |
 | P26 | Archives server mode (query another PhotoLab's Find Anything indexes) | Justin | alpha.25: done - sidebar tick box, Bonjour + typed names, HTTP GET-only JSON (ArchiveNet / ArchiveSharing), T-ARCH-16..19; separate from P21; moves onto section 7's network module when it exists |
@@ -148,11 +148,23 @@ until CI is green. Releases are small, each with a <= 5-minute test checklist in
 
 ## 9. Plugins (P23)
 
-- A plugin is a separate program PhotoLab starts (any language; Python first, in its own
-  environment), speaking JSON lines on stdin/stdout (docs/PROTOCOL.md): it says what it can do,
-  PhotoLab sends pictures (previews it already has) or paths, the plugin answers with results.
-- Plugins never change files: PhotoLab writes metadata, copies and moves (rule 3).
+- A plugin is a separate program (a `.photolabplugin` bundle: Contents/MacOS/<program>,
+  Contents/Resources/plugin.json + its resources) that a Mac adds or not, as the user needs
+  (user, 2026-11-30). The disk image carries the plugins in its Plugins folder; Plugins > Add
+  Plugin copies one into PhotoLab's own Plugins folder; Remove moves it to the Trash.
+- PhotoLab starts the plugin and speaks JSON lines on its stdin/stdout (docs/PROTOCOL.md 2).
+  The plugin shows its own window (no Dock icon); PhotoLab's windows stay usable.
+- Plugins never change files: reading is theirs, every change (rename, metadata, embedding,
+  Trash, permanent delete on a volume without a Trash) is a host request carried out by
+  PhotoLab through FileOperations (rule 3). Permanent deletes are asked by PhotoLab itself.
+- Compatibility: the protocol is versioned; a newer PhotoLab keeps answering every version in
+  PluginProtocol.supported, so a plugin keeps working without being rebuilt for each PhotoLab.
 - Every call has a timeout; a plugin that is missing, crashes or hangs never stops PhotoLab.
+- UI: the Plugins icon at the bottom left of a window (a rounded box holding four boxes) opens a
+  grid of the added plugins in the style of the Dock's stacks; the menu bar has a Plugins menu.
+  Both have Add Plugin and Remove Plugin. Plugins have no right-click items (user).
+- Plugins (Swift, built by CI with Sources/PluginKit): Turnover QC (alpha.53), File Router,
+  BinderDrop. Python or other languages later, same protocol.
 
 ## Decision Log
 
@@ -204,4 +216,4 @@ until CI is green. Releases are small, each with a <= 5-minute test checklist in
 - 2026-11-30 - **One picture view: Contact Sheet** (user, alpha.51): the plain thumbnail view is no longer offered (List and Contact Sheet only; Cmd-1/Cmd-2); "Photography Mode" is called "Contact Sheet" in every user-visible place; the PDF feature is "Make PDF" / "Make Contact Sheet PDF". Internal names (viewMode "photo", photoMode, BrowserPhoto) stay.
 - 2026-11-30 - **IO discipline** (user, 1.0.0-alpha.52): Claude (and Justin's Claude) push back on requests that would cost needless IO and offer cheaper ways. Rules: (1) never write a value a file already has - the writer compares with the values it reads fresh just before (MetaPlan.unchanged; the screen can be stale on a shared drive); (2) after a change, re-read only what changed (PhotoFactsStore separate loads), never the folder; (3) cached thumbnails / previews follow a metadata rewrite (PreviewCache.restamp via FileOperations.metadataRewritten); (4) settings that only change the look redraw from memory; only the hidden-files setting re-lists folders.
 - 2026-11-30 - **Faces on the preview** (1.0.0-alpha.53): analysed from the picture the preview already holds (never a file read of its own), once per path + size + date (400 remembered); the newest picture wins. **Review Unknown Faces**: unknown faces (score >= 0.6, not tiny) grouped by their vectors' centres (cosine distance < 0.45); naming stores the best 10 of a group (no cap otherwise; provenance kept per face).
-- Earlier PhotoLab 2 decisions that still hold as intent (and are re-checked when the feature is ported): sets = PL1's GROUPABLE_EXTENSIONS; XMP:ColorClass master with xmp:Label in step; thumbnails 256 px from embedded previews; one preview mode (cheapest embedded >= ~1000 px, no RAW decode for the screen, Decode Full Image on request); preview reads wait for a selection-rest delay; tags read only for rows on screen.
+- 2026-11-30 - **Plugins are separate programs** (user, alpha.53; supersedes "Department tools built in"): Turnover QC, File Router and BinderDrop are plugins - .photolabplugin bundles added per Mac from the disk image, started by PhotoLab and spoken to over the versioned JSON-lines protocol; they read files themselves and ask PhotoLab for every change (host.* requests, done through FileOperations; permanent deletes asked by PhotoLab). Their settings stay shared with the original apps. Adding copies the plugin into PhotoLab's own Plugins folder and clears the downloaded flag on that copy only (AppFiles.clearQuarantine), as the user's Open Anyway. No right-click items (user).\n- Earlier PhotoLab 2 decisions that still hold as intent (and are re-checked when the feature is ported): sets = PL1's GROUPABLE_EXTENSIONS; XMP:ColorClass master with xmp:Label in step; thumbnails 256 px from embedded previews; one preview mode (cheapest embedded >= ~1000 px, no RAW decode for the screen, Decode Full Image on request); preview reads wait for a selection-rest delay; tags read only for rows on screen.

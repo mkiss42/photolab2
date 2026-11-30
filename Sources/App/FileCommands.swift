@@ -1050,7 +1050,6 @@ extension BrowserPane {
         m.addItem(menuItem("Open in New Window", #selector(crumbOpenInNewWindow(_:)), folder))
         if archive { return m }
         m.addItem(menuItem("Open in Contact Sheet", #selector(crumbContactSheet(_:)), folder))
-        m.addItem(menuItem("Turnover QC", #selector(crumbTurnoverQC(_:)), folder))     // alpha.47
         m.addItem(NSMenuItem.separator())
         m.addItem(menuItem("New Folder Here", #selector(crumbNewFolder(_:)), folder))
         let clip = !pasteboardPaths().isEmpty
@@ -1109,16 +1108,6 @@ extension BrowserPane {
         var e: Int32 = 0
         if let me = FileEntry.make(path: p, err: &e) { InfoWindowController.show(me) }
     }
-    @objc func crumbTurnoverQC(_ sender: Any?) {
-        if let p = crumbPath(sender) { TurnoverQCWindow.open(for: [p], from: view.window) }
-    }
-
-    /// alpha.47 (P27): Turnover QC for the selected folders or pictures (their job folders), or this folder.
-    @objc func turnoverQC(_ sender: Any?) {
-        let sel = selection.map { $0.path }
-        TurnoverQCWindow.open(for: sel.isEmpty ? [currentPath] : sel, from: view.window)
-    }
-
     @objc func crumbCopyPath(_ sender: Any?) {
         guard let p = crumbPath(sender) else { return }
         NSPasteboard.general.clearContents()
@@ -1145,9 +1134,6 @@ extension BrowserPane {
             m.addItem(NSMenuItem.separator())
             m.addItem(menuItem("Get Info", #selector(getInfo(_:))))
             m.addItem(menuItem("Copy Info as Text", #selector(copyInfoAsText(_:))))
-            if !isFTP && !ArchiveCatalog.isArchive(currentPath) {
-                m.addItem(menuItem("Turnover QC", #selector(turnoverQC(_:))))     // alpha.47: this folder's job
-            }
             m.addItem(NSMenuItem.separator())
             m.addItem(menuItem("Paste Items (Copy Here)", #selector(paste(_:))))
             m.addItem(menuItem("Move Items Here", #selector(moveHere(_:))))
@@ -1206,11 +1192,6 @@ extension BrowserPane {
         }
         if list.resultsMode {
             m.addItem(menuItem("Show in Enclosing Folder", #selector(showInEnclosingFolder(_:))))
-        }
-        // alpha.47 (P27): the department's job tools.
-        if !isFTP && !ArchiveCatalog.isArchive(currentPath) {
-            m.addItem(NSMenuItem.separator())
-            m.addItem(menuItem("Turnover QC", #selector(turnoverQC(_:))))
         }
         m.addItem(NSMenuItem.separator())
         m.addItem(menuItem("Move to Trash", #selector(trashSelected(_:))))

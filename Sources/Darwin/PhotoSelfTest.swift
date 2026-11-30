@@ -131,84 +131,34 @@ final class PhotoSelfTest {
             check("T-PHOTO-60", "no-colour dot: shows pictures without a colour class or class label, hides coloured ones; with a colour dot: both",
                   v == [.show, .hide, .hide, .show] && both, "\(v)")
         }
-        // 61 alpha.47 (P27): Turnover QC's job check, on a made-up job (sidecars read directly, the select
-        // through ExifTool): placeholders, Supp Cat capitalisation, a JPG without a raw, a raw without a
-        // sidecar, illegal names; the job folder found from a picture inside it; nothing changed.
+        // 63 alpha.50/53: embedding a sidecar (host.files.embedSidecars, used by the Turnover QC plugin's
+        // Prepare for Archive) through the checked swap: new version beside, read back, picture unchanged,
+        // the sidecar only read, no working files left.
         do {
-            let job = p("tqc/20260101_Event_Test")
-            let raws = Paths.join(job, TQCConfig.rawsFolder), sels = Paths.join(job, TQCConfig.selectsFolder)
-            _ = files.makeDir(p("tqc")); _ = files.makeDir(job); _ = files.makeDir(raws); _ = files.makeDir(sels)
-            func xmp(_ cats: [String], _ desc: String) -> Data {
-                let lis = cats.map { "<rdf:li>\($0)</rdf:li>" }.joined()
-                return Data(("<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">"
-                    + "<rdf:Description rdf:about=\"\" xmlns:photoshop=\"http://ns.adobe.com/photoshop/1.0/\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\" photoshop:Headline=\"Test\">"
-                    + "<photoshop:SupplementalCategories><rdf:Bag>\(lis)</rdf:Bag></photoshop:SupplementalCategories>"
-                    + "<dc:description><rdf:Alt><rdf:li xml:lang=\"x-default\">\(desc)</rdf:li></rdf:Alt></dc:description>"
-                    + "</rdf:Description></rdf:RDF></x:xmpmeta>").utf8)
-            }
-            _ = files.writeData(Data("x".utf8), to: Paths.join(raws, "DSC_0001.NEF"))
-            _ = files.writeData(xmp(["Event", "Test"], "A picture"), to: Paths.join(raws, "DSC_0001.xmp"))
-            _ = files.writeData(Data("x".utf8), to: Paths.join(raws, "DSC_0002.NEF"))
-            _ = files.writeData(xmp(["event", "Test"], "#####FILL#####"), to: Paths.join(raws, "DSC_0002.xmp"))
-            _ = files.writeData(Data("x".utf8), to: Paths.join(raws, "DSC_0003.NEF"))
-            _ = files.writeData(Data("x".utf8), to: Paths.join(raws, "DSC_0009.JPG"))
-            _ = files.writeData(jpeg, to: Paths.join(sels, "Best shot!.jpg"))
-            let before = (try? FileManager.default.contentsOfDirectory(atPath: raws))?.sorted() ?? []
-            let rules: [String: Any] = TQCSettings.defaults()
-            let r = TQCScanner.scan(job, settings: rules, readExif: { f, prog, stop in TQCEngine.readExif(f, progress: prog, stop: stop) }, spell: nil)
-            let after = (try? FileManager.default.contentsOfDirectory(atPath: raws))?.sorted() ?? []
-            let keys: Set<String> = Set((r?.allIssues ?? []).map { $0.key })
-            let readSelect = r?.meta[Paths.join(sels, "Best shot!.jpg")] != nil
-            let root = TQCScanner.jobRoot(for: Paths.join(raws, "DSC_0001.NEF"))
-            let ok = keys.contains("fill:Description/Caption") && keys.contains("suppcat:1:event") && keys.contains("orphan:all")
-                && keys.contains("sidecar:all") && keys.contains("name:all") && readSelect && root == TQC.normPath(job) && before == after
-            // 62 alpha.49: a Supp Cat fix written through PhotoLab's writer clears the problem on Rescan;
-            // the word replace keeps other words; the list after an insert.
-            let selFile = Paths.join(sels, "Best shot!.jpg")
-            let wops = FileOperations(platform: DarwinPlatform())
-            wops.metadataTool = ExifToolMetadata()
-            wops.journal = OperationJournal(files: AppFiles(supportDir: p("tqc-notes"), cachesDir: files.cachesDir, logsDir: files.logsDir))
-            var bad = MetaChange(); bad.set[.suppCategories] = "Evnt; Test"
-            let w1 = wops.writeMetadata([selFile], change: bad)
-            let r1 = TQCScanner.scan(job, settings: rules, readExif: { f, prog, stop in TQCEngine.readExif(f, progress: prog, stop: stop) }, spell: nil)
-            let flagged = r1?.issues["suppcat:1:Evnt"] != nil
-            var fix = MetaChange()
-            fix.set[.suppCategories] = TQC.suppCatsAfterFix(r1?.meta[selFile].map { TQCScanner.suppCatList($0.rec) } ?? [], position: 1, value: "Event", insert: false).joined(separator: "; ")
-            let w2 = wops.writeMetadata([selFile], change: fix)
-            let r2 = TQCScanner.scan(job, settings: rules, readExif: { f, prog, stop in TQCEngine.readExif(f, progress: prog, stop: stop) }, spell: nil)
-            let cleared = r2?.issues["suppcat:1:Evnt"] == nil && (r2?.meta[selFile].map { TQCScanner.suppCatList($0.rec) } ?? []) == ["Event", "Test"]
-            let word = TQC.replaceWord(in: "guests arrivd, arrivdx; Arrivd", old: "arrivd", new: "arrived") as? String
-            let ins = TQC.suppCatsAfterFix(["Gala", "Night"], position: 1, value: "Event", insert: true)
-            check("T-PHOTO-62", "Turnover QC fixes: a wrong Supp Cat written and found, fixed through the checked writer and gone on Rescan; whole-word replace; insert moves the others down",
-                  w1.failed.isEmpty && w2.failed.isEmpty && flagged && cleared && word == "guests arrived, arrivdx; Arrivd" && ins == ["Event", "Gala", "Night"],
-                  "written \(w1.failed.isEmpty)/\(w2.failed.isEmpty) flagged \(flagged) cleared \(cleared) word \(word ?? "-") insert \(ins)", safety: false)
-            // 63 alpha.50: Prepare for Archive - a sidecar embedded through the checked swap (new version beside,
-            // read back, picture unchanged), the sidecar only read, no working files left; what is removed
-            // after (a sidecar only when its raw passed; chosen unmatched JPGs).
-            let embDir = p("tqc-embed")
+            let embDir = p("embed")
             _ = files.makeDir(embDir)
             let pic = Paths.join(embDir, "pic.jpg"), side = Paths.join(embDir, "pic.xmp")
+            let xmpText = "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">"
+                + "<rdf:Description rdf:about=\"\" xmlns:photoshop=\"http://ns.adobe.com/photoshop/1.0/\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\" photoshop:Headline=\"Test\">"
+                + "<photoshop:SupplementalCategories><rdf:Bag><rdf:li>Event</rdf:li><rdf:li>Embedded</rdf:li></rdf:Bag></photoshop:SupplementalCategories>"
+                + "<dc:description><rdf:Alt><rdf:li xml:lang=\"x-default\">Embedded caption</rdf:li></rdf:Alt></dc:description>"
+                + "</rdf:Description></rdf:RDF></x:xmpmeta>"
             _ = files.writeData(jpeg, to: pic)
-            _ = files.writeData(xmp(["Event", "Embedded"], "Embedded caption"), to: side)
+            _ = files.writeData(Data(xmpText.utf8), to: side)
+            let wops = FileOperations(platform: DarwinPlatform())
+            wops.metadataTool = ExifToolMetadata()
+            wops.journal = OperationJournal(files: AppFiles(supportDir: p("embed-notes"), cachesDir: files.cachesDir, logsDir: files.logsDir))
             let sideBefore = FileManager.default.contents(atPath: side)
             let hashBefore = ExifToolMetadata().imageHashes([pic])[pic]
             let er = wops.embedSidecars([(image: pic, sidecar: side)])
-            let back = ExifToolMetadata().read(["-XMP-dc:Description", "-XMP-photoshop:SupplementalCategories"], files: [pic])[pic] ?? [:]
+            let back = ExifToolMetadata().read(["-XMP-dc:Description"], files: [pic])[pic] ?? [:]
             let hashAfter = ExifToolMetadata().imageHashes([pic])[pic]
             let leftovers = ((try? FileManager.default.contentsOfDirectory(atPath: embDir)) ?? []).filter { $0.hasPrefix(".find-") }
-            let embOK = er.embedded == [pic] && er.failed.isEmpty && TQC.str(back["XMP-dc:Description"]) == "Embedded caption"
+            let caption = (back["XMP-dc:Description"] as? String) ?? ""
+            let embOK = er.embedded == [pic] && er.failed.isEmpty && caption == "Embedded caption"
                 && FileManager.default.contents(atPath: side) == sideBefore && hashBefore == hashAfter && leftovers.isEmpty
-            var planOK = false
-            if let res = r {
-                let p1 = Paths.join(raws, "DSC_0001.NEF"), p3 = Paths.join(raws, "DSC_0003.NEF"), orphan = Paths.join(raws, "DSC_0009.JPG")
-                let rem = TQCArchivePlan.removals(res, verified: [p1], noSidecar: [p3], deleteOrphans: [orphan], exists: { Sys.exists($0) })
-                planOK = rem.sidecars == [Paths.join(raws, "DSC_0001.xmp")] && rem.keptSidecars == [Paths.join(raws, "DSC_0002.xmp")]
-                    && rem.jpgs.isEmpty && rem.orphans == [orphan]
-            }
-            check("T-PHOTO-63", "Prepare for Archive: sidecar embedded through the checked swap (read back, picture unchanged, sidecar untouched, no working files left); sidecars removed only for raws that passed",
-                  embOK && planOK, "embedded \(er.embedded.count) failed \(er.failed.map { $0.why }) caption \(TQC.str(back["XMP-dc:Description"])) same picture \(hashBefore == hashAfter) leftovers \(leftovers.count) plan \(planOK)", safety: true)
-            check("T-PHOTO-61", "Turnover QC: placeholders, Supp Cat capitalisation, unmatched JPG, missing sidecar, illegal names found; select read by ExifTool; job folder found; nothing changed",
-                  ok, "issues \(keys.sorted().joined(separator: ",")) select \(readSelect) root \(root == TQC.normPath(job)) unchanged \(before == after)", safety: false)
+            check("T-PHOTO-63", "embedding a sidecar (Prepare for Archive): through the checked swap, read back, picture unchanged, sidecar untouched, no working files left",
+                  embOK, "embedded \(er.embedded.count) failed \(er.failed.map { $0.why }) caption [\(caption)] same picture \(hashBefore == hashAfter) leftovers \(leftovers.count)", safety: true)
         }
         // 48 PhotoLab: sets (RAW + JPEG + sidecar as one row).
         let setDir = p("sets")

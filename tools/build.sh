@@ -63,7 +63,8 @@ note "guard: no Swift features that need macOS 10.15+"
 
 # ---- Compile -------------------------------------------------------------------------------
 SOURCES=()
-while IFS= read -r f; do SOURCES+=("$f"); done < <(find Sources -name '*.swift' | sort)
+# alpha.53: plugins (Sources/Plugins/<name>, with Sources/PluginKit) are separate programs, built below.
+while IFS= read -r f; do SOURCES+=("$f"); done < <(find Sources -name '*.swift' ! -path 'Sources/Plugins/*' ! -path 'Sources/PluginKit/*' | sort)
 note "sources: ${#SOURCES[@]} Swift files"
 OBJ="$BUILD/obj"; rm -rf "$OBJ"; mkdir -p "$OBJ"
 RPATH_FLAGS=()
@@ -152,6 +153,13 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>NSLocalNetworkUsageDescription</key><string>PhotoLab finds the other Macs sharing their Archives (Find Anything indexes) on the office network, and shares this Mac's when you tick the box next to Archives.</string>
   <key>NSBonjourServices</key><array><string>_photolab-arch._tcp</string></array>
   <key>NSPrincipalClass</key><string>NSApplication</string>
+  <key>UTExportedTypeDeclarations</key>
+  <array><dict>
+    <key>UTTypeIdentifier</key><string>com.smp.photolab.plugin</string>
+    <key>UTTypeDescription</key><string>PhotoLab Plugin</string>
+    <key>UTTypeConformsTo</key><array><string>com.apple.package</string><string>public.directory</string></array>
+    <key>UTTypeTagSpecification</key><dict><key>public.filename-extension</key><array><string>photolabplugin</string></array></dict>
+  </dict></array>
   <key>NSSupportsAutomaticGraphicsSwitching</key><true/>
 </dict>
 </plist>
@@ -192,12 +200,6 @@ if [ -f Resources/exiftool/exiftool ] && cp -R Resources/exiftool "$APP/Contents
 else
   fail "E-BUILD-3" "ExifTool could not be bundled"
 fi
-# alpha.47 Turnover QC: the spell checker's word list (an English word list, unpacked into the app).
-if [ -f Resources/TurnoverQC/words.txt.gz ] && gunzip -c Resources/TurnoverQC/words.txt.gz > "$APP/Contents/Resources/tqc-words.txt"; then
-  note "Turnover QC word list: $(wc -l < "$APP/Contents/Resources/tqc-words.txt" | tr -d ' ') words"
-else
-  fail "E-BUILD-15" "the Turnover QC word list is missing (Resources/TurnoverQC/words.txt.gz)"
-fi
 if iconutil -c icns Resources/PhotoLab.iconset -o "$APP/Contents/Resources/PhotoLab.icns" >> "$RAW" 2>&1; then
   note "icon: ok"
 else
@@ -222,6 +224,66 @@ else
   fail "E-BUILD-5" "codesign failed on the app bundle"
 fi
 
+# ---- Plugins (alpha.53, P23) -----------------------------------------------------------------
+# Each Sources/Plugins/<Name> is its own program (with Sources/PluginKit and the shared protocol file),
+# packed as build/Plugins/<plugin name>.photolabplugin; the disk image carries them in its Plugins folder.
+PLUGINS_OUT="$BUILD/Plugins"; rm -rf "$PLUGINS_OUT"; mkdir -p "$PLUGINS_OUT"
+ICONTOOL="$OBJ/make_icon"
+"$SWIFTC" -O -sdk "$SDK" tools/plugin_icons/make_icon.swift -o "$ICONTOOL" >> "$RAW" 2>&1 || ICONTOOL=""
+for PDIR in Sources/Plugins/*/; do
+  PN="$(basename "$PDIR")"
+  MAN="${PDIR}plugin.json"
+  [ -f "$MAN" ] || fail "E-BUILD-16" "plugin $PN has no plugin.json"
+  PNAME="$(plutil -extract name raw -o - "$MAN")"; PID="$(plutil -extract id raw -o - "$MAN")"; PEXE="$(plutil -extract executable raw -o - "$MAN")"
+  PSRC=(Sources/PluginKit/*.swift Sources/Core/PluginProtocol.swift "${PDIR}"*.swift)
+  for pair in "x86_64:$TARGET_X86_64" "arm64:$TARGET_ARM64"; do
+    ARCH="${pair%%:*}"; TARGET="${pair#*:}"
+    if "$SWIFTC" -O -wmo -swift-version 5 -module-name "$PN" -sdk "$SDK" -target "$TARGET" -framework AppKit \
+        ${RPATH_FLAGS[@]+"${RPATH_FLAGS[@]}"} "${PSRC[@]}" -o "$OBJ/plugin-$PN-$ARCH" >> "$RAW" 2>&1; then
+      note "plugin $PN compile $ARCH: ok"
+    else
+      grep -E 'error:' "$RAW" | tail -20 | while IFS= read -r l; do note "  $l"; done
+      fail "E-BUILD-16" "plugin $PN: Swift compile error ($ARCH)"
+    fi
+  done
+  PB="$PLUGINS_OUT/$PNAME.photolabplugin"
+  mkdir -p "$PB/Contents/MacOS" "$PB/Contents/Resources" "$PB/Contents/Frameworks"
+  lipo -create "$OBJ/plugin-$PN-x86_64" "$OBJ/plugin-$PN-arm64" -output "$PB/Contents/MacOS/$PEXE" >> "$RAW" 2>&1 \
+    || fail "E-BUILD-16" "plugin $PN: lipo failed"
+  sed "s/__VERSION__/$VERSION/" "$MAN" > "$PB/Contents/Resources/plugin.json"
+  cat > "$PB/Contents/Info.plist" <<PPLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key><string>$PNAME</string>
+  <key>CFBundleIdentifier</key><string>$PID</string>
+  <key>CFBundleExecutable</key><string>$PEXE</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>$VERSION</string>
+  <key>CFBundleVersion</key><string>$VERSION</string>
+  <key>LSMinimumSystemVersion</key><string>$MIN_SYSTEM</string>
+  <key>LSUIElement</key><true/>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>NSPrincipalClass</key><string>NSApplication</string>
+</dict>
+</plist>
+PPLIST
+  if [ -d "${PDIR}Resources" ]; then cp -R "${PDIR}Resources/." "$PB/Contents/Resources/"; fi
+  if [ "$PN" = TurnoverQC ]; then
+    gunzip -c Resources/TurnoverQC/words.txt.gz > "$PB/Contents/Resources/tqc-words.txt" || fail "E-BUILD-15" "the Turnover QC word list is missing"
+    [ -n "$ICONTOOL" ] && "$ICONTOOL" "$PB/Contents/Resources/icon.png" "QC" "2E7D6B" >> "$RAW" 2>&1
+  fi
+  if [ "$EMBED_SWIFT_RUNTIME" = 1 ]; then
+    xcrun swift-stdlib-tool --copy --scan-executable "$PB/Contents/MacOS/$PEXE" --platform macosx --destination "$PB/Contents/Frameworks" >> "$RAW" 2>&1
+  fi
+  while IFS= read -r -d '' f; do
+    if file -b "$f" | grep -q 'Mach-O'; then codesign --force --sign - "$f" >> "$RAW" 2>&1 || fail "E-BUILD-5" "codesign failed in plugin $PN"; fi
+  done < <(find "$PB/Contents/Frameworks" -type f -print0)
+  codesign --force --sign - "$PB" >> "$RAW" 2>&1 || fail "E-BUILD-5" "codesign failed on plugin $PN"
+  note "plugin: $PNAME.photolabplugin ($(du -sh "$PB" | cut -f1), $(lipo -archs "$PB/Contents/MacOS/$PEXE"))"
+done
+
 # ---- Self-tests (Find's): Safety Self-Check, Search, Index, Photo Metadata ----------------
 if [ "$WITH_SELFTEST" = 1 ]; then
   EXE="$APP/Contents/MacOS/PhotoLab"
@@ -245,6 +307,37 @@ if [ "$WITH_SELFTEST" = 1 ]; then
       elif [ $RC -ne 0 ]; then
         tail -n 30 "$ST" >> "$RAW"
         fail "E-BUILD-8" "$T failed ($R)"
+      fi
+    done
+  done
+  # alpha.53 (P23): each plugin - PhotoLab starts it and they agree (manifest, describe, shutdown); the
+  # Turnover QC plugin's own check on a made-up job (it only reads: the job must stay unchanged).
+  FIX="$BUILD/tqc-fixture/20260101_Event_Test"; rm -rf "$BUILD/tqc-fixture"
+  mkdir -p "$FIX/01 Raws" "$FIX/02 Selects"
+  tqc_xmp() {  # $1 Supp Cats (li elements), $2 caption
+    printf '%s' "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"><rdf:Description rdf:about=\"\" xmlns:photoshop=\"http://ns.adobe.com/photoshop/1.0/\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\" photoshop:Headline=\"Test\"><photoshop:SupplementalCategories><rdf:Bag>$1</rdf:Bag></photoshop:SupplementalCategories><dc:description><rdf:Alt><rdf:li xml:lang=\"x-default\">$2</rdf:li></rdf:Alt></dc:description></rdf:Description></rdf:RDF></x:xmpmeta>"
+  }
+  printf x > "$FIX/01 Raws/DSC_0001.NEF"; tqc_xmp "<rdf:li>Event</rdf:li><rdf:li>Test</rdf:li>" "The guests arrivd" > "$FIX/01 Raws/DSC_0001.xmp"
+  printf x > "$FIX/01 Raws/DSC_0001.JPG"
+  printf x > "$FIX/01 Raws/DSC_0002.NEF"; tqc_xmp "<rdf:li>event</rdf:li><rdf:li>Test</rdf:li>" "#####FILL#####" > "$FIX/01 Raws/DSC_0002.xmp"
+  printf x > "$FIX/01 Raws/DSC_0003.NEF"; printf x > "$FIX/01 Raws/DSC_0009.JPG"; printf x > "$FIX/02 Selects/Best shot!.jpg"
+  for PB in "$BUILD"/Plugins/*.photolabplugin; do
+    [ -d "$PB" ] || continue
+    PNM="$(basename "$PB" .photolabplugin)"; PEXE="$(plutil -extract executable raw -o - "$PB/Contents/Resources/plugin.json")"
+    for R in "${RUNNERS[@]}"; do
+      ST="$BUILD/plugintest-$PEXE-$R.txt"
+      if [ "$R" = native ]; then "$EXE" --plugintest "$PB" > "$ST" 2>&1; else arch -x86_64 "$EXE" --plugintest "$PB" > "$ST" 2>&1; fi
+      RC=$?
+      note "[$R] plugintest $PNM rc=$RC $(grep -E 'PASSED|FAILED' "$ST" | tail -n 1)"
+      grep -E '^(FAIL|E-)' "$ST" | head -n 20 | while IFS= read -r l; do note "[$R]   $l"; done
+      [ $RC -ne 0 ] && { tail -n 20 "$ST" >> "$RAW"; fail "E-BUILD-17" "plugin $PNM: PhotoLab and the plugin do not agree ($R)"; }
+      if [ "$PEXE" = TurnoverQC ]; then
+        ST="$BUILD/plugin-selftest-$PEXE-$R.txt"
+        if [ "$R" = native ]; then "$PB/Contents/MacOS/$PEXE" --selftest "$FIX" > "$ST" 2>&1; else arch -x86_64 "$PB/Contents/MacOS/$PEXE" --selftest "$FIX" > "$ST" 2>&1; fi
+        RC=$?
+        note "[$R] $PNM self-test rc=$RC $(grep -E 'PASSED|FAILED' "$ST" | tail -n 1)"
+        grep -E '^FAIL' "$ST" | head -n 20 | while IFS= read -r l; do note "[$R]   $l"; done
+        [ $RC -ne 0 ] && { tail -n 20 "$ST" >> "$RAW"; fail "E-BUILD-17" "plugin $PNM self-test failed ($R)"; }
       fi
     done
   done
@@ -275,6 +368,8 @@ if [ "$WITH_DMG" = 1 ]; then
   STAGE="$BUILD/dmg-stage"; rm -rf "$STAGE"; mkdir -p "$STAGE"
   cp -R "$APP" "$STAGE/"
   ln -s /Applications "$STAGE/Applications"
+  # alpha.53: the plugins, to add on the Macs that need them (PhotoLab > Plugins > Add Plugin).
+  if [ -d "$BUILD/Plugins" ] && [ -n "$(ls "$BUILD/Plugins")" ]; then cp -R "$BUILD/Plugins" "$STAGE/Plugins"; fi
   DMG="$BUILD/PhotoLab.dmg"; rm -f "$DMG"
   if hdiutil create -volname "PhotoLab" -srcfolder "$STAGE" -ov -format UDZO "$DMG" >> "$RAW" 2>&1; then
     note "disk image: build/PhotoLab.dmg ($(du -h "$DMG" | cut -f1))"

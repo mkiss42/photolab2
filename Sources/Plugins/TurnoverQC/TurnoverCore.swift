@@ -263,10 +263,10 @@ enum TQC {
 enum TQCSettings {
     /// The Turnover QC app's folder (its settings, custom dictionary).
     static var supportDir: String {
-        return Paths.join(NSHomeDirectory(), "Library/Application Support/Turnover QC and Archive Prep")
+        return TQC.join(NSHomeDirectory(), "Library/Application Support/Turnover QC and Archive Prep")
     }
-    static var path: String { return Paths.join(supportDir, "settings.json") }
-    static var customDictionaryPath: String { return Paths.join(supportDir, "custom_dictionary.txt") }
+    static var path: String { return TQC.join(supportDir, "settings.json") }
+    static var customDictionaryPath: String { return TQC.join(supportDir, "custom_dictionary.txt") }
 
     static let dateFormats: [(String, String)] = [("YYYYMMDD", "{Y}{M}{D}"), ("YYYY-MM-DD", "{Y}-{M}-{D}"), ("YYMMDD", "{y}{M}{D}"), ("MMDDYYYY", "{M}{D}{Y}")]
     static let shotDateFormats: [(String, String)] = [("MM/DD/YYYY", "{M}/{D}/{Y}"), ("DD/MM/YYYY", "{D}/{M}/{Y}"), ("YYYY-MM-DD", "{Y}-{M}-{D}")]

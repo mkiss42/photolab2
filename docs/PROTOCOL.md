@@ -48,3 +48,30 @@ Server-side writes go through FileOperations like local ones (CLAUDE.md rule 3).
 
 Plugins never change files; outputs that mean a change (names for Persons Shown, a folder to
 sort into) are carried out by PhotoLab.
+
+### Protocol 2 (alpha.53): plugin bundles and host requests
+
+A plugin is `<Name>.photolabplugin` (Contents/MacOS/<executable>, Contents/Resources/plugin.json
+`{id, name, version, protocol, executable, icon, summary}`). `describe` params: protocol,
+hostVersion, appearance ("dark" / "light" / "system"); `run` params: capability "window",
+appearance, inputs. Messages go both ways: a line with `method` is a request (or, without `id`,
+a notification), a line with `result` / `error` answers the sender's own `id`.
+
+The plugin may ask PhotoLab (host requests; PhotoLab answers on the plugin's stdin):
+
+| Method | Params | Result | Notes |
+|---|---|---|---|
+| `host.log` | level, text | - (notification) | ASCII, no file or folder names |
+| `host.foldersChanged` | folders | - (notification) | panes read them again |
+| `host.cancel` | call | - (notification) | stops a running request between files |
+| `host.reveal` | path | ok | a PhotoLab window on its folder, the item selected |
+| `host.exif.read` | files, args | records | reading arguments only (PluginProtocol.exifArgsAllowed) |
+| `host.files.rename` | path, name | path | FileOperations.rename |
+| `host.meta.write` | items [{path, set {field: value}}] | done, failed, notes, cancelled, summary | the checked writer; fields = MetaField names |
+| `host.files.trash` | paths | done, failed [{path, why, noTrash}] | |
+| `host.files.deletePermanently` | paths, reason | declined, done, failed | only where there is no Trash; PhotoLab asks the user |
+| `host.files.embedSidecars` | pairs [{image, sidecar}] | embedded, failed, notes, cancelled | progress events {call, done, total} |
+| `host.sharedText.append` | path, text | ok | only AppFiles.sharedToolFiles in the shared folders |
+
+Paths must be absolute, outside PhotoLab's own folders and not in Archives. A newer PhotoLab
+keeps answering every protocol version in PluginProtocol.supported.

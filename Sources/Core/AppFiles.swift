@@ -100,6 +100,22 @@ final class AppFiles {
         return true
     }
 
+    /// alpha.53 (P23): a plugin the user added (copied into PhotoLab's Plugins folder from the disk image)
+    /// may start: the "downloaded" flag is cleared on that copy only - inside PhotoLab's own folder, never
+    /// anywhere else (as the user's "Open Anyway" for PhotoLab itself). False if the path is not owned.
+    @discardableResult
+    func clearQuarantine(_ path: String) -> Bool {
+        guard isOwned(path) else { return false }
+        #if os(macOS)
+        var paths = [path]
+        if let e = FileManager.default.enumerator(atPath: path) {
+            while let rel = e.nextObject() as? String { paths.append(Paths.join(path, rel)) }
+        }
+        for p in paths { _ = removexattr(p, "com.apple.quarantine", XATTR_NOFOLLOW) }
+        #endif
+        return true
+    }
+
     /// alpha.49 (P27): the department apps' folders whose files PhotoLab shares (Turnover QC's
     /// Application Support folder); set by the app. Only the files named in `sharedToolFiles`, directly
     /// in one of these folders, can be written - never anything else there, never user files.

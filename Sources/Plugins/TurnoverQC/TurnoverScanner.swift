@@ -630,7 +630,7 @@ enum TQCArchivePlan {
         }
         var sidecars: [String] = [], kept: [String] = []
         for sc in order {
-            if (users[sc] ?? []).allSatisfyCompat({ verified.contains($0) }) { sidecars.append(sc) } else { kept.append(sc) }
+            if !(users[sc] ?? []).contains(where: { !verified.contains($0) }) { sidecars.append(sc) } else { kept.append(sc) }
         }
         var jpgs: [String] = []
         for raw in r.raws where verified.contains(raw.path) || noSidecar.contains(raw.path) {

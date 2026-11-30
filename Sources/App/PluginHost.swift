@@ -1,0 +1,464 @@
+// PluginHost.swift
+// Plugins (P23, alpha.53; user's design): plugins are separate small programs (.photolabplugin
+// bundles) added on the Macs that need them - PhotoLab's Plugins folder, from the disk image's
+// Plugins folder. PhotoLab starts a plugin and talks to it on stdin/stdout (docs/PROTOCOL.md 2);
+// the plugin shows its own window. Anything that changes a file is a request to PhotoLab (host.*),
+// done here through FileOperations with PhotoLab's checks: a plugin never changes files itself.
+// A plugin that is missing, crashes or hangs never stops PhotoLab. Logs: PLUGIN-n, no file names.
+
+import AppKit
+
+extension Notification.Name {
+    static let photoLabPluginsChanged = Notification.Name("PhotoLabPluginsChanged")
+}
+
+/// One added plugin.
+struct InstalledPlugin {
+    let path: String
+    let manifest: PluginProtocol.Manifest
+    var icon: NSImage {
+        if let i = manifest.icon, let img = NSImage(contentsOfFile: Paths.join(path, "Contents/Resources/" + i)) { return img }
+        return PluginIcons.generic
+    }
+}
+
+final class PluginStore {
+    static let shared = PluginStore()
+
+    var folder: String { return Paths.join(App.files.supportDir, "Plugins") }
+    private var running: [String: PluginProcess] = [:]     // by plugin id
+
+    /// The plugins added on this Mac (sorted by name).
+    func list() -> [InstalledPlugin] {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []
+        var out: [InstalledPlugin] = []
+        for n in names where n.lowercased().hasSuffix("." + PluginProtocol.fileExtension) {
+            let p = Paths.join(folder, n)
+            if let m = PluginProtocol.readManifest(bundle: p) { out.append(InstalledPlugin(path: p, manifest: m)) }
+        }
+        return out.sorted { $0.manifest.name.localizedStandardCompare($1.manifest.name) == .orderedAscending }
+    }
+
+    // MARK: Opening
+
+    func open(_ p: InstalledPlugin) {
+        if let why = p.manifest.incompatibility {
+            alert("\u{201C}\(p.manifest.name)\u{201D} can\u{2019}t be opened", "PhotoLab can\u{2019}t run this plugin: \(why). Nothing was changed.")
+            return
+        }
+        let proc: PluginProcess
+        if let r = running[p.manifest.id], r.isRunning { proc = r } else {
+            proc = PluginProcess(p)
+            running[p.manifest.id] = proc
+        }
+        proc.open { problem in
+            guard let problem = problem else { return }
+            DispatchQueue.main.async {
+                self.alert("\u{201C}\(p.manifest.name)\u{201D} did not open", problem + "\n\nPhotoLab itself is not affected. Nothing was changed.")
+            }
+        }
+    }
+
+    func quitAll() { for (_, r) in running { r.shutdown() } }
+
+    // MARK: Adding and removing
+
+    @objc func addPluginFromPanel(_ sender: Any?) {
+        let panel = NSOpenPanel()
+        panel.title = "Add Plugin"
+        panel.message = "Choose a plugin (\u{201C}.photolabplugin\u{201D}) - the PhotoLab disk image has them in its Plugins folder."
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = true
+        panel.treatsFilePackagesAsDirectories = false
+        panel.allowsMultipleSelection = true
+        panel.allowedFileTypes = [PluginProtocol.fileExtension]
+        if FileManager.default.fileExists(atPath: "/Volumes/PhotoLab/Plugins") { panel.directoryURL = URL(fileURLWithPath: "/Volumes/PhotoLab/Plugins") }
+        guard panel.runModal() == .OK else { return }
+        add(panel.urls.map { $0.path })
+    }
+
+    func add(_ sources: [String]) {
+        _ = App.files.makeDir(folder)
+        var problems: [String] = []
+        var added: [String] = []
+        for src in sources {
+            guard src.lowercased().hasSuffix("." + PluginProtocol.fileExtension), let m = PluginProtocol.readManifest(bundle: src) else {
+                problems.append("\u{201C}\(Paths.lastComponent(src))\u{201D} is not a PhotoLab plugin."); continue
+            }
+            if let why = m.incompatibility { problems.append("\u{201C}\(m.name)\u{201D}: \(why)."); continue }
+            if let old = list().first(where: { $0.manifest.id == m.id }) {
+                if Paths.parent(src) == folder { continue }
+                let a = ThemedAlert()
+                a.messageText = "\u{201C}\(m.name)\u{201D} is already added"
+                a.informativeText = "Version \(old.manifest.version) is added on this Mac. Replace it with version \(m.version)? The old one goes to the Trash."
+                a.addButton(withTitle: "Replace")
+                a.addButton(withTitle: "Cancel")
+                if a.runModal() != .alertFirstButtonReturn { continue }
+                running[m.id]?.shutdown()
+                running.removeValue(forKey: m.id)
+                let t = App.ops.trash([old.path])
+                if !t.failed.isEmpty { problems.append("\u{201C}\(m.name)\u{201D}: the old version could not be moved to the Trash."); continue }
+            }
+            let r = App.ops.copy([src], into: folder, choose: { _ in .skip })
+            if let f = r.failed.first { problems.append("\u{201C}\(m.name)\u{201D}: \(f.error.description)"); continue }
+            let dest = Paths.join(folder, Paths.lastComponent(src))
+            // Added from the disk image on purpose: as the user's "Open Anyway" for PhotoLab itself, the
+            // copy in PhotoLab's own folder may start (only there; see AppFiles.clearQuarantine).
+            App.files.clearQuarantine(dest)
+            added.append(m.name)
+            App.log.info("PLUGIN-1 added: \(ascii(m.name)) \(ascii(m.version))")
+        }
+        NotificationCenter.default.post(name: .photoLabPluginsChanged, object: nil)
+        if !problems.isEmpty {
+            alert(added.isEmpty ? "No plugin was added" : "Some plugins were not added", problems.joined(separator: "\n"))
+        }
+    }
+
+    func remove(_ p: InstalledPlugin) {
+        let a = ThemedAlert()
+        a.messageText = "Remove \u{201C}\(p.manifest.name)\u{201D}?"
+        a.informativeText = "The plugin is moved to the Trash; this Mac no longer offers it. Its settings and the files it worked on are not touched. Add it again any time from the PhotoLab disk image."
+        a.addButton(withTitle: "Remove")
+        a.addButton(withTitle: "Cancel")
+        guard a.runModal() == .alertFirstButtonReturn else { return }
+        running[p.manifest.id]?.shutdown()
+        running.removeValue(forKey: p.manifest.id)
+        let r = App.ops.trash([p.path])
+        if let f = r.failed.first { alert("\u{201C}\(p.manifest.name)\u{201D} was not removed", f.error.description) }
+        else { App.log.info("PLUGIN-2 removed: \(ascii(p.manifest.name))") }
+        NotificationCenter.default.post(name: .photoLabPluginsChanged, object: nil)
+    }
+
+    private func alert(_ title: String, _ text: String) {
+        let a = ThemedAlert()
+        a.messageText = title
+        a.informativeText = text
+        a.addButton(withTitle: "OK")
+        a.runModal()
+    }
+}
+
+func ascii(_ s: String) -> String {
+    return String(s.unicodeScalars.map { $0.isASCII && $0.value >= 32 ? Character($0) : "?" })
+}
+
+/// A running plugin program and the conversation with it.
+final class PluginProcess {
+    let plugin: InstalledPlugin
+    private var proc: Process?
+    private var input: FileHandle?
+    private let reader = PluginProtocol.LineReader()
+    private let lock = NSLock()
+    private let writeLock = NSLock()
+    private var nextID = 1
+    private var waiting: [Int: (([String: Any]?, String?) -> Void)] = [:]
+    private var cancelFlags: [Int: AtomicInt] = [:]
+    private var described = false
+
+    init(_ p: InstalledPlugin) { plugin = p }
+
+    var isRunning: Bool { return proc?.isRunning ?? false }
+    private var tag: String { return ascii(plugin.manifest.name) }
+
+    /// Starts it if needed, then asks it to show its window. `done(nil)` = fine, else the problem.
+    func open(_ done: @escaping (String?) -> Void) {
+        if !isRunning {
+            if let p = launch() { done(p); return }
+            described = false
+        }
+        let tm = ThemeManager.shared
+        let appearance = tm.isNative ? "system" : (tm.theme.dark ? "dark" : "light")
+        let run = { [weak self] in
+            self?.request("run", ["capability": "window", "appearance": appearance, "inputs": [:] as [String: Any]], timeout: 10) { _, err in done(err) }
+        }
+        if described { run(); return }
+        request("describe", ["protocol": PluginProtocol.version, "hostVersion": App.version, "appearance": appearance], timeout: 10) { [weak self] res, err in
+            if let e = err { done("It did not answer PhotoLab (\(e))."); self?.shutdown(); return }
+            let proto = (res?["protocol"] as? NSNumber)?.intValue ?? 0
+            if !PluginProtocol.supported.contains(proto) { done("It speaks plugin protocol \(proto), this PhotoLab \(PluginProtocol.version)."); self?.shutdown(); return }
+            self?.described = true
+            App.log.info("PLUGIN-3 \(self?.tag ?? "?") started (version \(ascii(res?["version"] as? String ?? "?")), protocol \(proto))")
+            run()
+        }
+    }
+
+    private func launch() -> String? {
+        let exe = Paths.join(plugin.path, "Contents/MacOS/" + plugin.manifest.executable)
+        guard FileManager.default.isExecutableFile(atPath: exe) else { return "Its program is missing or can\u{2019}t be run." }
+        let p = Process()
+        p.launchPath = exe
+        p.arguments = []
+        let inPipe = Pipe(), outPipe = Pipe()
+        p.standardInput = inPipe
+        p.standardOutput = outPipe
+        p.standardError = FileHandle.nullDevice
+        outPipe.fileHandleForReading.readabilityHandler = { [weak self] h in
+            let d = h.availableData
+            guard let s = self else { return }
+            if d.isEmpty { h.readabilityHandler = nil; return }
+            for m in s.reader.feed(d) { s.handle(m) }
+        }
+        p.terminationHandler = { [weak self] pr in
+            guard let s = self else { return }
+            App.log.info("PLUGIN-4 \(s.tag) ended (status \(pr.terminationStatus))")
+            s.lock.lock()
+            let w = s.waiting
+            s.waiting.removeAll()
+            for (_, f) in s.cancelFlags { f.value = 1 }
+            s.lock.unlock()
+            for (_, f) in w { f(nil, "the plugin ended") }
+        }
+        do {
+            if #available(macOS 10.13, *) { try p.run() } else { p.launch() }
+        } catch {
+            return "macOS did not start it (\(error.localizedDescription))."
+        }
+        proc = p
+        input = inPipe.fileHandleForWriting
+        return nil
+    }
+
+    func shutdown() {
+        guard isRunning else { return }
+        request("shutdown", [:], timeout: 2) { [weak self] _, err in
+            if err != nil { self?.proc?.terminate() }
+        }
+        DispatchQueue.global().asyncAfter(deadline: .now() + 3) { [weak self] in
+            if self?.proc?.isRunning == true { self?.proc?.terminate() }
+        }
+    }
+
+    // MARK: Messages
+
+    private func send(_ obj: [String: Any]) {
+        guard let d = PluginProtocol.encode(obj), let h = input else { return }
+        writeLock.lock()
+        defer { writeLock.unlock() }
+        if isRunning { h.write(d) }
+    }
+
+    private func request(_ method: String, _ params: [String: Any], timeout: Double, _ done: @escaping ([String: Any]?, String?) -> Void) {
+        lock.lock()
+        let id = nextID
+        nextID += 1
+        var finished = false
+        waiting[id] = { r, e in if !finished { finished = true; done(r, e) } }
+        lock.unlock()
+        send(["id": id, "method": method, "params": params])
+        DispatchQueue.global().asyncAfter(deadline: .now() + timeout) { [weak self] in
+            guard let s = self else { return }
+            s.lock.lock()
+            let f = s.waiting.removeValue(forKey: id)
+            s.lock.unlock()
+            f?(nil, "no answer within \(Int(timeout)) s")
+        }
+    }
+
+    private func handle(_ m: [String: Any]) {
+        if let method = m["method"] as? String {
+            let id = m["id"] as? Int
+            let params = m["params"] as? [String: Any] ?? [:]
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in self?.serve(method, id: id, params: params) }
+            return
+        }
+        guard let id = m["id"] as? Int else { return }
+        lock.lock()
+        let f = waiting.removeValue(forKey: id)
+        lock.unlock()
+        if let e = m["error"] as? [String: Any] { f?(nil, e["message"] as? String ?? "failed") } else { f?(m["result"] as? [String: Any] ?? [:], nil) }
+    }
+
+    private func reply(_ id: Int?, _ result: [String: Any]) {
+        guard let id = id else { return }
+        send(["id": id, "result": result])
+    }
+
+    private func fail(_ id: Int?, _ code: String, _ message: String) {
+        guard let id = id else { return }
+        send(["id": id, "error": ["code": code, "message": message]])
+    }
+
+    // MARK: Host services (what a plugin may ask PhotoLab to do)
+
+    /// A path a plugin may have PhotoLab change: absolute, real, not PhotoLab's own folders, not Archives.
+    private func usable(_ p: String) -> Bool {
+        return p.hasPrefix("/") && !p.contains("/../") && !ArchiveCatalog.isArchive(p) && !App.files.isOwned(p)
+    }
+
+    private func strings(_ v: Any?) -> [String]? { return v as? [String] }
+
+    private func serve(_ method: String, id: Int?, params: [String: Any]) {
+        switch method {
+        case "host.log":
+            let t = ascii(params["text"] as? String ?? "")
+            if (params["level"] as? String) == "warn" { App.log.warn("PLUGIN \(tag): \(t)") } else { App.log.info("PLUGIN \(tag): \(t)") }
+
+        case "host.cancel":
+            if let c = params["call"] as? Int { lock.lock(); cancelFlags[c]?.value = 1; lock.unlock() }
+
+        case "host.foldersChanged":
+            let folders = strings(params["folders"]) ?? []
+            DispatchQueue.main.async { NotificationCenter.default.post(name: .findFoldersChanged, object: nil, userInfo: ["folders": folders]) }
+
+        case "host.reveal":
+            guard let p = params["path"] as? String, p.hasPrefix("/") else { fail(id, PluginProtocol.Code.badParams, "path"); return }
+            DispatchQueue.main.async {
+                if let c = (NSApp.delegate as? AppDelegate)?.newWindow(path: Paths.parent(p)), let pane = c.panes.first {
+                    pane.navigate(to: Paths.parent(p), select: [Paths.lastComponent(p)], addHistory: false)
+                    NSApp.activate(ignoringOtherApps: true)
+                }
+            }
+            reply(id, ["ok": true])
+
+        case "host.exif.read":
+            guard let files = strings(params["files"]), let args = strings(params["args"]), files.allSatisfyCompat({ $0.hasPrefix("/") }),
+                PluginProtocol.exifArgsAllowed(args) else {
+                fail(id, PluginProtocol.Code.refused, "only reading ExifTool arguments, with absolute paths"); return
+            }
+            var records: [Any] = []
+            var i = 0
+            while i < files.count {
+                let chunk = Array(files[i..<min(files.count, i + 40)])
+                i += 40
+                if let d = ExifTool.runBatch(["-json"] + args.filter { $0 != "-json" && $0 != "-j" }, files: chunk, timeout: 60 + Double(chunk.count) * 3),
+                    let arr = (try? JSONSerialization.jsonObject(with: d, options: [])) as? [Any] {
+                    records += arr
+                }
+            }
+            reply(id, ["records": records])
+
+        case "host.files.rename":
+            guard let p = params["path"] as? String, let name = params["name"] as? String, usable(p) else {
+                fail(id, PluginProtocol.Code.refused, "not a path a plugin may rename"); return
+            }
+            do {
+                let (np, _) = try App.ops.rename(p, to: name)
+                reply(id, ["path": np])
+            } catch {
+                fail(id, PluginProtocol.Code.failed, (error as? FileOpError)?.description ?? "\(error)")
+            }
+
+        case "host.meta.write":
+            guard let items = params["items"] as? [[String: Any]] else { fail(id, PluginProtocol.Code.badParams, "items"); return }
+            var work: [(image: String, change: MetaChange)] = []
+            for it in items {
+                guard let p = it["path"] as? String, usable(p), let set = it["set"] as? [String: String] else {
+                    fail(id, PluginProtocol.Code.refused, "an item is not a picture a plugin may write"); return
+                }
+                var ch = MetaChange()
+                for (k, v) in set {
+                    guard let f = MetaField(rawValue: k) else { fail(id, PluginProtocol.Code.badParams, "unknown field " + k); return }
+                    ch.set[f] = v
+                }
+                if !ch.isEmpty { work.append((image: p, change: ch)) }
+            }
+            let r = App.ops.writeMetadata(work)
+            reply(id, report(r))
+
+        case "host.files.trash":
+            guard let paths = strings(params["paths"]), paths.allSatisfyCompat({ usable($0) }) else {
+                fail(id, PluginProtocol.Code.refused, "not paths a plugin may remove"); return
+            }
+            let r = App.ops.trash(paths)
+            var failed: [[String: Any]] = []
+            for f in r.failed {
+                var noTrash = false
+                if case .trashUnavailable = f.error { noTrash = true }
+                failed.append(["path": f.path, "why": f.error.description, "noTrash": noTrash])
+            }
+            reply(id, ["done": r.done.map { $0.from }, "failed": failed])
+
+        case "host.files.deletePermanently":
+            // PhotoLab S1: only where there is no Trash, and only after PhotoLab itself asked the user.
+            guard let paths = strings(params["paths"]), !paths.isEmpty, paths.allSatisfyCompat({ usable($0) }) else {
+                fail(id, PluginProtocol.Code.refused, "not paths a plugin may remove"); return
+            }
+            if paths.contains(where: { App.ops.hasTrash($0) }) {
+                fail(id, PluginProtocol.Code.refused, "these can go to the Trash (host.files.trash)"); return
+            }
+            let reason = params["reason"] as? String ?? ""
+            var yes = false
+            DispatchQueue.main.sync {
+                let a = ThemedAlert()
+                a.messageText = "\u{201C}\(plugin.manifest.name)\u{201D} asks to delete \(paths.count) file(s) permanently"
+                var names = paths.prefix(8).map { Paths.lastComponent($0) }.joined(separator: "\n")
+                if paths.count > 8 { names += "\n\u{2026} and \(paths.count - 8) more" }
+                a.informativeText = (reason.isEmpty ? "" : reason + "\n\n") + "They are on a volume without a Trash, so this can\u{2019}t be undone.\n\n" + names
+                a.addButton(withTitle: "Delete Permanently")
+                a.addButton(withTitle: "Keep Them")
+                yes = a.runModal() == .alertFirstButtonReturn
+            }
+            if !yes { reply(id, ["declined": true, "done": [String](), "failed": [[String: Any]]()]); return }
+            let r = App.ops.deleteImmediately(paths)
+            reply(id, ["declined": false, "done": r.done.map { $0.from }, "failed": r.failed.map { ["path": $0.path, "why": $0.error.description] }])
+
+        case "host.files.embedSidecars":
+            guard let pairs = params["pairs"] as? [[String: String]] else { fail(id, PluginProtocol.Code.badParams, "pairs"); return }
+            var list: [(image: String, sidecar: String)] = []
+            for p in pairs {
+                guard let img = p["image"], let sc = p["sidecar"], usable(img), sc.hasPrefix("/") else {
+                    fail(id, PluginProtocol.Code.refused, "not a picture a plugin may write"); return
+                }
+                list.append((image: img, sidecar: sc))
+            }
+            let flag = AtomicInt()
+            if let id = id { lock.lock(); cancelFlags[id] = flag; lock.unlock() }
+            ExifToolPool.shared.hold("plugin")
+            let r = App.ops.embedSidecars(list, isCancelled: { flag.value != 0 }, progress: { [weak self] n, t in
+                guard let id = id else { return }
+                self?.send(["event": "progress", "params": ["call": id, "done": n, "total": t]])
+            })
+            ExifToolPool.shared.release("plugin")
+            if let id = id { lock.lock(); cancelFlags.removeValue(forKey: id); lock.unlock() }
+            reply(id, ["embedded": r.embedded, "failed": r.failed.map { ["path": $0.path, "why": $0.why] }, "notes": r.notes, "cancelled": r.cancelled])
+
+        case "host.sharedText.append":
+            guard let p = params["path"] as? String, let text = params["text"] as? String else { fail(id, PluginProtocol.Code.badParams, "path, text"); return }
+            if App.files.appendSharedToolText(text, to: p) { reply(id, ["ok": true]) } else { fail(id, PluginProtocol.Code.refused, "not a shared file PhotoLab writes") }
+
+        default:
+            fail(id, PluginProtocol.Code.unknownMethod, "unknown method " + method)
+        }
+    }
+
+    private func report(_ r: BatchReport) -> [String: Any] {
+        return ["done": r.done.map { $0.from }, "failed": r.failed.map { ["path": $0.path, "why": $0.error.description] },
+                "notes": r.notes, "cancelled": r.cancelled, "summary": r.dialogSummary]
+    }
+}
+
+/// The Plugins icon: a rounded box holding four smaller boxes (drawn, so it follows the theme).
+enum PluginIcons {
+    static func grid(size: CGFloat = 16) -> NSImage {
+        let img = NSImage(size: NSSize(width: size, height: size), flipped: false) { r in
+            NSColor.black.setStroke()
+            NSColor.black.setFill()
+            let outer = NSBezierPath(roundedRect: r.insetBy(dx: 1, dy: 1), xRadius: size * 0.22, yRadius: size * 0.22)
+            outer.lineWidth = max(1, size / 14)
+            outer.stroke()
+            let pad = size * 0.25, gap = size * 0.1
+            let cell = (size - 2 * pad - gap) / 2
+            for i in 0..<2 { for j in 0..<2 {
+                let rr = NSRect(x: pad + CGFloat(i) * (cell + gap), y: pad + CGFloat(j) * (cell + gap), width: cell, height: cell)
+                NSBezierPath(roundedRect: rr, xRadius: cell * 0.25, yRadius: cell * 0.25).fill()
+            } }
+            return true
+        }
+        img.isTemplate = true
+        return img
+    }
+
+    /// For a plugin without its own icon.
+    static let generic: NSImage = {
+        let s: CGFloat = 64
+        return NSImage(size: NSSize(width: s, height: s), flipped: false) { r in
+            NSColor(calibratedWhite: 0.55, alpha: 1).setFill()
+            NSBezierPath(roundedRect: r.insetBy(dx: 4, dy: 4), xRadius: 14, yRadius: 14).fill()
+            let g = PluginIcons.grid(size: 34)
+            g.isTemplate = false
+            NSGraphicsContext.current?.compositingOperation = .destinationOut
+            g.draw(in: NSRect(x: 15, y: 15, width: 34, height: 34))
+            return true
+        }
+    }()
+}
