@@ -190,3 +190,36 @@ enum NameMatch {
         return Array(scored.prefix(limit).map { $0.1 })
     }
 }
+
+/// Unknown faces of a job, grouped by person (Review Unknown Faces): a face joins the group whose
+/// centre (the mean of its faces' vectors) is within `join` (cosine distance), else starts one.
+struct FaceCluster {
+    var members: [Int] = []
+    var sum: [Float] = []
+    var centre: [Float] = []
+}
+
+enum FaceClustering {
+    static let join: Float = 0.45
+
+    @discardableResult
+    static func add(_ v: [Float], index: Int, to cs: inout [FaceCluster], join: Float = FaceClustering.join) -> Int {
+        var best = -1
+        var bestD: Float = 9
+        for (i, c) in cs.enumerated() {
+            var dot: Float = 0
+            for k in 0..<min(v.count, c.centre.count) { dot += v[k] * c.centre[k] }
+            let d = 1 - dot
+            if d < bestD { bestD = d; best = i }
+        }
+        if best < 0 || bestD >= join {
+            cs.append(FaceCluster(members: [index], sum: v, centre: v))
+            return cs.count - 1
+        }
+        cs[best].members.append(index)
+        for k in 0..<min(v.count, cs[best].sum.count) { cs[best].sum[k] += v[k] }
+        let n = cs[best].sum.reduce(0) { $0 + $1 * $1 }.squareRoot()
+        cs[best].centre = n > 0 ? cs[best].sum.map { $0 / n } : cs[best].sum
+        return best
+    }
+}

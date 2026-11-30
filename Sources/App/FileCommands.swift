@@ -1237,6 +1237,7 @@ extension BrowserPane {
         if pics >= 2 && pics <= 4 { m.addItem(menuItem("Compare \(pics) Pictures", #selector(compareSelected(_:)))) }
         if pics >= 1 && !isFTP && !ArchiveCatalog.isArchive(currentPath) {      // PhotoLab P22
             m.addItem(menuItem(pics == 1 ? "Identify Faces" : "Identify Faces in \(pics) Pictures", #selector(identifyFacesInSelection(_:))))
+            m.addItem(menuItem("Review Unknown Faces", #selector(reviewUnknownFaces(_:))))
             m.addItem(menuItem("Goodbye Drill", #selector(goodbyeDrillSelection(_:))))
             m.addItem(menuItem("Teach Goodbye Drill (Bad Shots)", #selector(teachGoodbyeDrill(_:))))
         }

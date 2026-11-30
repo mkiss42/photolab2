@@ -224,6 +224,21 @@ final class FaceSelfTest {
               Set(u.keys) == [7, 9] && uFew.isEmpty && Set(t1.keys) == [10] && t2.isEmpty,
               "\(u) \(uFew) \(t1) \(t2)")
 
+        // ---- Review Unknown Faces: faces grouped by person.
+        var cseed: UInt64 = 99
+        let pa = randomVector(&cseed), pb = randomVector(&cseed)
+        func near(_ v: [Float], _ k: Float) -> [Float] {
+            let n = randomVector(&cseed)
+            let m = zip(v, n).map { $0 + k * $1 }
+            let l = m.reduce(0) { $0 + $1 * $1 }.squareRoot()
+            return m.map { $0 / l }
+        }
+        var cs: [FaceCluster] = []
+        let order = [near(pa, 0.5), near(pb, 0.5), near(pa, 0.5), near(pa, 0.5), near(pb, 0.5), randomVector(&cseed)]
+        for (i, v) in order.enumerated() { FaceClustering.add(v, index: i, to: &cs) }
+        check("T-FACE-26", "unknown faces grouped by person (3 of one, 2 of another, 1 stranger)",
+              cs.map { $0.members } == [[0, 2, 3], [1, 4], [5]], "\(cs.map { $0.members })")
+
         // ---- Export / Import PhotoLab Data.
         let local: [String: Any] = ["ingest.presets": ["A": 1], "photoSort": "name", "faces.origin": "MAC-ONE", "NSWindow Frame X": "1 2 3 4"]
         let imported: [String: Any] = ["ingest.presets": ["A": 2], "photoSort": "name", "goodbye.mark": 8, "faces.origin": "MAC-TWO",

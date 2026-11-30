@@ -1,5 +1,28 @@
 # Changes
 
+## 1.0.0-alpha.53 — faces on the preview; Review Unknown Faces
+
+- Faces on the preview: F in the preview (or Faces > Faces on the Preview, ticked while on) marks the
+  faces of the picture shown with their names; unknown ones get a dashed box and "?". It costs no
+  extra reads: the picture the preview already holds is analysed, once per file (the last 400 are
+  remembered, so arrowing back is instant). The boxes follow zoom and pan. Naming a face anywhere
+  makes the preview work its names out again.
+- Faces > Review Unknown Faces (also right-click pictures): a folder or the selection is read once and
+  the faces nobody is named for are grouped by person, the biggest groups first. Each row: the
+  clearest 10 faces, how many pictures, the closest person in the face database as a suggestion
+  ("Bob? (0.58)" - Return takes it). Click a face that does not belong to leave it out (Option-click
+  shows its picture in PhotoLab). Name stores the group's best 10 faces for that name; Skip hides the
+  row. "Also add the name to the pictures' Persons Shown" writes it too (added; pictures that already
+  have it are not written). Faces under detection score 0.6 or very small are left out.
+- Face Self-Test T-FACE-26 (grouping).
+
+Test checklist (4 minutes):
+[ ] 1  Open the preview on a picture with known people, press F: names on the faces; arrow on and
+       back - instant. Z to zoom: the boxes follow. F again: gone.
+[ ] 2  Faces > Review Unknown Faces on a job folder: groups appear as it reads. Name a group; the next
+       groups' suggestions update. Leave a wrong face out before naming.
+[ ] 3  With "Also add the name to Persons Shown": Edit Metadata on one of them shows the name.
+
 ## 1.0.0-alpha.52 — less disk and network I/O after stars, colour classes and metadata
 
 - A picture that already has what you ask for (red on a red picture, the same stars, the same

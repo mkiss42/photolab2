@@ -20,6 +20,10 @@ final class PreviewCanvas: NSView {
     private var dragFrom: NSPoint?
     var onNeedsDetail: (() -> Void)?
     var onZoomChange: (() -> Void)?
+    /// PhotoLab P22: the picture was placed again (zoom, pan, size) - the faces drawn over it follow.
+    var onPlaced: (() -> Void)?
+    /// Where the picture is, in this view's coordinates (top-left origin).
+    var pictureFrame: CGRect { return refSize.width > 0 ? picture.frame : .zero }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -76,6 +80,7 @@ final class PreviewCanvas: NSView {
 
     private var finalKnown = false
     var hasPicture: Bool { return image != nil }
+    var currentImage: CGImage? { return image }
 
     /// The size the full picture will have (from the file's header): the frame is laid out at
     /// that size from now on, and every smaller version is stretched into it - Z goes straight
@@ -121,6 +126,7 @@ final class PreviewCanvas: NSView {
         picture.position = CGPoint(x: bounds.midX - dx, y: bounds.midY - dy)
         CATransaction.commit()
         onZoomChange?()
+        onPlaced?()
     }
 
     override func layout() { super.layout(); realize() }

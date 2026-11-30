@@ -149,6 +149,7 @@ final class FaceDatabaseManager: NSWindowController, NSWindowDelegate, NSTableVi
     // MARK: Data
 
     func reload(keep: String? = nil) {
+        PreviewFaces.shared.forgetAll()      // names may have changed
         dbField.stringValue = Faces.shared.databaseName
         let db = Faces.shared.db
         all = db.livePeople

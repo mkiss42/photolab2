@@ -27,6 +27,9 @@ final class FastPreview: NSObject, NSWindowDelegate {
     private let imageView = PreviewImageView()
     /// PhotoLab: pictures are shown on the zoomable canvas (imageView only lays out the viewer area).
     private let canvas = PreviewCanvas(frame: .zero)
+    /// PhotoLab P22: faces and names over the picture (F, or Faces > Faces on the Preview).
+    private let faceOverlay = FaceOverlayView()
+    private var facesKey = ""
     private var currentEntry: FileEntry?
     private let caption = makeLabel("")
     private let note = makeLabel("")
@@ -177,7 +180,9 @@ final class FastPreview: NSObject, NSWindowDelegate {
         note.lineBreakMode = .byWordWrapping
         canvas.onNeedsDetail = { [weak self] in self?.loadDetail() }
         canvas.onZoomChange = { [weak self] in self?.updateZoomCaption() }
-        for v in [imageView, canvas, caption, note] as [NSView] {
+        canvas.onPlaced = { [weak self] in self?.faceOverlay.needsDisplay = true }
+        faceOverlay.picture = { [weak self] in self?.canvas.pictureFrame ?? .zero }
+        for v in [imageView, canvas, faceOverlay, caption, note] as [NSView] {
             content.addSubview(v)
             v.translatesAutoresizingMaskIntoConstraints = false
         }
@@ -190,6 +195,10 @@ final class FastPreview: NSObject, NSWindowDelegate {
             canvas.leadingAnchor.constraint(equalTo: imageView.leadingAnchor),
             canvas.trailingAnchor.constraint(equalTo: imageView.trailingAnchor),
             canvas.bottomAnchor.constraint(equalTo: imageView.bottomAnchor),
+            faceOverlay.topAnchor.constraint(equalTo: canvas.topAnchor),
+            faceOverlay.leadingAnchor.constraint(equalTo: canvas.leadingAnchor),
+            faceOverlay.trailingAnchor.constraint(equalTo: canvas.trailingAnchor),
+            faceOverlay.bottomAnchor.constraint(equalTo: canvas.bottomAnchor),
             caption.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 10),
             caption.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -10),
             caption.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -6),
@@ -313,6 +322,8 @@ final class FastPreview: NSObject, NSWindowDelegate {
         currentEntry = e
         detailLoaded = nil
         canvas.newPicture()
+        faceOverlay.faces = []
+        facesKey = ""
         captionBase = ""
         let finalKey = "\(e.path)|\(e.size)|\(e.modified)"
         if let fs = finalSizes[finalKey] { canvas.setFinalSize(fs) }
@@ -590,9 +601,35 @@ final class FastPreview: NSObject, NSWindowDelegate {
     private func showImage(_ img: NSImage?, note text: String?, isFull: Bool = false) {
         hideViewers()
         imageView.image = nil
-        if let i = img, let cg = i.cgImage(forProposedRect: nil, context: nil, hints: nil) { canvas.setImage(cg, isFull: isFull) }
+        if let i = img, let cg = i.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+            canvas.setImage(cg, isFull: isFull)
+            facesFor(cg, isFull: isFull)
+        }
         note.stringValue = text ?? ""
         note.isHidden = text == nil
+    }
+
+    // MARK: PhotoLab P22: faces on the preview
+
+    func toggleFaces() {
+        PreviewFaces.on = !PreviewFaces.on
+        faceOverlay.faces = []
+        facesKey = ""
+        if PreviewFaces.on, let img = canvas.currentImage { facesFor(img, isFull: true) }
+        App.log.info("PREVIEW faces \(PreviewFaces.on ? "on" : "off")")
+    }
+
+    /// The faces of the picture on screen - from the version the preview already holds (no reads).
+    /// A small first version (an embedded thumbnail) waits for the bigger one.
+    private func facesFor(_ cg: CGImage, isFull: Bool) {
+        guard PreviewFaces.on, let e = currentEntry, max(cg.width, cg.height) >= 700 || isFull else { return }
+        let key = "\(e.path)|\(e.size)|\(e.modified)"
+        if facesKey == key { return }
+        facesKey = key
+        PreviewFaces.shared.analyse(cg, key: key) { [weak self] faces in
+            guard let s = self, s.facesKey == key else { return }
+            s.faceOverlay.faces = faces
+        }
     }
 
     // MARK: PhotoLab zoom (Z, double-click, Cmd +/-/0 while the preview shows a picture)
@@ -605,6 +642,7 @@ final class FastPreview: NSObject, NSWindowDelegate {
         let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
         let ch = event.charactersIgnoringModifiers?.lowercased() ?? ""
         if flags.isEmpty && ch == "z" { canvas.toggleZoom(); return true }
+        if flags.isEmpty && ch == "f" { toggleFaces(); return true }
         if flags == .command && ch == "0" { canvas.fit(); return true }
         if flags.isEmpty && ch == "d", let e = currentEntry, PhotoFormats.isRaw(e.name) { decodeFullRAW(e); return true }
         return false
@@ -632,6 +670,7 @@ final class FastPreview: NSObject, NSWindowDelegate {
                 s.detailLoaded = e.path
                 s.canvas.setFinalSize(CGSize(width: cg.width, height: cg.height))
                 s.canvas.setImage(cg, isFull: true)
+                s.facesFor(cg, isFull: true)
                 s.captionBase = base + "  \u{00B7}  RAW developed by macOS \(cg.width)\u{00D7}\(cg.height)"
                 s.caption.stringValue = s.captionBase
                 s.updateZoomCaption()

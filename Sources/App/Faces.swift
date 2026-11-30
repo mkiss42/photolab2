@@ -101,6 +101,7 @@ final class Faces: NSObject {
         databaseName = name
         dbStore = nil
         dbLock.unlock()
+        PreviewFaces.shared.forgetAll()
         App.log.info("FACES database switched (\(name == "faces" ? "main" : "other"))")
     }
 
@@ -120,6 +121,12 @@ final class Faces: NSObject {
         let win = NSMenuItem(title: "Show Faces Window", action: #selector(showWindow(_:)), keyEquivalent: "")
         win.target = self
         m.addItem(win)
+        let pf = NSMenuItem(title: "Faces on the Preview", action: #selector(togglePreviewFaces(_:)), keyEquivalent: "")
+        pf.target = self
+        m.addItem(pf)
+        let rv = NSMenuItem(title: "Review Unknown Faces", action: #selector(showReview(_:)), keyEquivalent: "")
+        rv.target = self
+        m.addItem(rv)
         let cam = NSMenuItem(title: "Identify from Camera", action: #selector(identifyFromCamera(_:)), keyEquivalent: "")
         cam.target = self
         m.addItem(cam)
@@ -168,6 +175,13 @@ final class Faces: NSObject {
     @objc func showDatabaseManager(_ sender: Any?) { FaceDatabaseManager.show() }
     @objc func showGoodbyeDrill(_ sender: Any?) { GoodbyeDrillWindow.show(folder: Faces.frontFolder) }
     @objc func showTrainings(_ sender: Any?) { TrainingsWindow.show() }
+    @objc func togglePreviewFaces(_ sender: Any?) { FastPreview.shared.toggleFaces() }
+
+    @objc func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(togglePreviewFaces(_:)) { item.state = PreviewFaces.on ? .on : .off }
+        return true
+    }
+    @objc func showReview(_ sender: Any?) { FaceReviewWindow.show(folder: Faces.frontFolder) }
     @objc func showAutoTag(_ sender: Any?) { FaceToolWindow.show(.autoTag, folder: Faces.frontFolder) }
     @objc func showSorter(_ sender: Any?) { FaceToolWindow.show(.sorter, folder: Faces.frontFolder) }
     @objc func showGrabber(_ sender: Any?) { FaceToolWindow.show(.grabber, folder: Faces.frontFolder) }
@@ -372,6 +386,7 @@ final class Faces: NSObject {
     /// Name a face (store it for that person). On the faces queue.
     func name(_ f: IdentifiedFace, as name: String, source: String) -> FaceMatch {
         db.addFace(person: name, vector: f.face.vector, source: source, box: f.face.box, score: f.face.score)
+        PreviewFaces.shared.forgetAll()
         App.log.info("FACES named a face (\(source.hasPrefix("/") ? "file" : source))")
         return identify(f.face, db)
     }

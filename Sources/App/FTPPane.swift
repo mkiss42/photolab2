@@ -1129,7 +1129,7 @@ extension BrowserPane {
                                               "newFolder:", "newFolderWithSelection:", "openInTerminal:", "paste:", "renameSelected:",
                                               "showPackageContents:", "trashSelected:", "quickLook:", "addToSidebar:",
                                               "openInContactSheet:", "openInContactSheetRecursive:", "copyInfoAsText:",
-                                              "identifyFacesInSelection:", "goodbyeDrillSelection:", "teachGoodbyeDrill:"]
+                                              "identifyFacesInSelection:", "goodbyeDrillSelection:", "teachGoodbyeDrill:", "reviewUnknownFaces:"]
 }
 
 
