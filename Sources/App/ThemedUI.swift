@@ -126,13 +126,50 @@ final class ThemedAlert: NSObject {
         icon.image = NSApp.applicationIconImage
         icon.imageScaling = .scaleProportionallyUpOrDown
 
+        let textWidth = max(360, min(620, (accessoryView?.frame.width ?? 0)))
         let title = NSTextField(wrappingLabelWithString: messageText)
         title.font = NSFont.boldSystemFont(ofSize: 14)
         title.textColor = tm.text
-        let info = NSTextField(wrappingLabelWithString: informativeText)
-        info.font = NSFont.systemFont(ofSize: 12)
-        info.textColor = tm.secondaryText
-        info.isSelectable = true
+        title.preferredMaxLayoutWidth = textWidth
+        // alpha.44 (user): the text is measured at the width it is shown in (it was cut off: the dialog
+        // took its height from a narrower guess). Text taller than about half the screen scrolls inside
+        // the dialog, so the buttons always stay on screen.
+        let infoFont = NSFont.systemFont(ofSize: 12)
+        let measured = ceil((informativeText as NSString).boundingRect(
+            with: NSSize(width: textWidth - 4, height: CGFloat.greatestFiniteMagnitude),
+            options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: infoFont]).height) + 6
+        let screenH = (NSApp.keyWindow?.screen ?? NSScreen.main)?.visibleFrame.height ?? 800
+        let maxInfo = max(160, screenH * 0.5)
+        let info: NSView
+        if measured > maxInfo {
+            let sv = NSScrollView()
+            sv.hasVerticalScroller = true
+            sv.drawsBackground = false
+            sv.borderType = .noBorder
+            let tv = NSTextView(frame: NSRect(x: 0, y: 0, width: textWidth, height: maxInfo))
+            tv.isEditable = false
+            tv.isSelectable = true
+            tv.drawsBackground = false
+            tv.font = infoFont
+            tv.textColor = tm.secondaryText
+            tv.string = informativeText
+            tv.textContainerInset = NSSize(width: 0, height: 2)
+            tv.textContainer?.lineFragmentPadding = 2
+            tv.isVerticallyResizable = true
+            tv.autoresizingMask = [.width]
+            tv.textContainer?.widthTracksTextView = true
+            sv.documentView = tv
+            sv.heightAnchor.constraint(equalToConstant: maxInfo).isActive = true
+            info = sv
+        } else {
+            let label = NSTextField(wrappingLabelWithString: informativeText)
+            label.font = infoFont
+            label.textColor = tm.secondaryText
+            label.isSelectable = true
+            label.preferredMaxLayoutWidth = textWidth
+            label.heightAnchor.constraint(greaterThanOrEqualToConstant: measured).isActive = true
+            info = label
+        }
         info.isHidden = informativeText.isEmpty
 
         var textViews: [NSView] = [title, info]
@@ -157,7 +194,6 @@ final class ThemedAlert: NSObject {
         buttonRow.spacing = 10
         for b in buttons { b.widthAnchor.constraint(greaterThanOrEqualToConstant: 84).isActive = true }
 
-        let textWidth = max(360, min(620, (accessoryView?.frame.width ?? 0)))
         for v in [edge, icon, textStack, buttonRow] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             content.addSubview(v)

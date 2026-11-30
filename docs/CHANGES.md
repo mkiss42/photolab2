@@ -1,5 +1,18 @@
 # Changes
 
+## 1.0.0-alpha.44 — dialogs show their whole message
+
+- A dialog's message could be cut off at the bottom (seen in the report after dropping files into a
+  locked folder): the dialog took its height from a narrower guess of the text. The text is now
+  measured at the width it is shown in. A message taller than about half the screen scrolls inside
+  the dialog, so its buttons always stay on screen. (All PhotoLab dialogs.)
+
+Test checklist (2 minutes):
+[ ] 1  About says 1.0.0-alpha.44.
+[ ] 2  Drag 50+ files into a locked folder (Get Info > Locked): the report shows all its lines, the
+       last one "The full list is in the log ...", and OK below it.
+[ ] 3  Any other dialog (e.g. Move to Trash of a folder on a share): nothing cut off.
+
 ## 1.0.0-alpha.43 — drag items out of an open folder into its parent
 
 - List view, as in Finder: on a folder's row only its icon and name take a drop into that folder.
