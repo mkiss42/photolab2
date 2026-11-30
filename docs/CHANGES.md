@@ -1,5 +1,18 @@
 # Changes
 
+## 1.0.0-alpha.43 — drag items out of an open folder into its parent
+
+- List view, as in Finder: on a folder's row only its icon and name take a drop into that folder.
+  Dropping on the rest of the row (the blank part after the name, or another column) puts the items
+  in the folder that row is in. So the contents of an open folder can be dragged out into its parent
+  by dropping them next to the folder's name (before, that counted as the same folder: nothing).
+
+Test checklist (2 minutes):
+[ ] 1  About says 1.0.0-alpha.43.
+[ ] 2  Open a folder's triangle, drag two of its files onto the blank part of the folder's own row,
+       right of its name: the whole list (or the parent row) lights up; drop: they move up one level.
+[ ] 3  Drag a file onto another folder's name: it goes into that folder, as before.
+
 ## 1.0.0-alpha.42 — Faces window columns all showing; name suggestions
 
 - Faces window: the three columns now open as equal thirds, all showing (alpha.37 could open with

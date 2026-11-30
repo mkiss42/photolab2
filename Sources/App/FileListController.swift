@@ -1609,10 +1609,36 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
         return (path, nil)
     }
 
+    /// alpha.42 (user), as in Finder: on a folder's row only its icon and name take a drop into it; the
+    /// rest of the row (after the name, other columns) is the folder that row is in - so items of an
+    /// open folder can be dragged out into its parent by dropping next to the folder.
+    private func refined(_ t: (dest: String, onItem: FileNode?), item: Any?, info: NSDraggingInfo) -> (dest: String, onItem: FileNode?)? {
+        guard let n = item as? FileNode, t.onItem === n, FileDrag.isDropFolder(n.entry) else { return t }
+        let p = table.convert(FileDrag.location(info), from: nil)
+        let row = table.row(forItem: n)
+        let col = table.column(at: p)
+        guard row >= 0, col >= 0 else { return t }
+        var onName = false
+        if table.tableColumns[col].identifier.rawValue == "name",
+            let cell = table.view(atColumn: col, row: row, makeIfNecessary: false) as? NSTableCellView {
+            let q = cell.convert(p, from: table)
+            var end = cell.bounds.maxX
+            if let tf = cell.textField {
+                let w = tf.attributedStringValue.size().width
+                end = min(tf.frame.maxX, tf.frame.minX + w) + 6
+            }
+            onName = q.x <= end
+        }
+        if onName { return t }
+        if let parent = n.parent { return (parent.path, parent) }
+        return resultsMode ? nil : (path, nil)
+    }
+
     func outlineView(_ outlineView: NSOutlineView, validateDrop info: NSDraggingInfo, proposedItem item: Any?,
                      proposedChildIndex index: Int) -> NSDragOperation {
         lastDropHover = Date()
-        guard let target = dropDestination(item: item, childIndex: index) else { return [] }
+        guard let first = dropDestination(item: item, childIndex: index),
+            let target = refined(first, item: item, info: info) else { return [] }
         let op = FileDrag.operation(info, sources: FileDrag.paths(info), dest: target.dest)
         if op.isEmpty { return [] }
         // Highlight the whole folder row, or the whole list for the list's own folder.
@@ -1621,6 +1647,7 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
     }
 
     func outlineView(_ outlineView: NSOutlineView, acceptDrop info: NSDraggingInfo, item: Any?, childIndex index: Int) -> Bool {
+        // The item is the one validateDrop set (already refined).
         guard let target = dropDestination(item: item, childIndex: index) else { return false }
         let sources = FileDrag.paths(info)
         let op = FileDrag.operation(info, sources: sources, dest: target.dest)
