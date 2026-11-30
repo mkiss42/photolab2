@@ -168,7 +168,8 @@ enum Prefs {
 
     /// "list", "grid" (thumbnails) or "photo" (photography mode).
     static var viewMode: String {
-        get { let v = d.string(forKey: Key.viewMode) ?? "list"; return ["list", "grid", "photo"].contains(v) ? v : "list" }
+        // alpha.51 (user): the plain thumbnail view is gone - a saved "grid" opens as Contact Sheet.
+        get { let v = d.string(forKey: Key.viewMode) ?? "list"; return v == "grid" ? "photo" : (["list", "photo"].contains(v) ? v : "list") }
         set { d.set(newValue, forKey: Key.viewMode) }
     }
 

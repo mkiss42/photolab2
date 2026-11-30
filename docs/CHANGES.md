@@ -1,5 +1,23 @@
 # Changes
 
+## 1.0.0-alpha.51 — one picture view, called Contact Sheet
+
+- The plain thumbnail view is gone (user): a pane is a List or a Contact Sheet. The view buttons have
+  two parts; View > as List is Cmd-1, as Contact Sheet is Cmd-2 (with no picture selected, as before).
+  A window or tab saved in the thumbnail view opens as Contact Sheet.
+- "Photography Mode" is called "Contact Sheet" everywhere: the View menu, the view button's tip, the
+  Settings tab (Settings > Contact Sheet) and its texts, Keys, ExifTool Behavior, the logs.
+- The PDF made from the pictures is now "Make PDF" on the Contact Sheet bar and File > Make Contact
+  Sheet PDF, so the two can't be mixed up.
+- For Find's author: the thumbnail view's code (ThumbnailGrid without photoMode) stays; it is just not
+  offered any more. Prefs / saved states map "grid" to "photo".
+
+Test checklist (2 minutes):
+[ ] 1  About says 1.0.0-alpha.51. The view buttons: two (list, camera). Cmd-1 list, Cmd-2 Contact Sheet.
+[ ] 2  View menu: "as List", "as Contact Sheet"; no thumbnails view. Settings: a "Contact Sheet" tab.
+[ ] 3  Contact Sheet bar: "Make PDF" makes the PDF as before. File > Make Contact Sheet PDF too.
+[ ] 4  Search the menus and Settings for "Photography": none left.
+
 ## 1.0.0-alpha.50 — Turnover QC: Prepare for Archive
 
 - When every problem of a job is resolved, Prepare for Archive (bottom right, or in the summary)

@@ -1048,7 +1048,7 @@ final class ThumbnailGrid: NSView {
         }
         FileDrag.photoDrag = photoMode ? Set(idx.map { entries[$0].path }) : nil
         FileDrag.photoDragFolders = photoMode ? (onFolderNames?() ?? [:]) : [:]
-        App.log.info("DRAG \(items.count) item(s) from the thumbnail view" + (photoMode ? " (Photography: XMP sidecars go along)" : ""))
+        App.log.info("DRAG \(items.count) item(s) from the contact sheet" + (photoMode ? " (XMP sidecars go along)" : ""))
         let session = beginDraggingSession(with: items, event: event, source: self)
         FileDrag.addFilenames(session.draggingPasteboard, idx.map { entries[$0].path })
     }
@@ -1143,7 +1143,7 @@ final class ThumbnailGrid: NSView {
                                     82: 0, 83: 1, 84: 2, 85: 3, 86: 4, 87: 5, 88: 6, 89: 7, 91: 8]
         guard let n = digit[event.keyCode] else { return false }
         // 1.0.0-alpha.26 (user): nothing selected - Cmd-1/2/3 switch views, as everywhere else.
-        if f == .command && (1...3).contains(n) && selectedPaths.isEmpty { return false }
+        if f == .command && (1...2).contains(n) && selectedPaths.isEmpty { return false }   // alpha.51: two views
         func matches(_ m: String) -> Bool {
             switch m {
             case "cmd": return f == .command

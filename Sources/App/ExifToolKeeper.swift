@@ -42,6 +42,6 @@ enum ExifToolKeeper {
             for p in photoPanes { ExifToolPool.shared.release("pane " + p) }
             ExifToolPool.shared.release("PhotoLab")
         }
-        Log.shared?.info("ExifTool behaviour: \(["with PhotoLab", "with Photography Mode", "only when needed"][ExifToolPool.mode.rawValue]), \(ExifToolPool.count) at a time, idle stop \(Prefs.exifToolIdleMinutes) min")
+        Log.shared?.info("ExifTool behaviour: \(["with PhotoLab", "with Contact Sheet", "only when needed"][ExifToolPool.mode.rawValue]), \(ExifToolPool.count) at a time, idle stop \(Prefs.exifToolIdleMinutes) min")
     }
 }

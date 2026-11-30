@@ -70,7 +70,7 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
     private var moveLater: ThemedButton!
     let closeButton = NSButton(title: "", target: nil, action: nil)
     private(set) var isFocused = false
-    let viewButtons = NSSegmentedControl(images: [ViewIcons.list, ViewIcons.grid, ViewIcons.camera],
+    let viewButtons = NSSegmentedControl(images: [ViewIcons.list, ViewIcons.camera],   // alpha.51: List, Contact Sheet
                                          trackingMode: .selectOne, target: nil, action: nil)
     var searchEngine: SearchEngine?
     var lastSummary: SearchSummary?
@@ -304,8 +304,7 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
         viewButtons.controlSize = .small
         viewButtons.segmentStyle = .texturedRounded
         viewButtons.setToolTip("as List (Cmd-1)", forSegment: 0)
-        viewButtons.setToolTip("as Thumbnails (Cmd-2)", forSegment: 1)
-        viewButtons.setToolTip("Photography Mode (Cmd-3)", forSegment: 2)
+        viewButtons.setToolTip("as Contact Sheet (Cmd-2)", forSegment: 1)
         viewButtons.translatesAutoresizingMaskIntoConstraints = false
         pathBar.delegate = self
         navStack.translatesAutoresizingMaskIntoConstraints = false
@@ -718,8 +717,9 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
     }
 
     /// Put back a saved view mode without changing the default for new windows.
-    func restoreViewMode(_ m: String) {
-        guard ["list", "grid", "photo"].contains(m), m != viewMode else { return }
+    func restoreViewMode(_ mode: String) {
+        let m = mode == "grid" ? "photo" : mode      // alpha.51: the thumbnail view is gone
+        guard ["list", "photo"].contains(m), m != viewMode else { return }
         viewMode = m
         applyViewMode(focus: false)
     }

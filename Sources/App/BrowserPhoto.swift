@@ -100,8 +100,7 @@ extension BrowserPane {
 
     @objc func viewButtonClicked(_ sender: Any?) {
         switch viewButtons.selectedSegment {
-        case 1: setViewMode("grid")
-        case 2: setViewMode("photo")
+        case 1: setViewMode("photo")
         default: setViewMode("list")
         }
     }
@@ -115,7 +114,7 @@ extension BrowserPane {
             stopRecursive(reload: true)
         }
         let gridOn = viewMode != "list"
-        viewButtons.selectedSegment = viewMode == "photo" ? 2 : (gridOn ? 1 : 0)
+        viewButtons.selectedSegment = gridOn ? 1 : 0
         list.scroll.isHidden = gridOn
         gridScroll.isHidden = !gridOn
         photoBar.isHidden = !gridOn
@@ -145,7 +144,8 @@ extension BrowserPane {
         if list.groupSets != sets { list.groupSets = sets; list.regroup(); updateStatus() }
     }
 
-    func setViewMode(_ m: String) {
+    func setViewMode(_ mode: String) {
+        let m = mode == "grid" ? "photo" : mode      // alpha.51 (user): no plain thumbnail view
         if viewMode == m || isContactSheet { return }
         rememberScroll()
         viewMode = m
@@ -155,7 +155,7 @@ extension BrowserPane {
     }
 
     @objc func viewAsList(_ sender: Any?) { setViewMode("list") }
-    @objc func viewAsThumbnails(_ sender: Any?) { setViewMode("grid") }
+    @objc func viewAsThumbnails(_ sender: Any?) { setViewMode("photo") }
     @objc func viewPhotography(_ sender: Any?) { setViewMode("photo") }
 
     // PhotoLab: while the preview shows a picture, Cmd = / Cmd - zoom it instead.

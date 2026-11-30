@@ -114,7 +114,7 @@ final class PhotoSelfTest {
                 return PhotoSort.sorted(es, by: k, descending: d, facts: facts).map { $0.name }.joined(separator: " ")
             }
             let byName = order(.filename, false), byTime = order(.captureTime, false), byRating = order(.rating, true)
-            check("T-PHOTO-59", "Photography sort: natural filenames (DSC_2 before DSC_10), folders first; capture time and rating, unknown last",
+            check("T-PHOTO-59", "Contact Sheet sort: natural filenames (DSC_2 before DSC_10), folders first; capture time and rating, unknown last",
                   byName == "Sub A_1.JPG DSC_1.NEF dsc_2.NEF DSC_10.NEF" && byTime == "Sub A_1.JPG DSC_10.NEF DSC_1.NEF dsc_2.NEF"
                     && byRating == "Sub A_1.JPG DSC_10.NEF DSC_1.NEF dsc_2.NEF",
                   "name [\(byName)] time [\(byTime)] rating [\(byRating)]")

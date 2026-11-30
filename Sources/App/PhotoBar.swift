@@ -75,7 +75,7 @@ final class PhotoBar: FillView, NSTextFieldDelegate {
         fixedWidth[ObjectIdentifier(sizeSlider)] = 110
         sizeSlider.toolTip = "Thumbnail size (Cmd-Plus / Cmd-Minus)"
         // Proper push buttons (they read as buttons, not text).
-        let sheet = NSButton(title: "Contact Sheet", target: self, action: #selector(contactSheet(_:)))
+        let sheet = NSButton(title: "Make PDF", target: self, action: #selector(contactSheet(_:)))   // alpha.51: the mode is "Contact Sheet" now
         sheet.toolTip = "Save the shown (or selected) pictures as a PDF contact sheet"
         let compare = NSButton(title: "Compare", target: self, action: #selector(compare(_:)))
         compare.toolTip = "Show 2 to 4 selected pictures side by side"
@@ -125,7 +125,7 @@ final class PhotoBar: FillView, NSTextFieldDelegate {
         sortMenu.bezelStyle = .texturedRounded
         sortMenu.controlSize = .small
         sortMenu.font = NSFont.systemFont(ofSize: 11)
-        sortMenu.toolTip = "Sort the pictures (Photography mode has its own order; the list view keeps its own)"
+        sortMenu.toolTip = "Sort the pictures (Contact Sheet has its own order; the list view keeps its own)"
         refreshSortMenu()
         filterViews = [sortMenu, subfoldersButton, formatPopup, stars, dots, textField, rateMenu, template, meta, sheet, compare]
         status.lineBreakMode = .byTruncatingTail
@@ -259,7 +259,7 @@ final class PhotoBar: FillView, NSTextFieldDelegate {
     @objc private func sortKeyPicked(_ sender: NSMenuItem) {
         guard let raw = sender.representedObject as? String, let k = PhotoSortKey(rawValue: raw) else { return }
         Prefs.photoSort = k
-        App.log.info("Photography sort: \(k.rawValue)")
+        App.log.info("Contact Sheet sort: \(k.rawValue)")
         sortChanged()
     }
 

@@ -26,7 +26,7 @@ struct ContactSheetOptions {
     static func ask(count: Int, title: String) -> ContactSheetOptions? {
         let d = UserDefaults.standard
         let a = ThemedAlert()
-        a.messageText = "Contact sheet of \(ContactSheetLayout.plural(count, "picture"))"
+        a.messageText = "Contact sheet PDF of \(ContactSheetLayout.plural(count, "picture"))"
         a.informativeText = "Saved as a PDF in the current folder (a new file; nothing is overwritten), then opened in Adobe Acrobat."
         let cols = NSPopUpButton(frame: .zero, pullsDown: false)
         cols.addItems(withTitles: (1...12).map { "\($0)" })
@@ -59,7 +59,7 @@ struct ContactSheetOptions {
         stack.spacing = 8
         stack.frame = NSRect(x: 0, y: 0, width: 380, height: 120)
         a.accessoryView = stack
-        a.addButton(withTitle: "Make Contact Sheet")
+        a.addButton(withTitle: "Make PDF")
         a.addButton(withTitle: "Cancel")
         if a.runModal() != .alertFirstButtonReturn { return nil }
         var o = ContactSheetOptions()
