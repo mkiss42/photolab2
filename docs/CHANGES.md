@@ -1,5 +1,29 @@
 # Changes
 
+## 1.0.0-alpha.52 — less disk and network I/O after stars, colour classes and metadata
+
+- A picture that already has what you ask for (red on a red picture, the same stars, the same
+  caption) is not written at all. The writer decides on the values it reads fresh from the file just
+  before (not on what the screen shows: someone else may have changed the file on the share), so a
+  second picture-full of "red" costs one small read, no write, no read-back, no check. The status says
+  "already so". The colour's xmp:Label is part of the test (kept in step, P11).
+- After a write, only the pictures written have their details read again. Before, the whole folder's
+  were looked at again after every star or colour (a sidecar check per picture on the share).
+- A picture whose metadata was rewritten keeps its saved thumbnail (the cache entry is renamed to the
+  file's new date - same pixels); before, every recoloured JPEG had its thumbnail read from the file again.
+- Changing a setting no longer reads every open folder again; only showing / hiding hidden files does.
+  Other settings sort and draw the rows again from memory.
+- Photo Self-Test T-PHOTO-64 (safety): the same colour twice leaves the file untouched; a real change
+  keeps the cached thumbnail.
+
+Test checklist (3 minutes):
+[ ] 1  Select 20 red pictures on a share, press red again: "already so - nothing written"; the log has
+       "METADATA already so" lines and no "IN PLACE" / "TIMING" write for them.
+[ ] 2  Make 3 of 300 pictures green: only those 3 get the writing ring; the rest of the sheet does not
+       flicker or show "Reading details".
+[ ] 3  Recolour a JPEG: its thumbnail stays (no grey box while it is made again).
+[ ] 4  Settings: change a colour class name: the open panes do not show their loading state.
+
 ## 1.0.0-alpha.51 — one picture view, called Contact Sheet
 
 - The plain thumbnail view is gone (user): a pane is a List or a Contact Sheet. The view buttons have

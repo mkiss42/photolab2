@@ -583,7 +583,7 @@ enum MetaPlan {
     static func readTags(for t: MetaTarget) -> [String] {
         var iptc = false
         if case .embedded(let i) = t.kind { iptc = i }
-        var tags = ["-XMP-xmp:Rating", "-XMP-photomech:ColorClass"]
+        var tags = ["-XMP-xmp:Rating", "-XMP-photomech:ColorClass", "-XMP-xmp:Label"]
         for f in MetaField.all {
             tags.append("-" + f.xmp)
             if iptc, let i = f.iptc { tags.append("-" + i) }
@@ -642,6 +642,17 @@ enum MetaPlan {
     static func currentColorClass(in rec: [String: Any]) -> Int {
         let s = values(rec["XMP-photomech:ColorClass"]).first ?? ""
         return Int(String(s.prefix(while: { $0 >= "0" && $0 <= "9" }))) ?? 0
+    }
+
+    /// alpha.51: does the file already have what the change asks for (so it need not be written)? The
+    /// same test as the check after a write, plus the xmp:Label kept in step with the colour class (P11).
+    static func unchanged(_ c: MetaChange, current rec: [String: Any], target t: MetaTarget) -> Bool {
+        guard !rec.isEmpty, verify(c, readBack: rec, target: t) == nil else { return false }
+        if let cc = c.colorClass, places(for: t).xmp {
+            let want = labelName(max(0, min(8, cc))) ?? ""
+            if (values(rec["XMP-xmp:Label"]).first ?? "") != want { return false }
+        }
+        return true
     }
 
     /// Does the record read back after writing match the change? nil = yes, else the first difference.

@@ -5,7 +5,7 @@ import AppKit
 import CoreServices
 
 enum App {
-    static let version = "1.0.0-alpha.51"   // must match VERSION (the build checks: E-BUILD-14)
+    static let version = "1.0.0-alpha.52"   // must match VERSION (the build checks: E-BUILD-14)
     static var files: AppFiles!
     static var log: Log!
     static var ops: FileOperations!
@@ -70,6 +70,11 @@ enum App {
         themes = ThemeStore(files: files)
         previews = PreviewCache(files: files, limitBytes: Int64(Prefs.maintenancePolicy.previewLimitMB) * 1_048_576)
         thumbs = PreviewCache(files: files, limitBytes: 1 << 30, folder: "Thumbs")
+        // alpha.51: a picture whose metadata we rewrote keeps its saved thumbnails (same pixels).
+        FileOperations.metadataRewritten = { path, old, new in
+            App.thumbs?.restamp(path: path, keys: [256, 512, 768, 1024].map { path + "|\($0)" }, from: old, to: new)
+            App.previews?.restamp(path: path, keys: [path], from: old, to: new)
+        }
         BulkLister.install()   // fast folder listing (getattrlistbulk); readdir + lstat if it can't be used
         indexes = IndexStore(files: files, folder: Paths.join(files.supportDir, "Indexes"))
         maintenance = Maintenance(files: files, previews: previews, indexes: indexes, journal: journal)

@@ -21,10 +21,12 @@ final class PhotoFactsStore {
 
     /// Load facts for `entries`. `onBatch` gets newly known facts (main thread), `onDone` when finished.
     /// Starting a new load cancels the previous one.
-    func load(_ entries: [FileEntry], onBatch: @escaping ([String: PhotoFacts], Int, Int) -> Void, onDone: @escaping () -> Void) {
-        running.value += 1
-        let token = running.value
-        let flag = running
+    /// separate: a small read of its own (the pictures just written) that neither stops nor is stopped by
+    /// the folder's read.
+    func load(_ entries: [FileEntry], separate: Bool = false, onBatch: @escaping ([String: PhotoFacts], Int, Int) -> Void, onDone: @escaping () -> Void) {
+        let flag = separate ? AtomicInt() : running
+        if !separate { running.value += 1 }
+        let token = flag.value
         let photos = entries.filter { $0.kind == .file && PhotoFormats.isImage($0.name) }
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             guard let s = self else { return }

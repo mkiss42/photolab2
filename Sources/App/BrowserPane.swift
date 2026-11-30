@@ -45,6 +45,8 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
     var photoFactsFolder = ""
     /// After a rating/metadata change: read the facts again without blanking the stars meanwhile.
     var keepFactsOnReload = false
+    /// alpha.51: the hidden-files setting the folder was last read with (other settings need no read).
+    var lastShowHidden = Prefs.showHidden
     /// alpha.35: a re-sort by a detail is due (details coming in).
     var sortRefreshPending = false
     var sortObserver: NSObjectProtocol?
@@ -624,6 +626,15 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
                 s.list.folderSizeOptionChanged()
                 return
             }
+            // alpha.51 (user: no needless IO): most settings change only how things look - the rows are
+            // sorted and drawn again from memory. Only showing / hiding hidden files reads the folder again.
+            if s.lastShowHidden == Prefs.showHidden {
+                s.list.resort()
+                s.list.table.reloadData()
+                s.refreshGrid()
+                return
+            }
+            s.lastShowHidden = Prefs.showHidden
             s.list.reload(showHidden: Prefs.showHidden)
         })
     }

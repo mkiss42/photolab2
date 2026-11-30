@@ -173,6 +173,8 @@ enum ConflictChoice {
 /// Outcome of a multi-item operation: what happened to each item.
 struct BatchReport {
     var done: [(from: String, to: String)] = []
+    /// alpha.51: files that already had the values asked for - not written at all.
+    var unchanged: [String] = []
     var skipped: [String] = []
     var failed: [(path: String, error: FileOpError)] = []
     var notes: [String] = []
@@ -1290,6 +1292,10 @@ final class FileOperations {
     /// Each picture with its own change (Find & Replace in metadata; Undo).
     /// `transfer` (0.18.2): the Copies window's progress (pictures and bytes done, notes as they come);
     /// `isCancelled`: checked before each group - pictures already done stay done (each is complete).
+    /// alpha.51: called after a picture's metadata was rewritten (its size / date changed, its pixels did
+    /// not), so cached thumbnails can follow it instead of being made again from the file.
+    static var metadataRewritten: ((String, (Int64, Double), (Int64, Double)) -> Void)?
+
     func writeMetadata(_ items: [(image: String, change: MetaChange)], progress: ((Int, Int) -> Void)? = nil,
                        transfer: TransferProgress? = nil, isCancelled: () -> Bool = { false }) -> BatchReport {
         Activity.shared.begin(.fileOperation)
@@ -1441,6 +1447,34 @@ final class FileOperations {
             }
             let existing = group.filter { $0.t.kind != .sidecarNew }.map { $0.t.file }
             let before = existing.isEmpty ? [:] : timed("old values", existing.count) { readValues(existing) }
+            // alpha.51 (user): a file that already has these values (red on a red picture) is not written,
+            // copied, read back or checked - its values were just read above, fresh from the disk (the
+            // screen can be out of date: other people change files on the share).
+            group = group.filter { w in
+                guard w.t.kind != .sidecarNew, let rec = before[w.t.file], MetaPlan.unchanged(w.change, current: rec, target: w.t) else { return true }
+                report.unchanged.append(w.t.file)
+                finished += 1
+                log("METADATA already so, not written: \(w.t.file)")
+                return false
+            }
+            if group.isEmpty { continue }
+            // The pictures' own size and date before they are changed (their cached thumbnails follow them).
+            var stampBefore: [String: (Int64, Double)] = [:]
+            if FileOperations.metadataRewritten != nil {
+                for w in group where w.t.kind != .sidecarNew && w.t.kind != .sidecarExisting {
+                    var e: Int32 = 0
+                    if let st = Sys.lstatInfo(w.t.file, &e) { stampBefore[w.t.file] = (st.size, st.modified) }
+                }
+            }
+            defer {
+                let written = stampBefore.isEmpty ? [] : Set(report.done.map { $0.to })
+                for (f, old) in stampBefore where written.contains(f) {
+                    var e: Int32 = 0
+                    if let st = Sys.lstatInfo(f, &e), st.size != old.0 || st.modified != old.1 {
+                        FileOperations.metadataRewritten?(f, old, (st.size, st.modified))
+                    }
+                }
+            }
             // 0.18.8 "Faster: change the metadata in place" (Settings): only the metadata part of the file is
             // written. What can't be done that way (or doesn't check out) goes the normal way below.
             if MetaPlan.inPlace {

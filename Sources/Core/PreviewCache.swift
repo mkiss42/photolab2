@@ -52,6 +52,16 @@ final class PreviewCache {
         return Sys.exists(Paths.join(dir, PreviewCache.key(path: path, size: size, modified: modified)))
     }
 
+    /// alpha.51: a picture whose metadata was rewritten keeps its saved thumbnails / previews (same pixels,
+    /// new size or date): the saved files are renamed to the new stamp (local renames, nothing read).
+    func restamp(path: String, keys: [String], from old: (Int64, Double), to new: (Int64, Double)) {
+        for k in keys {
+            let a = Paths.join(dir, PreviewCache.key(path: k, size: old.0, modified: old.1))
+            let b = Paths.join(dir, PreviewCache.key(path: k, size: new.0, modified: new.1))
+            if Sys.exists(a) && !Sys.exists(b) { _ = files.moveOwned(a, b) }
+        }
+    }
+
     func put(_ data: Data, path: String, size: Int64, modified: Double) {
         let p = Paths.join(dir, PreviewCache.key(path: path, size: size, modified: modified))
         _ = files.makeDir(dir)

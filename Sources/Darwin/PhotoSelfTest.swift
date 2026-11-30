@@ -637,6 +637,35 @@ final class PhotoSelfTest {
             if let u = nr.undo { _ = try? ops.undo(u) }
             let leftovers = files.list(root).filter { $0.hasSuffix("_original") || $0.hasSuffix(".tmp") }
             check("T-PHOTO-15", "ExifTool made no backup or temp files", leftovers.isEmpty, "\(leftovers)", safety: true)
+            // alpha.51 (user): a picture that already has the colour is not written again; one that changes
+            // keeps its cached thumbnail (renamed to the new size / date, not made again from the file).
+            var c3 = MetaChange()
+            c3.colorClass = 3
+            let first = ops.writeMetadata([rate], change: c3)
+            var e0: Int32 = 0
+            let st1 = Sys.lstatInfo(rate, &e0)
+            let again = ops.writeMetadata([rate], change: c3)
+            let st2 = Sys.lstatInfo(rate, &e0)
+            let tc = PreviewCache(files: files, limitBytes: 1 << 20, folder: "TestThumbs")
+            if let s1 = st1 { tc.put(Data([1, 2, 3, 4]), path: rate + "|256", size: s1.size, modified: s1.modified) }
+            var moved: (String, (Int64, Double), (Int64, Double))? = nil
+            let keepHook = FileOperations.metadataRewritten
+            FileOperations.metadataRewritten = { p, o, n in
+                moved = (p, o, n)
+                tc.restamp(path: p, keys: [p + "|256"], from: o, to: n)
+            }
+            var c4 = MetaChange()
+            c4.colorClass = 4
+            let changed = ops.writeMetadata([rate], change: c4)
+            FileOperations.metadataRewritten = keepHook
+            let st3 = Sys.lstatInfo(rate, &e0)
+            let thumbFollowed = st3.map { tc.get(path: rate + "|256", size: $0.size, modified: $0.modified) != nil } ?? false
+            check("T-PHOTO-64", "the same colour again is not written (file untouched); a real change keeps the cached thumbnail",
+                  first.failed.isEmpty && again.done.isEmpty && again.unchanged.count == 1 && st1?.modified == st2?.modified && st1?.size == st2?.size &&
+                  changed.done.count == 1 && moved?.0 == rate && thumbFollowed,
+                  "again done \(again.done.count) unchanged \(again.unchanged.count) changed \(changed.done.count) moved \(moved != nil) thumb \(thumbFollowed)",
+                  safety: true)
+            _ = tc.clear()
         } else {
             check("T-PHOTO-13", "bundled ExifTool available", false, "not found inside PhotoLab.app and not installed")
         }

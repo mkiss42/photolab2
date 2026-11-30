@@ -489,7 +489,7 @@ enum XMPEditor {
             if f == .dateCreated || f == .copyrightMarked { vals = vals.map { f.canonical($0) } }
             if f.isList { out[f.xmp] = vals as Any } else if let v = vals.first { out[f.xmp] = v as Any }
         }
-        for (p, k) in [(rating, "XMP-xmp:Rating"), (colorClass, "XMP-photomech:ColorClass")] {
+        for (p, k) in [(rating, "XMP-xmp:Rating"), (colorClass, "XMP-photomech:ColorClass"), (label, "XMP-xmp:Label")] {
             guard let occ = clean(p.ns, p.local) else { return nil }
             if let o = occ.first {
                 guard let v = values(o) else { return nil }

@@ -669,12 +669,47 @@ extension BrowserPane {
         photoBar.status.stringValue = stillWriting > 0 ? "Writing \(stillWriting) in the background\u{2026}"
             : (r.failed.isEmpty ? "\(title): \(r.done.count) written and checked" : "\(title): \(r.failed.count) failed")
         if stillWriting > 0 && r.failed.isEmpty { return }      // the stars already show; read again at the end
-        InspectorController.clearMemory()
-        keepFactsOnReload = true
-        photoFactsFolder = ""
-        refreshGrid()
+        if r.unchanged.count > 0 && r.done.isEmpty && r.failed.isEmpty {
+            photoBar.status.stringValue = "\(title): already so - nothing written"
+        }
+        refreshFacts(afterWriting: r)
         updateInspector()
         if owner && (!r.failed.isEmpty || r.notes.contains { $0.contains("hidden") || $0.contains("could not") }) { showReport(title, r) }
+    }
+
+    /// alpha.51 (user): after a write only the pictures written (and those whose write failed) have their
+    /// details read again - before, the whole folder's were checked again (a sidecar look per picture on
+    /// the share) after every star or colour.
+    func refreshFacts(afterWriting r: BatchReport) {
+        let files = r.done.map { $0.to } + r.done.map { $0.from } + r.failed.map { $0.path }
+        guard !files.isEmpty else { return }
+        InspectorController.clearMemory()
+        let known = { (n: String) in PhotoFormats.isImage(n) || PhotoFormats.isSidecar(n) }
+        // A sidecar written stands for the pictures of its name.
+        var bases = Set<String>(), direct = Set<String>()
+        for f in files where !f.isEmpty {
+            if PhotoFormats.isSidecar(Paths.lastComponent(f)) {
+                bases.insert(Paths.join(Paths.parent(f), FaceWalk.baseName(Paths.lastComponent(f), known: known)).lowercased())
+            } else {
+                direct.insert(f)
+            }
+        }
+        var want: [FileEntry] = []
+        for e in list.rootEntries where e.kind == .file && PhotoFormats.isImage(e.name) && !PhotoFormats.isSidecar(e.name) {
+            let b = Paths.join(Paths.parent(e.path), FaceWalk.baseName(e.name, known: known)).lowercased()
+            if direct.contains(e.path) || bases.contains(b) { want.append(e) }
+        }
+        guard !want.isEmpty else { refreshGrid(); return }
+        PhotoFactsStore.shared.forget(want.map { $0.path })
+        PhotoFactsStore.shared.load(want, separate: true, onBatch: { [weak self] got, _, _ in
+            guard let s = self else { return }
+            for (k, v) in got { s.photoFacts[k] = v }
+        }, onDone: { [weak self] in
+            guard let s = self else { return }
+            s.grid.facts = s.photoFacts
+            if s.photoFilter.needsFacts || Prefs.photoSort.needsFacts { s.refreshGrid() } else { s.grid.needsDisplay = true }
+            FastPreview.shared.refreshCaption()
+        })
     }
 
     /// After a metadata write: Undo, the pictures' details read again, a report only if something failed.
@@ -688,13 +723,11 @@ extension BrowserPane {
             var st = "\(title): \(r.done.count) written and checked"
             if !r.skipped.isEmpty { st += ", \(r.skipped.count) skipped" }
             if r.cancelled { st += " (stopped)" }
+            if !r.unchanged.isEmpty { st += ", \(r.unchanged.count) already so" }
             s.photoBar.status.stringValue = r.failed.isEmpty ? st : "\(title): \(r.failed.count) failed"
-            InspectorController.clearMemory()
-            // Read the details again (ratings from sidecars and files) without blanking them meanwhile.
-            s.keepFactsOnReload = true
-            s.photoFactsFolder = ""
+            // alpha.51: the details of the pictures written are read again - not the whole folder's.
             StallWatch.mark("after writing metadata: refreshing the thumbnails")
-            s.refreshGrid()
+            s.refreshFacts(afterWriting: r)
             StallWatch.mark("after writing metadata: Info panel (\(s.selection.count) selected)")
             s.updateInspector()
             let attention = !r.failed.isEmpty || r.notes.contains { $0.contains("hidden") || $0.contains("could not") }
