@@ -170,6 +170,37 @@ final class AppFiles {
         return Sys.exists(path) ? path : nil
     }
 
+    /// PhotoLab data export: a folder of PhotoLab's own made into a zip next to it (ditto, as Finder's
+    /// Compress). Both inside PhotoLab's folders; the caller copies the zip out with copyVerified.
+    func zipOwned(_ folder: String, to zip: String) -> Bool {
+        guard isOwned(folder), isOwned(zip), !Sys.exists(zip) else { return false }
+        #if os(macOS)
+        let p = Process()
+        p.launchPath = "/usr/bin/ditto"
+        p.arguments = ["-c", "-k", "--norsrc", folder, zip]
+        p.launch()
+        p.waitUntilExit()
+        return p.terminationStatus == 0 && Sys.exists(zip)
+        #else
+        return false
+        #endif
+    }
+
+    /// PhotoLab data import: a zip unpacked into a new folder of PhotoLab's own (its temporary folder).
+    func unzipToOwned(_ zip: String, into folder: String) -> Bool {
+        guard isOwned(folder), !Sys.exists(folder), makeDir(folder) else { return false }
+        #if os(macOS)
+        let p = Process()
+        p.launchPath = "/usr/bin/ditto"
+        p.arguments = ["-x", "-k", zip, folder]
+        p.launch()
+        p.waitUntilExit()
+        return p.terminationStatus == 0
+        #else
+        return false
+        #endif
+    }
+
     /// Test support: rename inside Find's own folders.
     @discardableResult
     func moveOwned(_ from: String, _ to: String) -> Bool {

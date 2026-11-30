@@ -1218,6 +1218,7 @@ extension BrowserPane {
         if pics >= 1 && !isFTP && !ArchiveCatalog.isArchive(currentPath) {      // PhotoLab P22
             m.addItem(menuItem(pics == 1 ? "Identify Faces" : "Identify Faces in \(pics) Pictures", #selector(identifyFacesInSelection(_:))))
             m.addItem(menuItem("Goodbye Drill", #selector(goodbyeDrillSelection(_:))))
+            m.addItem(menuItem("Teach Goodbye Drill (Bad Shots)", #selector(teachGoodbyeDrill(_:))))
         }
         if !list.resultsMode {
             m.addItem(menuItem("New Folder with Selection (\(sel.count) Item\(sel.count == 1 ? "" : "s"))", #selector(newFolderWithSelection(_:))))

@@ -20,6 +20,12 @@ struct GoodbyeSettings: Codable, Equatable {
     var brightLimit: Float = 0.05       // share of pixels burnt out (>= 250)
     var minFace: Float = 0              // faces narrower than this share of the picture are left out
     var names: [String] = []            // empty: everyone
+    var unusual = true                  // unusual for that person (GoodbyeJudge)
+    var unusualLevel = 1                // 0 loose, 1 normal, 2 strict
+    var training: String? = nil         // a saved training's name
+
+    /// How far outside a person's usual (robust z) counts as unusual.
+    var unusualLimit: Float { return unusual ? [6, 4.5, 3.5][max(0, min(2, unusualLevel))] : 0 }
 
     static var saved: GoodbyeSettings {
         get {

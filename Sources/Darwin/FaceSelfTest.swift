@@ -193,6 +193,47 @@ final class FaceSelfTest {
               s1 == ["Bill Example", "Billie Jo Example", "Ann Billings", "Bob Bill Smith"] && s2 == ["Bob Bill Smith"] && s3.isEmpty,
               "\(s1) \(s2) \(s3)")
 
+        // ---- The Goodbye Drill over a job: unusual for that person, a training.
+        func gface(_ open: Float, _ name: String) -> DrillFace {
+            var f = DrillFace()
+            f.geometry = [open, 0.9, 0, 0.02, 1.3, 0.4, 0.3, 0.3, 0, 0, 0]
+            f.eye = 0.3
+            f.name = name
+            return f
+        }
+        var jobPics: [DrillPicture] = (0..<12).map { i in
+            DrillPicture(path: "/Volumes/Share/Job/\(i).jpg", members: [], faces: [gface(0.05 + Float(i % 3) * 0.01, "Bob Example")], meanLuma: 120, burnt: 0)
+        }
+        jobPics[7].faces[0].geometry[0] = 0.6              // mouth wide open mid-word
+        jobPics[9].faces[0].geometry[3] = -0.25            // corners pulled down (grimace)
+        var ds = GoodbyeSettings()
+        let u = GoodbyeJudge.decide(jobPics, ds, unusualLimit: ds.unusualLimit, training: nil)
+        var few = Array(jobPics.prefix(5)); few[2].faces[0].geometry[0] = 0.6
+        let uFew = GoodbyeJudge.decide(few, ds, unusualLimit: ds.unusualLimit, training: nil)  // too few frames to say
+        ds.unusual = false
+        var tr = GoodbyeTraining(name: "Bob")
+        tr.person = "Bob Example"
+        var g10 = jobPics[10].faces[0].geometry; g10[1] = 1.15; g10[4] = 1.5      // wide mouth + jaw: odd, but under the limit
+        jobPics[10].faces[0].geometry = g10
+        tr.examples = [GoodbyeTraining.Example(picture: "bad.jpg", geometry: g10.enumerated().map { $0.offset == 1 ? $0.element + 0.02 : $0.element },
+                                               clip: nil, thumb: nil, added: 0)]
+        let t1 = GoodbyeJudge.decide(jobPics, ds, unusualLimit: 0, training: tr)
+        tr.person = "Ann Example"
+        let t2 = GoodbyeJudge.decide(jobPics, ds, unusualLimit: 0, training: tr)        // a training for someone else
+        check("T-FACE-24", "Goodbye Drill: a mouth unusual for that person goes (not with too few frames); a training finds a face like its bad shots, only for its person",
+              Set(u.keys) == [7, 9] && uFew.isEmpty && Set(t1.keys) == [10] && t2.isEmpty,
+              "\(u) \(uFew) \(t1) \(t2)")
+
+        // ---- Export / Import PhotoLab Data.
+        let local: [String: Any] = ["ingest.presets": ["A": 1], "photoSort": "name", "faces.origin": "MAC-ONE", "NSWindow Frame X": "1 2 3 4"]
+        let imported: [String: Any] = ["ingest.presets": ["A": 2], "photoSort": "name", "goodbye.mark": 8, "faces.origin": "MAC-TWO",
+                                       "NSWindow Frame X": "9", "recentFolders": ["/Volumes/Share/Job"]]
+        let cmp = DataTransfer.compare(local: local, imported: imported).map { "\($0.key)=\($0.status.rawValue)" }
+        check("T-FACE-25", "data import: this Mac's own settings never come in (face identity, windows, recents); new / same / different found",
+              cmp == ["goodbye.mark=new", "ingest.presets=different", "photoSort=same"] &&
+              DataTransfer.exportable(local).keys.sorted() == ["ingest.presets", "photoSort"] &&
+              DataTransfer.importedName("Bob", taken: ["bob", "bob (imported)"]) == "Bob (imported 2)", "\(cmp)")
+
         // ---- The engine (CI gives the models and InsightFace's test picture).
         let ver = FaceEngine.runtimeVersion
         check("T-FACE-10", "the face engine (onnxruntime) is in this build", ver != nil, "no onnxruntime")

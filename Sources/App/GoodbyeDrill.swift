@@ -1,7 +1,11 @@
 // GoodbyeDrill.swift  (PhotoLab P24, PLAN.md section 4)
-// The Goodbye Drill: goes through pictures and marks the ones to say goodbye to - closed eyes first
-// (the face tool's Tag on Ingest), and, when turned on, looking away, no sharp face, too dark / too
-// bright (GoodbyeRules.swift). For everyone, or only for the people named.
+// The Goodbye Drill: goes through pictures and marks the obviously bad ones, so the stills director has
+// fewer to go through for her selects (it never picks good ones). Untrained it uses closed eyes (the
+// face tool's Tag on Ingest), "unusual for that person" (mouth mid-word, tongue, grimace: each person
+// against their own other frames in the job - GoodbyeModel.swift) and, when turned on, looking away,
+// no sharp face, too dark / too bright. A saved training (GoodbyeTrainings.swift, e.g. "Bob") makes it
+// better: faces more like that training's bad shots than like the person's usual go too.
+// For everyone, or only for the people named.
 // Pictures: a folder (sub-folders too), the selection of a pane (right-click > Goodbye Drill), and
 // "Keep watching" picks up new pictures as they arrive (a card being ingested, tethering, FTP): the
 // folder is looked at every 5 seconds (FSEvents miss changes made by other Macs on a share), and a
@@ -68,6 +72,35 @@ final class GoodbyeDrillWindow: NSWindowController, NSWindowDelegate, NSTableVie
     private let brightField = NSTextField()
     private let minFaceField = NSTextField()
     private let markPopup = NSPopUpButton()
+    private let unusualBox = NSButton(checkboxWithTitle: "Unusual for that person (mouth mid-word, tongue out, grimace...):", target: nil, action: nil)
+    private let unusualLevel = NSPopUpButton()
+    private let trainingPopup = NSPopUpButton()
+
+    /// The Trainings window changed the list.
+    static func trainingsChanged() { current?.fillTrainings() }
+
+    private func fillTrainings() {
+        let keep = trainingPopup.titleOfSelectedItem
+        trainingPopup.removeAllItems()
+        trainingPopup.addItem(withTitle: "None (untrained)")
+        for t in TrainingStore.all() { trainingPopup.addItem(withTitle: t.name) }
+        trainingPopup.menu?.addItem(NSMenuItem.separator())
+        trainingPopup.addItem(withTitle: "Manage Trainings\u{2026}")
+        if let k = keep, trainingPopup.item(withTitle: k) != nil, !k.hasPrefix("Manage") { trainingPopup.selectItem(withTitle: k) }
+    }
+
+    @objc private func trainingChosen(_ sender: Any?) {
+        if trainingPopup.indexOfSelectedItem == trainingPopup.numberOfItems - 1 {
+            trainingPopup.selectItem(at: 0)
+            TrainingsWindow.show()
+        }
+    }
+
+    private var chosenTraining: GoodbyeTraining? {
+        let i = trainingPopup.indexOfSelectedItem
+        guard i > 0, i < trainingPopup.numberOfItems - 1, let n = trainingPopup.titleOfSelectedItem else { return nil }
+        return TrainingStore.named(n)
+    }
     private let goButton = NSButton(title: "Go!", target: nil, action: nil)
     private let stopButton = NSButton(title: "Stop", target: nil, action: nil)
     private let unmarkButton = NSButton(title: "Unmark Selected", target: nil, action: nil)
@@ -129,6 +162,12 @@ final class GoodbyeDrillWindow: NSWindowController, NSWindowDelegate, NSTableVie
         blur.toolTip = "Marks the picture when none of its faces is sharp. The values are shown in the list's tooltips - measure a few sharp and soft shots first."
         expo.toolTip = "Brightness 0-255 over the whole picture; burnt out = share of pixels at 250 or more."
         minFaceField.toolTip = "Faces narrower than this % of the picture's width are left out (people far in the background). 0 = every face."
+        unusualLevel.addItems(withTitles: ["Loose (only the wildest)", "Normal", "Strict (marks more)"])
+        unusualBox.toolTip = "Each person is compared with their own other frames in the job (8 or more of them): the mouth's shape from the face's 68 points, and with the CLIP model how the face looks."
+        trainingPopup.target = self
+        trainingPopup.action = #selector(trainingChosen(_:))
+        trainingPopup.toolTip = "A saved training: a few bad shots it learns from (Faces > Goodbye Drill, Manage Trainings, or right-click pictures > Teach Goodbye Drill)."
+        fillTrainings()
         markPopup.addItem(withTitle: "Only list them")
         for (i, n) in Prefs.colorClassNames.enumerated() { markPopup.addItem(withTitle: "Colour class \(i + 1): \(n)") }
         for (b, s) in [(goButton, #selector(go(_:))), (stopButton, #selector(stop(_:))), (unmarkButton, #selector(unmark(_:)))] {
@@ -142,10 +181,11 @@ final class GoodbyeDrillWindow: NSWindowController, NSWindowDelegate, NSTableVie
             row([watch, NSView()]),
             row([label("Whose faces:"), everyone, onlyNames, namesField]),
             row([eyes, small(eyeField), label("(face tool: 0.25)"), NSView(), label("Leave out faces under"), small(minFaceField, 40), label("% wide")]),
+            row([unusualBox, unusualLevel, NSView()]),
             row([away, small(yawField, 40), label("degrees"), NSView()]),
             row([blur, small(sharpField), NSView()]),
             row([expo, small(darkField, 40), label(") or too bright (burnt out over"), small(brightField, 40), label("%)"), NSView()]),
-            row([label("Mark them:"), markPopup, NSView()]),
+            row([label("Training:"), trainingPopup, NSView(), label("Mark them:"), markPopup]),
             row([goButton, stopButton]),
         ]
         let top = NSStackView(views: [head, sep] + rows)
@@ -220,6 +260,9 @@ final class GoodbyeDrillWindow: NSWindowController, NSWindowDelegate, NSTableVie
         namesField.stringValue = s.names.joined(separator: ", ")
         (s.names.isEmpty ? everyone : onlyNames).state = .on
         namesField.isEnabled = !s.names.isEmpty
+        unusualBox.state = s.unusual ? .on : .off
+        unusualLevel.selectItem(at: s.unusualLevel)
+        if let t = s.training, trainingPopup.item(withTitle: t) != nil { trainingPopup.selectItem(withTitle: t) }
         let mark = UserDefaults.standard.object(forKey: "goodbye.mark") as? Int ?? 8
         markPopup.selectItem(at: max(0, min(mark, markPopup.numberOfItems - 1)))
     }
@@ -238,6 +281,9 @@ final class GoodbyeDrillWindow: NSWindowController, NSWindowDelegate, NSTableVie
         s.brightLimit = num(brightField, 5) / 100
         s.minFace = num(minFaceField, 0) / 100
         s.names = onlyNames.state == .on ? FaceWalk.names(namesField.stringValue) : []
+        s.unusual = unusualBox.state == .on
+        s.unusualLevel = unusualLevel.indexOfSelectedItem
+        s.training = chosenTraining?.name
         return s
     }
 
@@ -338,7 +384,7 @@ final class GoodbyeDrillWindow: NSWindowController, NSWindowDelegate, NSTableVie
         GoodbyeSettings.saved = s
         let mark = markPopup.indexOfSelectedItem
         UserDefaults.standard.set(mark, forKey: "goodbye.mark")
-        guard s.closedEyes || s.lookAway || s.blurry || s.exposure else { FaceWindow.alert("Nothing to look for", "Tick at least one rule."); return }
+        guard s.closedEyes || s.lookAway || s.blurry || s.exposure || s.unusual || s.training != nil else { FaceWindow.alert("Nothing to look for", "Tick at least one rule."); return }
         let root = folderField.stringValue.trimmingCharacters(in: .whitespaces)
         let pics = selection
         if pics.isEmpty {
@@ -353,6 +399,7 @@ final class GoodbyeDrillWindow: NSWindowController, NSWindowDelegate, NSTableVie
             if !missing.isEmpty { FaceWindow.alert("Not in the face database: \(missing.joined(separator: ", "))", "Type the names as the Database Manager shows them."); return }
         }
         let keepWatching = watch.state == .on && pics.isEmpty
+        let training = chosenTraining
         running = true
         stopFlag.value = 0
         goButton.title = keepWatching ? "Watching\u{2026}" : "Working\u{2026}"
@@ -361,7 +408,7 @@ final class GoodbyeDrillWindow: NSWindowController, NSWindowDelegate, NSTableVie
         table.reloadData()
         progress.doubleValue = 0
         DispatchQueue.global(qos: .userInitiated).async {
-            let msg = self.run(root: root, pictures: pics, settings: s, mark: mark, watch: keepWatching)
+            let msg = self.run(root: root, pictures: pics, settings: s, mark: mark, watch: keepWatching, training: training)
             DispatchQueue.main.async {
                 self.running = false
                 self.goButton.title = "Go!"
@@ -371,14 +418,18 @@ final class GoodbyeDrillWindow: NSWindowController, NSWindowDelegate, NSTableVie
         }
     }
 
-    /// Off the main thread.
-    private func run(root: String, pictures: [String], settings s: GoodbyeSettings, mark: Int, watch: Bool) -> String {
+    /// Off the main thread. Every picture is analysed once; the judgement looks at the whole job (a
+    /// person's frames are compared with each other), so it is made again as pictures come in - every
+    /// 25 pictures, at the end, and in every watching round. A picture once marked stays marked.
+    private func run(root: String, pictures: [String], settings s: GoodbyeSettings, mark: Int, watch: Bool, training: GoodbyeTraining?) -> String {
         let stop = { self.stopFlag.value != 0 }
         var seen = Set<String>()
         var sizes: [String: Int64] = [:]             // watching: size at the last look
         var done = 0, marked = 0, problems = 0
-        var listed = 0
+        var job: [DrillPicture] = []
+        var decided = Set<Int>()                     // pictures in the list (and marked)
         let known = { (n: String) in PhotoFormats.isImage(n) || PhotoFormats.isSidecar(n) }
+        let useClip = ClipEngine.modelPath(faceModels: Faces.shared.modelsDir) != nil
 
         func groupsNow() -> [FaceGroup] {
             if !pictures.isEmpty {
@@ -395,6 +446,24 @@ final class GoodbyeDrillWindow: NSWindowController, NSWindowDelegate, NSTableVie
                                    isSidecar: { PhotoFormats.isSidecar($0) }, stop: stop)
         }
 
+        /// The judgement over everything so far; new goodbyes are marked and listed.
+        func judge() {
+            let why = GoodbyeJudge.decide(job, s, unusualLimit: s.unusualLimit, training: training)
+            for i in why.keys.sorted() where !decided.contains(i) {
+                decided.insert(i)
+                let p = job[i]
+                let pics = p.members.filter { PhotoFormats.isImage(Paths.lastComponent($0)) && !PhotoFormats.isSidecar(Paths.lastComponent($0)) }
+                if mark > 0 {
+                    var c = MetaChange()
+                    c.colorClass = mark
+                    let r = BackgroundMetaWriter.shared.queue.sync { App.ops.writeMetadata(pics, change: c) }
+                    if r.failed.isEmpty { marked += 1 } else { problems += 1 }
+                }
+                let hit = Hit(path: p.path, members: pics, reasons: why[i] ?? [])
+                DispatchQueue.main.async { self.hits.append(hit); self.table.reloadData() }
+            }
+        }
+
         repeat {
             let all = groupsNow().filter { !seen.contains($0.primary) }
             var ready: [FaceGroup] = []
@@ -406,43 +475,30 @@ final class GoodbyeDrillWindow: NSWindowController, NSWindowDelegate, NSTableVie
                 ready.append(g)
             }
             if !ready.isEmpty { DispatchQueue.main.async { self.progress.maxValue = Double(done + ready.count) } }
-            for g in ready {
+            for (k, g) in ready.enumerated() {
                 if stop() { break }
                 seen.insert(g.primary)
                 say("[\(done + 1)\(watch ? "" : " of \(ready.count)")] \(Paths.lastComponent(g.primary))")
-                // Everyone is compared with everyone; "only these people" then picks their faces (the closest person decides).
-                let res = Faces.shared.analyze(FaceWorkItem(id: 0, path: g.primary, screen: false))
+                // Everyone is compared with everyone; "only these people" then picks their faces.
+                let res = Faces.shared.analyze(FaceWorkItem(id: 0, path: g.primary, screen: false), clip: useClip)
                 if res.engineMissing { return res.error ?? "The face engine could not start." }
                 done += 1
                 let d = done
                 DispatchQueue.main.async { self.progress.doubleValue = Double(d) }
                 if res.error != nil { problems += 1; continue }
-                let pw = Float(res.picture?.width ?? 1)
-                let faces = res.faces.map { f -> GoodbyeFace in
-                    GoodbyeFace(eye: f.face.eyeLeft < 0 ? -1 : min(f.face.eyeLeft, f.face.eyeRight),
-                                yaw: f.face.pose.count == 3 ? f.face.pose[1] : nil, sharpness: f.sharpness,
-                                widthShare: (f.face.box[2] - f.face.box[0]) / max(1, pw), name: f.label)
-                }
-                let why = GoodbyeRules.reasons(faces, meanLuma: res.meanLuma, burnt: res.burnt, s)
-                guard !why.isEmpty else { continue }
-                let pics = g.members.filter { PhotoFormats.isImage(Paths.lastComponent($0)) && !PhotoFormats.isSidecar(Paths.lastComponent($0)) }
-                if mark > 0 {
-                    var c = MetaChange()
-                    c.colorClass = mark
-                    let r = BackgroundMetaWriter.shared.queue.sync { App.ops.writeMetadata(pics, change: c) }
-                    if r.failed.isEmpty { marked += 1 } else { problems += 1 }
-                }
-                listed += 1
-                let hit = Hit(path: g.primary, members: pics, reasons: why)
-                DispatchQueue.main.async { self.hits.append(hit); self.table.reloadData() }
+                let pw = res.picture?.width ?? 1
+                job.append(DrillPicture(path: g.primary, members: g.members, faces: res.faces.map { $0.drill(pictureWidth: pw) },
+                                        meanLuma: res.meanLuma, burnt: res.burnt))
+                if (k + 1) % 25 == 0 { judge() }
             }
+            judge()
             if watch && !stop() {
-                say("Watching \(Paths.lastComponent(root)): \(done) pictures so far, \(listed) to say goodbye to")
+                say("Watching \(Paths.lastComponent(root)): \(done) pictures so far, \(decided.count) to say goodbye to")
                 for _ in 0..<10 where !stop() { usleep(500_000) }       // look again in 5 seconds
             }
         } while watch && !stop()
-        App.log.info("GOODBYE \(done) pictures, \(marked) marked, \(problems) problems")
-        let tail = mark > 0 ? "\(marked) marked with colour class \(mark)" : "listed only"
+        App.log.info("GOODBYE \(done) pictures, \(decided.count) goodbyes, \(marked) marked, \(problems) problems, clip \(useClip), trained \(training != nil)")
+        let tail = mark > 0 ? "\(decided.count) to say goodbye to, \(marked) marked with colour class \(mark)" : "\(decided.count) to say goodbye to (listed only)"
         return (stop() ? "Stopped. " : "Done. ") + "\(done) pictures looked at; \(tail)" + (problems > 0 ? "; \(problems) could not be read or marked." : ".")
     }
 }

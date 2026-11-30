@@ -17,6 +17,21 @@ struct IdentifiedFace {
     var crop: CGImage?           // the face box, for the list (at most 120 px)
     var namedAs: String?
     var sharpness: Float?        // the Goodbye Drill's: variance of the Laplacian on the aligned face
+    var clip: [Float]?           // CLIP numbers of the face (Goodbye Drill, with the CLIP model)
+
+    /// What the Goodbye Drill keeps of this face (pictureWidth: the analysed picture's).
+    func drill(pictureWidth: Int) -> DrillFace {
+        var d = DrillFace()
+        d.geometry = face.landmarks.count == 68 ? FaceGeometry.features(face.landmarks, pose: face.pose) : []
+        d.clip = clip
+        d.identity = face.vector
+        d.eye = face.eyeLeft < 0 ? -1 : min(face.eyeLeft, face.eyeRight)
+        d.yaw = face.pose.count == 3 ? face.pose[1] : nil
+        d.sharpness = sharpness
+        d.widthShare = (face.box[2] - face.box[0]) / Float(max(1, pictureWidth))
+        d.name = label
+        return d
+    }
     /// The name shown: given here, or the database's match.
     var label: String? { return namedAs ?? (match.isMatch ? match.person?.name : nil) }
 }
@@ -109,7 +124,7 @@ final class Faces: NSObject {
         cam.target = self
         m.addItem(cam)
         m.addItem(NSMenuItem.separator())
-        for (t, sel) in [("Database Manager", #selector(showDatabaseManager(_:))), ("Goodbye Drill", #selector(showGoodbyeDrill(_:))),
+        for (t, sel) in [("Database Manager", #selector(showDatabaseManager(_:))), ("Goodbye Drill", #selector(showGoodbyeDrill(_:))), ("Goodbye Drill Trainings", #selector(showTrainings(_:))),
                          ("Auto Tag", #selector(showAutoTag(_:))), ("Sort by Person (FTP Sorter)", #selector(showSorter(_:))),
                          ("FaceGrabber", #selector(showGrabber(_:))), ("Find a Person", #selector(showFindPerson(_:)))] {
             let it = NSMenuItem(title: t, action: sel, keyEquivalent: "")
@@ -152,6 +167,7 @@ final class Faces: NSObject {
     @objc func showWindow(_ sender: Any?) { FaceWindow.shared.present() }
     @objc func showDatabaseManager(_ sender: Any?) { FaceDatabaseManager.show() }
     @objc func showGoodbyeDrill(_ sender: Any?) { GoodbyeDrillWindow.show(folder: Faces.frontFolder) }
+    @objc func showTrainings(_ sender: Any?) { TrainingsWindow.show() }
     @objc func showAutoTag(_ sender: Any?) { FaceToolWindow.show(.autoTag, folder: Faces.frontFolder) }
     @objc func showSorter(_ sender: Any?) { FaceToolWindow.show(.sorter, folder: Faces.frontFolder) }
     @objc func showGrabber(_ sender: Any?) { FaceToolWindow.show(.grabber, folder: Faces.frontFolder) }
@@ -201,7 +217,8 @@ final class Faces: NSObject {
     /// On the faces queue: one picture (FaceWindow's worker).
     /// db: another face database (Auto Tag's Persons Shown folder); only: these people alone.
     /// keepFull: also the full-size picture (FaceGrabber).
-    func analyze(_ it: FaceWorkItem, db otherDB: FaceDB? = nil, only: Set<String>? = nil, keepFull: Bool = false) -> FaceResult {
+    /// clip: also each face's CLIP numbers (when the CLIP model is there).
+    func analyze(_ it: FaceWorkItem, db otherDB: FaceDB? = nil, only: Set<String>? = nil, keepFull: Bool = false, clip: Bool = false) -> FaceResult {
         var r = FaceResult()
         let t0 = Date()
         var pic = FacePixels.picture(file: it.path)
@@ -232,6 +249,16 @@ final class Faces: NSObject {
             return IdentifiedFace(face: f, match: self.identify(f, db, only: only), image: aligned,
                                   crop: Faces.crop(p, f.box.map { Double($0) }, maxSide: 120), namedAs: nil,
                                   sharpness: aligned.flatMap { Faces.sharpness($0) })
+        }
+        if clip, let model = ClipEngine.modelPath(faceModels: modelsDir) {
+            for i in r.faces.indices {
+                let b = r.faces[i].face.box.map { Double($0) }
+                let side = max(b[2] - b[0], b[3] - b[1]) * 1.6
+                let cx = (b[0] + b[2]) / 2, cy = (b[1] + b[3]) / 2
+                if let c = Faces.crop(p, [cx - side / 2, cy - side / 2, side, side], maxSide: 0, rect: true) {
+                    r.faces[i].clip = ClipEngine.shared.embed(c, model: model)
+                }
+            }
         }
         App.log.info("FACES identify \(it.screen ? "screen" : "file"): \(r.faces.count) face(s), \(r.faces.filter { $0.match.isMatch }.count) known, \(String(format: "%.2f", Date().timeIntervalSince(t0))) s")
         return r

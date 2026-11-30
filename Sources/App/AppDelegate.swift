@@ -797,6 +797,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         file.addItem(item("Edit Metadata (key: I)", #selector(BrowserPane.editMetadata(_:)), ""))
         file.addItem(item("Metadata Template", #selector(BrowserPane.metadataTemplate(_:)), "i"))
         file.addItem(item("Ingest", #selector(showIngest(_:)), "g", [.command], target: self))
+        file.addItem(item("Export PhotoLab Data", #selector(PhotoLabData.export(_:)), "", target: PhotoLabData.shared))
+        file.addItem(item("Import PhotoLab Data", #selector(PhotoLabData.importData(_:)), "", target: PhotoLabData.shared))
         file.addItem(item("Compare Folders", #selector(BrowserPane.compareFolders(_:)), "k", [.command, .control]))
         file.addItem(item("Find Duplicates", #selector(BrowserPane.findDuplicates(_:)), ""))
         file.addItem(item("Rename", #selector(BrowserPane.renameSelected(_:)), ""))

@@ -1,5 +1,41 @@
 # Changes
 
+## 1.0.0-alpha.45 — Goodbye Drill learns; Export / Import PhotoLab Data; CLIP
+
+- Goodbye Drill (it only takes out the obviously bad shots; the selects stay the stills director's):
+  - Untrained, new rule "Unusual for that person" (on by default): each person in the job - a named
+    one, or the same face found again - is compared with their own other frames (8 or more): a mouth
+    open mid-word, lopsided or stretched, corners pulled down, and, with the CLIP model, a face that
+    looks unlike their usual (tongue out, grimace). Loose / Normal / Strict.
+  - Trainings: Faces > Goodbye Drill Trainings. New, name it ("Bob"), "Only for" a person (or
+    everyone), strictness; drop a few bad shots on it, or right-click pictures > Teach Goodbye Drill
+    (Bad Shots). It takes that person's face from each (or the biggest face); Delete takes a wrong one
+    off. Trainings are kept and chosen in the Goodbye Drill ("Training:"), also with Keep watching
+    (a folder tree, sub-folders included - e.g. the ingest destination on the road).
+  - The judgement looks at the whole job and is made again as pictures come in (every 25, at the end,
+    every watching round); a picture once marked stays marked.
+- CLIP (OpenAI's ViT-B/32 image encoder) runs in PhotoLab on both runtimes (10.13 Intel 1.8.1,
+  Apple Silicon 1.16.3): CI compares it with Hugging Face's own - 0.9965 alike. The model file
+  clip-vit-b32-visual.onnx (352 MB) goes next to the buffalo_l folder; without it the drill uses the
+  face's shape only. Semantic search (P25) will use the same file.
+- File > Export PhotoLab Data: one .photolabdata file with settings and presets, workspaces, face
+  databases, Goodbye Drill trainings and (ticked) the AI models. This Mac's own things stay (window
+  places, its face-database identity, counters, recents; passwords in the Keychain).
+- File > Import PhotoLab Data: shows what would change. New things come in; for what differs: Keep
+  mine / Take imported / Keep both (trainings), row by row or all at once. Face databases are merged
+  (nothing lost on either side). What an import replaces is kept first in PhotoLab's Backups folder.
+- Face Self-Test T-FACE-24 (drill over a job, trainings), T-FACE-25 (data import).
+
+Test checklist (5 minutes):
+[ ] 1  Goodbye Drill, untrained, "Only list them", on a job with a speaking presenter: frames with an
+       odd mouth are listed "unusual for <name>".
+[ ] 2  Goodbye Drill Trainings: New, name "Test", drop 3 bad shots of one person: 3 faces listed. Run
+       the drill with Training: Test - shots like them are listed "like Test's bad shots".
+[ ] 3  File > Export PhotoLab Data (models unticked) to the Desktop; File > Import PhotoLab Data of the
+       same file: "Nothing to import" (all the same). Change a setting, import again: it is listed as
+       different; Keep mine.
+[ ] 4  On a second Mac: import it; the trainings, face database and presets are there.
+
 ## 1.0.0-alpha.44 — dialogs show their whole message
 
 - A dialog's message could be cut off at the bottom (seen in the report after dropping files into a
