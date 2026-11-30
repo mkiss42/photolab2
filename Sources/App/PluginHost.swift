@@ -10,6 +10,32 @@ import AppKit
 
 extension Notification.Name {
     static let photoLabPluginsChanged = Notification.Name("PhotoLabPluginsChanged")
+    /// alpha.57: pictures whose metadata was just written outside a pane (a plugin, a face tool): panes
+    /// showing them read just their details again (userInfo "files": [String]) - never the folder.
+    static let photoLabFilesWritten = Notification.Name("PhotoLabFilesWritten")
+}
+
+enum FilesWritten {
+    /// After a write that did not come from a pane: the panes refresh those pictures only.
+    static func post(_ r: BatchReport, asked: [String]) {
+        let files = Array(Set(asked + r.done.flatMap { [$0.from, $0.to] } + r.failed.map { $0.path })).filter { !$0.isEmpty }
+        guard !files.isEmpty else { return }
+        DispatchQueue.main.async {
+            PhotoFactsStore.shared.forget(files)
+            NotificationCenter.default.post(name: .photoLabFilesWritten, object: nil, userInfo: ["files": files])
+        }
+    }
+
+    /// A write outside a pane, through the one metadata queue (never at the same time as a pane's write
+    /// of the same pictures), with the panes' "writing" ring on the pictures meanwhile.
+    static func write(_ work: [(image: String, change: MetaChange)]) -> BatchReport {
+        let images = work.map { $0.image }
+        DispatchQueue.main.async { MetaPending.shared.add(images) }
+        let r = BackgroundMetaWriter.shared.queue.sync { App.ops.writeMetadata(work) }
+        DispatchQueue.main.async { MetaPending.shared.remove(images) }
+        post(r, asked: images)
+        return r
+    }
 }
 
 /// One added plugin.
@@ -154,6 +180,8 @@ final class PluginProcess {
     private var waiting: [Int: (([String: Any]?, String?) -> Void)] = [:]
     private var cancelFlags: [Int: AtomicInt] = [:]
     private var described = false
+    private var errTail: [String] = []          // the last lines the plugin wrote to its error output
+    private var errPartial = Data()
 
     init(_ p: InstalledPlugin) { plugin = p }
 
@@ -168,8 +196,10 @@ final class PluginProcess {
         }
         let tm = ThemeManager.shared
         let appearance = tm.isNative ? "system" : (tm.theme.dark ? "dark" : "light")
+        // alpha.57 (protocol 3): what the front window shows - its folder and the selected items.
+        let inputs = PluginProcess.frontSelection()
         let run = { [weak self] in
-            self?.request("run", ["capability": "window", "appearance": appearance, "inputs": [:] as [String: Any]], timeout: 10) { _, err in done(err) }
+            self?.request("run", ["capability": "window", "appearance": appearance, "inputs": inputs], timeout: 10) { _, err in done(err) }
         }
         if described { run(); return }
         request("describe", ["protocol": PluginProtocol.version, "hostVersion": App.version, "appearance": appearance], timeout: 10) { [weak self] res, err in
@@ -191,7 +221,24 @@ final class PluginProcess {
         let inPipe = Pipe(), outPipe = Pipe()
         p.standardInput = inPipe
         p.standardOutput = outPipe
-        p.standardError = FileHandle.nullDevice
+        // alpha.57: the plugin's error output is kept (last 20 lines) and logged, without names, if it fails.
+        let errPipe = Pipe()
+        p.standardError = errPipe
+        errPipe.fileHandleForReading.readabilityHandler = { [weak self] h in
+            let d = h.availableData
+            guard let s = self else { return }
+            if d.isEmpty { h.readabilityHandler = nil; return }
+            s.lock.lock()
+            s.errPartial.append(d)
+            while let nl = s.errPartial.firstIndex(of: 0x0A) {
+                let line = String(decoding: s.errPartial.subdata(in: s.errPartial.startIndex..<nl), as: UTF8.self)
+                s.errPartial.removeSubrange(s.errPartial.startIndex...nl)
+                if !line.isEmpty { s.errTail.append(line) }
+                if s.errTail.count > 20 { s.errTail.removeFirst(s.errTail.count - 20) }
+            }
+            if s.errPartial.count > 4096 { s.errPartial.removeAll() }
+            s.lock.unlock()
+        }
         outPipe.fileHandleForReading.readabilityHandler = { [weak self] h in
             let d = h.availableData
             guard let s = self else { return }
@@ -201,6 +248,13 @@ final class PluginProcess {
         p.terminationHandler = { [weak self] pr in
             guard let s = self else { return }
             App.log.info("PLUGIN-4 \(s.tag) ended (status \(pr.terminationStatus))")
+            s.lock.lock()
+            let tail = s.errTail
+            s.errTail.removeAll()
+            s.lock.unlock()
+            if pr.terminationStatus != 0 || pr.terminationReason == .uncaughtSignal {
+                for l in tail { App.log.warn("W-PLUGIN-1 \(s.tag): " + PluginProtocol.safeLogLine(l)) }
+            }
             s.lock.lock()
             let w = s.waiting
             s.waiting.removeAll()
@@ -352,7 +406,9 @@ final class PluginProcess {
                 }
                 if !ch.isEmpty { work.append((image: p, change: ch)) }
             }
-            let r = App.ops.writeMetadata(work)
+            // alpha.57: through the one metadata queue (never alongside a pane's write); panes then read
+            // just these pictures again.
+            let r = FilesWritten.write(work)
             reply(id, report(r))
 
         case "host.files.trash":
@@ -404,13 +460,60 @@ final class PluginProcess {
             let flag = AtomicInt()
             if let id = id { lock.lock(); cancelFlags[id] = flag; lock.unlock() }
             ExifToolPool.shared.hold("plugin")
-            let r = App.ops.embedSidecars(list, isCancelled: { flag.value != 0 }, progress: { [weak self] n, t in
-                guard let id = id else { return }
-                self?.send(["event": "progress", "params": ["call": id, "done": n, "total": t]])
-            })
+            let images = list.map { $0.image }
+            DispatchQueue.main.async { MetaPending.shared.add(images) }
+            let r = BackgroundMetaWriter.shared.queue.sync {
+                App.ops.embedSidecars(list, isCancelled: { flag.value != 0 }, progress: { [weak self] n, t in
+                    guard let id = id else { return }
+                    self?.send(["event": "progress", "params": ["call": id, "done": n, "total": t]])
+                })
+            }
             ExifToolPool.shared.release("plugin")
+            DispatchQueue.main.async {
+                MetaPending.shared.remove(images)
+                PhotoFactsStore.shared.forget(images)
+                NotificationCenter.default.post(name: .photoLabFilesWritten, object: nil, userInfo: ["files": images])
+            }
             if let id = id { lock.lock(); cancelFlags.removeValue(forKey: id); lock.unlock() }
             reply(id, ["embedded": r.embedded, "failed": r.failed.map { ["path": $0.path, "why": $0.why] }, "notes": r.notes, "cancelled": r.cancelled])
+
+        // MARK: alpha.57 (protocol 3): what PhotoLab hands a plugin, from what it already holds.
+
+        case "host.selection":
+            var sel: [String: Any] = [:]
+            DispatchQueue.main.sync { sel = PluginProcess.frontSelection() }
+            reply(id, sel)
+
+        case "host.picture":
+            // A picture from PhotoLab's thumbnail / preview cache, else its embedded preview (the shared
+            // reader): never the RAW decoded, never a second read when PhotoLab has it already.
+            guard let p = params["path"] as? String, p.hasPrefix("/"), !ArchiveCatalog.isArchive(p) else {
+                fail(id, PluginProtocol.Code.badParams, "path"); return
+            }
+            let px = min(2048, max(64, (params["maxPixels"] as? NSNumber)?.intValue ?? 1024))
+            guard let cg = ImageMeta.thumbnail(path: p, maxPixels: px),
+                let jpg = NSBitmapImageRep(cgImage: cg).representation(using: .jpeg, properties: [.compressionFactor: 0.85]) else {
+                fail(id, PluginProtocol.Code.failed, "no picture"); return
+            }
+            reply(id, ["jpeg": jpg.base64EncodedString(), "width": cg.width, "height": cg.height])
+
+        case "host.meta.read":
+            // PhotoLab's own reader (only the metadata blocks; no ExifTool where it can do without).
+            guard let files = strings(params["files"]), files.count <= 5000, files.allSatisfyCompat({ $0.hasPrefix("/") && !ArchiveCatalog.isArchive($0) }) else {
+                fail(id, PluginProtocol.Code.badParams, "files (absolute, at most 5000)"); return
+            }
+            let vals = App.ops.readMetadataValues(files)
+            var out: [String: Any] = [:]
+            for f in files {
+                guard let rec = vals[f] else { continue }
+                var d: [String: Any] = ["rating": MetaPlan.currentRating(in: rec), "colorClass": MetaPlan.currentColorClass(in: rec)]
+                for m in MetaField.all {
+                    let v = MetaPlan.current(m, in: rec)
+                    if !v.isEmpty { d[m.rawValue] = v }
+                }
+                out[f] = d
+            }
+            reply(id, ["records": out])
 
         case "host.sharedText.append":
             guard let p = params["path"] as? String, let text = params["text"] as? String else { fail(id, PluginProtocol.Code.badParams, "path, text"); return }
@@ -514,6 +617,13 @@ final class PluginProcess {
         default:
             fail(id, PluginProtocol.Code.unknownMethod, "unknown method " + method)
         }
+    }
+
+    /// The front PhotoLab window's folder and selection (main thread). Not FTP, not Archives.
+    static func frontSelection() -> [String: Any] {
+        guard let pane = Faces.frontPane, !ArchiveCatalog.isArchive(pane.currentPath) else { return [:] }
+        let sel = pane.list.selectedPaths().filter { $0.hasPrefix("/") }
+        return ["folder": pane.currentPath, "selection": Array(sel.prefix(5000))]
     }
 
     private func report(_ r: BatchReport) -> [String: Any] {

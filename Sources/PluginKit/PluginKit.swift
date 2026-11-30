@@ -168,9 +168,33 @@ final class PluginKit {
         send(["method": "host.log", "params": ["level": warn ? "warn" : "info", "text": text]])
     }
 
-    /// Tells PhotoLab these folders changed (its panes read them again).
+    /// Tells PhotoLab these folders changed (its panes read them again). Only for renames, moves, copies
+    /// and removals: metadata written through host.meta.write is refreshed by PhotoLab by itself, picture
+    /// by picture (a folder read again costs a listing on the share).
     func foldersChanged(_ folders: [String]) {
         send(["method": "host.foldersChanged", "params": ["folders": folders]])
+    }
+
+    // MARK: alpha.57 (protocol 3): what PhotoLab already holds, handed over - read it from PhotoLab
+    // before reading a file yourself (the lab's shares are busy). Off the main thread.
+
+    /// The front PhotoLab window's folder and selected items (also in onRun's inputs).
+    func selection() -> (folder: String?, items: [String]) {
+        guard hostProtocol >= 3, let r = callAndWait("host.selection", [:], timeout: 10).result else { return (nil, []) }
+        return (r["folder"] as? String, r["selection"] as? [String] ?? [])
+    }
+
+    /// A picture as PhotoLab has it (its thumbnail / preview cache, else the embedded preview), JPEG.
+    func picture(_ path: String, maxPixels: Int = 1024) -> NSImage? {
+        guard hostProtocol >= 3, let r = callAndWait("host.picture", ["path": path, "maxPixels": maxPixels], timeout: 60).result,
+            let b = r["jpeg"] as? String, let d = Data(base64Encoded: b) else { return nil }
+        return NSImage(data: d)
+    }
+
+    /// Metadata as PhotoLab reads it (its own fast reader): path -> {MetaField name: value, rating, colorClass}.
+    func metaRead(_ files: [String]) -> [String: [String: Any]] {
+        guard hostProtocol >= 3, let r = callAndWait("host.meta.read", ["files": files], timeout: 120 + Double(files.count) / 10).result else { return [:] }
+        return r["records"] as? [String: [String: Any]] ?? [:]
     }
 }
 

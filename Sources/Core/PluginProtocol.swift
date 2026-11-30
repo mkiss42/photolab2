@@ -9,8 +9,10 @@ import Foundation
 enum PluginProtocol {
     /// The protocol PhotoLab speaks. A newer PhotoLab keeps answering every older version it lists in
     /// `supported`, so plugins built for an earlier PhotoLab keep working.
-    static let version = 2
-    static let supported: ClosedRange<Int> = 2...2
+    static let version = 3
+    /// alpha.57: protocol 3 adds what PhotoLab hands a plugin (run inputs: folder + selection; host.selection,
+    /// host.picture, host.meta.read). A plugin made for protocol 2 keeps working unchanged.
+    static let supported: ClosedRange<Int> = 2...3
     static let fileExtension = "photolabplugin"
     static let manifestName = "plugin.json"
     /// One message at most (a line).
@@ -97,6 +99,26 @@ enum PluginProtocol {
         static let timeout = "E-PLUGIN-5"
         static let gone = "E-PLUGIN-6"
         static let cancelled = "E-PLUGIN-7"
+    }
+
+    /// A line a plugin wrote to its error output, as it may go into PhotoLab's log (ASCII, no file or
+    /// folder names: anything that looks like a path becomes <path>; at most 160 characters).
+    static func safeLogLine(_ s: String) -> String {
+        var out = ""
+        var skipping = false
+        for u in s.unicodeScalars {
+            if skipping {
+                if u == " " || u == "\t" || u == "\"" || u == "'" || u == ")" || u == "," { skipping = false; out.unicodeScalars.append(u) }
+                continue
+            }
+            if u == "/" || u == "~" {
+                out += "<path>"
+                skipping = true
+                continue
+            }
+            out.unicodeScalars.append(u.isASCII && u.value >= 32 ? u : "?")
+        }
+        return out.count > 160 ? String(out.prefix(157)) + "..." : out
     }
 
     /// The ExifTool arguments a plugin may ask PhotoLab to READ with (host.exif.read): nothing that writes.

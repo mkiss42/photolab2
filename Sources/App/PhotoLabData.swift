@@ -31,14 +31,17 @@ final class PhotoLabData: NSObject {
         return ((try? FileManager.default.subpathsOfDirectory(atPath: p)) ?? []).reduce(0) { $0 + size(Paths.join(p, $1)) }
     }
 
-    private func mb(_ b: Int64) -> String { return String(format: "%.0f MB", Double(b) / 1e6) }
+    private func mb(_ b: Int64) -> String {
+        return b < 1_000_000 ? String(format: "%.0f KB", max(1, Double(b) / 1e3)) : String(format: "%.0f MB", Double(b) / 1e6)
+    }
 
     // MARK: Export
 
     @objc func export(_ sender: Any?) {
         let boxes = [("Settings and presets (ingest, metadata templates, variables, Goodbye Drill, ...)", true),
                      ("Workspaces (window setups)", true), ("Face databases", true), ("Goodbye Drill trainings", true),
-                     ("AI models: face models and CLIP (adds \(mb(modelsLocal.reduce(0) { $0 + size($1) })))", false)]
+                     ("AI models: face models and CLIP (adds \(mb(modelsLocal.reduce(0) { $0 + size($1) })))", false),
+                     ("Plugins added on this Mac, and their settings (shared with their apps)", true)]
         let stack = NSStackView()
         stack.orientation = .vertical
         stack.alignment = .leading
@@ -106,6 +109,30 @@ final class PhotoLabData: NSObject {
             if pick[3], Sys.exists(TrainingStore.dir) {
                 _ = try App.ops.copyVerified(TrainingStore.dir, to: Paths.join(root, "Goodbye"))
                 parts.append("\(TrainingStore.all().count) trainings")
+            }
+            if pick.count > 5, pick[5] {
+                // The plugins themselves, and the files they keep with their apps (named relative to the
+                // home folder: the other Mac's home is elsewhere).
+                let pd = Paths.join(root, "Plugins")
+                _ = files.makeDir(pd)
+                var n = 0
+                for p in PluginStore.shared.list() { _ = try App.ops.copyVerified(p.path, to: Paths.join(pd, Paths.lastComponent(p.path))); n += 1 }
+                let dd = Paths.join(root, "PluginData")
+                _ = files.makeDir(dd)
+                var index: [[String: String]] = []
+                let home = NSHomeDirectory()
+                for (dir, names) in files.sharedTools where dir.hasPrefix(home + "/") {
+                    for name in names.sorted() {
+                        let src = Paths.join(dir, name)
+                        guard Sys.exists(src) else { continue }
+                        let stored = "\(index.count)-" + name
+                        _ = try App.ops.copyVerified(src, to: Paths.join(dd, stored))
+                        index.append(["dir": String(dir.dropFirst(home.count + 1)), "name": name, "stored": stored])
+                    }
+                }
+                let id = try JSONSerialization.data(withJSONObject: index)
+                guard files.writeData(id, to: Paths.join(dd, "index.json")) else { throw FileOpError.refused("plugin data") }
+                parts.append("\(n) plugin\(n == 1 ? "" : "s") and \(index.count) plugin settings file\(index.count == 1 ? "" : "s")")
             }
             if pick[4], !models.isEmpty {
                 let md = Paths.join(root, "Models")
@@ -276,6 +303,53 @@ final class PhotoLabData: NSObject {
                 _ = try App.ops.copyVerified(src, to: here)
                 return "workspace"
             })
+        }
+        // Plugins: added like Plugins > Add Plugin (a newer or other version replaces the one here; it goes
+        // to the Trash).
+        let pdir = Paths.join(root, "Plugins")
+        let pluginsHere = PluginStore.shared.list()
+        var pluginsAdded = false
+        for f in files.list(pdir) where f.lowercased().hasSuffix("." + PluginProtocol.fileExtension) {
+            let src = Paths.join(pdir, f)
+            guard let m = PluginProtocol.readManifest(bundle: src), m.incompatibility == nil else { continue }
+            let mine = pluginsHere.first { $0.manifest.id == m.id }
+            if let mine = mine, mine.manifest.version == m.version { continue }
+            items.append(Item(kind: "Plugin", name: m.name, status: mine == nil ? .new : .different,
+                              here: mine.map { "version \($0.manifest.version)" } ?? "-", imported: "version \(m.version)") { ch in
+                guard ch == .take else { return nil }
+                if let old = mine {
+                    let t = App.ops.trash([old.path])
+                    if let f = t.failed.first { throw f.error }
+                }
+                try App.ops.ensureFolders(PluginStore.shared.folder)
+                let dest = try App.ops.copyVerified(src, to: Paths.join(PluginStore.shared.folder, f))
+                _ = files.clearQuarantine(dest)
+                if !pluginsAdded {
+                    pluginsAdded = true
+                    DispatchQueue.main.async { NotificationCenter.default.post(name: .photoLabPluginsChanged, object: nil) }
+                }
+                return "plugin"
+            })
+        }
+        // The plugins' settings files (only the ones PhotoLab writes for plugins; the old one is backed up).
+        let ddir = Paths.join(root, "PluginData")
+        if let d = FileManager.default.contents(atPath: Paths.join(ddir, "index.json")),
+           let index = (try? JSONSerialization.jsonObject(with: d)) as? [[String: String]] {
+            for e in index {
+                guard let rel = e["dir"], let name = e["name"], let stored = e["stored"], !rel.contains(".."), !stored.contains("/") else { continue }
+                let src = Paths.join(ddir, stored)
+                let here = Paths.join(Paths.join(NSHomeDirectory(), rel), name)
+                let exists = Sys.exists(here)
+                if exists && same(src, here) { continue }
+                guard let text = try? String(contentsOfFile: src, encoding: .utf8) else { continue }
+                items.append(Item(kind: "Plugin settings", name: Paths.lastComponent(rel) + " / " + name, status: exists ? .different : .new,
+                                  here: exists ? mb(size(here)) : "-", imported: mb(size(src))) { ch in
+                    guard ch == .take else { return nil }
+                    if exists { try self.backup(here, as: "PluginData/" + Paths.lastComponent(rel) + "/" + name) }
+                    guard files.writeSharedToolText(text, to: here) else { throw FileOpError.refused("plugin settings \(name)") }
+                    return "plugin settings file"
+                })
+            }
         }
         // AI models: into PhotoLab's own folders when this Mac has none (or the user takes them).
         let mdir = Paths.join(root, "Models")

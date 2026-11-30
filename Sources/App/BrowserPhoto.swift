@@ -681,7 +681,11 @@ extension BrowserPane {
     /// details read again - before, the whole folder's were checked again (a sidecar look per picture on
     /// the share) after every star or colour.
     func refreshFacts(afterWriting r: BatchReport) {
-        let files = r.done.map { $0.to } + r.done.map { $0.from } + r.failed.map { $0.path }
+        refreshFacts(files: r.done.map { $0.to } + r.done.map { $0.from } + r.failed.map { $0.path })
+    }
+
+    /// alpha.57: the same for pictures written outside this pane (a plugin, a face tool).
+    func refreshFacts(files: [String]) {
         guard !files.isEmpty else { return }
         InspectorController.clearMemory()
         let known = { (n: String) in PhotoFormats.isImage(n) || PhotoFormats.isSidecar(n) }

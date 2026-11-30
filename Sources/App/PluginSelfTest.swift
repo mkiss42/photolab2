@@ -18,6 +18,9 @@ enum PluginSelfTest {
               PluginProtocol.exifArgsAllowed(["-struct", "-G1", "-a", "-XMP:all", "-IPTC:all", "-fast2", "-XMP-dc:Subject"])
                 && !PluginProtocol.exifArgsAllowed(["-o"]) && !PluginProtocol.exifArgsAllowed(["-w"]) && !PluginProtocol.exifArgsAllowed(["-tagsFromFile"])
                 && !PluginProtocol.exifArgsAllowed(["-XMP:all="]) && !PluginProtocol.exifArgsAllowed(["-XMP-dc:Subject<=x"]) && !PluginProtocol.exifArgsAllowed(["x.jpg"]))
+        check("T-PLUG-5", "a plugin's error output goes into the log without file or folder names",
+              PluginProtocol.safeLogLine("Fatal error: file /Volumes/Share/Job/A.jpg not found, see ~/x") == "Fatal error: file <path> not found, see <path>"
+                && PluginProtocol.safeLogLine("caf\u{00E9} /a/b") == "caf? <path>", PluginProtocol.safeLogLine("Fatal error: file /Volumes/Share/Job/A.jpg not found, see ~/x"))
         guard let man = m else { lines.append("PASSED \(passed) FAILED \(failed)"); return (lines.joined(separator: "\n") + "\n", failed) }
         let exe = Paths.join(bundle, "Contents/MacOS/" + man.executable)
         let p = Process()

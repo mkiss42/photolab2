@@ -1,5 +1,34 @@
 # Changes
 
+## 1.0.0-alpha.57 — plugins: one write queue, pictures refreshed one by one, PhotoLab hands them what it has
+
+Agreed with Justin:
+- A plugin's metadata writes (and Turnover QC's embedding) now go through PhotoLab's one metadata
+  queue, so a plugin and a window never write the same picture at the same time; the pictures show
+  the "writing" ring meanwhile. Plugins need not check for locks.
+- After a plugin (or a face tool: Auto Tag, Goodbye Drill marks, Review Unknown Faces) writes
+  metadata, the windows read just those pictures' details again - not the whole folder. (The face
+  tools did not refresh the windows at all before.)
+- A plugin that ends with an error leaves its last lines in PhotoLab's log (W-PLUGIN-1, no file or
+  folder names), for the Short Report.
+- Plugin protocol 3 (plugins made for 2 keep working): PhotoLab hands a plugin the front window's
+  folder and selection when it opens, and on request; pictures from PhotoLab's thumbnail / preview
+  cache (host.picture: no second read, never a RAW decode); metadata through PhotoLab's own fast
+  reader (host.meta.read). docs/PROTOCOL.md "Protocol 3"; PluginKit selection(), picture(), metaRead().
+- Export PhotoLab Data: new tick "Plugins added on this Mac, and their settings" - the plugins and the
+  settings files they share with their apps (File Router, BinderDrop, Turnover QC's dictionary).
+  Import adds them as Plugins > Add Plugin would (another version: Take imported / Keep mine);
+  settings files replaced are backed up first.
+- Plugin Self-Test T-PLUG-5.
+
+Test checklist (4 minutes):
+[ ] 1  Turnover QC: a Supp Cat fix on 5 pictures of a folder open in a contact sheet: those 5 show the
+       writing ring, then the new values; the sheet does not reload.
+[ ] 2  While it writes, give one of them a star in the sheet: both land (one after the other).
+[ ] 3  Auto Tag on a folder open in a window: Persons Shown shows in the inspector without Refresh.
+[ ] 4  Export PhotoLab Data with "Plugins..." ticked; import on a Mac without the plugins: they are in
+       the grid and the Plugins menu.
+
 ## 1.0.0-alpha.56 — BinderDrop plugin
 
 - BinderDrop is now a PhotoLab plugin ("BinderDrop.photolabplugin" in the disk image's Plugins folder),

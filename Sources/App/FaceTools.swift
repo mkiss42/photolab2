@@ -403,7 +403,7 @@ final class FaceToolWindow: NSWindowController, NSWindowDelegate, NSTableViewDat
                 guard new.count > old.count else { break }
                 var c = MetaChange()
                 c.set[.personsShown] = new.joined(separator: ", ")
-                let r = BackgroundMetaWriter.shared.queue.sync { App.ops.writeMetadata(pics, change: c) }
+                let r = FilesWritten.write(pics.map { (image: $0, change: c) })
                 if r.failed.isEmpty { tagged += 1 } else { problems += 1; for f in r.failed { problem("\(Paths.lastComponent(f.path)): \(f.error.description)") } }
             case .sorter:
                 guard !res.faces.isEmpty else { break }

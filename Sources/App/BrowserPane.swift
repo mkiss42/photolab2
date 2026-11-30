@@ -588,6 +588,13 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
         list.onDrop = { [weak self] paths, dest, move in self?.dropFiles(paths, into: dest, move: move) }
         // Files were dropped somewhere: panes showing a folder that changed reload it (the watcher would
         // too, but it is paused on some network shares).
+        // alpha.57: pictures written by a plugin or a face tool - if they are here, just their details are read again.
+        observers.append(nc.addObserver(forName: .photoLabFilesWritten, object: nil, queue: .main) { [weak self] n in
+            guard let s = self, !s.list.resultsMode, let files = n.userInfo?["files"] as? [String] else { return }
+            let here = s.currentPath
+            let mine = files.filter { Paths.parent($0) == here || (s.recursiveRoot != nil && Paths.isInside($0, root: here)) }
+            if !mine.isEmpty { s.refreshFacts(files: mine) }
+        })
         observers.append(nc.addObserver(forName: .findFoldersChanged, object: nil, queue: .main) { [weak self] n in
             guard let s = self, (n.object as? BrowserPane) !== s else { return }
             // alpha.41: Photography mode with Subfolders on - items moved into its tree: read the tree again

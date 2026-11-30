@@ -79,3 +79,28 @@ The plugin may ask PhotoLab (host requests; PhotoLab answers on the plugin's std
 
 Paths must be absolute, outside PhotoLab's own folders and not in Archives. A newer PhotoLab
 keeps answering every protocol version in PluginProtocol.supported.
+
+### Protocol 3 (alpha.57): what PhotoLab hands a plugin
+
+A plugin made for protocol 2 keeps working unchanged (PhotoLab speaks 2 and 3). The rule behind
+protocol 3: **PhotoLab hands a plugin what it already holds** (the lab's shares are busy; a plugin
+reading files itself repeats reads PhotoLab has made).
+
+- `run` inputs: `{folder, selection}` - the front PhotoLab window's folder and its selected items
+  (absolute paths, at most 5000; empty in FTP and Archives).
+
+| Method | Params | Result | Notes |
+|---|---|---|---|
+| `host.selection` | - | folder, selection | the same, at the time of asking |
+| `host.picture` | path, maxPixels (64-2048, default 1024) | jpeg (base64), width, height | PhotoLab's thumbnail / preview cache, else the embedded preview through its shared reader; a RAW is never decoded |
+| `host.meta.read` | files (at most 5000) | records {path: {MetaField name: value, rating, colorClass}} | PhotoLab's own metadata reader (only the metadata blocks); the file's own values (a RAW's sidecar is a file of its own) |
+
+Changes since protocol 2, for every version:
+
+- `host.meta.write` and `host.files.embedSidecars` go through PhotoLab's one metadata queue, so a
+  plugin's write and a window's write never touch the same picture at the same time; plugins need
+  not check for locks. The pictures show PhotoLab's "writing" ring meanwhile.
+- After them PhotoLab's windows read just the pictures written again; a plugin sends
+  `host.foldersChanged` only after renames, moves, copies and removals.
+- A plugin's error output is kept; if the plugin ends with an error, its last 20 lines go into
+  PhotoLab's log as `W-PLUGIN-1` (ASCII, paths replaced by `<path>`).
