@@ -80,7 +80,7 @@ final class FaceDB {
             loadState()
             // alpha.27 kept the records in a .plfaces file next to it: taken over once.
             let old = Paths.join(Paths.parent(path), "faces.plfaces")
-            if people.isEmpty, Sys.exists(old), let recs = FaceDB.records(fromFile: old) {
+            if people.isEmpty, Paths.lastComponent(path) == FaceDB.fileName, Sys.exists(old), let recs = FaceDB.records(fromFile: old) {
                 _ = merge(records: recs)
                 Log.shared?.info("FACES took over \(recs.count) records from faces.plfaces (alpha.27)")
             }
@@ -417,7 +417,10 @@ final class FaceDB {
         dirty = false
     }
 
-    func match(_ v: [Float]) -> FaceMatch {
+    func match(_ v: [Float]) -> FaceMatch { return match(v, only: nil) }
+
+    /// only: the face compared with these people alone (the face tool's find_name; "only these names").
+    func match(_ v: [Float], only: Set<String>?) -> FaceMatch {
         lock.lock(); defer { lock.unlock() }
         if dirty { rebuild() }
         var best: [String: Float] = [:]
@@ -425,6 +428,7 @@ final class FaceDB {
         if v.count == 512 {
             matrix.withUnsafeBufferPointer { m in
                 for i in 0..<n {
+                    if let only = only, !only.contains(owners[i]) { continue }
                     var dot: Float = 0
                     let base = i * 512
                     for j in 0..<512 { dot += m[base + j] * v[j] }

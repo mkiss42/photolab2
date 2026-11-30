@@ -92,3 +92,75 @@ enum FacePictures {
         return out
     }
 }
+
+/// One picture to analyse in a folder: the file read (the JPEG of a RAW+JPEG pair) and every file
+/// of the same name in that folder (RAW, JPEG, sidecar) - what gets copied or tagged with it.
+struct FaceGroup {
+    let primary: String
+    let members: [String]
+}
+
+enum FaceWalk {
+    /// Pictures under `root` (sub-folders too, hidden ones and `skip` folders left out), one group per
+    /// base name and folder, sorted by path. Off the main thread (it lists folders).
+    static func groups(_ root: String, skip: (String) -> Bool = { _ in false }, isRaw: (String) -> Bool,
+                       isImage: (String) -> Bool, isSidecar: (String) -> Bool, stop: () -> Bool = { false }) -> [FaceGroup] {
+        var out: [FaceGroup] = []
+        var dirs = [root]
+        while let d = dirs.popLast() {
+            if stop() { break }
+            guard let names = try? FileManager.default.contentsOfDirectory(atPath: d) else { continue }
+            var byBase: [String: [String]] = [:]
+            for n in names.sorted() where !n.hasPrefix(".") {
+                let p = Paths.join(d, n)
+                var isDir: ObjCBool = false
+                guard FileManager.default.fileExists(atPath: p, isDirectory: &isDir) else { continue }
+                if isDir.boolValue {
+                    if !skip(p) && !n.hasSuffix(".app") { dirs.append(p) }
+                    continue
+                }
+                guard isImage(n) || isSidecar(n) else { continue }
+                byBase[baseName(n, known: { isImage($0) || isSidecar($0) }).lowercased(), default: []].append(p)
+            }
+            for (_, files) in byBase {
+                let pics = files.filter { isImage(Paths.lastComponent($0)) && !isSidecar(Paths.lastComponent($0)) }
+                guard !pics.isEmpty else { continue }
+                let primary = pics.first { !isRaw(Paths.lastComponent($0)) } ?? pics[0]
+                out.append(FaceGroup(primary: primary, members: files.sorted()))
+            }
+        }
+        return out.sorted { $0.primary.localizedStandardCompare($1.primary) == .orderedAscending }
+    }
+
+    /// "A.NEF.xmp" -> "A", "A.JPG" -> "A": extensions taken off while what is left is still a picture name.
+    static func baseName(_ n: String, known: (String) -> Bool) -> String {
+        var base = n
+        while !Paths.fileExtension(base).isEmpty {
+            base = String(base.dropLast(Paths.fileExtension(base).count + 1))
+            if !known(base) { break }
+        }
+        return base
+    }
+
+    /// The face tool's name from a reference file name: "Ann_Example_02.png" -> "Ann Example"
+    /// (parts that are only digits left out).
+    static func nameFromFile(_ fileName: String) -> String {
+        let ext = Paths.fileExtension(fileName)
+        let base = ext.isEmpty ? fileName : String(fileName.dropLast(ext.count + 1))
+        return base.split(separator: "_").map(String.init).filter { !$0.allSatisfy { $0.isNumber } }.joined(separator: " ")
+            .trimmingCharacters(in: .whitespaces)
+    }
+
+    /// Names typed as "Ann Example, Bob Example" (the face tool's list of names).
+    static func names(_ s: String) -> [String] {
+        return s.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+    }
+
+    /// Persons Shown after adding names: the old ones kept in order, new ones added once (any case).
+    static func appendPersons(_ current: [String], _ add: [String]) -> [String] {
+        var out = current
+        var have = Set(current.map { $0.lowercased() })
+        for n in add where !have.contains(n.lowercased()) { out.append(n); have.insert(n.lowercased()) }
+        return out
+    }
+}

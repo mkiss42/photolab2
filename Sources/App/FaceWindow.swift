@@ -400,9 +400,9 @@ final class FaceWindow: NSWindowController, NSWindowDelegate, NSTableViewDataSou
     }
 
     /// A screen grab: with a filmstrip showing it is added to it (and analysed first), else it replaces.
-    func analyzeScreen(_ path: String) {
+    func analyzeScreen(_ path: String, title: String = "Screen") {
         if !multi { resetJobs() }
-        let j = FaceJob(id: nextID, path: nil, title: "Screen")
+        let j = FaceJob(id: nextID, path: nil, title: title)
         nextID += 1
         jobs.append(j)
         byID[j.id] = j

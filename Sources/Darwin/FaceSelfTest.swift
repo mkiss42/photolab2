@@ -155,6 +155,38 @@ final class FaceSelfTest {
         check("T-FACE-19", "head pose from the 68 points: pitch 10, yaw -20, roll 5 found again",
               pose.count == 3 && abs(pose[0] - 10) < 0.1 && abs(pose[1] + 20) < 0.1 && abs(pose[2] - 5) < 0.1, "\(pose)")
 
+        // ---- The Goodbye Drill's rules.
+        var gs = GoodbyeSettings()
+        let open = GoodbyeFace(eye: 0.31, yaw: 5, sharpness: 120, widthShare: 0.2, name: "Ann Example")
+        let shut = GoodbyeFace(eye: 0.22, yaw: -40, sharpness: 20, widthShare: 0.2, name: "Bob Example")
+        let tiny = GoodbyeFace(eye: 0.1, yaw: 0, sharpness: 10, widthShare: 0.01, name: nil)
+        let r1 = GoodbyeRules.reasons([open, shut], meanLuma: 120, burnt: 0, gs)              // Bob's eyes
+        let r2 = GoodbyeRules.reasons([open], meanLuma: 120, burnt: 0, gs)                    // keep
+        gs.names = ["ann example"]
+        let r3 = GoodbyeRules.reasons([open, shut], meanLuma: 120, burnt: 0, gs)              // only Ann: keep
+        gs.names = []; gs.minFace = 0.05
+        let r4 = GoodbyeRules.reasons([open, tiny], meanLuma: 120, burnt: 0, gs)              // tiny face left out
+        gs.minFace = 0; gs.lookAway = true; gs.blurry = true; gs.exposure = true
+        let r5 = GoodbyeRules.reasons([shut], meanLuma: 20, burnt: 0.1, gs)                   // all five
+        var flat = [Float](repeating: 100, count: 400), edgy = flat
+        for i in stride(from: 0, to: 400, by: 2) { edgy[i] = 200 }
+        check("T-FACE-21", "Goodbye Drill: closed eyes (0.25), only named people, small faces left out, looking away, blur, exposure",
+              r1.count == 1 && r1[0].hasPrefix("eyes closed: Bob") && r2.isEmpty && r3.isEmpty && r4.isEmpty && r5.count == 5 &&
+              GoodbyeRules.sharpness(flat, 20, 20) == 0 && GoodbyeRules.sharpness(edgy, 20, 20) > 1000,
+              "\(r1) \(r2) \(r3) \(r4) \(r5)")
+        // Folder walk: one group per name, the JPEG read, the sidecar with it, hidden files and skipped folders out.
+        let walk = Paths.join(dir, "walk")
+        _ = files.makeDir(Paths.join(walk, "sub"))
+        _ = files.makeDir(Paths.join(walk, "sub_faces"))
+        for n in ["A.NEF", "A.JPG", "A.NEF.xmp", "B.jpg", ".C.jpg", "notes.txt", "sub/D.tif", "sub_faces/E.png"] { _ = files.writeText("x", to: Paths.join(walk, n)) }
+        let gr = FaceWalk.groups(walk, skip: { $0.hasSuffix("_faces") }, isRaw: { PhotoFormats.isRaw($0) }, isImage: { PhotoFormats.isImage($0) },
+                                 isSidecar: { PhotoFormats.isSidecar($0) })
+        let gnames = gr.map { Paths.lastComponent($0.primary) + ":" + String($0.members.count) }
+        check("T-FACE-22", "folder tools: pictures by name (A.JPG with its NEF and sidecar), names from files, Persons Shown added once",
+              gnames == ["A.JPG:3", "B.jpg:1", "D.tif:1"] && FaceWalk.nameFromFile("Ann_Example_02.png") == "Ann Example" &&
+              FaceWalk.appendPersons(["Ann Example"], ["ann example", "Bob Example"]) == ["Ann Example", "Bob Example"] &&
+              FaceWalk.names(" Ann Example,  Bob Example ,") == ["Ann Example", "Bob Example"], "\(gnames)")
+
         // ---- The engine (CI gives the models and InsightFace's test picture).
         let ver = FaceEngine.runtimeVersion
         check("T-FACE-10", "the face engine (onnxruntime) is in this build", ver != nil, "no onnxruntime")

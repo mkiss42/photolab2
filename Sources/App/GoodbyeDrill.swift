@@ -1,0 +1,455 @@
+// GoodbyeDrill.swift  (PhotoLab P24, PLAN.md section 4)
+// The Goodbye Drill: goes through pictures and marks the ones to say goodbye to - closed eyes first
+// (the face tool's Tag on Ingest), and, when turned on, looking away, no sharp face, too dark / too
+// bright (GoodbyeRules.swift). For everyone, or only for the people named.
+// Pictures: a folder (sub-folders too), the selection of a pane (right-click > Goodbye Drill), and
+// "Keep watching" picks up new pictures as they arrive (a card being ingested, tethering, FTP): the
+// folder is looked at every 5 seconds (FSEvents miss changes made by other Macs on a share), and a
+// picture is read once its size has stopped changing.
+// Marking: a colour class (Gray by default - the face tool's label was a grey "Trash"), written
+// through PhotoLab's checked metadata writer to the picture and its RAW / JPEG; or only listed.
+// The list: a click shows the picture with its faces, a double-click shows it in PhotoLab, Unmark
+// takes the colour class off the selected ones.
+
+import AppKit
+
+final class GoodbyeDrillWindow: NSWindowController, NSWindowDelegate, NSTableViewDataSource, NSTableViewDelegate {
+    private static var current: GoodbyeDrillWindow?
+
+    static func show(folder: String?) {
+        let w = current ?? GoodbyeDrillWindow()
+        current = w
+        if let f = folder, !w.running, w.selection.isEmpty, !w.touched { w.folderField.stringValue = f }
+        w.showWindow(nil)
+        w.window?.makeKeyAndOrderFront(nil)
+    }
+
+    /// Right-click > Goodbye Drill: these pictures (one per RAW+JPEG pair).
+    static func show(pictures: [String]) {
+        let w = current ?? GoodbyeDrillWindow()
+        current = w
+        if !w.running {
+            w.selection = pictures
+            w.updateSource()
+        }
+        w.showWindow(nil)
+        w.window?.makeKeyAndOrderFront(nil)
+    }
+
+    private struct Hit {
+        let path: String
+        let members: [String]
+        let reasons: [String]
+        var unmarked = false
+    }
+
+    private var running = false
+    private var touched = false
+    private var selection: [String] = []
+    private let stopFlag = AtomicInt()
+    private var hits: [Hit] = []
+
+    private let sourceLabel = NSTextField(labelWithString: "Folder:")
+    private let folderField = FaceDropField()
+    private let openButton = NSButton(title: "Open\u{2026}", target: nil, action: nil)
+    private let watch = NSButton(checkboxWithTitle: "Keep watching the folder for new pictures", target: nil, action: nil)
+    private let everyone = NSButton(radioButtonWithTitle: "Everyone", target: nil, action: nil)
+    private let onlyNames = NSButton(radioButtonWithTitle: "Only these people:", target: nil, action: nil)
+    private let namesField = NSTextField()
+    private let eyes = NSButton(checkboxWithTitle: "Closed eyes: under", target: nil, action: nil)
+    private let eyeField = NSTextField()
+    private let away = NSButton(checkboxWithTitle: "Looking away: more than", target: nil, action: nil)
+    private let yawField = NSTextField()
+    private let blur = NSButton(checkboxWithTitle: "No sharp face: sharpness under", target: nil, action: nil)
+    private let sharpField = NSTextField()
+    private let expo = NSButton(checkboxWithTitle: "Too dark (brightness under", target: nil, action: nil)
+    private let darkField = NSTextField()
+    private let brightField = NSTextField()
+    private let minFaceField = NSTextField()
+    private let markPopup = NSPopUpButton()
+    private let goButton = NSButton(title: "Go!", target: nil, action: nil)
+    private let stopButton = NSButton(title: "Stop", target: nil, action: nil)
+    private let unmarkButton = NSButton(title: "Unmark Selected", target: nil, action: nil)
+    private let table = NSTableView()
+    private let imageView = MarkedImageView()
+    private let info = NSTextField(labelWithString: "")
+    private let progress = NSProgressIndicator()
+
+    init() {
+        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 600), styleMask: [.titled, .closable, .resizable, .miniaturizable],
+                         backing: .buffered, defer: false)
+        w.title = "Goodbye Drill"
+        w.isReleasedWhenClosed = false
+        w.minSize = NSSize(width: 700, height: 480)
+        super.init(window: w)
+        w.delegate = self
+        build()
+        load(GoodbyeSettings.saved)
+        if !w.setFrameUsingName("PhotoLabGoodbyeDrill") { w.center() }
+        w.setFrameAutosaveName("PhotoLabGoodbyeDrill")
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    private func small(_ f: NSTextField, _ w: CGFloat = 54) -> NSTextField {
+        f.widthAnchor.constraint(equalToConstant: w).isActive = true
+        f.alignment = .right
+        return f
+    }
+
+    private func row(_ v: [NSView]) -> NSStackView {
+        let r = NSStackView(views: v)
+        r.orientation = .horizontal
+        r.spacing = 6
+        r.alignment = .centerY
+        return r
+    }
+
+    private func label(_ t: String) -> NSTextField { return NSTextField(labelWithString: t) }
+
+    private func build() {
+        guard let c = window?.contentView else { return }
+        let head = label("Goodbye Drill")
+        head.font = NSFont.boldSystemFont(ofSize: 17)
+        let sep = NSBox()
+        sep.boxType = .separator
+        folderField.placeholderString = "The folder (drop it here)"
+        folderField.onChange = { [weak self] in self?.touched = true; self?.selection = []; self?.updateSource() }
+        folderField.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        openButton.target = self; openButton.action = #selector(chooseFolder(_:)); openButton.bezelStyle = .rounded
+        watch.toolTip = "New pictures are picked up as they arrive (looked for every 5 seconds), until Stop."
+        everyone.target = self; everyone.action = #selector(whoChanged(_:))
+        onlyNames.target = self; onlyNames.action = #selector(whoChanged(_:))
+        namesField.placeholderString = "Ann Example, Bob Example"
+        namesField.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        eyes.toolTip = "The face tool's eye value (open above 0.262, squinting 0.24-0.262, closed under 0.24). Its Tag on Ingest marked 0.25 and under."
+        away.toolTip = "How far the head is turned left or right (the face tool's pan), from the 68 landmarks."
+        blur.toolTip = "Marks the picture when none of its faces is sharp. The values are shown in the list's tooltips - measure a few sharp and soft shots first."
+        expo.toolTip = "Brightness 0-255 over the whole picture; burnt out = share of pixels at 250 or more."
+        minFaceField.toolTip = "Faces narrower than this % of the picture's width are left out (people far in the background). 0 = every face."
+        markPopup.addItem(withTitle: "Only list them")
+        for (i, n) in Prefs.colorClassNames.enumerated() { markPopup.addItem(withTitle: "Colour class \(i + 1): \(n)") }
+        for (b, s) in [(goButton, #selector(go(_:))), (stopButton, #selector(stop(_:))), (unmarkButton, #selector(unmark(_:)))] {
+            b.target = self; b.action = s; b.bezelStyle = .rounded
+        }
+        stopButton.isEnabled = false
+        goButton.setContentHuggingPriority(.defaultLow, for: .horizontal)
+
+        let rows: [NSView] = [
+            row([sourceLabel, folderField, openButton]),
+            row([watch, NSView()]),
+            row([label("Whose faces:"), everyone, onlyNames, namesField]),
+            row([eyes, small(eyeField), label("(face tool: 0.25)"), NSView(), label("Leave out faces under"), small(minFaceField, 40), label("% wide")]),
+            row([away, small(yawField, 40), label("degrees"), NSView()]),
+            row([blur, small(sharpField), NSView()]),
+            row([expo, small(darkField, 40), label(") or too bright (burnt out over"), small(brightField, 40), label("%)"), NSView()]),
+            row([label("Mark them:"), markPopup, NSView()]),
+            row([goButton, stopButton]),
+        ]
+        let top = NSStackView(views: [head, sep] + rows)
+        top.orientation = .vertical
+        top.alignment = .leading
+        top.spacing = 6
+        for v in [sep] + rows { v.leadingAnchor.constraint(equalTo: top.leadingAnchor).isActive = true; v.trailingAnchor.constraint(equalTo: top.trailingAnchor).isActive = true }
+
+        let col = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("p"))
+        col.title = "Picture"
+        col.width = 220
+        let col2 = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("r"))
+        col2.title = "Why"
+        col2.width = 220
+        table.addTableColumn(col)
+        table.addTableColumn(col2)
+        table.usesAlternatingRowBackgroundColors = true
+        table.allowsMultipleSelection = true
+        table.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
+        table.dataSource = self
+        table.delegate = self
+        table.target = self
+        table.doubleAction = #selector(reveal(_:))
+        let sc = NSScrollView()
+        sc.documentView = table
+        sc.hasVerticalScroller = true
+        sc.borderType = .bezelBorder
+        info.lineBreakMode = .byTruncatingMiddle
+        info.textColor = NSColor.secondaryLabelColor
+        info.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        progress.style = .bar
+        progress.isIndeterminate = false
+        imageView.onClick = { [weak self] in
+            guard let s = self, let im = s.imageView.image else { return }
+            LargeFacePicture.show(im, faces: s.imageView.faces, title: "Goodbye Drill")
+        }
+        for v in [top, sc, imageView, unmarkButton, info, progress] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; c.addSubview(v) }
+        NSLayoutConstraint.activate([
+            top.topAnchor.constraint(equalTo: c.topAnchor, constant: 8),
+            top.leadingAnchor.constraint(equalTo: c.leadingAnchor, constant: 8), top.trailingAnchor.constraint(equalTo: c.trailingAnchor, constant: -8),
+            sc.topAnchor.constraint(equalTo: top.bottomAnchor, constant: 8),
+            sc.leadingAnchor.constraint(equalTo: c.leadingAnchor, constant: 8),
+            sc.widthAnchor.constraint(equalTo: c.widthAnchor, multiplier: 0.5, constant: -12),
+            unmarkButton.topAnchor.constraint(equalTo: sc.bottomAnchor, constant: 6),
+            unmarkButton.leadingAnchor.constraint(equalTo: sc.leadingAnchor),
+            imageView.topAnchor.constraint(equalTo: sc.topAnchor),
+            imageView.leadingAnchor.constraint(equalTo: sc.trailingAnchor, constant: 8),
+            imageView.trailingAnchor.constraint(equalTo: c.trailingAnchor, constant: -8),
+            imageView.bottomAnchor.constraint(equalTo: unmarkButton.bottomAnchor),
+            info.topAnchor.constraint(equalTo: unmarkButton.bottomAnchor, constant: 6),
+            info.leadingAnchor.constraint(equalTo: c.leadingAnchor, constant: 8), info.trailingAnchor.constraint(equalTo: c.trailingAnchor, constant: -8),
+            progress.topAnchor.constraint(equalTo: info.bottomAnchor, constant: 4),
+            progress.leadingAnchor.constraint(equalTo: c.leadingAnchor, constant: 8), progress.trailingAnchor.constraint(equalTo: c.trailingAnchor, constant: -8),
+            progress.bottomAnchor.constraint(equalTo: c.bottomAnchor, constant: -8),
+        ])
+        info.stringValue = "Marks the pictures to say goodbye to. Nothing is moved or deleted."
+    }
+
+    // MARK: Settings
+
+    private func load(_ s: GoodbyeSettings) {
+        eyes.state = s.closedEyes ? .on : .off
+        eyeField.stringValue = String(format: "%.3f", s.eyeLimit)
+        away.state = s.lookAway ? .on : .off
+        yawField.stringValue = String(format: "%.0f", s.yawLimit)
+        blur.state = s.blurry ? .on : .off
+        sharpField.stringValue = String(format: "%.0f", s.sharpLimit)
+        expo.state = s.exposure ? .on : .off
+        darkField.stringValue = String(format: "%.0f", s.darkLimit)
+        brightField.stringValue = String(format: "%.0f", s.brightLimit * 100)
+        minFaceField.stringValue = String(format: "%.0f", s.minFace * 100)
+        namesField.stringValue = s.names.joined(separator: ", ")
+        (s.names.isEmpty ? everyone : onlyNames).state = .on
+        namesField.isEnabled = !s.names.isEmpty
+        let mark = UserDefaults.standard.object(forKey: "goodbye.mark") as? Int ?? 8
+        markPopup.selectItem(at: max(0, min(mark, markPopup.numberOfItems - 1)))
+    }
+
+    private func settings() -> GoodbyeSettings {
+        func num(_ f: NSTextField, _ d: Float) -> Float { return Float(f.stringValue.replacingOccurrences(of: ",", with: ".")) ?? d }
+        var s = GoodbyeSettings()
+        s.closedEyes = eyes.state == .on
+        s.eyeLimit = num(eyeField, 0.25)
+        s.lookAway = away.state == .on
+        s.yawLimit = num(yawField, 30)
+        s.blurry = blur.state == .on
+        s.sharpLimit = num(sharpField, 40)
+        s.exposure = expo.state == .on
+        s.darkLimit = num(darkField, 35)
+        s.brightLimit = num(brightField, 5) / 100
+        s.minFace = num(minFaceField, 0) / 100
+        s.names = onlyNames.state == .on ? FaceWalk.names(namesField.stringValue) : []
+        return s
+    }
+
+    @objc private func whoChanged(_ sender: Any?) { namesField.isEnabled = onlyNames.state == .on }
+
+    private func updateSource() {
+        if selection.isEmpty {
+            sourceLabel.stringValue = "Folder:"
+            watch.isEnabled = true
+        } else {
+            sourceLabel.stringValue = "\(selection.count) selected picture\(selection.count == 1 ? "" : "s") - or a folder:"
+            folderField.stringValue = ""
+            watch.state = .off
+            watch.isEnabled = false
+        }
+    }
+
+    @objc private func chooseFolder(_ sender: Any?) {
+        guard let win = window else { return }
+        let p = NSOpenPanel()
+        p.canChooseDirectories = true
+        p.canChooseFiles = false
+        p.beginSheetModal(for: win) { r in
+            if r == .OK, let path = p.url?.path { self.folderField.stringValue = path; self.touched = true; self.selection = []; self.updateSource() }
+        }
+    }
+
+    // MARK: List
+
+    func numberOfRows(in tableView: NSTableView) -> Int { return hits.count }
+
+    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+        let h = hits[row]
+        let t = tableColumn?.identifier.rawValue == "p" ? Paths.lastComponent(h.path) : h.reasons.joined(separator: "; ")
+        let tf = NSTextField(labelWithString: t)
+        tf.lineBreakMode = .byTruncatingMiddle
+        tf.textColor = h.unmarked ? NSColor.secondaryLabelColor : NSColor.labelColor
+        tf.toolTip = h.path + "\n" + h.reasons.joined(separator: "\n") + (h.unmarked ? "\n(unmarked)" : "")
+        return tf
+    }
+
+    func tableViewSelectionDidChange(_ notification: Notification) {
+        guard table.selectedRowIndexes.count == 1, let r = table.selectedRowIndexes.first, r < hits.count else { return }
+        let path = hits[r].path
+        DispatchQueue.global(qos: .userInitiated).async {
+            let res = Faces.shared.analyze(FaceWorkItem(id: 0, path: path, screen: false))
+            DispatchQueue.main.async {
+                guard self.table.selectedRowIndexes.first == r else { return }
+                self.imageView.image = res.picture
+                self.imageView.faces = res.faces
+            }
+        }
+    }
+
+    @objc private func reveal(_ sender: Any?) {
+        let r = table.clickedRow
+        guard r >= 0, r < hits.count else { return }
+        let p = hits[r].path
+        if let pane = Faces.frontPane { pane.navigate(to: Paths.parent(p), select: [p]); pane.view.window?.makeKeyAndOrderFront(nil) }
+        else { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: p)]) }
+    }
+
+    /// The colour class off the selected pictures (a false alarm).
+    @objc private func unmark(_ sender: Any?) {
+        let rows = table.selectedRowIndexes.filter { $0 < hits.count && !hits[$0].unmarked }
+        guard !rows.isEmpty, markPopup.indexOfSelectedItem > 0 else { NSSound.beep(); return }
+        let files = rows.flatMap { hits[$0].members }
+        var c = MetaChange()
+        c.colorClass = 0
+        DispatchQueue.global(qos: .userInitiated).async {
+            let r = BackgroundMetaWriter.shared.queue.sync { App.ops.writeMetadata(files, change: c) }
+            DispatchQueue.main.async {
+                for i in rows { self.hits[i].unmarked = true }
+                self.table.reloadData()
+                self.info.stringValue = r.failed.isEmpty ? "Unmarked \(rows.count)." : "\(r.failed.count) could not be unmarked."
+            }
+        }
+    }
+
+    // MARK: The run
+
+    @objc private func stop(_ sender: Any?) {
+        stopFlag.value = 1
+        goButton.title = "Stopping\u{2026}"
+        stopButton.isEnabled = false
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        if running { stopFlag.value = 1 }
+        GoodbyeDrillWindow.current = nil
+    }
+
+    private func say(_ t: String) { DispatchQueue.main.async { self.info.stringValue = t } }
+
+    @objc private func go(_ sender: Any?) {
+        guard !running else { return }
+        let s = settings()
+        GoodbyeSettings.saved = s
+        let mark = markPopup.indexOfSelectedItem
+        UserDefaults.standard.set(mark, forKey: "goodbye.mark")
+        guard s.closedEyes || s.lookAway || s.blurry || s.exposure else { FaceWindow.alert("Nothing to look for", "Tick at least one rule."); return }
+        let root = folderField.stringValue.trimmingCharacters(in: .whitespaces)
+        let pics = selection
+        if pics.isEmpty {
+            var d: ObjCBool = false
+            guard !root.isEmpty, FileManager.default.fileExists(atPath: root, isDirectory: &d), d.boolValue, !ArchiveCatalog.isArchive(root) else {
+                FaceWindow.alert("Choose a folder first", "Type it, drop it on the field, or press Open. Or right-click pictures in PhotoLab > Goodbye Drill.")
+                return
+            }
+        }
+        if !s.names.isEmpty {
+            let missing = s.names.filter { Faces.shared.db.person(named: $0) == nil }
+            if !missing.isEmpty { FaceWindow.alert("Not in the face database: \(missing.joined(separator: ", "))", "Type the names as the Database Manager shows them."); return }
+        }
+        let keepWatching = watch.state == .on && pics.isEmpty
+        running = true
+        stopFlag.value = 0
+        goButton.title = keepWatching ? "Watching\u{2026}" : "Working\u{2026}"
+        stopButton.isEnabled = true
+        hits = []
+        table.reloadData()
+        progress.doubleValue = 0
+        DispatchQueue.global(qos: .userInitiated).async {
+            let msg = self.run(root: root, pictures: pics, settings: s, mark: mark, watch: keepWatching)
+            DispatchQueue.main.async {
+                self.running = false
+                self.goButton.title = "Go!"
+                self.stopButton.isEnabled = false
+                self.info.stringValue = msg
+            }
+        }
+    }
+
+    /// Off the main thread.
+    private func run(root: String, pictures: [String], settings s: GoodbyeSettings, mark: Int, watch: Bool) -> String {
+        let stop = { self.stopFlag.value != 0 }
+        var seen = Set<String>()
+        var sizes: [String: Int64] = [:]             // watching: size at the last look
+        var done = 0, marked = 0, problems = 0
+        var listed = 0
+        let known = { (n: String) in PhotoFormats.isImage(n) || PhotoFormats.isSidecar(n) }
+
+        func groupsNow() -> [FaceGroup] {
+            if !pictures.isEmpty {
+                return FacePictures.choose(pictures, isRaw: { PhotoFormats.isRaw(Paths.lastComponent($0)) }).map { p in
+                    let dir = Paths.parent(p)
+                    let base = FaceWalk.baseName(Paths.lastComponent(p), known: known).lowercased()
+                    let names = (try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? []
+                    let members = names.filter { !$0.hasPrefix(".") && known($0) && FaceWalk.baseName($0, known: known).lowercased() == base }
+                        .map { Paths.join(dir, $0) }
+                    return FaceGroup(primary: p, members: members.isEmpty ? [p] : members)
+                }
+            }
+            return FaceWalk.groups(root, isRaw: { PhotoFormats.isRaw($0) }, isImage: { PhotoFormats.isImage($0) },
+                                   isSidecar: { PhotoFormats.isSidecar($0) }, stop: stop)
+        }
+
+        repeat {
+            let all = groupsNow().filter { !seen.contains($0.primary) }
+            var ready: [FaceGroup] = []
+            for g in all {
+                // Watching: a picture still being written (its size changed since the last look) waits.
+                var e: Int32 = 0
+                let size = Sys.lstatInfo(g.primary, &e)?.size ?? -1
+                if watch && sizes[g.primary] != size { sizes[g.primary] = size; continue }
+                ready.append(g)
+            }
+            if !ready.isEmpty { DispatchQueue.main.async { self.progress.maxValue = Double(done + ready.count) } }
+            for g in ready {
+                if stop() { break }
+                seen.insert(g.primary)
+                say("[\(done + 1)\(watch ? "" : " of \(ready.count)")] \(Paths.lastComponent(g.primary))")
+                // Everyone is compared with everyone; "only these people" then picks their faces (the closest person decides).
+                let res = Faces.shared.analyze(FaceWorkItem(id: 0, path: g.primary, screen: false))
+                if res.engineMissing { return res.error ?? "The face engine could not start." }
+                done += 1
+                let d = done
+                DispatchQueue.main.async { self.progress.doubleValue = Double(d) }
+                if res.error != nil { problems += 1; continue }
+                let pw = Float(res.picture?.width ?? 1)
+                let faces = res.faces.map { f -> GoodbyeFace in
+                    GoodbyeFace(eye: f.face.eyeLeft < 0 ? -1 : min(f.face.eyeLeft, f.face.eyeRight),
+                                yaw: f.face.pose.count == 3 ? f.face.pose[1] : nil, sharpness: f.sharpness,
+                                widthShare: (f.face.box[2] - f.face.box[0]) / max(1, pw), name: f.label)
+                }
+                let why = GoodbyeRules.reasons(faces, meanLuma: res.meanLuma, burnt: res.burnt, s)
+                guard !why.isEmpty else { continue }
+                let pics = g.members.filter { PhotoFormats.isImage(Paths.lastComponent($0)) && !PhotoFormats.isSidecar(Paths.lastComponent($0)) }
+                if mark > 0 {
+                    var c = MetaChange()
+                    c.colorClass = mark
+                    let r = BackgroundMetaWriter.shared.queue.sync { App.ops.writeMetadata(pics, change: c) }
+                    if r.failed.isEmpty { marked += 1 } else { problems += 1 }
+                }
+                listed += 1
+                let hit = Hit(path: g.primary, members: pics, reasons: why)
+                DispatchQueue.main.async { self.hits.append(hit); self.table.reloadData() }
+            }
+            if watch && !stop() {
+                say("Watching \(Paths.lastComponent(root)): \(done) pictures so far, \(listed) to say goodbye to")
+                for _ in 0..<10 where !stop() { usleep(500_000) }       // look again in 5 seconds
+            }
+        } while watch && !stop()
+        App.log.info("GOODBYE \(done) pictures, \(marked) marked, \(problems) problems")
+        let tail = mark > 0 ? "\(marked) marked with colour class \(mark)" : "listed only"
+        return (stop() ? "Stopped. " : "Done. ") + "\(done) pictures looked at; \(tail)" + (problems > 0 ? "; \(problems) could not be read or marked." : ".")
+    }
+}
+
+extension BrowserPane {
+    /// Right-click > Goodbye Drill: the selected pictures go to the Goodbye Drill window.
+    @objc func goodbyeDrillSelection(_ sender: Any?) {
+        let pics = selectedPictures.map { $0.path }
+        guard !pics.isEmpty else { NSSound.beep(); return }
+        GoodbyeDrillWindow.show(pictures: pics)
+    }
+}

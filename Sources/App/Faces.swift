@@ -16,6 +16,7 @@ struct IdentifiedFace {
     var image: CGImage?          // the aligned 112 x 112 face the engine compared
     var crop: CGImage?           // the face box, for the list (at most 120 px)
     var namedAs: String?
+    var sharpness: Float?        // the Goodbye Drill's: variance of the Laplacian on the aligned face
     /// The name shown: given here, or the database's match.
     var label: String? { return namedAs ?? (match.isMatch ? match.person?.name : nil) }
 }
@@ -27,6 +28,8 @@ struct FaceResult {
     var faces: [IdentifiedFace] = []
     var error: String?
     var engineMissing = false    // models or runtime missing: the rest of the queue would fail too
+    var meanLuma: Float?         // the picture's mean brightness (0-255) and share burnt out
+    var burnt: Float?
 }
 
 final class Faces: NSObject {
@@ -49,12 +52,41 @@ final class Faces: NSObject {
     }
 
     private var dbStore: FaceDB?
-    /// The face database (opened on the faces queue the first time).
+    private let dbLock = NSLock()
+
+    /// The face database in use: a name ("faces" = faces.sqlite; others e.g. "road" = road.sqlite), all
+    /// in PhotoLab's Faces folder. The Database Manager's "Switch to this DB" changes it.
+    var databaseName: String {
+        get { return d.string(forKey: "faces.database") ?? "faces" }
+        set { d.set(newValue, forKey: "faces.database") }
+    }
+
+    static func databasePath(_ name: String) -> String {
+        return Paths.join(App.files.facesDir, name == "faces" ? FaceDB.fileName : name + ".sqlite")
+    }
+
+    /// Names a face database may have: letters, digits, space, - and _ (it becomes a file name).
+    static func validDatabaseName(_ n: String) -> Bool {
+        let ok = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: " -_"))
+        return !n.isEmpty && n.count <= 60 && !n.hasPrefix(".") && n.unicodeScalars.allSatisfy { ok.contains($0) }
+    }
+
+    /// The face database (opened the first time it is needed).
     var db: FaceDB {
+        dbLock.lock(); defer { dbLock.unlock() }
         if let x = dbStore { return x }
-        let x = FaceDB(path: Paths.join(App.files.facesDir, FaceDB.fileName), origin: origin, files: App.files)
+        let x = FaceDB(path: Faces.databasePath(databaseName), origin: origin, files: App.files)
         dbStore = x
         return x
+    }
+
+    /// Use another face database from now on (made, empty, if it is new).
+    func switchDatabase(_ name: String) {
+        dbLock.lock()
+        databaseName = name
+        dbStore = nil
+        dbLock.unlock()
+        App.log.info("FACES database switched (\(name == "faces" ? "main" : "other"))")
     }
 
     // MARK: Menu
@@ -73,6 +105,17 @@ final class Faces: NSObject {
         let win = NSMenuItem(title: "Show Faces Window", action: #selector(showWindow(_:)), keyEquivalent: "")
         win.target = self
         m.addItem(win)
+        let cam = NSMenuItem(title: "Identify from Camera", action: #selector(identifyFromCamera(_:)), keyEquivalent: "")
+        cam.target = self
+        m.addItem(cam)
+        m.addItem(NSMenuItem.separator())
+        for (t, sel) in [("Database Manager", #selector(showDatabaseManager(_:))), ("Goodbye Drill", #selector(showGoodbyeDrill(_:))),
+                         ("Auto Tag", #selector(showAutoTag(_:))), ("Sort by Person (FTP Sorter)", #selector(showSorter(_:))),
+                         ("FaceGrabber", #selector(showGrabber(_:))), ("Find a Person", #selector(showFindPerson(_:)))] {
+            let it = NSMenuItem(title: t, action: sel, keyEquivalent: "")
+            it.target = self
+            m.addItem(it)
+        }
         m.addItem(NSMenuItem.separator())
         for (t, s) in [("Face Database Info", #selector(info(_:))), ("Import Face Database", #selector(importDB(_:))),
                        ("Export Face Database", #selector(exportDB(_:))), ("Face Models Folder", #selector(chooseModels(_:)))] {
@@ -107,6 +150,30 @@ final class Faces: NSObject {
     @objc func identifyFromScreen(_ sender: Any?) { capture(full: false) }
     @objc func identifyFullScreen(_ sender: Any?) { capture(full: true) }
     @objc func showWindow(_ sender: Any?) { FaceWindow.shared.present() }
+    @objc func showDatabaseManager(_ sender: Any?) { FaceDatabaseManager.show() }
+    @objc func showGoodbyeDrill(_ sender: Any?) { GoodbyeDrillWindow.show(folder: Faces.frontFolder) }
+    @objc func showAutoTag(_ sender: Any?) { FaceToolWindow.show(.autoTag, folder: Faces.frontFolder) }
+    @objc func showSorter(_ sender: Any?) { FaceToolWindow.show(.sorter, folder: Faces.frontFolder) }
+    @objc func showGrabber(_ sender: Any?) { FaceToolWindow.show(.grabber, folder: Faces.frontFolder) }
+    @objc func showFindPerson(_ sender: Any?) { FaceToolWindow.show(.findPerson, folder: Faces.frontFolder) }
+    @objc func identifyFromCamera(_ sender: Any?) { FaceCamera.shared.capture() }
+
+    /// The folder of the front PhotoLab window's pane (the tools start with it filled in).
+    static var frontFolder: String? {
+        for w in [NSApp.mainWindow, NSApp.keyWindow] + NSApp.orderedWindows {
+            if let bw = w?.windowController as? BrowserWindowController, let p = bw.focusedPane, !p.isFTP,
+               !ArchiveCatalog.isArchive(p.currentPath) { return p.currentPath }
+        }
+        return nil
+    }
+
+    /// The front pane (to show a picture found by a tool).
+    static var frontPane: BrowserPane? {
+        for w in [NSApp.mainWindow] + NSApp.orderedWindows {
+            if let bw = w?.windowController as? BrowserWindowController, let p = bw.focusedPane, !p.isFTP { return p }
+        }
+        return nil
+    }
 
     /// The face tool's Select Area / Fullscreen: the Faces window steps aside while the screen is taken.
     func capture(full: Bool) {
@@ -132,13 +199,15 @@ final class Faces: NSObject {
     }
 
     /// On the faces queue: one picture (FaceWindow's worker).
-    func analyze(_ it: FaceWorkItem) -> FaceResult {
+    /// db: another face database (Auto Tag's Persons Shown folder); only: these people alone.
+    /// keepFull: also the full-size picture (FaceGrabber).
+    func analyze(_ it: FaceWorkItem, db otherDB: FaceDB? = nil, only: Set<String>? = nil, keepFull: Bool = false) -> FaceResult {
         var r = FaceResult()
         let t0 = Date()
         var pic = FacePixels.picture(file: it.path)
-        if it.screen {
+        if it.screen || keepFull {
             r.full = FacePixels.picture(file: it.path, maxSide: 0)
-            App.files.removeOwned(it.path)
+            if it.screen { App.files.removeOwned(it.path) }
             if pic == nil { pic = r.full }
         }
         guard let p = pic, let px = FacePixels.from(p) else {
@@ -146,6 +215,9 @@ final class Faces: NSObject {
             return r
         }
         r.picture = p
+        let ex = GoodbyeRules.exposure(px.p)
+        r.meanLuma = ex.mean
+        r.burnt = ex.burnt
         guard let found = FaceEngine.shared.faces(in: px, models: modelsDir) else {
             let e = FaceEngine.shared.lastError
             App.log.warn("E-FACES-1 \(e)")
@@ -153,14 +225,29 @@ final class Faces: NSObject {
             r.engineMissing = true
             return r
         }
-        let db = self.db
+        let db = otherDB ?? self.db
         // Left to right, as they are in the picture.
         r.faces = found.sorted { $0.box[0] < $1.box[0] }.map { f in
-            IdentifiedFace(face: f, match: self.identify(f, db), image: FaceEngine.faceImage(px, points: f.points),
-                           crop: Faces.crop(p, f.box.map { Double($0) }, maxSide: 120), namedAs: nil)
+            let aligned = FaceEngine.faceImage(px, points: f.points)
+            return IdentifiedFace(face: f, match: self.identify(f, db, only: only), image: aligned,
+                                  crop: Faces.crop(p, f.box.map { Double($0) }, maxSide: 120), namedAs: nil,
+                                  sharpness: aligned.flatMap { Faces.sharpness($0) })
         }
         App.log.info("FACES identify \(it.screen ? "screen" : "file"): \(r.faces.count) face(s), \(r.faces.filter { $0.match.isMatch }.count) known, \(String(format: "%.2f", Date().timeIntervalSince(t0))) s")
         return r
+    }
+
+    /// The Goodbye Drill's sharpness of an aligned face picture.
+    static func sharpness(_ full: CGImage) -> Float? {
+        // The middle of the aligned face (its corners are black outside the picture).
+        let m = full.width / 7
+        guard let im = full.cropping(to: CGRect(x: m, y: m, width: full.width - 2 * m, height: full.height - 2 * m)) else { return nil }
+        let w = im.width, h = im.height
+        var g = [UInt8](repeating: 0, count: w * h)
+        guard let ctx = CGContext(data: &g, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w, space: CGColorSpaceCreateDeviceGray(),
+                                  bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return nil }
+        ctx.draw(im, in: CGRect(x: 0, y: 0, width: w, height: h))
+        return GoodbyeRules.sharpness(g.map { Float($0) }, w, h)
     }
 
     /// A part of a picture (x1, y1, x2, y2 or, with `rect`, x, y, w, h), scaled down to maxSide (0 = as is).
@@ -264,8 +351,8 @@ final class Faces: NSObject {
 
     /// The closest people, and a name only by the face tool's rules (distance, detection score,
     /// the bogus-face check from the landmarks).
-    func identify(_ f: FoundFace, _ db: FaceDB) -> FaceMatch {
-        var m = db.match(f.vector)
+    func identify(_ f: FoundFace, _ db: FaceDB, only: Set<String>? = nil) -> FaceMatch {
+        var m = db.match(f.vector, only: only)
         if m.isMatch && !FaceRules.accept(distance: m.distance, score: f.score, eyesInside: f.landmarks.isEmpty ? nil : f.eyesInside) {
             m.isMatch = false
         }

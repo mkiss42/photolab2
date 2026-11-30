@@ -1,5 +1,44 @@
 # Changes
 
+## 1.0.0-alpha.37 — the face tool's other tools, and the Goodbye Drill
+
+- Faces window: the three columns start as equal thirds and keep their share when the window is
+  resized; the dividers move them (each at least 140 wide).
+- The face engine also runs buffalo_l's 1k3d68 (68 3D landmarks) and genderage, with the face
+  tool's steps. CI checks the values against the face tool's own code: eyes within 0.002, head pose
+  within 0.3 degrees, the same gender, age within a year, on all 6 faces of InsightFace's test picture.
+- Names now follow all of the face tool's rules, not only the distance: weak detections are not named
+  (score under 0.54, or under 0.67 with a distance over 0.4), nor faces whose eyes do not fit the
+  landmarks (unless the detection is over 0.8). A face's tooltip shows gender, age, head pose, eyes.
+- Faces menu, each tool in its own window:
+  - Database Manager: the face tool's, as it was (search with commas, Delete / Rename / Merge with the
+    3-2-1 countdown, "Is this a mistake?" over 3, Create a backup, "<- Switch to this DB": a named
+    database in PhotoLab's Faces folder, e.g. "road").
+  - Auto Tag: names found go into Persons Shown (added; nothing removed), RAW and JPEG; the face
+    database or a Persons Shown folder of named faces as the reference.
+  - Sort by Person (FTP Sorter): copies into <folder>_presorted/<Name>/ (NNKs), with RAW/JPEG/sidecar.
+  - FaceGrabber: full-size head-and-shoulders crops into <folder>_faces/<Name>/ (z_NNK).
+  - Find a Person: the pictures someone is in; double-click shows one in PhotoLab.
+  - Identify from Camera: one picture from the camera, named in the Faces window.
+  - Goodbye Drill (also right-click on pictures): marks the shots to say goodbye to - closed eyes
+    (the face tool's Tag on Ingest: 0.25 and under), for everyone or only the people named; looking
+    away, no sharp face, too dark / too bright when ticked (their values are shown in the list's
+    tooltips to tune them). Marks with a colour class (Gray by default, as the face tool's grey
+    "Trash" label) or only lists. Keep watching: new pictures in the folder are picked up as they
+    arrive (every 5 s). Unmark Selected takes the colour class off false alarms.
+- The tools start with the front pane's folder; a folder can be dropped on the field. RAW+JPEG pairs
+  are read once. Nothing is replaced or deleted. Face Self-Test T-FACE-17..22.
+
+Test checklist (5 minutes):
+[ ] 1  Faces window: the columns are thirds; drag a divider; resize the window - they keep their share.
+       Hover a face: gender, age, head pose, eyes.
+[ ] 2  Database Manager: search "a, b"; Rename (click, then click again during 3-2-1); let one count
+       down to CANCELLED; Merge two into a new name.
+[ ] 3  Goodbye Drill on a folder with a few closed-eye shots (Only list them first): they are listed
+       with the eye values; then with Gray, and Unmark one.
+[ ] 4  Auto Tag a copied test folder: Persons Shown gets the names (Edit Metadata shows them).
+[ ] 5  Sort by Person and FaceGrabber on a test folder: the _presorted / _faces folders next to it.
+
 ## 1.0.0-alpha.36 — right-click a folder in the path bar
 
 - Right-click (or Control-click) a folder in the path bar at the top of a pane: Open, Open in New
