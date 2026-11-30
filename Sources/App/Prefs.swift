@@ -362,6 +362,15 @@ enum Prefs {
         }
         set { d.set(newValue.rawValue, forKey: "metaFlush"); MetaPlan.flush = newValue }
     }
+    /// alpha.35 (user): Photography mode's own sort, apart from the list view's. Default: filename, A-Z.
+    static var photoSort: PhotoSortKey {
+        get { return PhotoSortKey(rawValue: d.string(forKey: "photoSort") ?? "") ?? .filename }
+        set { d.set(newValue.rawValue, forKey: "photoSort") }
+    }
+    static var photoSortDescending: Bool {
+        get { return d.bool(forKey: "photoSortDescending") }
+        set { d.set(newValue, forKey: "photoSortDescending") }
+    }
     /// 0.18.10: Photography Mode shows RAW + JPEG pairs as one (the RAW, badge "NEF+JPG"); off by default.
     static var hideJPEGTwins: Bool {
         get { return d.bool(forKey: "hideJPEGTwins") }

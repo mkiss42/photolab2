@@ -45,6 +45,9 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
     var photoFactsFolder = ""
     /// After a rating/metadata change: read the facts again without blanking the stars meanwhile.
     var keepFactsOnReload = false
+    /// alpha.35: a re-sort by a detail is due (details coming in).
+    var sortRefreshPending = false
+    var sortObserver: NSObjectProtocol?
     /// The metadata editor window open for this pane, if any.
     var metadataEditor: MetadataEditorWindow?
     /// 0.18: the open Find and Replace window of this pane.
@@ -1306,6 +1309,7 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
         }
         for o in observers { NotificationCenter.default.removeObserver(o) }
         observers.removeAll()
+        if let o = sortObserver { NotificationCenter.default.removeObserver(o); sortObserver = nil }
         list.shutdown()
         grid.shutdown()
         ExifToolKeeper.paneLeftPhotography("\(ObjectIdentifier(self).hashValue)")

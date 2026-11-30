@@ -99,6 +99,26 @@ final class PhotoSelfTest {
 
         // 40-44 PhotoLab: embedded previews through the shared reader (CameraPreviews, FileReads).
         embeddedPreviewChecks()
+        // 59 alpha.35: Photography mode's own sort (natural filenames by default; folders first).
+        do {
+            func fe(_ n: String, dir: Bool = false, size: Int64 = 0, mod: Double = 0) -> FileEntry {
+                return FileEntry(name: n, path: "/Volumes/Share/Job/" + n, kind: dir ? .directory : .file, size: size, modified: mod,
+                                 created: 0, isHidden: false, linkToDirectory: false, device: 0, inode: 0, permissions: 0)
+            }
+            let es = [fe("DSC_10.NEF", size: 5, mod: 3), fe("dsc_2.NEF", size: 9, mod: 1), fe("Sub", dir: true),
+                      fe("A_1.JPG", size: 1, mod: 2), fe("DSC_1.NEF", size: 7, mod: 4)]
+            var facts: [String: PhotoFacts] = [:]
+            var a = PhotoFacts(); a.rating = 3; a.dateTaken = "2026:11:29 14:05:09"; facts["/Volumes/Share/Job/DSC_10.NEF"] = a
+            var b = PhotoFacts(); b.rating = 5; b.dateTaken = "2026:11:29 09:00:00"; facts["/Volumes/Share/Job/A_1.JPG"] = b
+            func order(_ k: PhotoSortKey, _ d: Bool) -> String {
+                return PhotoSort.sorted(es, by: k, descending: d, facts: facts).map { $0.name }.joined(separator: " ")
+            }
+            let byName = order(.filename, false), byTime = order(.captureTime, false), byRating = order(.rating, true)
+            check("T-PHOTO-59", "Photography sort: natural filenames (DSC_2 before DSC_10), folders first; capture time and rating, unknown last",
+                  byName == "Sub A_1.JPG DSC_1.NEF dsc_2.NEF DSC_10.NEF" && byTime == "Sub A_1.JPG DSC_10.NEF DSC_1.NEF dsc_2.NEF"
+                    && byRating == "Sub A_1.JPG DSC_10.NEF DSC_1.NEF dsc_2.NEF",
+                  "name [\(byName)] time [\(byTime)] rating [\(byRating)]")
+        }
         // 48 PhotoLab: sets (RAW + JPEG + sidecar as one row).
         let setDir = p("sets")
         _ = files.makeDir(setDir)

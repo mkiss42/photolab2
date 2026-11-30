@@ -87,6 +87,12 @@ extension BrowserPane {
         grid.onColorClass = { [weak self] n in self?.colorClassSelected(n) }
         photoBar.onColorClass = { [weak self] n in self?.colorClassSelected(n) }
         photoBar.onSubfolders = { [weak self] on in self?.setIncludeSubfolders(on) }
+        photoBar.onSortChanged = { [weak self] in self?.refreshGrid() }
+        sortObserver = NotificationCenter.default.addObserver(forName: PhotoBar.sortChangedNote, object: nil, queue: .main) { [weak self] n in
+            guard let s = self, (n.object as? PhotoBar) !== s.photoBar else { return }
+            s.photoBar.refreshSortMenu()
+            s.refreshGrid()
+        }
         applyViewMode(focus: false)
     }
 
@@ -222,6 +228,8 @@ extension BrowserPane {
                 }
             }
             grid.facts = photoFacts
+            // alpha.35 (user): Photography mode's own order (Sort on the bar), not the list view's.
+            shown = PhotoSort.sorted(shown, by: Prefs.photoSort, descending: Prefs.photoSortDescending, facts: photoFacts)
         } else {
             shown = all
             grid.facts = [:]
@@ -271,6 +279,17 @@ extension BrowserPane {
             s.factsBar.progress = total > 0 ? Double(done) / Double(total) : nil
             if s.photoFilter.needsFacts {
                 s.refreshGrid()
+            } else if Prefs.photoSort.needsFacts {
+                // alpha.35: sorted by a detail - place the pictures as their details come in (at most twice a second).
+                s.grid.facts = s.photoFacts
+                s.refreshGridStatusOnly()
+                if !s.sortRefreshPending {
+                    s.sortRefreshPending = true
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak s] in
+                        s?.sortRefreshPending = false
+                        s?.refreshGrid()
+                    }
+                }
             } else {
                 s.grid.facts = s.photoFacts
                 s.grid.needsDisplay = true

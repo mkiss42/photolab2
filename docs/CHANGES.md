@@ -1,5 +1,24 @@
 # Changes
 
+## 1.0.0-alpha.35 — Photography mode sorts on its own; big share moves without the slowdown
+
+- Photography mode has its own Sort pull-down on its bar (as in Photo Mechanic): Filename, Capture
+  Time, File Date, Rating, Color Class, File Type, File Size; Ascending or Descending. Default:
+  Filename A-Z in natural order (DSC_2 before DSC_10), whatever the list view is sorted by. Folders
+  stay first. Pictures whose detail is not read yet go last and take their place as it comes in.
+  One setting for every Photography pane; kept between launches.
+- From alpha.32 (not delivered before): moves and copies on a share no longer slow down while the
+  panes read the folders again and again (they wait and read once at the end); moved pictures keep
+  the details already read; DROP-T progress lines every 10 s; menus without "...".
+
+Test checklist (5 minutes):
+[ ] 1  About says 1.0.0-alpha.35. Menus (File, Go, Window, Help, Faces, right-click): no "...".
+[ ] 2  Sort the list view by Date Modified, switch to Photography mode: the pictures are by filename,
+       DSC_2 before DSC_10. "Sort: Filename" with an up arrow on the bar.
+[ ] 3  Sort: Capture Time, then Rating + Descending: 5 stars first. A second Photography pane follows.
+[ ] 4  600 files (NEF+JPG+XMP) Photography pane -> list view pane on the share, then back: each about
+       the same time, the files keep the same pace to the end. If slow: the DROP-T lines.
+
 ## 1.0.0-alpha.34 — the Faces window is the face tool's window
 
 - The Faces window is laid out as the face tool's (the office's choice): Select Area, Fullscreen, the

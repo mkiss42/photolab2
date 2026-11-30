@@ -38,6 +38,9 @@ final class PhotoBar: FillView, NSTextFieldDelegate {
     var onSubfolders: ((Bool) -> Void)?
     private let subfoldersButton = NSButton(checkboxWithTitle: "Subfolders", target: nil, action: nil)
     private let rateMenu = NSPopUpButton(frame: .zero, pullsDown: true)
+    /// alpha.35 (user): sort order of Photography mode (its own, as in Photo Mechanic).
+    private let sortMenu = NSPopUpButton(frame: .zero, pullsDown: true)
+    var onSortChanged: (() -> Void)?
 
 
     override init(frame frameRect: NSRect) {
@@ -119,7 +122,12 @@ final class PhotoBar: FillView, NSTextFieldDelegate {
         subfoldersButton.controlSize = .small
         subfoldersButton.font = NSFont.systemFont(ofSize: 11)
         subfoldersButton.toolTip = "Show the pictures of all folders inside this one too, in one grid (each caption names its folder)"
-        filterViews = [subfoldersButton, formatPopup, stars, dots, textField, rateMenu, template, meta, sheet, compare]
+        sortMenu.bezelStyle = .texturedRounded
+        sortMenu.controlSize = .small
+        sortMenu.font = NSFont.systemFont(ofSize: 11)
+        sortMenu.toolTip = "Sort the pictures (Photography mode has its own order; the list view keeps its own)"
+        refreshSortMenu()
+        filterViews = [sortMenu, subfoldersButton, formatPopup, stars, dots, textField, rateMenu, template, meta, sheet, compare]
         status.lineBreakMode = .byTruncatingTail
         items = [sizeSlider] + filterViews + [status]
         for v in items {
@@ -223,6 +231,51 @@ final class PhotoBar: FillView, NSTextFieldDelegate {
             if picked != nil { DispatchQueue.main.async { [weak self] in self?.filterChanged(nil) } }
         }
     }
+
+    /// The Sort pull-down: its title says the order; ticks on the key and the direction.
+    func refreshSortMenu() {
+        let key = Prefs.photoSort, desc = Prefs.photoSortDescending
+        sortMenu.removeAllItems()
+        sortMenu.addItem(withTitle: "Sort: \(key.title) \(desc ? "\u{2193}" : "\u{2191}")")
+        for k in PhotoSortKey.all {
+            sortMenu.addItem(withTitle: k.title)
+            sortMenu.lastItem?.representedObject = k.rawValue
+            sortMenu.lastItem?.state = k == key ? .on : .off
+            sortMenu.lastItem?.target = self
+            sortMenu.lastItem?.action = #selector(sortKeyPicked(_:))
+        }
+        sortMenu.menu?.addItem(NSMenuItem.separator())
+        for (t, d) in [("Ascending", false), ("Descending", true)] {
+            sortMenu.addItem(withTitle: t)
+            sortMenu.lastItem?.tag = d ? 1 : 0
+            sortMenu.lastItem?.state = d == desc ? .on : .off
+            sortMenu.lastItem?.target = self
+            sortMenu.lastItem?.action = #selector(sortDirectionPicked(_:))
+        }
+        sortMenu.sizeToFit()
+        needsLayout = true
+    }
+
+    @objc private func sortKeyPicked(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String, let k = PhotoSortKey(rawValue: raw) else { return }
+        Prefs.photoSort = k
+        App.log.info("Photography sort: \(k.rawValue)")
+        sortChanged()
+    }
+
+    @objc private func sortDirectionPicked(_ sender: NSMenuItem) {
+        Prefs.photoSortDescending = sender.tag == 1
+        sortChanged()
+    }
+
+    private func sortChanged() {
+        refreshSortMenu()
+        onSortChanged?()
+        // Every Photography pane follows (the order is one setting).
+        NotificationCenter.default.post(name: PhotoBar.sortChangedNote, object: self)
+    }
+
+    static let sortChangedNote = Notification.Name("PhotoLabPhotoSortChanged")
 
     @objc func filterChanged(_ sender: Any?) {
         onFilterChanged?(filter)
