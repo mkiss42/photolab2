@@ -1220,7 +1220,12 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
     func showMessage(_ title: String, _ info: String, style: NSAlert.Style = .warning) {
         let a = ThemedAlert()
         a.messageText = title
-        a.informativeText = info
+        // alpha.40: never taller than the screen - a long text is cut (the details are in the log).
+        var lines = info.components(separatedBy: "\n")
+        if lines.count > 20 { lines = Array(lines.prefix(18)) + ["\u{2026} (\(lines.count - 18) more lines in the log)"] }
+        var text = lines.joined(separator: "\n")
+        if text.count > 2000 { text = String(text.prefix(1990)) + "\u{2026}" }
+        a.informativeText = text
         a.alertStyle = style
         a.addButton(withTitle: "OK")
         a.runModal()

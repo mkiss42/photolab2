@@ -1,5 +1,18 @@
 # Changes
 
+## 1.0.0-alpha.40 — move and copy reports are a summary
+
+- The dialog after a move or copy with problems listed every item, and with hundreds of failures it
+  grew past the screen with its OK button out of reach. It now shows a summary: how many were done,
+  failed and skipped; each kind of failure once (how many, one example); a few skipped names; the
+  first notes. The full list is in the log (Help > Show Logs Folder). Any message dialog is cut at
+  about 20 lines.
+
+Test checklist (2 minutes):
+[ ] 1  About says 1.0.0-alpha.40.
+[ ] 2  Copy 50+ files into a folder you can't write to (a read-only share folder, or a locked
+       folder: Get Info > Locked): a short report ("0 done, 50 failed", one line on why), OK on screen.
+
 ## 1.0.0-alpha.39 — a renamed folder stays open
 
 - Renaming an open (expanded) folder in list view closed it when you pressed Return; it now stays as

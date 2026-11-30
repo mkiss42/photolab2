@@ -187,6 +187,46 @@ struct BatchReport {
         for n in notes { out.append("NOTE: \(n)") }
         return out
     }
+
+    /// alpha.40 (user): what a report dialog shows - counts, each kind of failure once (how many, one
+    /// example), a few names at most; the full list is in the log. Never more than about 14 lines, so
+    /// the dialog's buttons stay on screen however many items failed.
+    var dialogSummary: String {
+        func short(_ s: String, _ n: Int = 160) -> String { return s.count <= n ? s : String(s.prefix(n - 1)) + "\u{2026}" }
+        func plural(_ n: Int, _ w: String) -> String { return "\(n) \(w)\(n == 1 ? "" : "s")" }
+        var out: [String] = []
+        var head = "\(done.count) done"
+        if !failed.isEmpty { head += ", \(failed.count) failed" }
+        if !skipped.isEmpty { head += ", \(skipped.count) skipped" }
+        if cancelled { head += ", stopped early" }
+        out.append(head + ".")
+        if !failed.isEmpty {
+            // One line per kind of failure, the commonest first.
+            var groups: [(code: String, count: Int, example: String)] = []
+            for f in failed {
+                if let i = groups.firstIndex(where: { $0.code == f.error.code }) { groups[i].count += 1 }
+                else { groups.append((f.error.code, 1, f.error.description)) }
+            }
+            groups.sort { $0.count > $1.count }
+            out.append("")
+            for g in groups.prefix(4) {
+                out.append(g.count == 1 ? short(g.example) : "\(g.count) items: " + short(g.example) + " (and the same for the others)")
+            }
+            if groups.count > 4 { out.append("\(groups.count - 4) other kind\(groups.count == 5 ? "" : "s") of failure.") }
+        }
+        if !skipped.isEmpty {
+            out.append("")
+            let names = skipped.prefix(3).map { short($0, 60) }.joined(separator: ", ")
+            out.append("Skipped: " + names + (skipped.count > 3 ? " and \(skipped.count - 3) more" : "") + ".")
+        }
+        if !notes.isEmpty {
+            out.append("")
+            for n in notes.prefix(2) { out.append(short(n)) }
+            if notes.count > 2 { out.append("\(plural(notes.count - 2, "more note")).") }
+        }
+        if failed.count + skipped.count + notes.count > 1 { out.append(""); out.append("The full list is in the log (Help > Show Logs Folder).") }
+        return out.joined(separator: "\n")
+    }
 }
 
 final class FileOperations {

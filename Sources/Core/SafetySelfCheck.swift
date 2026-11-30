@@ -64,6 +64,20 @@ final class SafetySelfCheck {
         }
         report.add("Scratch folder: \(root)")
 
+        // 67 alpha.40: a report dialog is a summary however many items failed (its buttons stay on screen).
+        do {
+            var big = BatchReport()
+            for i in 0..<300 { big.failed.append(("/Volumes/Share/Job/F_\(i).NEF", .notFound("/Volumes/Share/Job/F_\(i).NEF"))) }
+            for i in 0..<40 { big.skipped.append("S_\(i).JPG") }
+            for i in 0..<9 { big.notes.append("Note \(i)") }
+            big.done = [("/a", "/b")]
+            let text = big.dialogSummary
+            let lines = text.components(separatedBy: "\n")
+            check("T-SAFE-67", "report dialog: a summary (counts, one line per kind of failure), at most 16 lines for 300 failures",
+                  lines.count <= 16 && text.contains("300 failed") && text.contains("300 items:") && text.count < 1500,
+                  "\(lines.count) lines, \(text.count) characters")
+        }
+
         // 1-2 New folder, and a second one gets a unique name
         do {
             let (f1, _) = try ops.createFolder(in: root, name: "untitled folder")

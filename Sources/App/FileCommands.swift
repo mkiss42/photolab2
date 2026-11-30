@@ -72,9 +72,8 @@ extension BrowserPane {
     func showReport(_ title: String, _ r: BatchReport) {
         for l in r.summaryLines { App.log.info("\(title): \(l)") }
         if r.failed.isEmpty && r.notes.isEmpty && !r.cancelled { return }
-        var lines = r.summaryLines
-        if lines.count > 25 { lines = Array(lines.prefix(25)) + ["\u{2026} (full list in the log)"] }
-        showMessage(title, lines.joined(separator: "\n"), style: r.failed.isEmpty ? .informational : .warning)
+        // alpha.40 (user): a summary, not the whole list (the dialog grew past the screen; the full list is in the log).
+        showMessage(title, r.dialogSummary, style: r.failed.isEmpty ? .informational : .warning)
     }
 
     /// Ask for a name. Returns nil if cancelled.
