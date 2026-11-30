@@ -1,5 +1,35 @@
 # Changes
 
+## 1.0.0-alpha.34 — the Faces window is the face tool's window
+
+- The Faces window is laid out as the face tool's (the office's choice): Select Area, Fullscreen, the
+  picture with the faces marked and Clear on the left; the faces found in the middle; the name, +,
+  the distance bar, the closest people and Save Grabs on the right. A click on a closest person puts
+  the name in the field; Return or + stores the face. A click on the picture shows it large.
+  Delete takes a face off the list, Cmd-C copies the selected names, Cmd-S saves grabs, Esc closes.
+- Identify Faces in Selected Pictures (Faces menu, and right-click on pictures: "Identify Faces")
+  replaces "Identify Faces in Picture". One picture per RAW+JPEG pair (the JPEG). Pictures can also
+  be dropped on the window.
+- Several pictures: a filmstrip under the three columns. Spinners on the pictures still waiting;
+  a click shows a picture's analysis (a waiting one is analysed next). Stop takes everything still
+  waiting off the queue; closing the window stops it too. Under the strip: how many are done.
+- Save Grabs: head-and-shoulders crops (the face tool's) from the full-size picture, "Name.png" or
+  "NNK.png", in a folder you choose; an existing file is never replaced ("Name 2.png").
+- Identify Full Screen (Faces menu, and the window's Fullscreen button).
+- Face Self-Test T-FACE-14..16 (queue, grab crop, RAW+JPEG choice).
+
+Test checklist (5 minutes):
+[ ] 1  Faces > Show Faces Window: three columns as the face tool. Select Area: drag over faces on the
+       screen; they are listed, the first selected, its name and closest people on the right.
+[ ] 2  Click a closest person: the name goes into the field. Type a name for an unknown face, Return:
+       "Added"; the list and the picture show the name.
+[ ] 3  In a folder, select one picture, right-click > Identify Faces: no filmstrip. Select 20 pictures
+       (a RAW+JPEG pair among them): Identify Faces in N Pictures - a filmstrip, spinners, filling in
+       one by one; the pair counts once. Click a picture still waiting: it is done next.
+[ ] 4  Select a few hundred, start, press Stop: the rest say "stopped", the Mac goes quiet. Again,
+       then close the window: it stops too.
+[ ] 5  Select two faces, Save Grabs, choose a folder: two PNGs; again: "... 2.png" next to them.
+
 ## 1.0.0-alpha.33 — list view sets back to Find's default
 
 - alpha.32's change of the list-view sets default is undone (the user found the setting): it is on

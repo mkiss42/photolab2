@@ -155,14 +155,15 @@ final class AppFiles {
     /// PhotoLab P22 Identify from Screen: macOS's own area selection (screencapture -i), saved as a
     /// picture in PhotoLab's temporary folder. nil: cancelled (Esc), or not allowed (Screen Recording,
     /// 10.15+). The caller removes the picture with removeOwned when done.
-    func captureScreenArea() -> String? {
+    /// full: the whole main screen, no selection (the face tool's Fullscreen).
+    func captureScreenArea(full: Bool = false) -> String? {
         _ = makeDir(tempDir)
         let path = Paths.join(tempDir, "screen-\(UUID().uuidString).png")
         guard isOwned(path) else { return nil }
         #if os(macOS)
         let p = Process()
         p.launchPath = "/usr/sbin/screencapture"
-        p.arguments = ["-i", "-x", "-t", "png", path]
+        p.arguments = (full ? ["-x", "-m"] : ["-i", "-x"]) + ["-t", "png", path]
         p.launch()
         p.waitUntilExit()
         #endif

@@ -1128,7 +1128,8 @@ extension BrowserPane {
                                               "makeContactSheet:", "metadataTemplate:", "moveHere:", "moveTo:", "moveToOtherPane:",
                                               "newFolder:", "newFolderWithSelection:", "openInTerminal:", "paste:", "renameSelected:",
                                               "showPackageContents:", "trashSelected:", "quickLook:", "addToSidebar:",
-                                              "openInContactSheet:", "openInContactSheetRecursive:", "copyInfoAsText:"]
+                                              "openInContactSheet:", "openInContactSheetRecursive:", "copyInfoAsText:",
+                                              "identifyFacesInSelection:"]
 }
 
 

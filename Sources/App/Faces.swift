@@ -1,9 +1,11 @@
 // Faces.swift  (PhotoLab P22, PLAN.md section 8)
 // The Faces menu: Identify from Screen (Ctrl-Option-Cmd-F, also when PhotoLab is in the background):
 // drag over any part of the screen - a video, a remote desktop, a PSD, a print held up to a camera
-// app - and the faces in it are named in a floating panel. Unknown faces can be named there, which
-// stores them. The face database can be imported (a road database, the migration tool's file) and
-// exported. The engine and the database work off the main thread.
+// app - and the faces in it are shown in the Faces window (FaceWindow.swift, the face tool's window).
+// Identify Faces in Selected Pictures (also in the files' right-click menu) analyses the pictures
+// selected in any pane. Unknown faces are named there, which stores them. The face database can be
+// imported (a road database, the migration tool's file) and exported. The engine and the database
+// work off the main thread.
 
 import AppKit
 import Carbon.HIToolbox
@@ -11,8 +13,20 @@ import Carbon.HIToolbox
 struct IdentifiedFace {
     var face: FoundFace
     var match: FaceMatch
-    var image: CGImage?
+    var image: CGImage?          // the aligned 112 x 112 face the engine compared
+    var crop: CGImage?           // the face box, for the list (at most 120 px)
     var namedAs: String?
+    /// The name shown: given here, or the database's match.
+    var label: String? { return namedAs ?? (match.isMatch ? match.person?.name : nil) }
+}
+
+/// One analysed picture.
+struct FaceResult {
+    var picture: CGImage?        // what the engine saw (upright, longest side at most 1600)
+    var full: CGImage?           // screen grabs only: the whole capture (for Save Grabs)
+    var faces: [IdentifiedFace] = []
+    var error: String?
+    var engineMissing = false    // models or runtime missing: the rest of the queue would fail too
 }
 
 final class Faces: NSObject {
@@ -51,9 +65,14 @@ final class Faces: NSObject {
         idf.keyEquivalentModifierMask = [.command, .option, .control]
         idf.target = self
         m.addItem(idf)
-        let file = NSMenuItem(title: "Identify Faces in Picture", action: #selector(identifyFile(_:)), keyEquivalent: "")
-        file.target = self
-        m.addItem(file)
+        let full = NSMenuItem(title: "Identify Full Screen", action: #selector(identifyFullScreen(_:)), keyEquivalent: "")
+        full.target = self
+        m.addItem(full)
+        // Through the responder chain: the pane whose selection it is.
+        m.addItem(NSMenuItem(title: "Identify Faces in Selected Pictures", action: #selector(BrowserPane.identifyFacesInSelection(_:)), keyEquivalent: ""))
+        let win = NSMenuItem(title: "Show Faces Window", action: #selector(showWindow(_:)), keyEquivalent: "")
+        win.target = self
+        m.addItem(win)
         m.addItem(NSMenuItem.separator())
         for (t, s) in [("Face Database Info", #selector(info(_:))), ("Import Face Database", #selector(importDB(_:))),
                        ("Export Face Database", #selector(exportDB(_:))), ("Face Models Folder", #selector(chooseModels(_:)))] {
@@ -85,49 +104,81 @@ final class Faces: NSObject {
 
     private var capturing = false
 
-    @objc func identifyFromScreen(_ sender: Any?) {
+    @objc func identifyFromScreen(_ sender: Any?) { capture(full: false) }
+    @objc func identifyFullScreen(_ sender: Any?) { capture(full: true) }
+    @objc func showWindow(_ sender: Any?) { FaceWindow.shared.present() }
+
+    /// The face tool's Select Area / Fullscreen: the Faces window steps aside while the screen is taken.
+    func capture(full: Bool) {
         guard !capturing else { return }
         capturing = true
-        queue.async {
-            let pic = App.files.captureScreenArea()
-            DispatchQueue.main.async { self.capturing = false }
-            guard let path = pic else {
-                App.log.info("FACES screen: no area chosen (Esc), or Screen Recording is not allowed for PhotoLab")
-                return
+        let fw = FaceWindow.existing
+        let wasShown = fw?.window?.isVisible == true
+        fw?.window?.orderOut(nil)
+        // Not on the faces queue: an analysis queue keeps running while the area is chosen.
+        DispatchQueue.global(qos: .userInitiated).async {
+            if full { usleep(250_000) }          // the window is gone from the screen first
+            let pic = App.files.captureScreenArea(full: full)
+            DispatchQueue.main.async {
+                self.capturing = false
+                guard let path = pic else {
+                    App.log.info("FACES screen: no area chosen (Esc), or Screen Recording is not allowed for PhotoLab")
+                    if wasShown { fw?.window?.orderFrontRegardless() }
+                    return
+                }
+                FaceWindow.shared.analyzeScreen(path)
             }
-            self.identify(file: path, source: "screen", removeAfter: true)
         }
     }
 
-    @objc func identifyFile(_ sender: Any?) {
-        let p = NSOpenPanel()
-        p.canChooseFiles = true
-        p.allowsMultipleSelection = false
-        p.message = "Choose a picture to find faces in"
-        guard p.runModal() == .OK, let path = p.url?.path else { return }
-        queue.async { self.identify(file: path, source: Paths.lastComponent(path), removeAfter: false) }
-    }
-
-    /// On the faces queue.
-    func identify(file path: String, source: String, removeAfter: Bool) {
+    /// On the faces queue: one picture (FaceWindow's worker).
+    func analyze(_ it: FaceWorkItem) -> FaceResult {
+        var r = FaceResult()
         let t0 = Date()
-        let px = FacePixels.from(file: path)
-        if removeAfter { App.files.removeOwned(path) }
-        guard let im = px else {
-            DispatchQueue.main.async { FacePanel.show(error: "The picture could not be read.") }
-            return
+        var pic = FacePixels.picture(file: it.path)
+        if it.screen {
+            r.full = FacePixels.picture(file: it.path, maxSide: 0)
+            App.files.removeOwned(it.path)
+            if pic == nil { pic = r.full }
         }
-        guard let found = FaceEngine.shared.faces(in: im, models: modelsDir) else {
+        guard let p = pic, let px = FacePixels.from(p) else {
+            r.error = "This picture could not be read."
+            return r
+        }
+        r.picture = p
+        guard let found = FaceEngine.shared.faces(in: px, models: modelsDir) else {
             let e = FaceEngine.shared.lastError
             App.log.warn("E-FACES-1 \(e)")
-            DispatchQueue.main.async { FacePanel.show(error: e + (FaceEngine.runtimeVersion == nil ? "" : "\n\nFaces > Face Models Folder\u{2026} chooses the folder.")) }
-            return
+            r.error = e + (FaceEngine.runtimeVersion == nil ? "" : "\n\nFaces > Face Models Folder chooses the folder.")
+            r.engineMissing = true
+            return r
         }
         let db = self.db
-        let list = found.map { f in IdentifiedFace(face: f, match: db.match(f.vector), image: FaceEngine.faceImage(im, points: f.points)) }
-        let secs = Date().timeIntervalSince(t0)
-        App.log.info("FACES identify \(source.hasPrefix("/") ? "file" : source): \(list.count) face(s), \(list.filter { $0.match.isMatch }.count) known, \(String(format: "%.2f", secs)) s")
-        DispatchQueue.main.async { FacePanel.show(list, source: source) }
+        // Left to right, as they are in the picture.
+        r.faces = found.sorted { $0.box[0] < $1.box[0] }.map { f in
+            IdentifiedFace(face: f, match: db.match(f.vector), image: FaceEngine.faceImage(px, points: f.points),
+                           crop: Faces.crop(p, f.box.map { Double($0) }, maxSide: 120), namedAs: nil)
+        }
+        App.log.info("FACES identify \(it.screen ? "screen" : "file"): \(r.faces.count) face(s), \(r.faces.filter { $0.match.isMatch }.count) known, \(String(format: "%.2f", Date().timeIntervalSince(t0))) s")
+        return r
+    }
+
+    /// A part of a picture (x1, y1, x2, y2 or, with `rect`, x, y, w, h), scaled down to maxSide (0 = as is).
+    static func crop(_ im: CGImage, _ box: [Double], maxSide: Int, rect: Bool = false) -> CGImage? {
+        guard box.count >= 4 else { return nil }
+        var r = rect ? CGRect(x: box[0], y: box[1], width: box[2], height: box[3])
+                     : CGRect(x: box[0], y: box[1], width: box[2] - box[0], height: box[3] - box[1])
+        r = r.integral.intersection(CGRect(x: 0, y: 0, width: im.width, height: im.height))
+        guard r.width >= 1, r.height >= 1, let c = im.cropping(to: r) else { return nil }
+        let side = max(c.width, c.height)
+        guard maxSide > 0, side > maxSide else { return c }
+        let f = CGFloat(maxSide) / CGFloat(side)
+        let w = max(1, Int(CGFloat(c.width) * f)), h = max(1, Int(CGFloat(c.height) * f))
+        guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return c }
+        ctx.interpolationQuality = .high
+        ctx.draw(c, in: CGRect(x: 0, y: 0, width: w, height: h))
+        return ctx.makeImage() ?? c
     }
 
     // MARK: Database
@@ -170,7 +221,7 @@ final class Faces: NSObject {
         guard p.runModal() == .OK, let path = p.url?.path else { return }
         queue.async {
             guard let recs = FaceDB.records(fromFile: path) else {
-                DispatchQueue.main.async { FacePanel.alert("That file is not a PhotoLab face database.", "Nothing was changed.") }
+                DispatchQueue.main.async { FaceWindow.alert("That file is not a PhotoLab face database.", "Nothing was changed.") }
                 return
             }
             let before = (self.db.livePeople.count, self.db.liveFaceCount)
@@ -178,7 +229,7 @@ final class Faces: NSObject {
             let after = (self.db.livePeople.count, self.db.liveFaceCount)
             App.log.info("FACES import \(recs.count) records, \(n) new")
             DispatchQueue.main.async {
-                FacePanel.alert("Imported: \(n) new change(s)", "People: \(before.0) \u{2192} \(after.0). Faces: \(before.1) \u{2192} \(after.1). Changes already here were left out.")
+                FaceWindow.alert("Imported: \(n) new change(s)", "People: \(before.0) \u{2192} \(after.0). Faces: \(before.1) \u{2192} \(after.1). Changes already here were left out.")
             }
         }
     }
@@ -200,7 +251,7 @@ final class Faces: NSObject {
                 msg = "Not saved: \(error). Nothing was lost."
             }
             App.files.removeOwned(tmp)
-            DispatchQueue.main.async { FacePanel.alert("Face database export", msg) }
+            DispatchQueue.main.async { FaceWindow.alert("Face database export", msg) }
         }
     }
 
@@ -212,162 +263,12 @@ final class Faces: NSObject {
     }
 }
 
-/// The floating panel with the faces found.
-final class FacePanel: NSWindowController, NSWindowDelegate {
-    static var shared: FacePanel?
-    private let stack = NSStackView()
-    private var faces: [IdentifiedFace] = []
-    private var source = ""
-    private let header = NSTextField(labelWithString: "")
-
-    static func alert(_ title: String, _ text: String) {
-        let a = NSAlert()
-        a.messageText = title
-        a.informativeText = text
-        a.runModal()
-    }
-
-    static func show(error: String) { alert("Faces", error) }
-
-    static func show(_ faces: [IdentifiedFace], source: String) {
-        let w = shared ?? FacePanel()
-        shared = w
-        w.faces = faces
-        w.source = source
-        w.reload()
-        w.showWindow(nil)
-        w.window?.orderFrontRegardless()
-    }
-
-    init() {
-        let p = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 380, height: 420),
-                        styleMask: [.titled, .closable, .resizable, .utilityWindow], backing: .buffered, defer: false)
-        p.title = "Faces"
-        p.isFloatingPanel = true
-        p.hidesOnDeactivate = false
-        p.isReleasedWhenClosed = false
-        super.init(window: p)
-        p.delegate = self
-        if !p.setFrameUsingName("PhotoLabFaces") { p.center() }
-        p.setFrameAutosaveName("PhotoLabFaces")
-        build()
-    }
-
-    required init?(coder: NSCoder) { fatalError("not used") }
-
-    private func build() {
-        guard let c = window?.contentView else { return }
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 8
-        stack.edgeInsets = NSEdgeInsets(top: 8, left: 8, bottom: 8, right: 8)
-        let doc = FlippedView()
-        doc.translatesAutoresizingMaskIntoConstraints = false
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        doc.addSubview(stack)
-        NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: doc.topAnchor), stack.leadingAnchor.constraint(equalTo: doc.leadingAnchor),
-            stack.trailingAnchor.constraint(equalTo: doc.trailingAnchor), stack.bottomAnchor.constraint(equalTo: doc.bottomAnchor),
-        ])
-        let scroll = NSScrollView()
-        scroll.hasVerticalScroller = true
-        scroll.drawsBackground = false
-        scroll.documentView = doc
-        doc.topAnchor.constraint(equalTo: scroll.contentView.topAnchor).isActive = true
-        doc.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor).isActive = true
-        doc.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor).isActive = true
-        let copy = NSButton(title: "Copy Names", target: self, action: #selector(copyNames(_:)))
-        copy.bezelStyle = .rounded
-        let again = NSButton(title: "Identify from Screen", target: Faces.shared, action: #selector(Faces.identifyFromScreen(_:)))
-        again.bezelStyle = .rounded
-        let bar = NSStackView(views: [header, NSView(), again, copy])
-        bar.orientation = .horizontal
-        header.textColor = NSColor.secondaryLabelColor
-        header.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        for v in [scroll, bar] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; c.addSubview(v) }
-        NSLayoutConstraint.activate([
-            scroll.topAnchor.constraint(equalTo: c.topAnchor), scroll.leadingAnchor.constraint(equalTo: c.leadingAnchor),
-            scroll.trailingAnchor.constraint(equalTo: c.trailingAnchor),
-            bar.topAnchor.constraint(equalTo: scroll.bottomAnchor, constant: 6),
-            bar.leadingAnchor.constraint(equalTo: c.leadingAnchor, constant: 8), bar.trailingAnchor.constraint(equalTo: c.trailingAnchor, constant: -8),
-            bar.bottomAnchor.constraint(equalTo: c.bottomAnchor, constant: -8),
-        ])
-    }
-
-    private func reload() {
-        for v in stack.arrangedSubviews { stack.removeArrangedSubview(v); v.removeFromSuperview() }
-        let known = faces.filter { $0.match.isMatch }.count
-        header.stringValue = faces.isEmpty ? "No faces found" : "\(faces.count) face\(faces.count == 1 ? "" : "s"), \(known) known"
-        // Left to right, as they are in the picture.
-        for (i, f) in faces.enumerated().sorted(by: { $0.element.face.box[0] < $1.element.face.box[0] }) {
-            stack.addArrangedSubview(row(f, i))
-        }
-    }
-
-    private func row(_ f: IdentifiedFace, _ i: Int) -> NSView {
-        let iv = NSImageView()
-        if let cg = f.image { iv.image = NSImage(cgImage: cg, size: NSSize(width: 64, height: 64)) }
-        iv.translatesAutoresizingMaskIntoConstraints = false
-        iv.widthAnchor.constraint(equalToConstant: 64).isActive = true
-        iv.heightAnchor.constraint(equalToConstant: 64).isActive = true
-        let m = f.match
-        let title = NSTextField(labelWithString: f.namedAs ?? (m.isMatch ? (m.person?.name ?? "?") : "Unknown"))
-        title.font = NSFont.boldSystemFont(ofSize: 13)
-        title.isSelectable = true
-        var detail = ""
-        if let p = m.person { detail = (m.isMatch ? "" : "closest: \(p.name), ") + String(format: "distance %.2f", m.distance) }
-        if let s = m.second { detail += String(format: " \u{00B7} next: %@ %.2f", s.name, m.secondDistance) }
-        if m.person == nil { detail = "the face database is empty" }
-        let det = NSTextField(labelWithString: detail)
-        det.font = NSFont.systemFont(ofSize: 10)
-        det.textColor = NSColor.secondaryLabelColor
-        let name = NSButton(title: m.isMatch || f.namedAs != nil ? "Not right? Name\u{2026}" : "Name\u{2026}", target: self, action: #selector(nameFace(_:)))
-        name.bezelStyle = .rounded
-        name.controlSize = .small
-        name.tag = i
-        let text = NSStackView(views: [title, det, name])
-        text.orientation = .vertical
-        text.alignment = .leading
-        text.spacing = 2
-        let r = NSStackView(views: [iv, text])
-        r.orientation = .horizontal
-        r.alignment = .top
-        r.spacing = 8
-        return r
-    }
-
-    @objc private func nameFace(_ sender: NSButton) {
-        let i = sender.tag
-        guard i >= 0 && i < faces.count else { return }
-        let a = NSAlert()
-        a.messageText = "Who is this?"
-        a.informativeText = "The face is stored for this person (a new person if the name is new), so they are known from now on."
-        let tf = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
-        tf.stringValue = faces[i].match.isMatch ? "" : (faces[i].match.person?.name ?? "")
-        a.accessoryView = tf
-        a.addButton(withTitle: "Store")
-        a.addButton(withTitle: "Cancel")
-        a.window.initialFirstResponder = tf
-        guard a.runModal() == .alertFirstButtonReturn else { return }
-        let n = tf.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !n.isEmpty else { return }
-        let f = faces[i], src = source
-        Faces.shared.queue.async {
-            let m = Faces.shared.name(f, as: n, source: src)
-            DispatchQueue.main.async {
-                guard let s = FacePanel.shared, i < s.faces.count else { return }
-                s.faces[i].namedAs = n
-                s.faces[i].match = m
-                s.reload()
-            }
-        }
-    }
-
-    @objc private func copyNames(_ sender: Any?) {
-        let names = faces.sorted { $0.face.box[0] < $1.face.box[0] }.compactMap { f -> String? in
-            f.namedAs ?? (f.match.isMatch ? f.match.person?.name : nil)
-        }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(names.joined(separator: ", "), forType: .string)
+extension BrowserPane {
+    /// Faces > Identify Faces in Selected Pictures, and the files' right-click menu: the pictures
+    /// selected in this pane go to the Faces window (one per RAW+JPEG pair).
+    @objc func identifyFacesInSelection(_ sender: Any?) {
+        let pics = FacePictures.choose(selectedPictures.map { $0.path }, isRaw: { PhotoFormats.isRaw(Paths.lastComponent($0)) })
+        guard !pics.isEmpty else { NSSound.beep(); return }
+        FaceWindow.shared.analyze(paths: pics)
     }
 }

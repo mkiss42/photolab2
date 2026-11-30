@@ -51,12 +51,23 @@ struct FacePixels {
     }
 
     static func from(file: String, maxSide: Int = 1600) -> FacePixels? {
-        guard let src = CGImageSourceCreateWithURL(URL(fileURLWithPath: file) as CFURL, nil) else { return nil }
-        let opts: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
-                                     kCGImageSourceThumbnailMaxPixelSize: maxSide,
-                                     kCGImageSourceCreateThumbnailWithTransform: true]
-        guard let img = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary) else { return nil }
+        guard let img = picture(file: file, maxSide: maxSide) else { return nil }
         return from(img, maxSide: maxSide)
+    }
+
+    /// The picture as the engine sees it: upright, longest side at most maxSide (0 = full size).
+    static func picture(file: String, maxSide: Int = 1600) -> CGImage? {
+        guard let src = CGImageSourceCreateWithURL(URL(fileURLWithPath: file) as CFURL, nil) else { return nil }
+        var side = maxSide
+        if side <= 0 {
+            let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any]
+            let w = (props?[kCGImagePropertyPixelWidth] as? Int) ?? 0, h = (props?[kCGImagePropertyPixelHeight] as? Int) ?? 0
+            side = max(w, h, 1)
+        }
+        let opts: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                                     kCGImageSourceThumbnailMaxPixelSize: side,
+                                     kCGImageSourceCreateThumbnailWithTransform: true]
+        return CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary)
     }
 }
 

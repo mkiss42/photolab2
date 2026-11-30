@@ -1125,6 +1125,9 @@ extension BrowserPane {
         m.addItem(menuItem("Quick Look", #selector(quickLook(_:))))
         let pics = sel.filter { $0.kind == .file && PhotoFormats.isImage($0.name) }.count
         if pics >= 2 && pics <= 4 { m.addItem(menuItem("Compare \(pics) Pictures", #selector(compareSelected(_:)))) }
+        if pics >= 1 && !isFTP && !ArchiveCatalog.isArchive(currentPath) {      // PhotoLab P22
+            m.addItem(menuItem(pics == 1 ? "Identify Faces" : "Identify Faces in \(pics) Pictures", #selector(identifyFacesInSelection(_:))))
+        }
         if !list.resultsMode {
             m.addItem(menuItem("New Folder with Selection (\(sel.count) Item\(sel.count == 1 ? "" : "s"))", #selector(newFolderWithSelection(_:))))
         }
