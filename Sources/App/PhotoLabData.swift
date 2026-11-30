@@ -75,7 +75,7 @@ final class PhotoLabData: NSObject {
     }
 
     private func doExport(_ dest: String, _ pick: [Bool], settings: [String: Any], models: [String], currentDB: String) -> String {
-        let files = App.files
+        let files: AppFiles = App.files
         let work = Paths.join(files.tempDir, "export-\(UUID().uuidString)")
         let root = Paths.join(work, "PhotoLab Data")
         defer { files.removeOwned(work) }
@@ -197,7 +197,7 @@ final class PhotoLabData: NSObject {
     /// What the import would change (off the main thread).
     private func plan(_ root: String) -> [Item] {
         var items: [Item] = []
-        let files = App.files
+        let files: AppFiles = App.files
         // Settings, key by key.
         if let d = FileManager.default.contents(atPath: Paths.join(root, "settings.plist")),
            let imp = (try? PropertyListSerialization.propertyList(from: d, options: [], format: nil)) as? [String: Any] {
