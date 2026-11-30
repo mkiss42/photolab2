@@ -182,6 +182,31 @@ final class PhotoSelfTest {
             check("T-PHOTO-62", "Turnover QC fixes: a wrong Supp Cat written and found, fixed through the checked writer and gone on Rescan; whole-word replace; insert moves the others down",
                   w1.failed.isEmpty && w2.failed.isEmpty && flagged && cleared && word == "guests arrived, arrivdx; Arrivd" && ins == ["Event", "Gala", "Night"],
                   "written \(w1.failed.isEmpty)/\(w2.failed.isEmpty) flagged \(flagged) cleared \(cleared) word \(word ?? "-") insert \(ins)", safety: false)
+            // 63 alpha.50: Prepare for Archive - a sidecar embedded through the checked swap (new version beside,
+            // read back, picture unchanged), the sidecar only read, no working files left; what is removed
+            // after (a sidecar only when its raw passed; chosen unmatched JPGs).
+            let embDir = p("tqc-embed")
+            _ = files.makeDir(embDir)
+            let pic = Paths.join(embDir, "pic.jpg"), side = Paths.join(embDir, "pic.xmp")
+            _ = files.writeData(jpeg, to: pic)
+            _ = files.writeData(xmp(["Event", "Embedded"], "Embedded caption"), to: side)
+            let sideBefore = FileManager.default.contents(atPath: side)
+            let hashBefore = ExifToolMetadata().imageHashes([pic])[pic]
+            let er = wops.embedSidecars([(image: pic, sidecar: side)])
+            let back = ExifToolMetadata().read(["-XMP-dc:Description", "-XMP-photoshop:SupplementalCategories"], files: [pic])[pic] ?? [:]
+            let hashAfter = ExifToolMetadata().imageHashes([pic])[pic]
+            let leftovers = ((try? FileManager.default.contentsOfDirectory(atPath: embDir)) ?? []).filter { $0.hasPrefix(".find-") }
+            let embOK = er.embedded == [pic] && er.failed.isEmpty && TQC.str(back["XMP-dc:Description"]) == "Embedded caption"
+                && FileManager.default.contents(atPath: side) == sideBefore && hashBefore == hashAfter && leftovers.isEmpty
+            var planOK = false
+            if let res = r {
+                let p1 = Paths.join(raws, "DSC_0001.NEF"), p3 = Paths.join(raws, "DSC_0003.NEF"), orphan = Paths.join(raws, "DSC_0009.JPG")
+                let rem = TQCArchivePlan.removals(res, verified: [p1], noSidecar: [p3], deleteOrphans: [orphan], exists: { Sys.exists($0) })
+                planOK = rem.sidecars == [Paths.join(raws, "DSC_0001.xmp")] && rem.keptSidecars == [Paths.join(raws, "DSC_0002.xmp")]
+                    && rem.jpgs.isEmpty && rem.orphans == [orphan]
+            }
+            check("T-PHOTO-63", "Prepare for Archive: sidecar embedded through the checked swap (read back, picture unchanged, sidecar untouched, no working files left); sidecars removed only for raws that passed",
+                  embOK && planOK, "embedded \(er.embedded.count) failed \(er.failed.map { $0.why }) caption \(TQC.str(back["XMP-dc:Description"])) same picture \(hashBefore == hashAfter) leftovers \(leftovers.count) plan \(planOK)", safety: true)
             check("T-PHOTO-61", "Turnover QC: placeholders, Supp Cat capitalisation, unmatched JPG, missing sidecar, illegal names found; select read by ExifTool; job folder found; nothing changed",
                   ok, "issues \(keys.sorted().joined(separator: ",")) select \(readSelect) root \(root == TQC.normPath(job)) unchanged \(before == after)", safety: false)
         }

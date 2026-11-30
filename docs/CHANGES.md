@@ -1,5 +1,28 @@
 # Changes
 
+## 1.0.0-alpha.50 — Turnover QC: Prepare for Archive
+
+- When every problem of a job is resolved, Prepare for Archive (bottom right, or in the summary)
+  does what the Turnover QC app does: each raw's XMP sidecar is embedded into the raw, and the raw is
+  read back to check that every value of the sidecar is in it. Only after a raw passes are its
+  sidecar and camera JPG moved to the Trash; unmatched JPGs only if you chose "delete during archive
+  prep". A raw that fails keeps its sidecar and JPG, and is listed with the reason.
+- Done the PhotoLab way (safer than the app's in-place write): the raw with the embedded metadata is
+  written as a new file beside it, checked (metadata, and the picture data unchanged where ExifTool
+  can fingerprint it), and only then takes the raw's place; an interrupted run is put right at the
+  next start. Sidecars are only read.
+- Stop works between raws; nothing is removed after a stop, and running it again is safe.
+- On a volume without a Trash (some shares) PhotoLab asks before deleting permanently; "keep" leaves
+  them where they are.
+- The result shows as "Ready for Archive" (or what didn't pass) in the window.
+
+Test checklist (5 minutes; a COPY of a small job, all problems resolved):
+[ ] 1  About says 1.0.0-alpha.50. Resolve or confirm everything: Prepare for Archive is enabled.
+[ ] 2  Prepare for Archive: the question lists the raws, sidecars and camera JPGs; go ahead.
+[ ] 3  "Ready for Archive": the sidecars and camera JPGs are in the Trash; the raws are still there.
+[ ] 4  Photo Mechanic (or PhotoLab's Info) on a raw: the caption, keywords, Supp Cats are inside the raw.
+[ ] 5  On a share without a Trash: the permanent-delete question; "Keep" leaves the files.
+
 ## 1.0.0-alpha.49 — Turnover QC fixes problems in the files
 
 - Double-clicking a file in a Turnover QC list now opens its folder WITH that file selected (also

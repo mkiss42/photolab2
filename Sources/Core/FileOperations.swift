@@ -526,6 +526,111 @@ final class FileOperations {
         return r
     }
 
+    // MARK: - Embedding sidecars (alpha.50, P27: Turnover QC's Prepare for Archive)
+
+    struct EmbedResult {
+        var embedded: [String] = []
+        var failed: [(path: String, why: String)] = []
+        var notes: [String] = []
+        var cancelled = false
+    }
+
+    /// Each picture gets its XMP sidecar's contents embedded (ExifTool -xmp<=sidecar), as every metadata
+    /// write here: a NEW version is made beside the picture (journaled), read back - every XMP value of the
+    /// sidecar must be in it, and the picture data must be unchanged where ExifTool can fingerprint it -
+    /// and only then takes the picture's place. The sidecars are only read. Stops only between pictures.
+    func embedSidecars(_ pairs: [(image: String, sidecar: String)], isCancelled: () -> Bool = { false },
+                       progress: ((Int, Int) -> Void)? = nil) -> EmbedResult {
+        Activity.shared.begin(.fileOperation)
+        defer { Activity.shared.end(.fileOperation) }
+        var out = EmbedResult()
+        guard let tool = metadataTool else {
+            out.failed = pairs.map { ($0.image, "ExifTool is not available") }
+            return out
+        }
+        func xmpOnly(_ r: [String: Any]) -> [String: Any] {
+            var o: [String: Any] = [:]
+            for (k, v) in r where k.hasPrefix("XMP") && k != "XMP-x:XMPToolkit" { o[k] = v }
+            return o
+        }
+        // What each sidecar holds, read before anything is written (the same reader reads the result).
+        var want: [String: [String: Any]] = [:]
+        var i = 0
+        let sidecars = Array(Set(pairs.map { $0.sidecar }))
+        while i < sidecars.count {
+            let chunk = Array(sidecars[i..<min(sidecars.count, i + 100)])
+            i += 100
+            for (k, v) in tool.read(["-XMP:all"], files: chunk) { want[k] = xmpOnly(v) }
+        }
+        for (n, p) in pairs.enumerated() {
+            if isCancelled() { out.cancelled = true; break }
+            progress?(n, pairs.count)
+            let image = p.image, dir = Paths.parent(image), name = Paths.lastComponent(image)
+            guard let expect = want[p.sidecar], !expect.isEmpty else { out.failed.append((image, "the sidecar contains no readable XMP")); continue }
+            var e: Int32 = 0
+            guard let info = Sys.statInfo(image, &e) else { out.failed.append((image, "the picture can't be read")); continue }
+            if let free = platform.freeBytes(dir), info.size + FileOperations.spaceMargin > free {
+                out.failed.append((image, "not enough free space beside it for the new version")); continue
+            }
+            let prefix = ".find-partial-\(UUID().uuidString.prefix(12))-"
+            let temp = Paths.join(dir, prefix + name)
+            if Sys.exists(temp) { out.failed.append((image, "a working file of that name is in the way")); continue }
+            let note = noteBegin(["PARTIAL " + temp])
+            func fail(_ why: String) {
+                out.failed.append((image, why))
+                discardPartial(temp)
+                noteEnd(note)
+                log("EMBED FAILED \(image): \(why)")
+            }
+            let args = ["-P", "-xmp<=" + p.sidecar]
+            var err = tool.writeBeside(args, files: [image], prefix: prefix)
+            if !Sys.exists(temp), let er = err, er.contains("[minor]") {
+                // ExifTool refuses on "minor" (harmless, often maker-note) problems unless told to ignore
+                // them; the result is still checked below.
+                err = tool.writeBeside(["-m"] + args, files: [image], prefix: prefix)
+            }
+            guard Sys.exists(temp) else { fail("ExifTool did not embed it" + (err.map { " (" + $0 + ")" } ?? "")); continue }
+            platform.carryAttributes(from: image, to: temp)
+            let got = xmpOnly(tool.read(["-XMP:all"], files: [temp])[temp] ?? [:])
+            let missing = expect.keys.sorted().filter { k in
+                guard let g = got[k] else { return true }
+                return !(g as AnyObject).isEqual(expect[k])
+            }
+            if !missing.isEmpty { fail("checking it found these not embedded: " + missing.prefix(5).joined(separator: ", ")); continue }
+            let h = tool.imageHashes([image, temp])
+            if let h0 = h[image] {
+                guard h[temp] == h0 else { fail("the picture data would have changed"); continue }
+            } else {
+                out.notes.append("\(name): ExifTool can't fingerprint this RAW type's picture data, so only the metadata was checked.")
+            }
+            // Verified: the new version takes the picture's place (journaled, as every metadata write).
+            let old = Paths.join(dir, ".find-rename-\(UUID().uuidString.prefix(8))-0")
+            let note2 = noteBegin(["RENAME \(old)\t\(image)\t\(image)"])
+            do {
+                try platform.exclusiveRename(image, old)
+            } catch {
+                fail("it could not be renamed to be replaced"); noteEnd(note2); continue
+            }
+            do {
+                try platform.exclusiveRename(temp, image)
+            } catch {
+                if (try? platform.exclusiveRename(old, image)) != nil { noteEnd(note2) } else {
+                    out.notes.append("\(name): the original is safe under a hidden name; PhotoLab puts it back at its next start.")
+                }
+                fail("the new version could not take its place"); continue
+            }
+            do { try platform.removeReplacedOriginal(old) } catch {
+                out.notes.append("\(name): the previous version could not be removed and is kept hidden.")
+            }
+            noteEnd(note2)
+            noteEnd(note)
+            out.embedded.append(image)
+            log("EMBED sidecar into \(image) (verified)")
+        }
+        progress?(pairs.count, pairs.count)
+        return out
+    }
+
     // MARK: - Trash
 
     func trash(_ paths: [String]) -> BatchReport {

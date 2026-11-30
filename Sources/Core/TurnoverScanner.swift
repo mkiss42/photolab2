@@ -600,3 +600,43 @@ enum TQCScanner {
         return res
     }
 }
+
+// MARK: - Prepare for Archive (alpha.50; TQCArchive.prepare)
+
+/// What Prepare for Archive does with a scanned job, worked out before and after embedding. Pure:
+/// the embedding and removing are done by PhotoLab's file layer (FileOperations.embedSidecars, trash).
+enum TQCArchivePlan {
+    /// The raws whose sidecar is embedded, and the raws without one (nothing to embed).
+    static func embedList(_ r: TQCScanResult, exists: (String) -> Bool) -> (pairs: [(image: String, sidecar: String)], noSidecar: [String]) {
+        var pairs: [(image: String, sidecar: String)] = []
+        var none: [String] = []
+        for raw in r.raws {
+            if let sc = raw.sidecar, exists(sc) { pairs.append((raw.path, sc)) } else { none.append(raw.path) }
+        }
+        return (pairs, none)
+    }
+
+    /// After embedding: a sidecar goes only when every raw using it was embedded and verified; camera
+    /// JPGs only when their raw was handled safely (verified, or had no sidecar); unmatched JPGs only
+    /// when the user chose "delete during archive prep".
+    static func removals(_ r: TQCScanResult, verified: Set<String>, noSidecar: Set<String>, deleteOrphans: [String],
+                         exists: (String) -> Bool) -> (sidecars: [String], keptSidecars: [String], jpgs: [String], orphans: [String]) {
+        var order: [String] = []
+        var users: [String: [String]] = [:]
+        for raw in r.raws {
+            guard let sc = raw.sidecar, exists(sc) else { continue }
+            if users[sc] == nil { order.append(sc); users[sc] = [] }
+            users[sc]?.append(raw.path)
+        }
+        var sidecars: [String] = [], kept: [String] = []
+        for sc in order {
+            if (users[sc] ?? []).allSatisfyCompat({ verified.contains($0) }) { sidecars.append(sc) } else { kept.append(sc) }
+        }
+        var jpgs: [String] = []
+        for raw in r.raws where verified.contains(raw.path) || noSidecar.contains(raw.path) {
+            for j in raw.jpgs where exists(j) { jpgs.append(j) }
+        }
+        let orphans = deleteOrphans.filter { exists($0) }
+        return (sidecars, kept, jpgs, orphans)
+    }
+}

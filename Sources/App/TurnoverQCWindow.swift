@@ -233,9 +233,9 @@ final class TurnoverQCWindow: NSWindowController, NSWindowDelegate, NSOutlineVie
         rescanButton = NSButton(title: "Rescan", target: self, action: #selector(rescan(_:)))
         stopButton = NSButton(title: "Stop", target: self, action: #selector(stop(_:)))
         let showJob = NSButton(title: "Show Job in PhotoLab", target: self, action: #selector(showJob(_:)))
-        archiveButton = NSButton(title: "Prepare for Archive", target: nil, action: nil)
+        archiveButton = NSButton(title: "Prepare for Archive", target: self, action: #selector(prepareForArchive(_:)))
         archiveButton.isEnabled = false
-        archiveButton.toolTip = "Prepare for Archive comes in a later PhotoLab version (for now, use the Turnover QC app)"
+        archiveButton.toolTip = "When everything is resolved: each raw's XMP sidecar is embedded into it and checked; then the sidecars and camera JPGs go to the Trash"
 
         for v in [header, subtitle, countsLine, pill, leftScroll, detailScroll, progressBar, statusLine, rescanButton, stopButton, showJob, archiveButton] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
@@ -283,7 +283,8 @@ final class TurnoverQCWindow: NSWindowController, NSWindowDelegate, NSOutlineVie
     // MARK: Scanning
 
     @objc func rescan(_ sender: Any?) {
-        if scanning { return }
+        if scanning || busy { return }
+        prepared = false
         scanning = true
         stopFlag.value = 0
         token += 1
@@ -347,12 +348,15 @@ final class TurnoverQCWindow: NSWindowController, NSWindowDelegate, NSOutlineVie
         outline.reloadData()
         for k in kindRows { outline.expandItem(k) }
         refreshChrome()
-        if let key = selectedKey, let i = r.issues[key] { select(i) } else if let first = r.openIssues.first { select(first) } else { summaryDetail() }
+        if let key = selectedKey, let i = r.issues[key], !i.resolved || r.openIssues.isEmpty == false { select(i) }
+        else if let first = r.openIssues.first { select(first) }
+        else if r.allIssues.isEmpty { summaryDetail(); summaryDone() } else { summaryDone() }
     }
 
     private func refreshChrome() {
         guard let r = result else { return }
         let open = r.openIssues
+        archiveButton.isEnabled = open.isEmpty && !busy && !scanning && !prepared
         let must = open.filter { $0.blocking }.count
         if open.isEmpty {
             pill.stringValue = "\u{25CF} Ready for archive"
@@ -751,7 +755,146 @@ final class TurnoverQCWindow: NSWindowController, NSWindowDelegate, NSOutlineVie
     private func summaryDone() {
         clearDetail()
         add(label("Everything is resolved", size: 17, bold: true))
-        add(label("Prepare for Archive comes with a later PhotoLab version; until then, use the Turnover QC app for that step.", color: ThemeManager.shared.secondaryText))
+        add(label("Click Prepare for Archive: each raw's XMP sidecar is embedded into the raw and read back to check it; only after a raw passes are its sidecar and camera JPG moved to the Trash.", color: ThemeManager.shared.secondaryText))
+        add(row([button("Prepare for Archive", primary: true, #selector(prepareForArchive(_:)))]), gap: 16)
+    }
+
+    // MARK: Prepare for Archive (alpha.50)
+
+    private var prepared = false
+
+    @objc func prepareForArchive(_ sender: Any?) {
+        guard let r = result, r.openIssues.isEmpty, !busy, !scanning else { NSSound.beep(); return }
+        let orphanDelete = orphanChoice.filter { $0.value == "delete" }.map { $0.key }.sorted()
+        busy = true
+        archiveButton.isEnabled = false
+        statusLine.stringValue = "Looking at the job\u{2026}"
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let exists: (String) -> Bool = { Sys.exists($0) }
+            let plan = TQCArchivePlan.embedList(r, exists: exists)
+            let all = Set(plan.pairs.map { $0.image })
+            let est = TQCArchivePlan.removals(r, verified: all, noSidecar: Set(plan.noSidecar), deleteOrphans: orphanDelete, exists: exists)
+            DispatchQueue.main.async {
+                guard let s = self else { return }
+                s.busy = false
+                var lines = ["\(plan.pairs.count) raw(s): the XMP sidecar is embedded into the raw and read back to check it."]
+                if !plan.noSidecar.isEmpty { lines.append("\(plan.noSidecar.count) raw(s) without a sidecar stay as they are.") }
+                lines.append("Then, only for raws that passed: \(est.sidecars.count) sidecar(s) and \(est.jpgs.count) camera JPG(s) go to the Trash" + (est.orphans.isEmpty ? "." : ", and the \(est.orphans.count) unmatched JPG(s) you chose to delete."))
+                lines.append("A raw that fails the check keeps its sidecar and JPG. Stop works between raws; nothing is removed after a stop.")
+                guard s.ask("Prepare \u{201C}\(Paths.lastComponent(s.root))\u{201D} for archive?\n\n" + lines.joined(separator: "\n\n"), "Prepare for Archive") else {
+                    s.refreshChrome(); return
+                }
+                s.runPrepare(r, plan: plan, orphanDelete: orphanDelete)
+            }
+        }
+    }
+
+    private func runPrepare(_ r: TQCScanResult, plan: (pairs: [(image: String, sidecar: String)], noSidecar: [String]), orphanDelete: [String]) {
+        busy = true
+        stopFlag.value = 0
+        rescanButton.isEnabled = false
+        stopButton.isEnabled = true
+        archiveButton.isEnabled = false
+        progressBar.isHidden = false
+        progressBar.isIndeterminate = false
+        progressBar.doubleValue = 0
+        let flag = stopFlag
+        let started = Date()
+        App.log.info("TQC-10 prepare for archive: \(plan.pairs.count) raw(s) to embed, \(plan.noSidecar.count) without a sidecar")
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            ExifToolPool.shared.hold("turnover-qc")
+            defer { ExifToolPool.shared.release("turnover-qc") }
+            let emb = App.ops.embedSidecars(plan.pairs, isCancelled: { flag.value != 0 }, progress: { n, t in
+                DispatchQueue.main.async {
+                    self?.statusLine.stringValue = "Embedding metadata \(min(n + 1, t)) of \(t)\u{2026}"
+                    self?.progressBar.doubleValue = t > 0 ? 0.9 * Double(n) / Double(t) : 0.9
+                }
+            })
+            var removed = (sidecars: [String](), jpgs: [String](), orphans: [String]())
+            var kept: [String] = []
+            var removeFailed: [(String, String)] = []
+            var deletedPermanently = 0
+            if !emb.cancelled {
+                let exists: (String) -> Bool = { Sys.exists($0) }
+                let rem = TQCArchivePlan.removals(r, verified: Set(emb.embedded), noSidecar: Set(plan.noSidecar), deleteOrphans: orphanDelete, exists: exists)
+                kept = rem.keptSidecars
+                DispatchQueue.main.async { self?.statusLine.stringValue = "Moving sidecars and camera JPGs to the Trash\u{2026}" }
+                let list = rem.sidecars + rem.jpgs + rem.orphans
+                let tr = App.ops.trash(list)
+                var noTrash: [String] = []
+                for f in tr.failed {
+                    if case .trashUnavailable = f.error { noTrash.append(f.path) } else { removeFailed.append((f.path, f.error.description)) }
+                }
+                if !noTrash.isEmpty {
+                    // PhotoLab S1: a volume without a Trash - deleted only after this explicit confirmation.
+                    var yes = false
+                    DispatchQueue.main.sync {
+                        yes = self?.ask("\(noTrash.count) file(s) can\u{2019}t go to the Trash: the volume they are on has no Trash. They are the sidecars and camera JPGs of raws whose metadata was embedded and checked.\n\nDelete them permanently? This can\u{2019}t be undone. Keep them leaves them where they are.", "Delete Permanently") ?? false
+                    }
+                    if yes {
+                        let d = App.ops.deleteImmediately(noTrash)
+                        deletedPermanently = d.done.count
+                        for f in d.failed { removeFailed.append((f.path, f.error.description)) }
+                    } else {
+                        for p in noTrash { removeFailed.append((p, "kept (no Trash on that volume)")) }
+                    }
+                }
+                let failedSet = Set(removeFailed.map { $0.0 })
+                removed.sidecars = rem.sidecars.filter { !failedSet.contains($0) && !Sys.exists($0) }
+                removed.jpgs = rem.jpgs.filter { !failedSet.contains($0) && !Sys.exists($0) }
+                removed.orphans = rem.orphans.filter { !failedSet.contains($0) && !Sys.exists($0) }
+            }
+            let secs = Date().timeIntervalSince(started)
+            App.log.info(String(format: "TQC-11 prepare %@ in %.0f s: %d embedded, %d failed, %d sidecars, %d camera JPGs, %d unmatched JPGs removed (%d permanently), %d could not be removed",
+                                emb.cancelled ? "stopped" : "done", secs, emb.embedded.count, emb.failed.count, removed.sidecars.count,
+                                removed.jpgs.count, removed.orphans.count, deletedPermanently, removeFailed.count))
+            DispatchQueue.main.async {
+                guard let s = self else { return }
+                s.busy = false
+                s.rescanButton.isEnabled = true
+                s.stopButton.isEnabled = false
+                s.progressBar.isHidden = true
+                let folders = Array(Set((removed.sidecars + removed.jpgs + removed.orphans + emb.embedded).map { TQC.dir($0) }))
+                NotificationCenter.default.post(name: .findFoldersChanged, object: nil, userInfo: ["folders": folders])
+                s.showReadyForArchive(emb: emb, noSidecar: plan.noSidecar.count, removed: removed, kept: kept, removeFailed: removeFailed,
+                                      permanently: deletedPermanently)
+            }
+        }
+    }
+
+    private func showReadyForArchive(emb: FileOperations.EmbedResult, noSidecar: Int, removed: (sidecars: [String], jpgs: [String], orphans: [String]),
+                                     kept: [String], removeFailed: [(String, String)], permanently: Int) {
+        let tm = ThemeManager.shared
+        let ok = !emb.cancelled && emb.failed.isEmpty && removeFailed.isEmpty
+        prepared = !emb.cancelled
+        clearDetail()
+        add(eyebrow("Prepare for Archive"))
+        add(label(emb.cancelled ? "Stopped" : (ok ? "Ready for Archive" : "Prepared, with problems"), size: 17, bold: true), gap: 4)
+        var lines: [String] = []
+        lines.append("\u{2022}  \(emb.embedded.count) raw(s): sidecar metadata embedded and checked")
+        if noSidecar > 0 { lines.append("\u{2022}  \(noSidecar) raw(s) without a sidecar: left as they are") }
+        if !emb.cancelled {
+            let how = permanently > 0 ? " (\(permanently) deleted permanently: no Trash on that volume)" : ""
+            lines.append("\u{2022}  \(removed.sidecars.count) sidecar(s), \(removed.jpgs.count) camera JPG(s)" + (removed.orphans.isEmpty ? "" : ", \(removed.orphans.count) unmatched JPG(s)") + " moved to the Trash" + how)
+        }
+        if !kept.isEmpty { lines.append("\u{2022}  \(kept.count) sidecar(s) kept: a raw using it did not pass") }
+        add(label(lines.joined(separator: "\n")), gap: 10)
+        if emb.cancelled {
+            add(label("Stopped between raws: the raws done so far have their metadata embedded and keep their sidecars (nothing was removed). Running Prepare for Archive again is safe.", color: tm.secondaryText), gap: 10)
+        }
+        if !emb.failed.isEmpty {
+            add(eyebrow("Raws that did not pass (\(emb.failed.count)) \u{2014} they keep their sidecar and JPG"), gap: 16)
+            filesBox(lines: emb.failed.map { "\(TQC.base($0.path)): \($0.why)" }, paths: emb.failed.map { $0.path })
+        }
+        if !removeFailed.isEmpty {
+            add(eyebrow("Not removed (\(removeFailed.count))"), gap: 16)
+            filesBox(lines: removeFailed.map { "\(TQC.base($0.0)): \($0.1)" }, paths: removeFailed.map { $0.0 })
+        }
+        if !emb.notes.isEmpty { add(label(emb.notes.prefix(5).joined(separator: "\n") + (emb.notes.count > 5 ? "\n\u{2026}" : ""), color: tm.secondaryText), gap: 10) }
+        pill.stringValue = emb.cancelled ? "\u{25CF} Stopped" : (ok ? "\u{25CF} Ready for archive" : "\u{25CF} Prepared, with problems")
+        pill.textColor = emb.cancelled ? NSColor.systemOrange : (ok ? NSColor.systemGreen : NSColor.systemOrange)
+        statusLine.stringValue = emb.cancelled ? "Stopped. Nothing was removed." : "Prepared. Rescan checks the job again."
+        archiveButton.isEnabled = emb.cancelled
     }
 
     @objc private func confirmEmpty(_ sender: Any?) { if let i = current { resolve([i], "Confirmed intentionally empty") } }
