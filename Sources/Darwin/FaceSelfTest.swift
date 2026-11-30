@@ -102,7 +102,7 @@ final class FaceSelfTest {
         let wl = FaceWorkList()
         let mk = { (i: Int) in FaceWorkItem(id: i, path: "/Volumes/Share/Job/\(i).jpg", screen: false) }
         let started = wl.add((1...5).map(mk))
-        let again = wl.add([mk(6)])                       // a worker runs: no second one
+        let second = wl.add([mk(6)])                       // a worker runs: no second one
         let firstOut = wl.next()?.id
         wl.bump(4)                                        // clicked in the filmstrip
         _ = wl.add([FaceWorkItem(id: 9, path: "/tmp/s.png", screen: true)], front: true)   // a screen grab
@@ -110,7 +110,7 @@ final class FaceSelfTest {
         let stopped = wl.stop().map { $0.id }
         let afterStop = wl.next() == nil && wl.add([mk(7)])   // the worker ended; a new add starts one
         check("T-FACE-14", "queue: one worker; screen grab and clicked picture first; Stop takes the rest off",
-              started && !again && firstOut == 1 && order == [9, 4] && stopped == [2, 3, 5, 6] && afterStop,
+              started && !second && firstOut == 1 && order == [9, 4] && stopped == [2, 3, 5, 6] && afterStop,
               "\(started) \(again) \(String(describing: firstOut)) \(order) \(stopped) \(afterStop)")
         let g = FaceGrab.rect(box: [100, 100, 200, 220], width: 1000, height: 800)
         let edge = FaceGrab.rect(box: [0, 0, 50, 60], width: 120, height: 100)
