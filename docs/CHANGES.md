@@ -1,5 +1,16 @@
 # Changes
 
+## 1.0.0-alpha.48 — Turnover QC lists the affected files
+
+- The file list under "AFFECTED FILES" (and the rename and long-path lists) stayed empty in alpha.47
+  though the count was right: the list asked for its rows before it knew which job's files to show.
+  It now shows every file; double-click one to see it in PhotoLab.
+
+Test checklist (2 minutes):
+[ ] 1  About says 1.0.0-alpha.48. Turnover QC on the sample job: a problem with 49 files lists all 49.
+[ ] 2  Double-click a file: PhotoLab opens its folder with the file selected.
+[ ] 3  Right-click a picture inside "01 Raws" > Turnover QC: the same job's window comes forward.
+
 ## 1.0.0-alpha.47 — Turnover QC in PhotoLab (the check)
 
 - Right-click a job folder (or pictures in one, or the empty part of a job folder, or a folder in the

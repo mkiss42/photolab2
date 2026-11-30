@@ -481,7 +481,10 @@ final class TurnoverQCWindow: NSWindowController, NSWindowDelegate, NSOutlineVie
     private func filesBox(lines: [String], paths: [String]) {
         fileLines = lines
         filePaths = paths
-        let t = NSTableView()
+        let t = NSTableView(frame: NSRect(x: 0, y: 0, width: 580, height: 100))
+        // alpha.48: known as the file list BEFORE it gets its data source (setting it asks for the row
+        // count at once; asked too early, it answered 0 and the list stayed empty).
+        fileTable = t
         let c = NSTableColumn(identifier: itemID("file"))
         c.width = 560
         t.addTableColumn(c)
@@ -500,8 +503,8 @@ final class TurnoverQCWindow: NSWindowController, NSWindowDelegate, NSOutlineVie
         let rows = min(10, max(3, lines.count))
         s.heightAnchor.constraint(equalToConstant: CGFloat(rows) * 18 + 6).isActive = true
         s.widthAnchor.constraint(equalToConstant: 580).isActive = true
-        fileTable = t
         add(s, gap: 4)
+        t.reloadData()
     }
 
     func numberOfRows(in tableView: NSTableView) -> Int { return tableView === fileTable ? fileLines.count : 0 }
