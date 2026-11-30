@@ -1,0 +1,50 @@
+name: clip
+# PhotoLab P24/P25: CLIP ViT-B/32 (image encoder) in PhotoLab - exported to ONNX for onnxruntime 1.8.1,
+# PhotoLab's numbers checked against Hugging Face's on arm64 and x86_64 (Rosetta). The model file is
+# kept as an artifact (clip-model) to copy to the lab Macs.
+on:
+  push:
+    paths: ['tools/clip/**', 'Sources/Darwin/ClipEngine.swift', '.github/workflows/clip.yml']
+  workflow_dispatch:
+
+jobs:
+  clip:
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select Xcode 26
+        run: |
+          X=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
+          echo "DEVELOPER_DIR=$X/Contents/Developer" >> "$GITHUB_ENV"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: onnxruntime, Python tools, the CLIP model
+        run: |
+          set -e
+          tools/fetch_onnxruntime.sh
+          python -m pip install -q "torch==2.4.1" "transformers==4.44.2" onnx onnxruntime pillow numpy
+          tools/fetch_meanshape.sh
+          mkdir -p /tmp/clip
+          python tools/clip/export_clip.py /tmp/clip/clip-vit-b32-visual.onnx
+          python -c "import onnx; m=onnx.load('/tmp/clip/clip-vit-b32-visual.onnx'); print('opset', [o.version for o in m.opset_import], 'MB', round(m.ByteSize()/1e6))"
+          curl -sSLf -o /tmp/clip/t1.jpg https://raw.githubusercontent.com/deepinsight/insightface/master/python-package/insightface/data/images/t1.jpg
+      - name: Build (no self-tests; the build workflow runs those)
+        run: tools/build.sh legacy --no-dmg --no-selftest
+      - name: PhotoLab's CLIP numbers against the reference
+        run: |
+          set -e
+          EXE=build/PhotoLab.app/Contents/MacOS/PhotoLab
+          "$EXE" --clipembed /tmp/clip/clip-vit-b32-visual.onnx /tmp/clip/t1.jpg > /tmp/clip/swift-arm64.json
+          arch -x86_64 "$EXE" --clipembed /tmp/clip/clip-vit-b32-visual.onnx /tmp/clip/t1.jpg > /tmp/clip/swift-x86_64.json
+          for R in arm64 x86_64; do
+            echo "== $R"
+            python tools/clip/compare.py --model /tmp/clip/clip-vit-b32-visual.onnx --image /tmp/clip/t1.jpg --swift /tmp/clip/swift-$R.json
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: clip-model
+          path: /tmp/clip/clip-vit-b32-visual.onnx

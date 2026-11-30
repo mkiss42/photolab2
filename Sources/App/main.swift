@@ -51,6 +51,19 @@ if let i = arguments.index(of: "--facetest") {
     exit(t.failed == 0 ? 0 : 1)
 }
 
+// PhotoLab P24/P25: CLIP's 512 numbers for one picture (the clip workflow compares them with Hugging Face's).
+if let i = arguments.index(of: "--clipembed"), i + 2 < arguments.count {
+    App.start()
+    let t0 = Date()
+    guard let im = FacePixels.picture(file: arguments[i + 2], maxSide: 0), let v = ClipEngine.shared.embed(im, model: arguments[i + 1]) else {
+        print("ERROR " + ClipEngine.shared.lastError)
+        exit(1)
+    }
+    let d = try? JSONSerialization.data(withJSONObject: ["vector": v.map { Double($0) }, "seconds": Date().timeIntervalSince(t0)])
+    print(d.flatMap { String(data: $0, encoding: .utf8) } ?? "ERROR")
+    exit(0)
+}
+
 // PhotoLab P22: the face engine's numbers for one picture as JSON (CI compares them with the face tool's code).
 if let i = arguments.index(of: "--faceattrs"), i + 2 < arguments.count {
     App.start()
