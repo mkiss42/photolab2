@@ -316,7 +316,7 @@ enum TQCScanner {
 
     /// Reads metadata of files ExifTool must read: (paths, progress(done, total), stop) -> records by
     /// normalised SourceFile.
-    typealias ExifRead = ([String], (Int, Int) -> Void, () -> Bool) -> [String: [String: Any]]
+    typealias ExifRead = ([String], @escaping (Int, Int) -> Void, @escaping () -> Bool) -> [String: [String: Any]]
 
     /// nil when stopped.
     static func scan(_ rootIn: String, settings: [String: Any], readExif: ExifRead, spell: TQCSpell?,

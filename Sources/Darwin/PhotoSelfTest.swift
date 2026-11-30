@@ -157,7 +157,7 @@ final class PhotoSelfTest {
             let rules: [String: Any] = TQCSettings.defaults()
             let r = TQCScanner.scan(job, settings: rules, readExif: { f, prog, stop in TQCEngine.readExif(f, progress: prog, stop: stop) }, spell: nil)
             let after = (try? FileManager.default.contentsOfDirectory(atPath: raws))?.sorted() ?? []
-            let keys = Set(r?.allIssues.map { $0.key } ?? [])
+            let keys: Set<String> = Set((r?.allIssues ?? []).map { $0.key })
             let readSelect = r?.meta[Paths.join(sels, "Best shot!.jpg")] != nil
             let root = TQCScanner.jobRoot(for: Paths.join(raws, "DSC_0001.NEF"))
             let ok = keys.contains("fill:Description/Caption") && keys.contains("suppcat:1:event") && keys.contains("orphan:all")
