@@ -1035,6 +1035,94 @@ extension BrowserPane {
         m.addItem(mi)
     }
 
+    // MARK: alpha.36 (user): right-click a folder in the path bar
+
+    func pathBarMenu(for folder: String) -> NSMenu? {
+        if isFTP { return nil }
+        let m = NSMenu()
+        let archive = ArchiveCatalog.isArchive(folder)
+        m.addItem(menuItem("Open", #selector(crumbOpen(_:)), folder))
+        m.addItem(menuItem("Open in New Tab", #selector(crumbOpenInNewTab(_:)), folder))
+        m.addItem(menuItem("Open in New Pane", #selector(crumbOpenInNewPane(_:)), folder))
+        m.addItem(menuItem("Open in New Window", #selector(crumbOpenInNewWindow(_:)), folder))
+        if archive { return m }
+        m.addItem(menuItem("Open in Contact Sheet", #selector(crumbContactSheet(_:)), folder))
+        m.addItem(NSMenuItem.separator())
+        m.addItem(menuItem("New Folder Here", #selector(crumbNewFolder(_:)), folder))
+        let clip = !pasteboardPaths().isEmpty
+        let paste = menuItem("Paste Items Here (Copy)", #selector(crumbPaste(_:)), folder)
+        let moveIn = menuItem("Move Items Here", #selector(crumbMoveHere(_:)), folder)
+        paste.isEnabled = clip; moveIn.isEnabled = clip
+        m.autoenablesItems = false
+        m.addItem(paste)
+        m.addItem(moveIn)
+        m.addItem(NSMenuItem.separator())
+        m.addItem(menuItem("Get Info", #selector(crumbGetInfo(_:)), folder))
+        m.addItem(menuItem("Copy Path", #selector(crumbCopyPath(_:)), folder))
+        m.addItem(menuItem("Show in Finder", #selector(crumbShowInFinder(_:)), folder))
+        m.addItem(menuItem("Open in Terminal", #selector(crumbTerminal(_:)), folder))
+        m.addItem(menuItem("Add to Sidebar", #selector(crumbAddToSidebar(_:)), folder))
+        return m
+    }
+
+    private func crumbPath(_ sender: Any?) -> String? { return (sender as? NSMenuItem)?.representedObject as? String }
+
+    @objc func crumbOpen(_ sender: Any?) { if let p = crumbPath(sender) { navigate(to: p) } }
+    @objc func crumbOpenInNewTab(_ sender: Any?) { if let p = crumbPath(sender) { newTab(path: p) } }
+    @objc func crumbOpenInNewPane(_ sender: Any?) { if let p = crumbPath(sender) { _ = host?.addPane(path: p, after: self) } }
+    @objc func crumbOpenInNewWindow(_ sender: Any?) {
+        if let p = crumbPath(sender) { _ = (NSApp.delegate as? AppDelegate)?.newWindow(path: p) }
+    }
+    @objc func crumbContactSheet(_ sender: Any?) {
+        if let p = crumbPath(sender) { (NSApp.delegate as? AppDelegate)?.openContactSheet(p, newTab: true) }
+    }
+    @objc func crumbNewFolder(_ sender: Any?) {
+        guard let p = crumbPath(sender) else { return }
+        do {
+            let (made, rec) = try App.ops.createFolder(in: p)
+            registerUndo(rec)
+            if p == currentPath { pendingInlineRename = made; refreshList(select: [made]) }
+            else { NotificationCenter.default.post(name: .findFoldersChanged, object: nil, userInfo: ["folders": [p]]) }
+        } catch {
+            showFailure("New folder failed", error)
+        }
+    }
+    @objc func crumbPaste(_ sender: Any?) {
+        guard let p = crumbPath(sender) else { return }
+        let paths = pasteboardPaths()
+        if paths.isEmpty { NSSound.beep(); return }
+        transfer(paths, into: p, move: false, withSidecars: clipboardFromPhotoMode)
+    }
+    @objc func crumbMoveHere(_ sender: Any?) {
+        guard let p = crumbPath(sender) else { return }
+        let paths = pasteboardPaths()
+        if paths.isEmpty { NSSound.beep(); return }
+        transfer(paths, into: p, move: true, withSidecars: clipboardFromPhotoMode)
+        NSPasteboard.general.clearContents()
+    }
+    @objc func crumbGetInfo(_ sender: Any?) {
+        guard let p = crumbPath(sender) else { return }
+        var e: Int32 = 0
+        if let me = FileEntry.make(path: p, err: &e) { InfoWindowController.show(me) }
+    }
+    @objc func crumbCopyPath(_ sender: Any?) {
+        guard let p = crumbPath(sender) else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(p, forType: .string)
+    }
+    @objc func crumbShowInFinder(_ sender: Any?) {
+        if let p = crumbPath(sender) { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: p)]) }
+    }
+    @objc func crumbTerminal(_ sender: Any?) {
+        guard let p = crumbPath(sender) else { return }
+        if !NSWorkspace.shared.openFile(p, withApplication: "Terminal") { showMessage("Terminal could not be opened there", "") }
+    }
+    @objc func crumbAddToSidebar(_ sender: Any?) {
+        guard let p = crumbPath(sender) else { return }
+        var favs = Prefs.favorites
+        if !favs.contains(p) { favs.append(p); Prefs.favorites = favs }
+    }
+
     func buildContextMenu() -> NSMenu {
         let m = NSMenu()
         let sel = selection

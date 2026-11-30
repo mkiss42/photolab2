@@ -8,6 +8,8 @@ protocol PathBarDelegate: class {
     func pathBarSubmit(_ text: String)
     /// 1.0.0-alpha.6: files dropped on a folder of the path bar (same copy/move as any other drop).
     func pathBarDrop(_ paths: [String], into folder: String, move: Bool)
+    /// alpha.36 (user): the right-click menu of a folder in the path bar.
+    func pathBarMenu(for folder: String) -> NSMenu?
 }
 
 final class PathBarView: FillView, NSTextFieldDelegate {
@@ -138,6 +140,7 @@ final class PathBarView: FillView, NSTextFieldDelegate {
             if b.dragPath != nil {
                 b.registerForDraggedTypes(FileDrag.types)
                 b.onDrop = { [weak self] paths, dest, move in self?.delegate?.pathBarDrop(paths, into: dest, move: move) }
+                b.onMenu = { [weak self] folder in self?.delegate?.pathBarMenu(for: folder) }
             }
             let isLast = i == shown.count - 1
             b.attributedTitle = attributed(title, font: isLast ? tm.boldFont : tm.font, color: isLast ? tm.text : tm.secondaryText)
@@ -214,6 +217,18 @@ final class PathCrumbButton: ThemedButton, NSDraggingSource {
     var dragPath: String?
     /// Files dropped on this folder: (paths, folder, move).
     var onDrop: (([String], String, Bool) -> Void)?
+    /// alpha.36: the right-click menu for this folder.
+    var onMenu: ((String) -> NSMenu?)?
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        guard let p = dragPath, let m = onMenu?(p) else { return super.menu(for: event) }
+        return m
+    }
+
+    override func rightMouseDown(with event: NSEvent) {
+        guard let p = dragPath, let m = onMenu?(p) else { super.rightMouseDown(with: event); return }
+        NSMenu.popUpContextMenu(m, with: event, for: self)
+    }
 
     private func setDropHighlight(_ on: Bool) {
         wantsLayer = true
@@ -243,6 +258,11 @@ final class PathCrumbButton: ThemedButton, NSDraggingSource {
 
     override func mouseDown(with event: NSEvent) {
         guard let path = dragPath, let win = window else { super.mouseDown(with: event); return }
+        // alpha.36: Control-click = right-click (the folder's menu).
+        if event.modifierFlags.contains(.control), let m = onMenu?(path) {
+            NSMenu.popUpContextMenu(m, with: event, for: self)
+            return
+        }
         let start = event.locationInWindow
         isHighlighted = true
         defer { isHighlighted = false }

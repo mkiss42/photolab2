@@ -1,5 +1,18 @@
 # Changes
 
+## 1.0.0-alpha.36 — right-click a folder in the path bar
+
+- Right-click (or Control-click) a folder in the path bar at the top of a pane: Open, Open in New
+  Tab / Pane / Window, Open in Contact Sheet, New Folder Here, Paste Items Here (Copy), Move Items
+  Here, Get Info, Copy Path, Show in Finder, Open in Terminal, Add to Sidebar. In Archives: the
+  Open items only.
+
+Test checklist (2 minutes):
+[ ] 1  About says 1.0.0-alpha.36. Right-click a folder two levels up in the path bar: the menu shows.
+[ ] 2  Open in New Pane: that folder opens beside. Copy Path, then paste in a text field: its path.
+[ ] 3  Copy two files (Cmd-C), right-click a folder in the path bar, Move Items Here: they move there.
+[ ] 4  New Folder Here on the folder you are in: a new folder, its name ready to type.
+
 ## 1.0.0-alpha.35 — Photography mode sorts on its own; big share moves without the slowdown
 
 - Photography mode has its own Sort pull-down on its bar (as in Photo Mechanic): Filename, Capture
