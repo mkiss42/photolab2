@@ -116,30 +116,55 @@ final class AppFiles {
         return true
     }
 
-    /// alpha.49 (P27): the department apps' folders whose files PhotoLab shares (Turnover QC's
-    /// Application Support folder); set by the app. Only the files named in `sharedToolFiles`, directly
-    /// in one of these folders, can be written - never anything else there, never user files.
-    var sharedToolDirs: [String] = []
-    static let sharedToolFiles: Set<String> = ["custom_dictionary.txt"]
+    /// Department tools' own settings folders, shared with the original apps (alpha.47 Turnover QC,
+    /// alpha.55 File Router): folder -> the file names in it that PhotoLab may write for a plugin. Set by
+    /// the app. Only those files, directly in their folder, can be written - never anything else there,
+    /// never user files.
+    var sharedTools: [String: Set<String>] = [:]
+
+    /// The real path of a shared file PhotoLab may write, or nil. Makes its folder if missing.
+    private func sharedToolTarget(_ path: String) -> String? {
+        let name = Paths.lastComponent(path), dir = Paths.parent(path)
+        guard !name.isEmpty, !name.contains("/"), let names = sharedTools[dir], names.contains(name) else { return nil }
+        if !Sys.exists(dir) { try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true, attributes: nil) }
+        // The folder as it really is (no symlink leading elsewhere).
+        guard let real = Sys.realPath(dir),
+            sharedTools.keys.contains(where: { (Sys.realPath($0) ?? $0) == real }) else { return nil }
+        let full = Paths.join(real, name)
+        var e: Int32 = 0
+        if let i = Sys.lstatInfo(full, &e), i.isDirectory || i.isSymlink { return nil }
+        return full
+    }
 
     /// Adds text at the end of one of the shared files (made if missing). False if the path is not one.
     @discardableResult
     func appendSharedToolText(_ text: String, to path: String) -> Bool {
-        let name = Paths.lastComponent(path), dir = Paths.parent(path)
-        guard AppFiles.sharedToolFiles.contains(name), !name.contains("/"),
-            sharedToolDirs.contains(where: { $0 == dir }) else { return false }
-        if !Sys.exists(dir) { try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true, attributes: nil) }
-        // The folder as it really is (no symlink leading elsewhere).
-        guard let real = Sys.realPath(dir), sharedToolDirs.contains(where: { (Sys.realPath($0) ?? $0) == real }) else { return false }
-        let full = Paths.join(real, name)
-        var e: Int32 = 0
-        if let i = Sys.lstatInfo(full, &e), i.isDirectory || i.isSymlink { return false }
-        guard let data = text.data(using: .utf8) else { return false }
+        guard let full = sharedToolTarget(path), let data = text.data(using: .utf8) else { return false }
         if !Sys.exists(full) { return FileManager.default.createFile(atPath: full, contents: data, attributes: nil) }
         guard let h = FileHandle(forWritingAtPath: full) else { return false }
         h.seekToEndOfFile()
         h.write(data)
         h.closeFile()
+        return true
+    }
+
+    /// alpha.55: replaces one of the shared files (a tool's settings) as a whole: written to a temporary
+    /// name beside it, read back and compared, then renamed over the old one in one step - the way the
+    /// original apps save them, so a failed write never leaves half a file. False if not allowed or failed.
+    @discardableResult
+    func writeSharedToolText(_ text: String, to path: String) -> Bool {
+        guard let full = sharedToolTarget(path), let data = text.data(using: .utf8) else { return false }
+        let temp = Paths.join(Paths.parent(full), "." + Paths.lastComponent(full) + ".photolab-" + UUID().uuidString)
+        guard FileManager.default.createFile(atPath: temp, contents: data, attributes: nil) else { return false }
+        #if os(Linux)
+        let moved = FileManager.default.contents(atPath: temp) == data && Glibc.rename(temp, full) == 0
+        #else
+        let moved = FileManager.default.contents(atPath: temp) == data && Darwin.rename(temp, full) == 0
+        #endif
+        guard moved else {
+            try? FileManager.default.removeItem(atPath: temp)
+            return false
+        }
         return true
     }
 

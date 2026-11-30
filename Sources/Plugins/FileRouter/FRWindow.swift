@@ -1,0 +1,423 @@
+// FRWindow.swift - File Router plugin: the window. It shows the File Router app's own page (index.html +
+// ht-app.js, unchanged) in a WKWebView and answers what the app's Python side answered: the page's
+// commands (settings, drops, decisions), Finder/PhotoLab drops with their real paths, dialogs and the
+// Elvis login sheet, and asking before closing while work is unsaved or still running.
+
+import AppKit
+import WebKit
+
+/// Hands the real paths of files dragged in (from PhotoLab's panes or the Finder) to the page, with the
+/// pointer position (the page decides which drop zone they landed on). Other drags (rearranging zones)
+/// keep WebKit's own behaviour.
+final class FRWebView: WKWebView {
+    weak var owner: FRWindow?
+    private var lastXY: (CGFloat, CGFloat)?
+    private var lastAt = Date.distantPast
+
+    private func paths(_ s: NSDraggingInfo) -> [String] {
+        let pb = s.draggingPasteboard
+        let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        if !urls.isEmpty { return urls.map { $0.path } }
+        return pb.propertyList(forType: NSPasteboard.PasteboardType(rawValue: "NSFilenamesPboardType")) as? [String] ?? []
+    }
+
+    private func xy(_ s: NSDraggingInfo) -> (CGFloat, CGFloat) {
+        let p = convert(s.draggingLocation, from: nil)
+        return (p.x, isFlipped ? p.y : bounds.height - p.y)
+    }
+
+    private func over(_ s: NSDraggingInfo) {
+        let (x, y) = xy(s)
+        if let l = lastXY, abs(l.0 - x) + abs(l.1 - y) < 6, Date().timeIntervalSince(lastAt) < 0.25 { return }
+        lastXY = (x, y); lastAt = Date()
+        owner?.event("drag_over", ["x": Double(x), "y": Double(y)] as J)
+    }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        if paths(sender).isEmpty { return super.draggingEntered(sender) }
+        over(sender)
+        return .copy
+    }
+
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        if paths(sender).isEmpty { return super.draggingUpdated(sender) }
+        over(sender)
+        return .copy
+    }
+
+    override func draggingExited(_ sender: NSDraggingInfo?) {
+        lastXY = nil
+        owner?.event("drag_leave", [:] as J)
+        if let s = sender, paths(s).isEmpty { super.draggingExited(sender) }
+    }
+
+    override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        if !paths(sender).isEmpty { return true }
+        return super.prepareForDragOperation(sender)
+    }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        let p = paths(sender)
+        if p.isEmpty { return super.performDragOperation(sender) }
+        lastXY = nil
+        let (x, y) = xy(sender)
+        owner?.event("files_dropped", ["x": Double(x), "y": Double(y), "paths": p] as J)
+        return true
+    }
+
+    override func concludeDragOperation(_ sender: NSDraggingInfo?) {
+        if let s = sender, paths(s).isEmpty { super.concludeDragOperation(sender) }
+    }
+
+    /// Right-click menus keep text editing items only (no Reload, Back, Inspect...).
+    override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
+        let browserTags: Set<Int> = [1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12, 23, 31]
+        let titles = ["reload", "back", "forward", "stop", "open link", "download", "copy link", "open image", "copy image",
+                      "open frame", "inspect element", "share", "open with"]
+        var keep = menu.items.filter { item in
+            if item.isSeparatorItem { return true }
+            let t = item.title.lowercased()
+            return !(browserTags.contains(item.tag) || titles.contains(where: { t.hasPrefix($0) }))
+        }
+        while let f = keep.first, f.isSeparatorItem { keep.removeFirst() }
+        while let l = keep.last, l.isSeparatorItem { keep.removeLast() }
+        menu.removeAllItems()
+        for item in keep { menu.addItem(item) }
+        super.willOpenMenu(menu, with: event)
+    }
+}
+
+final class FRWindow: NSObject, WKScriptMessageHandler, WKUIDelegate, WKNavigationDelegate, NSWindowDelegate {
+    static var shared: FRWindow?
+
+    let window: NSWindow
+    private var web: FRWebView!
+    private let services = FRMacServices()
+    private(set) var engine: FREngine!
+    private var stamp: Date?
+    private var dirty = false
+    private var ready = false
+    private var pendingEvents: [String] = []
+    private var logins: [String: (DispatchSemaphore, FRLocked<(String, String)?>)] = [:]
+    private var requests: [String: (Bool, String?) -> Void] = [:]
+    private var closing = false
+    private let lock = NSLock()
+
+    static func show() {
+        if let s = shared { s.reveal(); return }
+        let w = FRWindow()
+        shared = w
+        w.reveal()
+    }
+
+    override init() {
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 760),
+                          styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+        super.init()
+        services.window = self
+        engine = FREngine(services: services, settings: FRConfig.load())
+        stamp = FRWindow.settingsDate()
+        window.title = "File Router"
+        window.minSize = NSSize(width: 760, height: 520)
+        window.isReleasedWhenClosed = false
+        if !window.setFrameUsingName("PhotoLabFileRouter") { window.center() }
+        _ = window.setFrameAutosaveName("PhotoLabFileRouter")
+        window.delegate = self
+        if #available(macOS 10.14, *) {
+            switch PluginKit.shared.appearance {
+            case "dark"?: window.appearance = NSAppearance(named: .darkAqua)
+            case "light"?: window.appearance = NSAppearance(named: .aqua)
+            default: break
+            }
+        }
+        let config = WKWebViewConfiguration()
+        config.userContentController.add(FRWeakHandler(self), name: "fr")
+        web = FRWebView(frame: window.contentView!.bounds, configuration: config)
+        web.owner = self
+        web.registerForDraggedTypes([NSPasteboard.PasteboardType(rawValue: "NSFilenamesPboardType"), NSPasteboard.PasteboardType(rawValue: "public.file-url")])
+        web.autoresizingMask = [.width, .height]
+        web.setValue(false, forKey: "drawsBackground")
+        web.allowsMagnification = false
+        web.uiDelegate = self
+        web.navigationDelegate = self
+        window.contentView!.addSubview(web)
+        let ui = (Bundle.main.resourcePath ?? "") + "/ui"
+        web.loadFileURL(URL(fileURLWithPath: ui + "/index.html"), allowingReadAccessTo: URL(fileURLWithPath: ui))
+        addMenus()
+        PluginKit.shared.log("FROUTER-1 File Router window opened (\((engine.settings["zones"] as? [J] ?? []).count) zones)")
+    }
+
+    func reveal() {
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    private static func settingsDate() -> Date? {
+        return (try? FileManager.default.attributesOfItem(atPath: FRConfig.settingsPath))?[.modificationDate] as? Date
+    }
+
+    // MARK: Menus (keys only: the plugin has no menu bar of its own)
+
+    private func addMenus() {
+        guard let main = NSApp.mainMenu else { return }
+        let m = NSMenu(title: "View")
+        func add(_ t: String, _ k: String, _ sel: Selector) { let i = NSMenuItem(title: t, action: sel, keyEquivalent: k); i.target = self; m.addItem(i) }
+        add("Drop Zones", "1", #selector(menuZones))
+        add("History", "2", #selector(menuHistory))
+        add("Settings", "3", #selector(menuSettings))
+        add("Settings…", ",", #selector(menuSettings))
+        add("Choose Files to Route…", "o", #selector(menuChoose))
+        let it = NSMenuItem(title: "View", action: nil, keyEquivalent: "")
+        it.submenu = m
+        main.addItem(it)
+    }
+    @objc private func menuZones() { event("menu", "zones") }
+    @objc private func menuHistory() { event("menu", "history") }
+    @objc private func menuSettings() { event("menu", "settings") }
+    @objc private func menuChoose() { event("menu", "choose") }
+
+    // MARK: To the page (any thread)
+
+    private func push(_ obj: J) {
+        let js = "window.HT && window.HT.receive(\(FR.jsString(FR.json(obj))));"
+        DispatchQueue.main.async { [weak self] in
+            guard let s = self else { return }
+            if !s.ready { s.pendingEvents.append(js); return }
+            s.web.evaluateJavaScript(js, completionHandler: nil)
+        }
+    }
+
+    func event(_ name: String, _ data: Any) { push(["type": "event", "name": name, "data": data]) }
+
+    // MARK: From the page
+
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard let text = message.body as? String, let msg = FR.parse(text) as? J else { return }
+        let mid = msg["id"]
+        let cmd = FR.str(msg["cmd"])
+        let args = msg["args"] as? J ?? [:]
+        switch cmd {
+        case "ui_ready":
+            ready = true
+            for js in pendingEvents { web.evaluateJavaScript(js, completionHandler: nil) }
+            pendingEvents.removeAll()
+        case "dirty":
+            dirty = FR.truthy(args["dirty"])
+        case "login_answer":
+            lock.lock(); let slot = logins[FR.str(args["request"])]; lock.unlock()
+            if let s = slot {
+                if let a = args["answer"] as? J { s.1.value = (FR.str(a["username"]), FR.str(a["password"])) }
+                s.0.signal()
+            }
+        case "request_done":
+            if let f = requests.removeValue(forKey: FR.str(args["id"])) { f(FR.truthy(args["ok"]), args["error"] as? String) }
+        case "log":
+            PluginKit.shared.log("W-FROUTER-9 the page reported a problem", warn: FR.str(args["level"]) == "error")
+        case "backend":
+            let method = FR.str(args["method"]), params = args["params"] as? J ?? [:]
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                guard let s = self else { return }
+                var reply: J = ["type": "reply", "id": mid ?? NSNull()]
+                do { reply["ok"] = true; reply["result"] = try s.backend(method, params) } catch {
+                    reply["ok"] = false
+                    reply["error"] = (error as? FRSettingsError)?.message ?? (error as? FRJobError)?.message ?? (error as? FRElvisError)?.message ?? "\(error)"
+                }
+                s.push(reply)
+            }
+        case "host":
+            var reply: J = ["type": "reply", "id": mid ?? NSNull()]
+            do { reply["ok"] = true; reply["result"] = try host(FR.str(args["command"]), args["args"] as? J ?? [:]) } catch {
+                reply["ok"] = false
+                reply["error"] = (error as? FRJobError)?.message ?? "\(error)"
+            }
+            push(reply)
+        default:
+            break
+        }
+    }
+
+    /// The page's backend commands (on a background thread), as the app's backend.py.
+    private func backend(_ method: String, _ p: J) throws -> Any {
+        let e = engine!
+        switch method {
+        case "settings_get":
+            reload()
+            return ["settings": e.settings, "fields": FRMeta.allFieldLabels(), "default_required": FRMeta.defaultRequired(),
+                    "base_types": FRConfig.baseExtensions, "extended_types": FRConfig.extendedExtensions,
+                    "no_meta_types": FRConfig.noMetaTypes.map { ["key": $0.0, "label": $0.1.map { $0.uppercased() }.joined(separator: "/"), "exts": $0.1] as J },
+                    "video_types": FRConfig.videoExtensions] as J
+        case "settings_save":
+            let s = try save(p["settings"] as? J ?? [:])
+            PluginKit.shared.log("FROUTER-3 settings saved (dry run \(FR.truthy(s["dry_run"]) ? "on" : "off"), \((s["zones"] as? [J] ?? []).count) zones)")
+            return ["settings": s] as J
+        case "arrange":
+            reload()
+            return ["settings": try save(try FRConfig.arrange(e.settings, order: (p["order"] as? [Any])?.map { FR.str($0) }, layout: p["layout"] as? J))] as J
+        case "path_status":
+            let path = FRConfig.expandLocal(FR.strip(FR.str(p["path"])))
+            if path.isEmpty { return ["exists": false, "writable": false] as J }
+            var d: ObjCBool = false
+            let isDir = FileManager.default.fileExists(atPath: path, isDirectory: &d) && d.boolValue
+            return ["exists": isDir, "writable": isDir && FileManager.default.isWritableFile(atPath: path)] as J
+        case "test_connection":
+            return try e.testConnection()
+        case "start":
+            reload()
+            return try e.start(FR.str(p["zone"]), (p["paths"] as? [Any] ?? []).map { FR.str($0) })
+        case "resolve":
+            return try e.resolve(FR.str(p["job"]), FR.str(p["choice"]))
+        case "cancel":
+            return e.cancel(FR.str(p["job"]))
+        case "current":
+            return ["job": e.current() ?? NSNull()] as J
+        case "history":
+            return ["history": e.history()] as J
+        case "exiftool_version":
+            return ["version": "PhotoLab"] as J
+        default:
+            throw FRJobError("unknown command \(method)")
+        }
+    }
+
+    /// Settings saved meanwhile by the File Router app: picked up, unless a drop is being routed.
+    private func reload() {
+        if engine.busy { return }
+        let st = FRWindow.settingsDate()
+        if st != stamp { engine.settings = FRConfig.load(); stamp = st }
+    }
+
+    private func save(_ s: J) throws -> J {
+        let clean = try FRConfig.validate(s)
+        for (path, text) in FRConfig.files(clean) {
+            if !services.writeShared(path, text) { throw FRSettingsError("PhotoLab could not save the settings. Nothing was changed.") }
+        }
+        engine.settings = clean
+        stamp = FRWindow.settingsDate()
+        return clean
+    }
+
+    private func host(_ command: String, _ a: J) throws -> Any {
+        switch command {
+        case "choose_files":
+            let panel = NSOpenPanel()
+            let folders = FR.truthy(a["folders"]), both = FR.truthy(a["both"])
+            panel.canChooseFiles = both || !folders
+            panel.canChooseDirectories = folders || both
+            panel.allowsMultipleSelection = a["multiple"] == nil || FR.truthy(a["multiple"])
+            if FR.truthy(a["create"]) { panel.canCreateDirectories = true }
+            let types = (a["types"] as? [Any] ?? []).map { FR.str($0) }
+            if !types.isEmpty { panel.allowedFileTypes = types + types.map { $0.uppercased() } }
+            if let m = a["prompt"] as? String { panel.message = m }
+            guard panel.runModal() == .OK else { return ["paths": [String]()] as J }
+            return ["paths": panel.urls.map { $0.path }] as J
+        case "open_folder":
+            let p = FRConfig.expandLocal(FR.str(a["path"]))
+            var d: ObjCBool = false
+            guard !p.isEmpty, FileManager.default.fileExists(atPath: p, isDirectory: &d), d.boolValue else {
+                throw FRJobError("“\(FR.str(a["path"]))” isn't available. If it's on a server, connect to it first.")
+            }
+            _ = NSWorkspace.shared.open(URL(fileURLWithPath: p))
+            return ["ok": true] as J
+        case "targets":
+            return ["targets": FRMacServices.targets()] as J
+        case "open_url":
+            if let u = URL(string: FR.str(a["url"])), let sc = u.scheme?.lowercased(), ["http", "https", "mailto"].contains(sc) { _ = NSWorkspace.shared.open(u) }
+            return ["ok": true] as J
+        default:
+            throw FRJobError("not available in the File Router plugin: \(command)")
+        }
+    }
+
+    // MARK: The login sheet (asked from a job's thread; waits for the answer)
+
+    func askLogin(name: String, purpose: String, user: String, message: String) -> (String, String)? {
+        let rid = FR.shortID()
+        let sem = DispatchSemaphore(value: 0)
+        let box = FRLocked<(String, String)?>(nil)
+        lock.lock(); logins[rid] = (sem, box); lock.unlock()
+        DispatchQueue.main.async { [weak self] in self?.reveal() }
+        event("login_request", ["request": rid, "name": name, "purpose": purpose, "username": user, "message": message] as J)
+        sem.wait()
+        lock.lock(); logins.removeValue(forKey: rid); lock.unlock()
+        guard let a = box.value, !a.0.isEmpty, !a.1.isEmpty else { return nil }
+        return a
+    }
+
+    // MARK: Closing
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        if closing { return true }
+        if engine.busy {
+            let a = NSAlert()
+            a.messageText = "Close File Router while a drop is still being routed?"
+            a.informativeText = "Closing stops it. Files already uploaded stay in Elvis, files already copied stay where they are."
+            a.addButton(withTitle: "Keep Working")
+            a.addButton(withTitle: "Close Anyway")
+            if a.runModal() != .alertSecondButtonReturn { return false }
+            if let c = engine.current() { _ = engine.cancel(FR.str(c["job"])) }
+        }
+        if dirty {
+            let a = NSAlert()
+            a.messageText = "Save your File Router settings before closing?"
+            a.informativeText = "You changed settings without saving them."
+            a.addButton(withTitle: "Save")
+            a.addButton(withTitle: "Cancel")
+            a.addButton(withTitle: "Don't Save")
+            let r = a.runModal()
+            if r == .alertSecondButtonReturn { return false }
+            if r == .alertFirstButtonReturn {
+                let rid = FR.shortID()
+                requests[rid] = { [weak self] ok, err in
+                    guard let s = self else { return }
+                    if ok { s.closing = true; s.window.close() } else { s.event("toast", "Settings not saved: \(err ?? "error")") }
+                }
+                push(["type": "request", "id": rid, "name": "save", "data": [:] as J])
+                return false
+            }
+        }
+        return true
+    }
+
+    func windowDidBecomeKey(_ notification: Notification) {
+        if !dirty && !engine.busy && FRWindow.settingsDate() != stamp {
+            DispatchQueue.global().async { [weak self] in
+                self?.reload()
+                self?.event("settings_changed", [:] as J)
+            }
+        }
+    }
+
+    // MARK: Page dialogs (alert / confirm), new windows -> default browser
+
+    func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping () -> Void) {
+        let a = NSAlert()
+        a.messageText = String(message.prefix(2000))
+        a.runModal()
+        completionHandler()
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (Bool) -> Void) {
+        let a = NSAlert()
+        a.messageText = String(message.prefix(2000))
+        a.addButton(withTitle: "OK")
+        a.addButton(withTitle: "Cancel")
+        completionHandler(a.runModal() == .alertFirstButtonReturn)
+    }
+
+    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        if let u = navigationAction.request.url, let sc = u.scheme?.lowercased(), ["http", "https", "mailto"].contains(sc) { _ = NSWorkspace.shared.open(u) }
+        return nil
+    }
+
+    /// The page never navigates away from itself.
+    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        decisionHandler(navigationAction.request.url?.isFileURL == true ? .allow : .cancel)
+    }
+}
+
+/// WKUserContentController keeps its handler strongly; this breaks the cycle.
+final class FRWeakHandler: NSObject, WKScriptMessageHandler {
+    weak var target: WKScriptMessageHandler?
+    init(_ t: WKScriptMessageHandler) { target = t }
+    func userContentController(_ c: WKUserContentController, didReceive m: WKScriptMessage) { target?.userContentController(c, didReceive: m) }
+}

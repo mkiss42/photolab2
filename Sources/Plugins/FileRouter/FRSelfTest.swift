@@ -1,0 +1,250 @@
+// FRSelfTest.swift - File Router plugin: `--selftest <fixture folder>` (CI, tools/build.sh makes the
+// fixture). Real drops through the engine, with a stand-in Elvis and stand-in PhotoLab services: nothing
+// is uploaded, copied or written. Foundation only, so it also runs where Swift runs without AppKit.
+
+import Foundation
+
+final class FRFakeElvis: FRElvisAPI {
+    var folders: Set<String>
+    var names: [String: [String: String]] = [:]       // folder -> [lower name: id]
+    var collections: [String: String] = [:]            // folder/name -> id
+    var log: [String] = []
+    var refuseLogin = false
+    init(folders: Set<String>) { self.folders = folders }
+    func login(_ user: String, _ password: String) throws -> J {
+        if refuseLogin { throw FRElvisError("refused", 401, "auth") }
+        return ["loginSuccess": true, "serverVersion": "6.test"]
+    }
+    func relogin() throws {}
+    func logout() {}
+    func folderExists(_ path: String) throws -> Bool { log.append("exists " + path); return folders.contains(path) }
+    func findCollection(_ folder: String, _ name: String) throws -> String? { return collections[folder + "/" + name] }
+    func existingNames(_ folder: String, _ n: [String]) throws -> [String: String] {
+        let have = names[folder] ?? [:]
+        var out: [String: String] = [:]
+        for x in n where have[x.lowercased()] != nil { out[x.lowercased()] = have[x.lowercased()] }
+        return out
+    }
+    func collectionMembers(_ id: String) throws -> Set<String> { return [] }
+    func createFolder(_ path: String) throws { log.append("mkdir " + path); folders.insert(path) }
+    func createCollection(_ folder: String, _ name: String) throws -> String { log.append("collection " + folder + "/" + name); collections[folder + "/" + name] = "c1"; return "c1" }
+    func relate(_ c: String, _ a: String) throws { log.append("relate " + c + " " + a) }
+    func upload(_ path: String, folder: String, autoRename: Bool, replaceID: String?,
+                progress: @escaping (Int64, Int64) -> Void, cancelled: @escaping () -> Bool, tick: () -> Void) throws -> String {
+        log.append("upload \(folder)/\(FR.base(path))\(autoRename ? " rename" : "")\(replaceID != nil ? " replace" : "")")
+        names[folder, default: [:]][FR.base(path).lowercased()] = "a-" + FR.base(path)
+        progress(1, 1); tick()
+        return "a-" + FR.base(path)
+    }
+}
+
+final class FRFakeServices: FRServices {
+    var metas: [String: J] = [:]                       // by file name
+    var elvis: FRFakeElvis
+    var answers: [String: String] = [:]                // halt kind -> choice
+    var halts: [String] = []
+    var copies: [(sources: [String], into: String, conflict: String)] = []
+    var made: [String] = []
+    var written: [String: String] = [:]
+    weak var engine: FREngine?
+    let lock = NSLock()
+    init(_ e: FRFakeElvis) { elvis = e }
+    func readMeta(_ paths: [String]) throws -> [String: J] {
+        var out: [String: J] = [:]
+        for p in paths { if let m = metas[FR.base(p)] { out[p] = m } }
+        return out
+    }
+    func credential(name: String, purpose: String, reenter: Bool, message: String?) throws -> (String, String) { return ("tester", "secret") }
+    func makeElvis(_ server: String) throws -> FRElvisAPI { return elvis }
+    func copy(_ sources: [String], into: String, conflict: String, progress: @escaping (Int64) -> Void, cancelled: @escaping () -> Bool) -> J {
+        lock.lock(); copies.append((sources, into, conflict)); lock.unlock()
+        progress(1)
+        return ["done": sources.map { ["from": $0, "to": FR.join(into, conflict == "keepBoth" && FileManager.default.fileExists(atPath: FR.join(into, FR.base($0))) ? FREngine.freeName(FR.base($0), [FR.base($0).lowercased()], folder: !$0.contains(".")) : FR.base($0))] }]
+    }
+    func makeFolders(_ paths: [String]) throws { lock.lock(); made += paths; lock.unlock() }
+    func writeShared(_ path: String, _ text: String) -> Bool { lock.lock(); written[path] = text; lock.unlock(); return true }
+    func openTarget(_ params: J) -> J { return ["opened": false, "error": "test"] }
+    func emit(_ job: J) {
+        guard let h = job["halt"] as? J, let id = job["job"] as? String else { return }
+        let kind = FR.str(h["kind"])
+        lock.lock()
+        if halts.last == kind + "#" + id { lock.unlock(); return }
+        halts.append(kind + "#" + id)
+        lock.unlock()
+        let choice = answers[kind] ?? "cancel"
+        DispatchQueue.global().async { [weak self] in _ = try? self?.engine?.resolve(id, choice) }
+    }
+    func log(_ text: String, warn: Bool) {}
+    func attention(_ on: Bool) {}
+    func foldersChanged(_ folders: [String]) {}
+    var haltKinds: [String] { lock.lock(); defer { lock.unlock() }; return halts.map { String($0.split(separator: "#")[0]) } }
+}
+
+enum FRSelfTest {
+    static func meta(cat1: String, cat2: String, date: String = "2026:01:01 10:00:00", caption: String = "Fine") -> J {
+        var m: J = ["XMP-photoshop:SupplementalCategories": [cat1, cat2], "ExifIFD:DateTimeOriginal": date, "XMP-dc:Description": caption]
+        if cat2.isEmpty { m["XMP-photoshop:SupplementalCategories"] = [cat1] }
+        return m
+    }
+
+    static func settings(_ fixture: String, dryRun: Bool = false) -> J {
+        let raw: J = ["server": "elvis.example", "root": "/Root", "dry_run": dryRun,
+                      "categories": [["cat": "Event", "folder": "Events"], ["cat": "Stock", "folder": "Stock"]],
+                      "zones": [["id": "p1", "name": "Preset", "mode": "preset", "folder": "/Drop/Here", "collection": "", "required_fields": ["Supp Cat 1"]],
+                                ["id": "auto", "name": "Jobs", "mode": "auto", "required_fields": ["Supp Cat 1", "Supp Cat 2", "Description/Caption"]],
+                                ["id": "f1", "name": "Folders", "mode": "preset", "upload": "folders", "folder": "/Drop/Folders", "required_fields": ["Description/Caption"]],
+                                ["id": "s1", "name": "Shortcut", "mode": "shortcut", "path": FR.join(fixture, "shortcut/dest")],
+                                ["id": "t1", "name": "Tree", "mode": "tree", "root": "/Other",
+                                 "categories": [["cat": "Event", "folder": "Ev", "path": "{year}/{Cat2}"]], "collection": false]]]
+        return (try? FRConfig.validate(raw)) ?? [:]
+    }
+
+    /// Runs one drop; returns the final job state.
+    static func drop(_ e: FREngine, _ zone: String, _ paths: [String]) -> J {
+        guard let first = try? e.start(zone, paths) else { return ["stage": "not started"] }
+        let id = FR.str(first["job"])
+        let end = Date().addingTimeInterval(20)
+        while Date() < end {
+            if let c = e.current(), FR.str(c["job"]) == id, ["done", "error", "cancelled"].contains(FR.str(c["stage"])) { return c }
+            usleep(20_000)
+        }
+        return ["stage": "timeout"]
+    }
+
+    static var verbose = false
+    static func run(_ fixture: String) -> Int32 {
+        var passed = 0, failed = 0
+        var lastHalts: [String] = [], lastLog: [String] = []
+        var svRef: FRFakeServices? = nil
+        func sv_halts() -> [String] { return svRef?.haltKinds ?? [] }
+        func sv_log() -> [String] { return svRef?.elvis.log ?? [] }
+        func check(_ id: String, _ ok: Bool, _ what: String) {
+            print("\(ok ? "PASS" : "FAIL") \(id) \(what)")
+            if !ok { print("  halts: \(lastHalts) log: \(lastLog.prefix(12))") }
+            if ok { passed += 1 } else { failed += 1 }
+        }
+        // T-FR-1 settings: kept as the app keeps them; zones only the app knows come back from automatic-zones.json
+        let s = settings(fixture)
+        let modes = (s["zones"] as? [J] ?? []).map { FR.str($0["mode"]) }
+        lastHalts = sv_halts(); lastLog = sv_log()
+        check("T-FR-1", modes == ["preset", "auto", "preset", "shortcut", "tree"] && FR.str(s["server"]) == "http://elvis.example",
+              "settings: every kind of zone kept in order, server address completed")
+        let files = FRConfig.files(s)
+        var mem: [String: Data] = [:]
+        // settings.json saved by an older module without the app-only zones
+        var old = s
+        old["zones"] = (s["zones"] as? [J] ?? []).filter { !["tree", "shortcut"].contains(FR.str($0["mode"])) }
+        let savedDir = FRConfig.dataDir
+        FRConfig.dataDir = "/fr-selftest"
+        mem[FRConfig.settingsPath] = FR.json(old, pretty: true).data(using: .utf8)
+        mem[FR.join(FRConfig.dataDir, FRConfig.treesFile)] = files[1].1.data(using: .utf8)
+        let savedRead = FRConfig.read
+        FRConfig.read = { mem[$0] }
+        let loaded = FRConfig.load()
+        lastHalts = sv_halts(); lastLog = sv_log()
+        check("T-FR-2", (loaded["zones"] as? [J] ?? []).map { FR.str($0["mode"]) } == modes && FR.str(loaded["root"]) == "/Root",
+              "settings saved without the app-only zones get them back in place from automatic-zones.json")
+        FRConfig.read = { _ in nil }
+        lastHalts = sv_halts(); lastLog = sv_log()
+        check("T-FR-3", FR.str(FRConfig.load()["server"]) == "http://elvis.example" && !(FRConfig.load()["zones"] as? [J] ?? []).isEmpty,
+              "no settings yet: placeholders (no real server in the repository)")
+        // metadata checks
+        let (missing, fill) = FRMeta.check(meta(cat1: "Event", cat2: "", caption: "#####FILL#####"), ["Supp Cat 1", "Supp Cat 2", "Headline"])
+        lastHalts = sv_halts(); lastLog = sv_log()
+        check("T-FR-4", missing == ["Supp Cat 2", "Headline"] && fill == ["Description"] && FRMeta.captureDate(meta(cat1: "x", cat2: "y")) == "20260101",
+              "required fields, #####FILL##### and the capture date")
+        let (pl, why) = FREngine.plan(meta(cat1: "event", cat2: "Gala"), root: "/Root", categories: s["categories"] as? [J] ?? [])
+        lastHalts = sv_halts(); lastLog = sv_log()
+        check("T-FR-5", pl?.folder == "/Root/Events/2026" && pl?.name == "20260101_Event_Gala" && why.isEmpty,
+              "job naming convention: folder and collection")
+        // drops
+        let elvis = FRFakeElvis(folders: ["/Root", "/Root/Events", "/Drop", "/Drop/Here", "/Drop/Folders"])
+        elvis.names["/Root/Events/2026"] = ["a_0002.jpg": "x2"]
+        let sv = FRFakeServices(elvis)
+        svRef = sv
+        let e = FREngine(services: sv, settings: s)
+        sv.engine = e
+        let d = FR.join(fixture, "drop")
+        sv.metas = ["A_0001.jpg": meta(cat1: "Event", cat2: "Gala"), "A_0002.jpg": meta(cat1: "Event", cat2: "Gala")]
+        sv.answers = ["create_folder": "create", "duplicates": "skip"]
+        var j = drop(e, "auto", [FR.join(d, "A_0001.jpg"), FR.join(d, "A_0002.jpg")])
+        // the year folder is new, so A_0002's duplicate isn't known before the folder exists: both go up
+        lastHalts = sv_halts(); lastLog = sv_log()
+        check("T-FR-6", FR.str(j["stage"]) == "done" && elvis.log.contains("mkdir /Root/Events/2026")
+              && elvis.log.contains("collection /Root/Events/2026/20260101_Event_Gala") && elvis.log.filter { $0.hasPrefix("upload") }.count == 2
+              && elvis.log.contains("relate c1 a-A_0001.jpg"), "Jobs zone: new year folder asked and made, collection made, files linked")
+        let hist = sv.written[FREngine.historyPath] ?? ""
+        lastHalts = sv_halts(); lastLog = sv_log()
+        check("T-FR-7", hist.contains("20260101_Event_Gala.collection") && hist.hasSuffix("\n"), "the History line is saved through PhotoLab")
+        elvis.log.removeAll()
+        sv.halts.removeAll()
+        j = drop(e, "auto", [FR.join(d, "A_0001.jpg"), FR.join(d, "A_0002.jpg")])
+        lastHalts = sv_halts(); lastLog = sv_log()
+        check("T-FR-8", FR.str(j["stage"]) == "done" && sv.haltKinds == ["duplicates"] && !elvis.log.contains(where: { $0.hasPrefix("upload") }),
+              "same drop again: both names already in Elvis, skipped")
+        elvis.log.removeAll(); sv.halts.removeAll()
+        sv.metas["A_0001.jpg"] = meta(cat1: "Event", cat2: "Gala", caption: "")
+        j = drop(e, "auto", [FR.join(d, "A_0001.jpg")])
+        lastHalts = sv_halts(); lastLog = sv_log()
+        check("T-FR-9", FR.str(j["stage"]) == "cancelled" && sv.haltKinds == ["metadata"] && elvis.log.isEmpty,
+              "missing required metadata stops the drop before Elvis is touched")
+        sv.halts.removeAll()
+        sv.metas["A_0001.jpg"] = meta(cat1: "Unknown", cat2: "Gala")
+        sv.answers["nonconforming"] = "zone:p1"
+        j = drop(e, "auto", [FR.join(d, "A_0001.jpg")])
+        lastHalts = sv_halts(); lastLog = sv_log()
+        check("T-FR-10", FR.str(j["stage"]) == "done" && sv.haltKinds.first == "nonconforming" && elvis.log.contains("upload /Drop/Here/A_0001.jpg"),
+              "a file outside the category list: offered the preset zone, sent there")
+        // folders: XMP blocks
+        elvis.log.removeAll(); sv.halts.removeAll()
+        sv.metas["y.jpg"] = meta(cat1: "Event", cat2: "Gala")
+        j = drop(e, "f1", [FR.join(fixture, "folders/Dirty")])
+        let items = ((j["halt"] as? J)?["items"] as? [J]) ?? []
+        lastHalts = sv_halts(); lastLog = sv_log()
+        check("T-FR-11", FR.str(j["stage"]) == "cancelled" && sv.haltKinds == ["metadata"] && items.isEmpty && elvis.log.isEmpty,
+              "whole-folder upload with an XMP file stops")
+        sv.halts.removeAll()
+        sv.metas["x.jpg"] = meta(cat1: "Event", cat2: "Gala")
+        j = drop(e, "f1", [FR.join(fixture, "folders/Clean")])
+        lastHalts = sv_halts(); lastLog = sv_log()
+        check("T-FR-12", FR.str(j["stage"]) == "done" && elvis.log.contains("mkdir /Drop/Folders/Clean") && elvis.log.contains("mkdir /Drop/Folders/Clean/Sub")
+              && elvis.log.contains("upload /Drop/Folders/Clean/Sub/x.jpg"), "whole-folder upload mirrors the folder tree")
+        // dry run
+        let sd = settings(fixture, dryRun: true)
+        let e2 = FREngine(services: sv, settings: sd)
+        sv.engine = e2
+        elvis.log.removeAll(); sv.halts.removeAll()
+        sv.metas["A_0001.jpg"] = meta(cat1: "Event", cat2: "Gala")
+        sv.answers["dry_run"] = "cancel"
+        j = drop(e2, "p1", [FR.join(d, "A_0001.jpg")])
+        lastHalts = sv_halts(); lastLog = sv_log()
+        check("T-FR-13", FR.str(j["stage"]) == "cancelled" && sv.haltKinds.last == "dry_run" && !elvis.log.contains(where: { $0.hasPrefix("upload") || $0.hasPrefix("mkdir") }),
+              "dry run: the plan only, nothing uploaded or created")
+        // shortcut zones
+        sv.engine = e
+        sv.halts.removeAll()
+        sv.answers["duplicates"] = "keep"
+        let src = FR.join(fixture, "shortcut/src")
+        j = drop(e, "s1", [FR.join(src, "one.txt"), FR.join(src, "Dir")])
+        let dest = FR.join(fixture, "shortcut/dest")
+        lastHalts = sv_halts(); lastLog = sv_log()
+        check("T-FR-14", FR.str(j["stage"]) == "done" && sv.haltKinds == ["duplicates"] && sv.copies.count == 2
+              && sv.copies.allSatisfy { $0.into == dest && $0.conflict == "keepBoth" }, "shortcut zone: same name kept both, copied through PhotoLab")
+        sv.copies.removeAll(); sv.halts.removeAll()
+        sv.answers["duplicates"] = "replace"
+        j = drop(e, "s1", [FR.join(src, "Dir")])
+        lastHalts = sv_halts(); lastLog = sv_log()
+        check("T-FR-15", FR.str(j["stage"]) == "done" && sv.made.contains(FR.join(dest, "Dir/Inner"))
+              && sv.copies.contains { $0.into == FR.join(dest, "Dir/Inner") && $0.conflict == "replace" },
+              "shortcut zone: Replace on a folder copies into the existing one")
+        sv.copies.removeAll(); sv.halts.removeAll()
+        sv.answers["duplicates"] = "skip"
+        j = drop(e, "s1", [FR.join(src, "one.txt")])
+        lastHalts = sv_halts(); lastLog = sv_log()
+        check("T-FR-16", FR.str(j["stage"]) == "done" && sv.copies.isEmpty, "shortcut zone: Skip copies nothing")
+        FRConfig.read = savedRead
+        FRConfig.dataDir = savedDir
+        print("PASSED \(passed) FAILED \(failed)")
+        return failed == 0 ? 0 : 1
+    }
+}

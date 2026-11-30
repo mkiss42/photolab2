@@ -416,6 +416,78 @@ final class PluginProcess {
             guard let p = params["path"] as? String, let text = params["text"] as? String else { fail(id, PluginProtocol.Code.badParams, "path, text"); return }
             if App.files.appendSharedToolText(text, to: p) { reply(id, ["ok": true]) } else { fail(id, PluginProtocol.Code.refused, "not a shared file PhotoLab writes") }
 
+        case "host.sharedText.write":
+            guard let p = params["path"] as? String, let text = params["text"] as? String else { fail(id, PluginProtocol.Code.badParams, "path, text"); return }
+            if App.files.writeSharedToolText(text, to: p) { reply(id, ["ok": true]) } else { fail(id, PluginProtocol.Code.refused, "not a shared file PhotoLab writes, or it could not be saved") }
+
+        case "host.files.makeFolders":
+            // alpha.55 (File Router shortcut zones): folders made where missing; existing ones used as they are.
+            guard let paths = strings(params["paths"]), paths.allSatisfyCompat({ usable($0) }) else {
+                fail(id, PluginProtocol.Code.refused, "not folders a plugin may make"); return
+            }
+            for p in paths {
+                do { try App.ops.ensureFolders(p) } catch {
+                    fail(id, PluginProtocol.Code.failed, (error as? FileOpError)?.description ?? "\(error)"); return
+                }
+            }
+            reply(id, ["ok": true])
+
+        case "host.files.copy":
+            // alpha.55 (File Router shortcut zones): PhotoLab's checked copy (temporary name, verified, then
+            // put in place; never overwrites). conflict: keepBoth / skip / replace (the existing item goes to
+            // the Trash; where there is none PhotoLab asks before replacing a FILE permanently).
+            guard let sources = strings(params["sources"]), !sources.isEmpty, let into = params["into"] as? String,
+                usable(into), sources.allSatisfyCompat({ $0.hasPrefix("/") && !ArchiveCatalog.isArchive($0) }) else {
+                fail(id, PluginProtocol.Code.refused, "not a copy a plugin may ask for"); return
+            }
+            let conflict = params["conflict"] as? String ?? "keepBoth"
+            let choice: ConflictChoice = conflict == "replace" ? .replace : conflict == "skip" ? .skip : .keepBoth
+            var permanent = false
+            if choice == .replace, !App.ops.hasTrash(into) {
+                let clash = FileOperations.conflicts(sources, into: into)
+                if !clash.isEmpty {
+                    DispatchQueue.main.sync {
+                        let a = ThemedAlert()
+                        a.messageText = "\u{201C}\(plugin.manifest.name)\u{201D} asks to replace \(clash.count) file(s) permanently"
+                        var names = clash.prefix(8).map { Paths.lastComponent($0) }.joined(separator: "\n")
+                        if clash.count > 8 { names += "\n\u{2026} and \(clash.count - 8) more" }
+                        a.informativeText = "The folder is on a volume without a Trash, so the files being replaced can\u{2019}t be put back. Each one is deleted only after its new copy is in place and checked.\n\n" + names
+                        a.addButton(withTitle: "Replace Permanently")
+                        a.addButton(withTitle: "Keep Them")
+                        permanent = a.runModal() == .alertFirstButtonReturn
+                    }
+                }
+            }
+            let flag = AtomicInt()
+            if let id = id { lock.lock(); cancelFlags[id] = flag; lock.unlock() }
+            let tp = TransferProgress()
+            tp.plan(sources)
+            tp.stopCheck = { flag.value != 0 }
+            let ticking = AtomicInt()
+            ticking.value = 1
+            if let id = id {
+                DispatchQueue.global(qos: .utility).async { [weak self] in
+                    while ticking.value != 0 {
+                        usleep(400_000)
+                        if ticking.value == 0 { break }
+                        let st = tp.state()
+                        var e: Int32 = 0
+                        var now: Int64 = 0
+                        if let c = st.innerCopy { now = st.innerBytesDone + (Sys.lstatInfo(c, &e)?.size ?? 0) }
+                        else if let p = st.partial, let i = Sys.lstatInfo(p, &e), !i.isDirectory { now = i.size }
+                        self?.send(["event": "progress", "params": ["call": id, "bytes": st.bytesDone + now, "total": st.bytesTotal,
+                                                                     "files": st.filesDone + st.innerFilesDone, "filesTotal": st.filesTotal]])
+                    }
+                }
+            }
+            let r = App.ops.copy(sources, into: into, choose: { _ in choice }, isCancelled: { flag.value != 0 },
+                                 progress: tp, replaceWithoutTrash: permanent)
+            ticking.value = 0
+            if let id = id { lock.lock(); cancelFlags.removeValue(forKey: id); lock.unlock() }
+            reply(id, ["done": r.done.map { ["from": $0.from, "to": $0.to] }, "skipped": r.skipped,
+                       "failed": r.failed.map { ["path": $0.path, "why": $0.error.description] },
+                       "notes": r.notes, "cancelled": r.cancelled])
+
         default:
             fail(id, PluginProtocol.Code.unknownMethod, "unknown method " + method)
         }

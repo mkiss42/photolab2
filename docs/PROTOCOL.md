@@ -71,7 +71,10 @@ The plugin may ask PhotoLab (host requests; PhotoLab answers on the plugin's std
 | `host.files.trash` | paths | done, failed [{path, why, noTrash}] | |
 | `host.files.deletePermanently` | paths, reason | declined, done, failed | only where there is no Trash; PhotoLab asks the user |
 | `host.files.embedSidecars` | pairs [{image, sidecar}] | embedded, failed, notes, cancelled | progress events {call, done, total} |
-| `host.sharedText.append` | path, text | ok | only AppFiles.sharedToolFiles in the shared folders |
+| `host.sharedText.append` | path, text | ok | only the files AppFiles.sharedTools names, in their folder |
+| `host.sharedText.write` | path, text | ok | (alpha.55) the same files, replaced whole: temporary name, read back, renamed over |
+| `host.files.makeFolders` | paths | ok | (alpha.55) made where missing; existing folders used as they are |
+| `host.files.copy` | sources, into, conflict (keepBoth / skip / replace) | done [{from, to}], skipped, failed, notes, cancelled | (alpha.55) PhotoLab's checked copy; progress events {call, bytes, total, files, filesTotal}; Replace sends the old item to the Trash, and where there is none PhotoLab asks before replacing files permanently (never a folder) |
 
 Paths must be absolute, outside PhotoLab's own folders and not in Archives. A newer PhotoLab
 keeps answering every protocol version in PluginProtocol.supported.

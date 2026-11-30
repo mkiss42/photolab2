@@ -489,6 +489,24 @@ final class SafetySelfCheck {
                   rec.joined(separator: " | "))
         }
 
+        // 57-58 alpha.55: a plugin's shared settings (File Router) - only the named files in their folder,
+        // replaced whole (temporary name, read back, then renamed), nothing else written.
+        do {
+            let sf = AppFiles(supportDir: p("shared-support"), cachesDir: p("shared-caches"), logsDir: p("shared-logs"))
+            let tool = p("shared-tool")
+            sf.sharedTools = [tool: ["settings.json", "history.jsonl"]]
+            let a = sf.writeSharedToolText("{\"v\": 1}", to: Paths.join(tool, "settings.json"))
+            let b = sf.writeSharedToolText("{\"v\": 2}", to: Paths.join(tool, "settings.json"))
+            let left = ((try? FileManager.default.contentsOfDirectory(atPath: tool)) ?? []).sorted()
+            check("T-SAFE-57", "a tool's shared settings file is replaced whole, with no temporary file left",
+                  a && b && read(Paths.join(tool, "settings.json")) == "{\"v\": 2}" && left == ["settings.json"], left.joined(separator: ","))
+            makeFile("shared-user.txt", "user")
+            let refused = !sf.writeSharedToolText("x", to: Paths.join(tool, "other.json")) && !sf.writeSharedToolText("x", to: p("shared-user.txt"))
+                && !sf.appendSharedToolText("x", to: p("shared-user.txt"))
+            check("T-SAFE-58", "nothing but the named files in their folder can be written for a plugin",
+                  refused && read(p("shared-user.txt")) == "user" && !Sys.exists(Paths.join(tool, "other.json")))
+        }
+
         // 25-26 Cleanup guard refuses paths outside Find's folders
         let outside = Paths.join(Paths.parent(files.cachesDir), "find-guard-test-should-not-exist")
         check("T-SAFE-25", "cleanup refuses a path outside PhotoLab's folders", files.removeOwned(outside) == false && files.isOwned(outside) == false)

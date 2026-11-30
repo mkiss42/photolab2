@@ -1,5 +1,31 @@
 # Changes
 
+## 1.0.0-alpha.55 — File Router plugin
+
+- File Router is now a PhotoLab plugin ("File Router.photolabplugin" in the disk image's Plugins folder).
+  It is the File Router app's own window and page, unchanged: drop zones, History and Settings, Cmd-1/2/3,
+  Cmd-, and Cmd-O. Drop files or folders on a zone from PhotoLab's panes or the Finder.
+- Your setups are kept: the plugin reads and saves the same settings, zones (automatic zones with their own
+  tree, shortcuts, exceptions) and History as the File Router app, so a change in one shows up in the other
+  (when you click back into its window). The Elvis login is the app's (Keychain); the first time, macOS may
+  ask to let "FileRouter" use it: click Always Allow.
+- Metadata is read with PhotoLab's ExifTool; folders and copies for Shortcut zones are made by PhotoLab with
+  its checks (copied to a temporary name, verified, then put in place). Replace in a Shortcut zone now puts
+  the old file in the Trash instead of overwriting it; on a share without a Trash PhotoLab asks first.
+- "Then open" opens the apps in Applications as before.
+
+Test checklist (5 minutes):
+[ ] 1  About says 1.0.0-alpha.55. Add Plugin > "File Router.photolabplugin": its icon (blue, "FR") is in the
+       grid and the Plugins menu. Click it: the File Router window opens with YOUR drop zones and settings.
+[ ] 2  Settings: the server, login name, categories and zones are the ones from the File Router app. Test
+       connection: it signs in (Always Allow if macOS asks about the Keychain).
+[ ] 3  With Dry run on, drag a few checked JPGs from a PhotoLab pane onto the Jobs zone: the plan shows the
+       collection and folder; Close.
+[ ] 4  A file with a missing field: the router lists it and stops, nothing is uploaded.
+[ ] 5  A Shortcut zone: drop a file whose name is already in its folder, choose Keep both: "name 2" appears
+       (and the PhotoLab pane of that folder shows it).
+[ ] 6  History shows these drops; the File Router app's History shows them too.
+
 ## 1.0.0-alpha.54 — Plugins; Turnover QC is the first
 
 - Plugins (user's design): the icon at the bottom left of a PhotoLab window (a rounded box with four

@@ -1,0 +1,9 @@
+{
+  "id": "com.smp.photolab.plugin.filerouter",
+  "name": "File Router",
+  "version": "__VERSION__",
+  "protocol": 2,
+  "executable": "FileRouter",
+  "icon": "icon.png",
+  "summary": "Drop zones that route files to Elvis or copy them into a folder"
+}

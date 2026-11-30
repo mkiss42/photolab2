@@ -269,11 +269,15 @@ for PDIR in Sources/Plugins/*/; do
 </dict>
 </plist>
 PPLIST
+  # alpha.55: a plugin's own Info.plist keys (File Router: plain-http Elvis addresses, App Transport Security)
+  if [ -f "${PDIR}Info-extra.plist" ]; then sed -i '' -e "/<key>NSPrincipalClass<\/key>/r ${PDIR}Info-extra.plist" "$PB/Contents/Info.plist"; fi
+  plutil -lint "$PB/Contents/Info.plist" >> "$RAW" 2>&1 || fail "E-BUILD-16" "plugin $PN: Info.plist is not valid"
   if [ -d "${PDIR}Resources" ]; then cp -R "${PDIR}Resources/." "$PB/Contents/Resources/"; fi
   if [ "$PN" = TurnoverQC ]; then
     gunzip -c Resources/TurnoverQC/words.txt.gz > "$PB/Contents/Resources/tqc-words.txt" || fail "E-BUILD-15" "the Turnover QC word list is missing"
     [ -n "$ICONTOOL" ] && "$ICONTOOL" "$PB/Contents/Resources/icon.png" "QC" "2E7D6B" >> "$RAW" 2>&1
   fi
+  if [ "$PN" = FileRouter ] && [ -n "$ICONTOOL" ]; then "$ICONTOOL" "$PB/Contents/Resources/icon.png" "FR" "3E6FA8" >> "$RAW" 2>&1; fi
   if [ "$EMBED_SWIFT_RUNTIME" = 1 ]; then
     xcrun swift-stdlib-tool --copy --scan-executable "$PB/Contents/MacOS/$PEXE" --platform macosx --destination "$PB/Contents/Frameworks" >> "$RAW" 2>&1
   fi
@@ -321,6 +325,13 @@ if [ "$WITH_SELFTEST" = 1 ]; then
   printf x > "$FIX/01 Raws/DSC_0001.JPG"
   printf x > "$FIX/01 Raws/DSC_0002.NEF"; tqc_xmp "<rdf:li>event</rdf:li><rdf:li>Test</rdf:li>" "#####FILL#####" > "$FIX/01 Raws/DSC_0002.xmp"
   printf x > "$FIX/01 Raws/DSC_0003.NEF"; printf x > "$FIX/01 Raws/DSC_0009.JPG"; printf x > "$FIX/02 Selects/Best shot!.jpg"
+  # File Router's made-up drops (its self-test uses a stand-in Elvis and stand-in PhotoLab: nothing is sent or copied)
+  FRF="$BUILD/fr-fixture"; rm -rf "$FRF"
+  mkdir -p "$FRF/drop" "$FRF/folders/Dirty" "$FRF/folders/Clean/Sub" "$FRF/shortcut/src/Dir/Inner" "$FRF/shortcut/dest/Dir/Inner"
+  for x in drop/A_0001.jpg drop/A_0002.jpg drop/B_0001.dng drop/notes.txt folders/Dirty/y.jpg folders/Dirty/y.xmp folders/Clean/Sub/x.jpg \
+           shortcut/src/one.txt shortcut/src/Dir/two.txt shortcut/src/Dir/Inner/three.txt shortcut/dest/one.txt shortcut/dest/Dir/Inner/three.txt; do
+    printf x > "$FRF/$x"
+  done
   for PB in "$BUILD"/Plugins/*.photolabplugin; do
     [ -d "$PB" ] || continue
     PNM="$(basename "$PB" .photolabplugin)"; PEXE="$(plutil -extract executable raw -o - "$PB/Contents/Resources/plugin.json")"
@@ -331,6 +342,14 @@ if [ "$WITH_SELFTEST" = 1 ]; then
       note "[$R] plugintest $PNM rc=$RC $(grep -E 'PASSED|FAILED' "$ST" | tail -n 1)"
       grep -E '^(FAIL|E-)' "$ST" | head -n 20 | while IFS= read -r l; do note "[$R]   $l"; done
       [ $RC -ne 0 ] && { tail -n 20 "$ST" >> "$RAW"; fail "E-BUILD-17" "plugin $PNM: PhotoLab and the plugin do not agree ($R)"; }
+      if [ "$PEXE" = FileRouter ]; then
+        ST="$BUILD/plugin-selftest-$PEXE-$R.txt"
+        if [ "$R" = native ]; then "$PB/Contents/MacOS/$PEXE" --selftest "$FRF" > "$ST" 2>&1; else arch -x86_64 "$PB/Contents/MacOS/$PEXE" --selftest "$FRF" > "$ST" 2>&1; fi
+        RC=$?
+        note "[$R] $PNM self-test rc=$RC $(grep -E 'PASSED|FAILED' "$ST" | tail -n 1)"
+        grep -E '^FAIL' "$ST" | head -n 20 | while IFS= read -r l; do note "[$R]   $l"; done
+        [ $RC -ne 0 ] && { tail -n 30 "$ST" >> "$RAW"; fail "E-BUILD-17" "plugin $PNM self-test failed ($R)"; }
+      fi
       if [ "$PEXE" = TurnoverQC ]; then
         ST="$BUILD/plugin-selftest-$PEXE-$R.txt"
         if [ "$R" = native ]; then "$PB/Contents/MacOS/$PEXE" --selftest "$FIX" > "$ST" 2>&1; else arch -x86_64 "$PB/Contents/MacOS/$PEXE" --selftest "$FIX" > "$ST" 2>&1; fi

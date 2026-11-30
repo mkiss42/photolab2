@@ -1,0 +1,1373 @@
+// FREngine.swift - File Router plugin: the routing engine, ported from the File Router app's
+// router/engine.py. One background job per drop:
+//   scan -> read metadata (PhotoLab's ExifTool) -> check required fields -> destinations -> sign in to
+//   Elvis -> check folders -> collections and duplicates -> (dry run: stop and show the plan) -> upload
+//   one file at a time, linking each to its collection -> done -> open the next tool
+// Shortcut zones copy into a folder instead, through PhotoLab's checked copy (host.files.copy).
+// Whenever something needs a decision the job pauses (a "halt") and waits for the user's choice.
+// Nothing is uploaded until every check has passed.
+
+import Foundation
+
+struct FRFile {
+    let path: String
+    let name: String
+    let ext: String
+    let size: Int64
+    let rel: String
+    let unit: Int?
+    /// The folders it sits in (the dropped folder, then its subfolders), for exempt folders.
+    let whereIn: [String]
+    let image: Bool
+    let video: Bool
+}
+
+final class FRUnit {
+    let kind: String          // "folder" / "file"
+    let src: String
+    let name: String
+    var dirs: [String]
+    var files: [FRFile] = []
+    var skip = false
+    var dest = ""
+    var base = ""
+    var fileDated = 0
+    init(kind: String, src: String, name: String, dirs: [String]) { self.kind = kind; self.src = src; self.name = name; self.dirs = dirs }
+}
+
+final class FRGroup {
+    var key: String
+    var folder: String
+    var collection: String
+    var conforming: Bool
+    var files: [FRFile]
+    var categoryFolder: String?
+    var year: String?
+    var fileDated: Int?
+    var followers: Int?
+    var mirror = false
+    var unit: Int?
+    var base: String?
+    var copy = false
+    var renamed: Bool?
+    var folderNew: Bool?
+    var folderPendingCreate = false
+    var collectionID: String?
+    var members = Set<String>()
+    var dups: [String: String] = [:]
+    var dupsKnown = false
+    var collectionNew: Bool?
+    var planned: Int?
+    var uploaded: Int?, skipped: Int?, copies: Int?, replaced: Int?, failed: Int?
+
+    init(key: String, folder: String, collection: String, conforming: Bool, files: [FRFile]) {
+        self.key = key; self.folder = folder; self.collection = collection; self.conforming = conforming; self.files = files
+    }
+
+    func publicDict() -> J {
+        var d: J = ["key": key, "folder": folder, "collection": collection, "conforming": conforming,
+                    "files": files.count, "duplicates": dups.count]
+        if let v = categoryFolder { d["category_folder"] = v }
+        if let v = year { d["year"] = v }
+        if let v = fileDated { d["file_dated"] = v }
+        if let v = followers { d["followers"] = v }
+        if mirror { d["mirror"] = true }
+        if let v = unit { d["unit"] = v }
+        if let v = base { d["base"] = v }
+        if copy { d["copy"] = true }
+        if let v = renamed { d["renamed"] = v }
+        if let v = folderNew { d["folder_new"] = v }
+        if folderPendingCreate { d["folder_pending_create"] = true }
+        if let v = collectionID { d["collection_id"] = v }
+        if let v = collectionNew { d["collection_new"] = v }
+        if let v = planned { d["planned"] = v }
+        if let v = uploaded { d["uploaded"] = v }
+        if let v = skipped { d["skipped"] = v }
+        if let v = copies { d["copies"] = v }
+        if let v = replaced { d["replaced"] = v }
+        if let v = failed { d["failed"] = v }
+        return d
+    }
+}
+
+/// What the engine needs from the plugin around it (PhotoLab's services, the window); a stand-in in the self-test.
+protocol FRServices: AnyObject {
+    /// Metadata of these files: [path: ExifTool record].
+    func readMeta(_ paths: [String]) throws -> [String: J]
+    /// (user name, password) - asks the user when needed.
+    func credential(name: String, purpose: String, reenter: Bool, message: String?) throws -> (String, String)
+    func makeElvis(_ server: String) throws -> FRElvisAPI
+    /// PhotoLab's checked copy; the result as host.files.copy answers it. `progress(bytes)` on another thread.
+    func copy(_ sources: [String], into: String, conflict: String, progress: @escaping (Int64) -> Void, cancelled: @escaping () -> Bool) -> J
+    func makeFolders(_ paths: [String]) throws
+    func writeShared(_ path: String, _ text: String) -> Bool
+    func openTarget(_ params: J) -> J
+    func emit(_ job: J)
+    func log(_ text: String, warn: Bool)
+    func attention(_ on: Bool)
+    func foldersChanged(_ folders: [String])
+}
+
+struct FRStop: Error {}
+struct FRJobError: Error { let message: String; init(_ m: String) { message = m } }
+
+final class FRJob {
+    let id = "j" + FR.shortID()
+    var zone: J
+    let paths: [String]
+    var files: [FRFile] = []
+    var images: [FRFile] = []
+    var units: [FRUnit] = []
+    var mkdirs: [String] = []
+    var xmps: [FRFile] = []
+    var ignored: [String] = []
+    var groups: [FRGroup] = []
+    var stage = "checking"
+    var step = "Starting"
+    var summary: J?
+    var dryRun: Bool
+    var bytesTotal: Int64 = 0
+    var bytesDone: Int64 = 0
+    var current: J?
+    let started = Date()
+    var log: [String] = []
+    var dupPolicy = "none"
+
+    // shared with other threads (the window's commands)
+    private let lock = NSLock()
+    private var _halt: J?
+    private var _choice: String?
+    private var _cancelled = false
+    private var _snapshot: J = [:]
+    let wake = DispatchSemaphore(value: 0)
+
+    init(zone: J, paths: [String], dryRun: Bool) { self.zone = zone; self.paths = paths; self.dryRun = dryRun }
+
+    var halt: J? { get { lock.lock(); defer { lock.unlock() }; return _halt } set { lock.lock(); _halt = newValue; lock.unlock() } }
+    var choice: String? { get { lock.lock(); defer { lock.unlock() }; return _choice } set { lock.lock(); _choice = newValue; lock.unlock() } }
+    var cancelled: Bool { get { lock.lock(); defer { lock.unlock() }; return _cancelled } set { lock.lock(); _cancelled = newValue; lock.unlock() } }
+    var snapshot: J { lock.lock(); defer { lock.unlock() }; return _snapshot }
+    var isShortcut: Bool { return FR.str(zone["mode"]) == "shortcut" }
+
+    /// Built on the job's own thread only.
+    func makeSnapshot() -> J {
+        var j: J = ["job": id, "zone": FR.str(zone["name"]), "stage": stage, "step": step, "halt": halt ?? NSNull(),
+                    "dry_run": dryRun, "files": files.count, "ignored": Array(ignored.prefix(50)),
+                    "groups": groups.map { $0.publicDict() }, "bytes_total": bytesTotal, "bytes_done": bytesDone,
+                    "current": current ?? NSNull(), "summary": summary ?? NSNull(), "log": Array(log.suffix(12)),
+                    "action": isShortcut ? "copy" : "upload"]
+        if j["halt"] == nil { j["halt"] = NSNull() }
+        lock.lock(); _snapshot = j; lock.unlock()
+        return j
+    }
+}
+
+final class FREngine {
+    static let historyKeep = 200
+    let services: FRServices
+    private var _settings: J
+    private let settingsLock = NSLock()
+    /// Read by the job's thread while the window may save new ones.
+    var settings: J {
+        get { settingsLock.lock(); defer { settingsLock.unlock() }; return _settings }
+        set { settingsLock.lock(); _settings = newValue; settingsLock.unlock() }
+    }
+    private var jobs: [String: FRJob] = [:]
+    private let lock = NSLock()
+    private var elvis: FRElvisAPI?
+
+    init(services: FRServices, settings: J) { self.services = services; _settings = settings }
+
+    // MARK: Public API (any thread)
+
+    func start(_ zoneID: String, _ paths: [String]) throws -> J {
+        guard let zone = (settings["zones"] as? [J] ?? []).first(where: { FR.str($0["id"]) == zoneID }) else {
+            throw FRJobError("That drop zone no longer exists.")
+        }
+        lock.lock()
+        let busy = jobs.values.contains { ["checking", "halted", "uploading"].contains(FR.str($0.snapshot["stage"])) || $0.snapshot.isEmpty }
+        if busy { lock.unlock(); throw FRJobError("A drop is still being handled. Finish or cancel it first.") }
+        let job = FRJob(zone: zone, paths: paths, dryRun: FR.truthy(settings["dry_run"]))
+        jobs[job.id] = job
+        lock.unlock()
+        let first = job.makeSnapshot()
+        let t = Thread { [weak self] in self?.run(job) }
+        t.name = "FileRouter job"
+        t.start()
+        return first
+    }
+
+    func resolve(_ jobID: String, _ choice: String) throws -> J {
+        lock.lock(); let job = jobs[jobID]; lock.unlock()
+        guard let j = job, let h = j.halt else { throw FRJobError("Nothing is waiting for a decision.") }
+        guard (h["choices"] as? [J] ?? []).contains(where: { FR.str($0["id"]) == choice }) else { throw FRJobError("Unknown choice.") }
+        j.choice = choice
+        j.halt = nil
+        j.wake.signal()
+        return ["ok": true]
+    }
+
+    func cancel(_ jobID: String) -> J {
+        lock.lock(); let job = jobs[jobID]; lock.unlock()
+        if let j = job {
+            j.cancelled = true
+            if j.halt != nil { j.choice = "cancel"; j.halt = nil; j.wake.signal() }
+        }
+        return ["ok": true]
+    }
+
+    func current() -> J? {
+        lock.lock(); defer { lock.unlock() }
+        guard let j = jobs.values.max(by: { $0.started < $1.started }) else { return nil }
+        return j.snapshot
+    }
+
+    var busy: Bool {
+        guard let c = current() else { return false }
+        return !["done", "error", "cancelled"].contains(FR.str(c["stage"]))
+    }
+
+    static var historyPath: String { return FR.join(FRConfig.dataDir, "history.jsonl") }
+
+    func history() -> [J] {
+        guard let d = FRConfig.read(FREngine.historyPath), let text = String(data: d, encoding: .utf8) else { return [] }
+        var out: [J] = []
+        for line in text.split(separator: "\n") {
+            if let o = FR.parse(String(line)) as? J { out.append(o) }
+        }
+        return Array(out.suffix(50).reversed())
+    }
+
+    // MARK: Helpers
+
+    private func emit(_ job: FRJob) { services.emit(job.makeSnapshot()) }
+
+    private func say(_ job: FRJob, _ step: String) {
+        job.step = step
+        job.log.append(FR.now("HH:mm:ss ") + step)
+        emit(job)
+    }
+
+    /// Pauses the job until the user chooses. Returns the choice id ("cancel" cancels).
+    @discardableResult
+    private func ask(_ job: FRJob, _ kind: String, _ title: String, _ message: String, _ choices: [J], _ items: [J] = []) throws -> String {
+        job.choice = nil
+        job.halt = ["kind": kind, "title": title, "message": message, "items": Array(items.prefix(500)),
+                    "more": max(0, items.count - 500), "choices": choices]
+        job.stage = "halted"
+        services.attention(true)
+        emit(job)
+        job.wake.wait()
+        let choice = job.choice ?? "cancel"
+        job.halt = nil
+        job.stage = "checking"      // as the app: callers that were uploading set it back
+        services.attention(false)
+        if choice == "cancel" || job.cancelled { throw FRStop() }
+        return choice
+    }
+
+    private func checkCancel(_ job: FRJob) throws {
+        if job.cancelled { throw FRStop() }
+    }
+
+    private func closeChoice() -> [J] { return [["id": "cancel", "label": "Close", "primary": true]] }
+
+    // MARK: The job
+
+    private func run(_ job: FRJob) {
+        do {
+            if job.isShortcut { try runShortcut(job); return }
+            try scan(job)
+            let metas = try readMetadata(job)
+            try checkMetadata(job, metas)
+            try destinations(job, metas)
+            try connect(job)
+            try folders(job)
+            try collectionsAndDuplicates(job)
+            if job.dryRun {
+                job.stage = "dry_run"
+                say(job, "Dry run finished. Nothing was uploaded.")
+                let c = try ask(job, "dry_run", "Dry run: nothing was uploaded",
+                                "This is where every file would go. Upload for real now, or close and adjust settings.",
+                                [["id": "upload", "label": "Upload now", "primary": true], ["id": "cancel", "label": "Close"]])
+                if c == "upload" {
+                    job.dryRun = false
+                    try collectionsAndDuplicates(job, recheck: true)
+                }
+            }
+            try upload(job)
+            finish(job)
+        } catch is FRStop {
+            if job.summary == nil {
+                job.summary = ["title": "Cancelled", "text": "Nothing more was \(job.isShortcut ? "copied" : "uploaded").",
+                               "uploaded": job.groups.reduce(0) { $0 + ($1.uploaded ?? 0) }]
+            }
+            record(job, "cancelled")
+            job.stage = "cancelled"
+            say(job, "Cancelled.")
+        } catch {
+            let msg = (error as? FRJobError)?.message ?? (error as? FRElvisError)?.message ?? (error as? FRSettingsError)?.message ?? "\(error)"
+            services.log("E-FROUTER-1 a drop stopped with an error (\(job.isShortcut ? "shortcut" : "Elvis") zone)", warn: true)
+            job.summary = ["title": "Something went wrong", "text": msg]
+            record(job, "error")
+            job.stage = "error"
+            say(job, "Stopped: \(msg)")
+        }
+        services.attention(job.stage == "error")
+    }
+
+    // MARK: Shortcut zones: copy into a folder
+
+    private static func isDir(_ p: String) -> Bool {
+        var d: ObjCBool = false
+        return FileManager.default.fileExists(atPath: p, isDirectory: &d) && d.boolValue
+    }
+
+    private static func lexists(_ p: String) -> Bool {
+        return (try? FileManager.default.attributesOfItem(atPath: p)) != nil
+    }
+
+    private static func fileInfo(_ p: String) -> (isFile: Bool, isLink: Bool, size: Int64)? {
+        guard let a = try? FileManager.default.attributesOfItem(atPath: p) else { return nil }
+        let t = a[.type] as? FileAttributeType
+        return (t == .typeRegular, t == .typeSymbolicLink, (a[.size] as? NSNumber)?.int64Value ?? 0)
+    }
+
+    /// os.walk(top), sorted, top first: (relative dir, subfolder names, file names). `hidden` false skips
+    /// folders starting with "." (and the caller skips such files).
+    private static func walk(_ top: String, hidden: Bool) -> [(String, [String], [String])] {
+        var out: [(String, [String], [String])] = []
+        var stack = [""]
+        while let rel = stack.popLast() {
+            let dir = rel.isEmpty ? top : FR.join(top, rel)
+            guard let names = try? FileManager.default.contentsOfDirectory(atPath: dir) else { continue }
+            var dirs: [String] = [], files: [String] = []
+            for n in names.sorted() {
+                let p = FR.join(dir, n)
+                var isD: ObjCBool = false
+                let linkInfo = try? FileManager.default.attributesOfItem(atPath: p)
+                if (linkInfo?[.type] as? FileAttributeType) != .typeSymbolicLink, FileManager.default.fileExists(atPath: p, isDirectory: &isD), isD.boolValue {
+                    if hidden || !n.hasPrefix(".") { dirs.append(n) }
+                } else {
+                    files.append(n)
+                }
+            }
+            out.append((rel, dirs, files))
+            for d in dirs.reversed() { stack.append(rel.isEmpty ? d : rel + "/" + d) }
+        }
+        return out
+    }
+
+    private func runShortcut(_ job: FRJob) throws {
+        let dest = FRConfig.expandLocal(FR.str(job.zone["path"]))
+        say(job, "Looking at the dropped items")
+        for raw in job.paths {
+            let p = FR.normpath(raw)
+            let name = FR.base(p)
+            let idx = job.units.count
+            let unit: FRUnit
+            if FREngine.isDir(p) {
+                unit = FRUnit(kind: "folder", src: p, name: name, dirs: [""])
+                for (rel, _, fs) in FREngine.walk(p, hidden: true) {
+                    if !rel.isEmpty { unit.dirs.append(rel) }
+                    for f in fs {
+                        let fp = FR.join(rel.isEmpty ? p : FR.join(p, rel), f)
+                        if let i = FREngine.fileInfo(fp), i.isFile || i.isLink {
+                            unit.files.append(FRFile(path: fp, name: f, ext: FR.ext(f), size: i.isFile ? i.size : 0, rel: rel, unit: idx,
+                                                     whereIn: [], image: false, video: false))
+                        }
+                    }
+                }
+            } else if let i = FREngine.fileInfo(p), i.isFile {
+                unit = FRUnit(kind: "file", src: p, name: name, dirs: [])
+                unit.files = [FRFile(path: p, name: name, ext: FR.ext(name), size: i.size, rel: "", unit: idx, whereIn: [], image: false, video: false)]
+            } else {
+                job.ignored.append(name)
+                continue
+            }
+            job.units.append(unit)
+            job.files += unit.files
+        }
+        if job.units.isEmpty {
+            try ask(job, "no_files", "Nothing to copy", "None of the dropped items could be found.", closeChoice(), job.ignored.map { ["name": $0] })
+        }
+        job.bytesTotal = job.files.reduce(0) { $0 + $1.size }
+        say(job, "\(job.units.count) item(s): \(job.files.count) file(s), \(FR.humanSize(job.bytesTotal))")
+        while !FREngine.isDir(dest) {
+            try ask(job, "network", "The folder isn't available",
+                    "“\(dest)” can't be found. If it's on a server, connect to it first (Finder > Go > Connect to Server…), then click Retry.",
+                    [["id": "retry", "label": "Retry", "primary": true], ["id": "cancel", "label": "Cancel"]])
+        }
+        if !FileManager.default.isWritableFile(atPath: dest) {
+            try ask(job, "folder_missing", "Can't copy into this folder", "You don't have permission to write to “\(dest)”.", closeChoice())
+        }
+        let real = (dest as NSString).resolvingSymlinksInPath
+        let inside = job.units.filter { $0.kind == "folder" && (real + "/").hasPrefix(($0.src as NSString).resolvingSymlinksInPath + "/") }
+        if !inside.isEmpty {
+            try ask(job, "same_names", "A folder can't be copied into itself", "“\(dest)” is inside what was dropped.", closeChoice(),
+                    inside.map { ["name": $0.name, "detail": $0.src] })
+        }
+        let there = job.units.filter { (FR.dir($0.src) as NSString).resolvingSymlinksInPath == real }
+        if !there.isEmpty {
+            try ask(job, "same_names", "Already in this folder", "These are already in “\(dest)”.", closeChoice(), there.map { ["name": $0.name] })
+        }
+        let clash = job.units.filter { FREngine.lexists(FR.join(dest, $0.name)) }
+        var policy = "none"
+        if !clash.isEmpty {
+            policy = try ask(job, "duplicates", "\(clash.count) item(s) with the same name are already in the folder",
+                             "Keep both adds a number to the new one (e.g. “Name 2”). Replace puts the existing file in the Trash and copies the new one; "
+                             + "for a folder it copies into the existing one, replacing files with the same names. Nothing else in the folder is deleted.",
+                             [["id": "keep", "label": "Keep both", "primary": true], ["id": "replace", "label": "Replace"],
+                              ["id": "skip", "label": "Skip these"], ["id": "cancel", "label": "Cancel"]],
+                             clash.map { ["name": $0.name + ($0.kind == "folder" ? "/" : ""), "detail": FREngine.isDir(FR.join(dest, $0.name)) ? "folder" : "file"] })
+        }
+        var taken = Set<String>()
+        if policy == "keep" { taken = Set(((try? FileManager.default.contentsOfDirectory(atPath: dest)) ?? []).map { $0.lowercased() }) }
+        for u in job.units {
+            u.skip = false
+            var target = u.name
+            if clash.contains(where: { $0 === u }) {
+                if policy == "skip" { u.skip = true } else if policy == "keep" { target = FREngine.freeName(u.name, taken, folder: u.kind == "folder") }
+            }
+            taken.insert(target.lowercased())
+            u.dest = FR.join(dest, target)
+        }
+        job.groups = job.units.map { u in
+            let g = FRGroup(key: u.dest, folder: u.dest, collection: "", conforming: false, files: u.files)
+            g.copy = true
+            g.planned = u.skip ? 0 : u.files.count
+            g.renamed = FR.base(u.dest) != u.name
+            return g
+        }
+        job.bytesTotal = job.units.filter { !$0.skip }.reduce(0) { $0 + $1.files.reduce(0) { $0 + $1.size } }
+        say(job, "Plan ready: \(job.groups.reduce(0) { $0 + ($1.planned ?? 0) }) file(s) to copy into \(dest)")
+        if job.dryRun {
+            job.stage = "dry_run"
+            say(job, "Dry run finished. Nothing was copied.")
+            try ask(job, "dry_run", "Dry run: nothing was copied", "This is where everything would go. Copy for real now, or close and adjust settings.",
+                    [["id": "copy", "label": "Copy now", "primary": true], ["id": "cancel", "label": "Close"]])
+            job.dryRun = false
+        }
+        try copyAll(job, policy: policy, dest: dest)
+        finishShortcut(job, dest)
+    }
+
+    /// "Name 2", "Name 3"... (before the extension for a file), like the Finder's Keep Both.
+    static func freeName(_ name: String, _ taken: Set<String>, folder: Bool) -> String {
+        var stem = name, ext = ""
+        let trimmed = String(name.drop(while: { $0 == "." }))
+        if !folder, trimmed.contains("."), let dot = name.lastIndex(of: ".") {
+            stem = String(name[..<dot]); ext = String(name[dot...])
+        }
+        var n = 2
+        while taken.contains("\(stem) \(n)\(ext)".lowercased()) { n += 1 }
+        return "\(stem) \(n)\(ext)"
+    }
+
+    /// One copy through PhotoLab, with its progress shown; Retry / Skip / Stop when it fails.
+    /// Returns the copied sources ([source: where it went]) or nil when skipped.
+    private func copyThrough(_ job: FRJob, _ sources: [String], into: String, conflict: String, label: String,
+                             count: Int, bytes: Int64) throws -> [String: String]? {
+        let base = job.bytesDone
+        while true {
+            try checkCancel(job)
+            let sent = FRLocked<Int64>(0)
+            var r: J = [:]
+            let done = DispatchSemaphore(value: 0)
+            let t = Thread { [services] in
+                r = services.copy(sources, into: into, conflict: conflict, progress: { sent.value = $0 }, cancelled: { job.cancelled })
+                done.signal()
+            }
+            t.start()
+            var last = Date.distantPast
+            while done.wait(timeout: .now() + 0.4) == .timedOut {
+                job.bytesDone = base + min(bytes, sent.value)
+                if var c = job.current { c["sent"] = min(bytes, sent.value); job.current = c }
+                if Date().timeIntervalSince(last) > 0.4 { last = Date(); emit(job) }
+            }
+            if FR.truthy(r["cancelled"]) || job.cancelled { job.cancelled = true; throw FRStop() }
+            if let err = r["error"] as? String {
+                job.bytesDone = base
+                let c = try ask(job, "upload_failed", "Couldn't copy \(label)", err,
+                                [["id": "retry", "label": "Retry", "primary": true], ["id": "skip", "label": "Skip"], ["id": "cancel", "label": "Stop here"]])
+                job.stage = "uploading"
+                if c == "skip" { return nil }
+                continue
+            }
+            var out: [String: String] = [:]
+            for d in r["done"] as? [J] ?? [] { out[FR.str(d["from"])] = FR.str(d["to"]) }
+            let failed = r["failed"] as? [J] ?? []
+            if !failed.isEmpty {
+                job.bytesDone = base
+                let why = failed.prefix(3).map { FR.str($0["why"]) }.joined(separator: "\n")
+                let c = try ask(job, "upload_failed", "Couldn't copy \(failed.count == 1 && count == 1 ? label : "\(failed.count) item(s)")",
+                                why + (failed.count > 3 ? "\n…and \(failed.count - 3) more" : ""),
+                                [["id": "retry", "label": "Retry", "primary": true], ["id": "skip", "label": "Skip"], ["id": "cancel", "label": "Stop here"]],
+                                failed.map { ["name": FR.base(FR.str($0["path"])), "detail": FR.str($0["why"])] })
+                job.stage = "uploading"
+                if c == "skip" { job.bytesDone = base + bytes; return out.isEmpty ? nil : out }
+                // retry only what failed
+                return try copyThrough(job, failed.map { FR.str($0["path"]) }, into: into, conflict: conflict, label: label,
+                                       count: failed.count, bytes: bytes).map { out.merging($0) { a, _ in a } } ?? (out.isEmpty ? nil : out)
+            }
+            job.bytesDone = base + bytes
+            return out
+        }
+    }
+
+    private func copyAll(_ job: FRJob, policy: String, dest: String) throws {
+        job.stage = "uploading"
+        let total = job.groups.reduce(0) { $0 + ($1.planned ?? 0) }
+        var n = 0
+        for (u, g) in zip(job.units, job.groups) {
+            g.uploaded = 0; g.skipped = 0; g.failed = 0
+            if u.skip { g.skipped = u.files.count; continue }
+            let bytes = u.files.reduce(Int64(0)) { $0 + $1.size }
+            if u.kind == "folder" && policy == "replace" && FREngine.isDir(u.dest) {
+                // Replace on a folder: copy into the existing one, replacing files with the same names.
+                try services.makeFolders(u.dirs.map { $0.isEmpty ? u.dest : FR.join(u.dest, $0) })
+                for rel in u.dirs {
+                    let fs = u.files.filter { $0.rel == rel }
+                    if fs.isEmpty { continue }
+                    n += fs.count
+                    job.current = ["name": rel.isEmpty ? u.name : FR.base(rel), "index": n, "count": total, "sent": 0, "size": fs.reduce(Int64(0)) { $0 + $1.size }]
+                    say(job, "Copying \(n) of \(total): \(u.name)\(rel.isEmpty ? "" : "/" + rel)")
+                    let got = try copyThrough(job, fs.map { $0.path }, into: rel.isEmpty ? u.dest : FR.join(u.dest, rel), conflict: "replace",
+                                              label: u.name, count: fs.count, bytes: fs.reduce(Int64(0)) { $0 + $1.size })
+                    let ok = got?.count ?? 0
+                    g.uploaded! += ok
+                    g.failed! += fs.count - ok
+                }
+            } else {
+                n += u.files.count
+                job.current = ["name": u.name, "index": n, "count": total, "sent": 0, "size": bytes]
+                say(job, "Copying \(n) of \(total): \(u.name)")
+                let conflict = policy == "replace" ? "replace" : "keepBoth"
+                if let got = try copyThrough(job, [u.src], into: FR.dir(u.dest), conflict: conflict, label: u.name, count: 1, bytes: bytes),
+                    let to = got[u.src] {
+                    u.dest = to
+                    g.folder = to
+                    g.renamed = FR.base(to) != u.name
+                    g.uploaded! += u.files.count
+                } else {
+                    g.failed! += u.files.count
+                }
+            }
+            emit(job)
+        }
+        job.current = nil
+    }
+
+    private func finishShortcut(_ job: FRJob, _ dest: String) {
+        let up = job.groups.reduce(0) { $0 + ($1.uploaded ?? 0) }
+        let skipped = job.groups.reduce(0) { $0 + ($1.skipped ?? 0) }
+        let failed = job.groups.reduce(0) { $0 + ($1.failed ?? 0) }
+        var lines: [String] = []
+        for (u, g) in zip(job.units, job.groups) {
+            if u.skip { lines.append("Skipped \(u.name) (already in the folder)"); continue }
+            lines.append("\(g.uploaded ?? 0) file(s) copied to \(u.dest)\(g.renamed == true ? " (renamed: same name was there)" : "")\((g.failed ?? 0) > 0 ? ", \(g.failed!) failed" : "")")
+        }
+        services.foldersChanged([dest])
+        let opened = openNext(job, &lines, up: up, skipped: skipped, failed: failed)
+        job.summary = ["title": "Done", "text": lines.joined(separator: "\n"), "uploaded": up, "skipped": skipped, "failed": failed,
+                       "opened": opened.isEmpty ? NSNull() : opened.joined(separator: ", ") as Any]
+        record(job, "done")
+        job.stage = "done"
+        services.log("FROUTER-2 shortcut drop done: \(up) copied, \(skipped) skipped, \(failed) failed", warn: failed > 0)
+        say(job, "Done: \(up) copied\(failed > 0 ? ", \(failed) failed" : "")")
+    }
+
+    // MARK: 1. Which files
+
+    private static func entry(_ path: String, rel: String, unit: Int?, whereIn: [String], imageExts: Set<String>) -> FRFile {
+        let name = FR.base(path)
+        let ext = name.contains(".") ? FR.ext(name) : ""
+        return FRFile(path: path, name: name, ext: ext, size: fileInfo(path)?.size ?? 0, rel: rel, unit: unit, whereIn: whereIn,
+                      image: imageExts.contains(ext), video: FRConfig.videoExtensions.contains(ext))
+    }
+
+    private func foldersMode(_ job: FRJob) -> Bool { return FRConfig.uploadKind(job.zone) == "folders" }
+
+    private func scan(_ job: FRJob) throws {
+        say(job, "Looking at the dropped \(foldersMode(job) ? "folders" : "files")")
+        if foldersMode(job) { return try scanFolders(job) }
+        let exts = Set(FRConfig.zoneExtensions(settings, job.zone))
+        let imageExts = Set(FRConfig.baseExtensions + FRConfig.extendedExtensions)
+        var seen = Set<String>()
+        for raw in job.paths {
+            let p = FR.normpath(raw)
+            var items: [(String, String, [String])] = []
+            if FREngine.isDir(p) {
+                for (rel, _, fs) in FREngine.walk(p, hidden: false) {
+                    let whereIn = [FR.base(p)] + (rel.isEmpty ? [] : rel.split(separator: "/").map(String.init))
+                    for f in fs { items.append((FR.join(rel.isEmpty ? p : FR.join(p, rel), f), rel, whereIn)) }
+                }
+            } else {
+                items.append((p, "", []))
+            }
+            for (f, rel, whereIn) in items {
+                let name = FR.base(f)
+                if name.hasPrefix(".") || seen.contains(f) { continue }
+                seen.insert(f)
+                let ext = name.contains(".") ? FR.ext(name) : ""
+                if exts.contains(ext), FREngine.fileInfo(f)?.isFile == true {
+                    job.files.append(FREngine.entry(f, rel: rel, unit: nil, whereIn: whereIn, imageExts: imageExts))
+                } else {
+                    job.ignored.append(name)
+                }
+            }
+        }
+        job.images = job.files.filter { $0.image }
+        var names: [String: [String]] = [:]
+        var order: [String] = []
+        for f in job.files {
+            let k = f.name.lowercased()
+            if names[k] == nil { order.append(k) }
+            names[k, default: []].append(f.path)
+        }
+        let twins = order.filter { names[$0]!.count > 1 }
+        if !twins.isEmpty {
+            try ask(job, "same_names", "Two dropped files have the same name",
+                    "Elvis keeps a whole year in one folder, so file names must be unique. Rename these in Photo Mechanic and drop again.",
+                    closeChoice(), twins.map { ["name": $0, "detail": names[$0]!.joined(separator: " · ")] })
+        }
+        if job.files.isEmpty {
+            try ask(job, "no_files", "Nothing to upload",
+                    "None of the dropped items is a type “\(FR.str(job.zone["name"]))” takes (\(FRConfig.zoneExtensions(settings, job.zone).map { $0.uppercased() }.joined(separator: ", "))). More types can be switched on in Settings.",
+                    closeChoice(), job.ignored.map { ["name": $0] })
+        }
+        job.bytesTotal = job.files.reduce(0) { $0 + $1.size }
+        let nvid = job.files.filter { $0.video }.count
+        say(job, "\(job.files.count) file(s)\(nvid > 0 ? " (\(nvid) video)" : ""), \(FR.humanSize(job.bytesTotal))\(job.ignored.isEmpty ? "" : "; \(job.ignored.count) ignored")")
+    }
+
+    private func scanFolders(_ job: FRJob) throws {
+        let imageExts = Set(FRConfig.baseExtensions + FRConfig.extendedExtensions)
+        for raw in job.paths {
+            let p = FR.normpath(raw)
+            let name = FR.base(p)
+            if name.hasPrefix(".") { job.ignored.append(name); continue }
+            let idx = job.units.count
+            let unit: FRUnit
+            if FREngine.isDir(p) {
+                unit = FRUnit(kind: "folder", src: p, name: name, dirs: [""])
+                for (rel, _, fs) in FREngine.walk(p, hidden: false) {
+                    if !rel.isEmpty { unit.dirs.append(rel) }
+                    let whereIn = [name] + (rel.isEmpty ? [] : rel.split(separator: "/").map(String.init))
+                    for f in fs where !f.hasPrefix(".") {
+                        let fp = FR.join(rel.isEmpty ? p : FR.join(p, rel), f)
+                        if FREngine.fileInfo(fp)?.isFile == true {
+                            unit.files.append(FREngine.entry(fp, rel: rel, unit: idx, whereIn: whereIn, imageExts: imageExts))
+                        } else {
+                            job.ignored.append(f)
+                        }
+                    }
+                }
+            } else if FREngine.fileInfo(p)?.isFile == true {
+                unit = FRUnit(kind: "file", src: p, name: name, dirs: [])
+                unit.files = [FREngine.entry(p, rel: "", unit: idx, whereIn: [], imageExts: imageExts)]
+            } else {
+                job.ignored.append(name)
+                continue
+            }
+            job.units.append(unit)
+            job.files += unit.files
+        }
+        job.images = job.files.filter { $0.image }
+        job.xmps = job.files.filter { $0.ext == "xmp" }
+        var names: [String: [String]] = [:]
+        var order: [String] = []
+        for u in job.units {
+            let k = u.name.lowercased()
+            if names[k] == nil { order.append(k) }
+            names[k, default: []].append(u.src)
+        }
+        let twins = order.filter { names[$0]!.count > 1 }
+        if !twins.isEmpty {
+            try ask(job, "same_names", "Two dropped items have the same name", "They would land in the same place in Elvis. Rename one of them and drop again.",
+                    closeChoice(), twins.map { ["name": $0, "detail": names[$0]!.joined(separator: " · ")] })
+        }
+        if job.units.isEmpty {
+            try ask(job, "no_files", "Nothing to upload", "Nothing was dropped that can be uploaded.", closeChoice(), job.ignored.map { ["name": $0] })
+        }
+        job.bytesTotal = job.files.reduce(0) { $0 + $1.size }
+        let nfold = job.units.reduce(0) { $0 + $1.dirs.count }
+        say(job, "\(nfold) folder(s), \(job.files.count) file(s) (\(job.images.count) image(s)), \(FR.humanSize(job.bytesTotal))\(job.ignored.isEmpty ? "" : "; \(job.ignored.count) hidden item(s) left out")")
+    }
+
+    // MARK: 2. Metadata
+
+    private func readMetadata(_ job: FRJob) throws -> [String: J] {
+        var metas: [String: J] = [:]
+        let paths = job.files.filter { $0.image || $0.video }.map { $0.path }
+        var i = 0
+        while i < paths.count {
+            try checkCancel(job)
+            let end = min(i + 25, paths.count)
+            say(job, "Reading metadata \(end) of \(paths.count)")
+            do {
+                for (k, v) in try services.readMeta(Array(paths[i..<end])) { metas[k] = v }
+            } catch {
+                throw FRJobError("The metadata couldn't be read: \((error as? FRJobError)?.message ?? "\(error)")")
+            }
+            i = end
+        }
+        return metas
+    }
+
+    private func shown(_ job: FRJob, _ f: FRFile) -> String {
+        if let u = f.unit, !job.units.isEmpty, job.units[u].kind == "folder" {
+            return job.units[u].name + "/" + (f.rel.isEmpty ? "" : f.rel + "/") + f.name
+        }
+        return f.rel.isEmpty ? f.name : f.rel + "/" + f.name
+    }
+
+    private func checkMetadata(_ job: FRJob, _ metas: [String: J]) throws {
+        let folders = foldersMode(job)
+        let xmps = folders ? job.xmps : []
+        if job.images.isEmpty && xmps.isEmpty { return }
+        say(job, "Checking embedded metadata" + (folders ? " and looking for XMP files" : ""))
+        var problems: [J] = []
+        for f in xmps {
+            problems.append(["name": shown(job, f), "detail": "XMP sidecar file: not allowed. Embed its metadata in the image, then delete the XMP."])
+        }
+        var exempt: [String: Int] = [:]
+        for f in job.images {
+            let reason = FRConfig.exemptReason(job.zone, f)
+            if let r = reason { exempt[r, default: 0] += 1 }
+            guard let meta = metas[f.path] else {
+                if reason == nil { problems.append(["name": shown(job, f), "detail": "Metadata couldn't be read."]) }
+                continue
+            }
+            let req = reason != nil ? [] : (job.zone["required_fields"] as? [Any] ?? []).map { FR.str($0) }
+            let (missing, fill) = FRMeta.check(meta, req)
+            var parts: [String] = []
+            if !missing.isEmpty { parts.append("Missing: " + missing.joined(separator: ", ")) }
+            if !fill.isEmpty { parts.append("#####FILL##### left in: " + fill.joined(separator: ", ")) }
+            if !parts.isEmpty { problems.append(["name": shown(job, f), "detail": parts.joined(separator: " · ")]) }
+        }
+        if !exempt.isEmpty {
+            say(job, "Skipped the metadata check for \(exempt.values.reduce(0, +)) image(s): " + exempt.keys.sorted().map { "\(exempt[$0]!) \($0)" }.joined(separator: "; "))
+        }
+        if !problems.isEmpty {
+            let nmeta = problems.count - xmps.count
+            var parts: [String] = []
+            if !xmps.isEmpty {
+                parts.append("\(xmps.count) XMP sidecar file(s) are in the dropped folder(s). Folders go up as they are, so the metadata must be embedded in the images and there can be no XMP files.")
+            }
+            if nmeta > 0 {
+                parts.append("\(nmeta) of \(job.images.count) \(folders ? "image(s)" : "file(s)") have empty fields that “\(FR.str(job.zone["name"]))” requires, or #####FILL#####. Fix them in Photo Mechanic.")
+            }
+            parts.append("Then drop the \(folders ? "folders" : "files") again. Nothing was uploaded.")
+            let title = !xmps.isEmpty && nmeta > 0 ? "XMP files and metadata need fixing before upload"
+                : !xmps.isEmpty ? "XMP files found: remove them before upload" : "Metadata needs fixing before upload"
+            try ask(job, "metadata", title, parts.joined(separator: " "), closeChoice(), problems)
+        }
+    }
+
+    // MARK: 3. Destination
+
+    typealias Plan = (folder: String, name: String, catFolder: String?, year: String, byFile: Bool)
+
+    /// Where one file goes under a folder tree (the job naming convention), or the reasons it can't.
+    static func plan(_ meta: J, root: String, categories: [J], collection: Bool = true, fileDate: String? = nil) -> (Plan?, [String]) {
+        var cats: [String: J] = [:]
+        for c in categories { cats[FR.str(c["cat"]).lowercased()] = c }
+        var date = FRMeta.captureDate(meta)
+        var byFile = false
+        if date == nil, let fd = fileDate { date = fd; byFile = true }
+        let cat1 = FR.strip(FR.str(FRMeta.fieldValue(meta, "Supp Cat 1")))
+        let cat2 = FR.strip(FR.str(FRMeta.fieldValue(meta, "Supp Cat 2")))
+        let cat3 = FR.strip(FR.str(FRMeta.fieldValue(meta, "Supp Cat 3")))
+        let c = cats[cat1.lowercased()]
+        let cpath = c.map { FR.str($0["path"]) } ?? ""
+        let template = cpath.isEmpty ? "{year}" : cpath
+        var why: [String] = []
+        var need = Set<String>(c != nil ? FRConfig.tokenMatches(template).map { $0.name } : [])
+        if collection { need.formUnion(["date", "Cat2"]) }
+        if date == nil && !need.isDisjoint(with: ["year", "month", "day", "date"]) { why.append("no capture date") }
+        if c == nil { why.append(cat1.isEmpty ? "no Supp Cat 1" : "Supp Cat 1 “\(cat1)” isn't in the category list") }
+        if cat2.isEmpty && need.contains("Cat2") { why.append("no Supp Cat 2") }
+        if cat3.isEmpty && need.contains("Cat3") { why.append("no Supp Cat 3 (the path uses {Cat3})") }
+        guard why.isEmpty, let cc = c else { return (nil, why) }
+        let d = date ?? ""
+        func sub(_ a: Int, _ b: Int) -> String {
+            let chars = Array(d)
+            return a < chars.count ? String(chars[a..<min(b, chars.count)]) : ""
+        }
+        let (filled, _) = FRConfig.fillPath(template, ["year": sub(0, 4), "month": sub(4, 6), "day": sub(6, 8), "date": d,
+                                                       "Cat1": FR.str(cc["cat"]), "Cat2": cat2, "Cat3": cat3])
+        let folder: String, catFolder: String?
+        if template.hasPrefix("/") {
+            folder = FRConfig.normPath(filled); catFolder = nil
+        } else {
+            folder = "\(root)/\(FR.str(cc["folder"]))/\(filled)"; catFolder = "\(root)/\(FR.str(cc["folder"]))"
+        }
+        let name = collection ? ([d, FR.str(cc["cat"]), cat2] + (cat3.isEmpty ? [] : [cat3])).joined(separator: "_").replacingOccurrences(of: "/", with: "-") : ""
+        let usesDate = collection || !need.isDisjoint(with: ["year", "month", "day", "date"])
+        return ((folder, name, catFolder, sub(0, 4), byFile && usesDate), [])
+    }
+
+    private func fileDate(_ f: FRFile, _ zone: J) -> String? {
+        let how = FR.str((zone["exceptions"] as? J)?["date_fallback"])
+        guard how == "modified" || how == "created", let a = try? FileManager.default.attributesOfItem(atPath: f.path) else { return nil }
+        let d = (how == "created" ? a[.creationDate] as? Date : nil) ?? (a[.modificationDate] as? Date)
+        return d.map { FR.now("yyyyMMdd", $0) }
+    }
+
+    private func route(_ f: FRFile, _ metas: [String: J], _ zone: J, _ collection: Bool) -> (Plan?, [String]) {
+        let (root, cats) = FRConfig.treeOf(settings, zone)
+        return FREngine.plan(metas[f.path] ?? [:], root: root, categories: cats, collection: collection, fileDate: fileDate(f, zone))
+    }
+
+    private func dateOnly(_ f: FRFile, _ metas: [String: J], _ zone: J, _ collection: Bool) -> Bool {
+        let fb = (zone["exceptions"] as? J)?["date_fallback"].map { FR.str($0) } ?? "through"
+        if fb != "through" { return false }
+        let (root, cats) = FRConfig.treeOf(settings, zone)
+        let meta = metas[f.path] ?? [:]
+        return FRMeta.captureDate(meta) == nil && FREngine.plan(meta, root: root, categories: cats, collection: collection, fileDate: "19700101").0 != nil
+    }
+
+    private func collects(_ zone: J) -> Bool {
+        let mode = FR.str(zone["mode"])
+        if mode == "auto" { return true }
+        return mode == "tree" && FRConfig.uploadKind(zone) == "files" && !FR.isFalse(zone["collection"])
+    }
+
+    private func fallback(_ job: FRJob, _ metas: [String: J], _ bad: [J], root: String, title: String, what: String, routesAll: (J) -> Bool) throws {
+        let kind = FRConfig.uploadKind(job.zone)
+        let zones = settings["zones"] as? [J] ?? []
+        let fits = zones.filter { FRConfig.autoModes.contains(FR.str($0["mode"])) && FR.str($0["id"]) != FR.str(job.zone["id"]) && FRConfig.uploadKind($0) == kind && routesAll($0) }
+        let presets = zones.filter { FR.str($0["mode"]) == "preset" && FRConfig.uploadKind($0) == kind }
+        var choices: [J] = fits.enumerated().map { i, z in ["id": "zone:" + FR.str(z["id"]), "label": "Send all to “\(FR.str(z["name"]))” (its categories match)", "primary": i == 0] }
+        choices += presets.map { ["id": "zone:" + FR.str($0["id"]), "label": "Send all to “\(FR.str($0["name"]))”"] }
+        choices.append(["id": "cancel", "label": "Cancel", "primary": presets.isEmpty && fits.isEmpty])
+        var hint: [String] = []
+        if let f = fits.first { hint.append("send them to “\(FR.str(f["name"]))”, whose category list takes all of them") }
+        if !presets.isEmpty { hint.append("send everything to one of your preset destinations") }
+        let c = try ask(job, "nonconforming", title,
+                        "\(bad.count) \(what) under \(root). Fix their metadata and drop again" + (hint.isEmpty ? "" : ", or " + hint.joined(separator: ", or ")) + ".",
+                        choices, bad)
+        guard let z = (fits + presets).first(where: { "zone:" + FR.str($0["id"]) == c }) else { throw FRStop() }
+        job.zone = z
+        try checkMetadata(job, metas)
+        try destinations(job, metas)
+    }
+
+    private func filesPlan(_ job: FRJob, _ metas: [String: J], _ zone: J) -> ([String: FRGroup], [String], [J]) {
+        let collect = collects(zone)
+        var groups: [String: FRGroup] = [:]
+        var order: [String] = []
+        var bad: [J] = []
+        var followers: [(FRFile, [String])] = []
+        for f in job.files {
+            let (p, why) = route(f, metas, zone, collect)
+            guard let plan = p else {
+                if FRConfig.exemptReason(zone, f) != nil || dateOnly(f, metas, zone, collect) { followers.append((f, why)) }
+                else { bad.append(["name": shown(job, f), "detail": why.joined(separator: "; ")]) }
+                continue
+            }
+            let key = plan.folder + "|" + plan.name
+            let g: FRGroup
+            if let x = groups[key] { g = x } else {
+                g = FRGroup(key: key, folder: plan.folder, collection: plan.name, conforming: true, files: [])
+                g.categoryFolder = plan.catFolder; g.year = plan.year; g.fileDated = 0; g.followers = 0
+                groups[key] = g
+                order.append(key)
+            }
+            g.files.append(f)
+            if plan.byFile { g.fileDated! += 1 }
+        }
+        if !followers.isEmpty {
+            if groups.count == 1, let g = groups.values.first {
+                g.files += followers.map { $0.0 }
+                g.followers = followers.count
+            } else {
+                let why = groups.isEmpty ? "no other file in the drop to go with" : "the rest of the drop goes to \(groups.count) places, so it can't tell which"
+                for (f, w) in followers {
+                    bad.append(["name": shown(job, f), "detail": "\(w.joined(separator: "; ")) (it can go with the rest of the drop, but \(why))"])
+                }
+            }
+        }
+        return (groups, order, bad)
+    }
+
+    private func destinations(_ job: FRJob, _ metas: [String: J]) throws {
+        if foldersMode(job) { return try destinationsFolders(job, metas) }
+        if FR.str(job.zone["mode"]) == "preset" {
+            let folder = FR.str(job.zone["folder"]), coll = FR.str(job.zone["collection"])
+            job.groups = [FRGroup(key: folder + "|" + coll, folder: folder, collection: coll, conforming: false, files: job.files)]
+            say(job, "Preset destination: \(folder)")
+            return
+        }
+        let root = FRConfig.treeOf(settings, job.zone).0
+        let collect = collects(job.zone)
+        let (groups, _, bad) = filesPlan(job, metas, job.zone)
+        if !bad.isEmpty {
+            return try fallback(job, metas, bad, root: root, title: "These files don't follow the job naming convention of “\(FR.str(job.zone["name"]))”",
+                                what: "file(s) can't be given a \(collect ? "job collection" : "folder") automatically",
+                                routesAll: { [unowned self] z in self.filesPlan(job, metas, z).2.isEmpty })
+        }
+        job.groups = groups.values.sorted { ($0.collection, $0.folder) < ($1.collection, $1.folder) }
+        let dated = job.groups.reduce(0) { $0 + ($1.fileDated ?? 0) }
+        let followed = job.groups.reduce(0) { $0 + ($1.followers ?? 0) }
+        func extra(_ g: FRGroup) -> String { return (g.fileDated ?? 0) > 0 ? " · \(g.fileDated!) dated by file date" : "" }
+        if job.groups.count > 1 {
+            if collect {
+                try ask(job, "multiple_jobs", "The drop contains \(job.groups.count) different jobs", "Upload each job to its own collection?",
+                        [["id": "each", "label": "Upload each to its own collection", "primary": true], ["id": "cancel", "label": "Cancel"]],
+                        job.groups.map { ["name": $0.collection + ".collection", "detail": "\($0.files.count) file(s) · \($0.folder)\(extra($0))"] })
+            } else {
+                try ask(job, "multiple_jobs", "The drop goes to \(job.groups.count) different folders", "Upload each file to its own folder?",
+                        [["id": "each", "label": "Upload each to its folder", "primary": true], ["id": "cancel", "label": "Cancel"]],
+                        job.groups.map { ["name": $0.folder, "detail": "\($0.files.count) file(s)\(extra($0))"] })
+            }
+        }
+        if dated > 0 {
+            say(job, "\(dated) file(s) have no capture date: their file's \(FR.str((job.zone["exceptions"] as? J)?["date_fallback"])) date was used")
+        }
+        if followed > 0 { say(job, "\(followed) file(s) without routing metadata or capture date go with the rest of the drop") }
+        say(job, "Destination: " + job.groups.map { $0.collection.isEmpty ? $0.folder : $0.collection }.joined(separator: ", "))
+    }
+
+    private func unitBase(_ u: FRUnit, _ metas: [String: J], _ zone: J) -> ((String, String?, Int)?, [String]) {
+        if FR.str(zone["mode"]) == "preset" { return ((FR.str(zone["folder"]), nil, 0), []) }
+        let media = u.files.filter { $0.image || $0.video }
+        let strict = media.filter { $0.image && FRConfig.exemptReason(zone, $0) == nil && !dateOnly($0, metas, zone, false) }
+        var dests: [String: (String, String?, [Bool])] = [:]
+        var order: [String] = []
+        var why: [String] = []
+        for f in strict.isEmpty ? media : strict {
+            let (p, w) = route(f, metas, zone, false)
+            if let plan = p {
+                let k = plan.folder + "\u{0}" + (plan.catFolder ?? "")
+                if dests[k] == nil { dests[k] = (plan.folder, plan.catFolder, []); order.append(k) }
+                dests[k]!.2.append(plan.byFile)
+            } else if !strict.isEmpty {
+                why.append("\(f.rel.isEmpty ? "" : f.rel + "/")\(f.name): \(w.joined(separator: "; "))")
+            }
+        }
+        if !why.isEmpty { return (nil, Array(why.prefix(3)) + (why.count > 3 ? ["…and \(why.count - 3) more image(s)"] : [])) }
+        if dests.isEmpty {
+            return (nil, [media.isEmpty ? "no images in it to read the destination from"
+                                        : "none of its images carries the metadata to route it (Supp Cats and a capture date)"])
+        }
+        if dests.count > 1 {
+            let parts = order.map { dests[$0]! }.sorted { $0.2.count > $1.2.count }.map { "\($0.0) (\($0.2.count))" }
+            return (nil, ["its images point to different places: " + parts.joined(separator: "; ")])
+        }
+        let d = dests[order[0]]!
+        return ((d.0, d.1, d.2.filter { $0 }.count), [])
+    }
+
+    private func destinationsFolders(_ job: FRJob, _ metas: [String: J]) throws {
+        let zone = job.zone
+        var bases: [(String, String?, Int)] = []
+        var bad: [J] = []
+        for u in job.units {
+            let (b, why) = unitBase(u, metas, zone)
+            if let b = b { bases.append(b) } else { bad.append(["name": u.name + (u.kind == "folder" ? "/" : ""), "detail": why.joined(separator: " · ")]); bases.append(("", nil, 0)) }
+        }
+        if !bad.isEmpty {
+            let root = FRConfig.treeOf(settings, zone).0
+            return try fallback(job, metas, bad, root: root, title: "These can't be routed by “\(FR.str(zone["name"]))”",
+                                what: "dropped item(s) can't be given a folder automatically",
+                                routesAll: { [unowned self] z in job.units.allSatisfy { self.unitBase($0, metas, z).0 != nil } })
+        }
+        var groups: [String: FRGroup] = [:]
+        for (i, (u, b)) in zip(job.units, bases).enumerated() {
+            let (base, catFolder, dated) = b
+            u.base = base
+            u.dest = u.kind == "folder" ? base + "/" + u.name : base
+            u.fileDated = dated
+            if dated > 0 { say(job, "\(u.name): no capture date, so the file's \(FR.str((zone["exceptions"] as? J)?["date_fallback"])) date chose \(base)") }
+            if u.kind == "file" {
+                let key = "loose|" + base
+                let g = groups[key] ?? {
+                    let n = FRGroup(key: key, folder: base, collection: "", conforming: false, files: [])
+                    n.mirror = true; n.base = base; n.categoryFolder = catFolder; n.fileDated = 0
+                    return n
+                }()
+                g.files += u.files
+                g.fileDated! += dated
+                groups[key] = g
+                continue
+            }
+            for rel in u.dirs {
+                let dest = u.dest + (rel.isEmpty ? "" : "/" + rel)
+                let g = FRGroup(key: dest, folder: dest, collection: "", conforming: false, files: u.files.filter { $0.rel == rel })
+                g.mirror = true; g.unit = i; g.base = base; g.categoryFolder = catFolder; g.fileDated = rel.isEmpty ? dated : 0
+                groups[dest] = g
+            }
+        }
+        job.groups = groups.values.sorted { $0.folder < $1.folder }
+        say(job, "Destination: " + Set(job.units.map { $0.dest }).sorted().joined(separator: ", "))
+    }
+
+    // MARK: 4. Sign in
+
+    private func connect(_ job: FRJob) throws {
+        var reenter = false
+        while true {
+            try checkCancel(job)
+            say(job, "Signing in to Elvis")
+            let user: String, pw: String
+            do {
+                (user, pw) = try services.credential(name: FR.str(settings["login_name"]),
+                                                     purpose: reenter ? "Upload files to Elvis as you." : "Upload files to Elvis (\(FR.str(settings["server"]))) as you.",
+                                                     reenter: reenter, message: reenter ? "Elvis didn't accept the saved login." : nil)
+            } catch {
+                try ask(job, "no_login", "No Elvis login", "The router can't sign in without your Elvis login (\((error as? FRJobError)?.message ?? "\(error)")).",
+                        [["id": "retry", "label": "Try again", "primary": true], ["id": "cancel", "label": "Cancel"]])
+                continue
+            }
+            do {
+                let e = try services.makeElvis(FR.str(settings["server"]))
+                _ = try e.login(user, pw)
+                elvis = e
+                say(job, "Signed in as \(user)")
+                return
+            } catch let e as FRElvisError {
+                if e.kind == "auth" {
+                    let c = try ask(job, "login_failed", "Elvis didn't accept the login", e.message,
+                                    [["id": "reenter", "label": "Enter login again", "primary": true], ["id": "cancel", "label": "Cancel"]])
+                    reenter = c == "reenter"
+                } else {
+                    try ask(job, "network", "Can't reach Elvis", e.message + " Check that this Mac is on the network, and the server address in Settings.",
+                            [["id": "retry", "label": "Retry", "primary": true], ["id": "cancel", "label": "Cancel"]])
+                }
+            }
+        }
+    }
+
+    // MARK: 5. Folders
+
+    private func folders(_ job: FRJob) throws {
+        guard let elvis = elvis else { return }
+        var known: [String: String] = [:]     // "yes" / "no" / "pending"
+        func exists(_ p: String) throws -> Bool {
+            if known[p] == nil {
+                let parent = FR.dir(p)
+                if !parent.isEmpty && parent != "/", try (known[parent] == "pending" || !exists(parent)) {
+                    known[p] = "no"
+                } else {
+                    try checkCancel(job)
+                    known[p] = try elvis.folderExists(p) ? "yes" : "no"
+                }
+            }
+            return known[p] != "no"
+        }
+        func chain(_ start: String) throws -> [String] {
+            var out: [String] = []
+            var p = start
+            while !p.isEmpty && p != "/", try !exists(p) { out.insert(p, at: 0); p = FR.dir(p) }
+            return out
+        }
+        func pending(_ p: String) -> Bool { return known[p] == "pending" }
+        func categoryCheck(_ g: FRGroup) throws {
+            if g.conforming || g.mirror, let cf = g.categoryFolder, try !exists(cf) {
+                let where_ = FR.str(job.zone["mode"]) == "tree" ? "the folder tree of “\(FR.str(job.zone["name"]))”" : "the category list"
+                try ask(job, "folder_missing", "Category folder not found in Elvis",
+                        "“\(cf)” doesn't exist. Check \(where_) in Settings (folder names must match Elvis exactly).", closeChoice())
+            }
+        }
+        func askCreate(_ folder: String, _ conforming: Bool) throws {
+            let missing = try chain(folder)
+            let more = missing.count - 1
+            let c = try ask(job, "create_folder", "Folder doesn't exist yet",
+                            "“\(folder)” isn't in Elvis yet. Create it?\(more > 0 ? " (Also \(more) folder(s) above it: \(missing.dropLast().joined(separator: ", ")).)" : "")\(conforming && FR.str(job.zone["mode"]) == "auto" ? " (A new year starts a new folder.)" : "")",
+                            [["id": "create", "label": more > 0 ? "Create folders" : "Create folder", "primary": true], ["id": "cancel", "label": "Cancel"]])
+            if c == "create" {
+                job.mkdirs += missing
+                for p in missing { known[p] = "pending" }
+            }
+        }
+        for g in job.groups where !g.mirror {
+            say(job, "Checking \(g.folder)")
+            if try exists(g.folder), !pending(g.folder) { g.folderNew = false; continue }
+            if !pending(g.folder) {
+                try categoryCheck(g)
+                try askCreate(g.folder, g.conforming)
+            }
+            g.folderNew = true
+            g.folderPendingCreate = true
+        }
+        let mirror = job.groups.filter { $0.mirror }
+        for base in Set(mirror.compactMap { $0.base }).sorted() {
+            say(job, "Checking \(base)")
+            if try !exists(base) {
+                if let g = mirror.first(where: { $0.base == base }) { try categoryCheck(g) }
+                try askCreate(base, false)
+            }
+        }
+        for u in job.units where u.kind == "folder" {
+            if !pending(u.base), try exists(u.dest) {
+                try ask(job, "folder_exists", "“\(u.name)” is already in Elvis",
+                        "“\(u.dest)” already exists. Upload into it? Its subfolders are matched by name; files with the same names are handled in the next step. Nothing in Elvis is deleted.",
+                        [["id": "merge", "label": "Upload into the existing folder", "primary": true], ["id": "cancel", "label": "Cancel"]])
+            }
+        }
+        for g in mirror {
+            let p = g.folder, parent = FR.dir(p)
+            if try pending(p) || pending(parent) || !exists(p) {
+                if !pending(p) { job.mkdirs.append(p); known[p] = "pending" }
+                g.folderNew = true
+                g.folderPendingCreate = true
+            } else {
+                g.folderNew = false
+            }
+        }
+        var seen = Set<String>()
+        job.mkdirs = job.mkdirs.filter { seen.insert($0).inserted }
+    }
+
+    // MARK: 6+7. Collections and duplicates
+
+    private func collectionsAndDuplicates(_ job: FRJob, recheck: Bool = false) throws {
+        guard let elvis = elvis else { return }
+        var policyItems: [J] = []
+        for g in job.groups {
+            try checkCancel(job)
+            say(job, g.collection.isEmpty ? "Checking \(g.folder)" : "Looking for collection \(g.collection)")
+            g.collectionID = nil
+            g.members = []
+            if g.folderPendingCreate {
+                g.dups = [:]
+            } else {
+                if !g.collection.isEmpty {
+                    g.collectionID = try elvis.findCollection(g.folder, g.collection)
+                    if let id = g.collectionID { g.members = try elvis.collectionMembers(id) }
+                }
+                say(job, "Checking for duplicate file names in \(g.folder)")
+                g.dups = try elvis.existingNames(g.folder, g.files.map { $0.name })
+            }
+            g.collectionNew = !g.collection.isEmpty && g.collectionID == nil
+            for f in g.files {
+                if let aid = g.dups[f.name.lowercased()] {
+                    policyItems.append(["name": f.name, "detail": g.members.contains(aid) ? "already in this job's collection" : "a file with this name is already in \(g.folder)"])
+                }
+            }
+            g.planned = g.files.count
+        }
+        let previous = recheck ? job.dupPolicy : "none"
+        job.dupPolicy = previous
+        if !policyItems.isEmpty && previous == "none" {
+            job.dupPolicy = try ask(job, "duplicates", "\(policyItems.count) file name(s) already exist in Elvis", "Choose what to do with these files. Other files upload normally.",
+                                    [["id": "skip", "label": "Skip these files", "primary": true], ["id": "copy", "label": "Upload as numbered copies"],
+                                     ["id": "replace", "label": "Replace with new versions"], ["id": "cancel", "label": "Cancel everything"]], policyItems)
+        }
+        let skip = job.dupPolicy == "skip"
+        for g in job.groups { g.planned = g.files.filter { !(skip && g.dups[$0.name.lowercased()] != nil) }.count }
+        job.bytesTotal = job.groups.reduce(0) { t, g in t + g.files.filter { !(skip && g.dups[$0.name.lowercased()] != nil) }.reduce(0) { $0 + $1.size } }
+        say(job, "Plan ready: \(job.groups.reduce(0) { $0 + ($1.planned ?? 0) }) file(s) to upload")
+    }
+
+    // MARK: 8. Upload
+
+    private func upload(_ job: FRJob) throws {
+        guard let elvis = elvis else { return }
+        job.stage = "uploading"
+        let totalFiles = job.groups.reduce(0) { $0 + ($1.planned ?? 0) }
+        var n = 0
+        let retries = FR.int(settings["retries"]) ?? 3
+        for p in job.mkdirs {
+            try checkCancel(job)
+            say(job, "Creating folder \(p)")
+            do { try elvis.createFolder(p) } catch let e as FRElvisError { if !e.message.lowercased().contains("exist") { throw e } }
+        }
+        job.mkdirs = []
+        for g in job.groups { g.folderPendingCreate = false }
+        for g in job.groups {
+            g.uploaded = 0; g.skipped = 0; g.copies = 0; g.replaced = 0; g.failed = 0
+            if !g.collection.isEmpty && g.collectionID == nil {
+                say(job, "Creating collection \(g.collection)")
+                g.collectionID = try elvis.createCollection(g.folder, g.collection)
+            }
+            for f in g.files {
+                try checkCancel(job)
+                let existing = g.dups[f.name.lowercased()]
+                if existing != nil && job.dupPolicy == "skip" { g.skipped! += 1; continue }
+                n += 1
+                job.current = ["name": f.name, "index": n, "count": totalFiles, "sent": 0, "size": f.size]
+                say(job, "Uploading \(n) of \(totalFiles): \(f.name)")
+                let base = job.bytesDone
+                let sent = FRLocked<Int64>(0)
+                var last = Date()
+                let tick = { [unowned self] in
+                    job.bytesDone = base + sent.value
+                    if var c = job.current { c["sent"] = sent.value; job.current = c }
+                    if Date().timeIntervalSince(last) > 0.4 { last = Date(); self.emit(job) }
+                }
+                var attempt = 0
+                while true {
+                    do {
+                        let hit: String
+                        if let ex = existing, job.dupPolicy == "replace" {
+                            hit = try elvis.upload(f.path, folder: g.folder, autoRename: false, replaceID: ex, progress: { s, _ in sent.value = s },
+                                                   cancelled: { job.cancelled }, tick: tick)
+                            g.replaced! += 1
+                        } else {
+                            hit = try elvis.upload(f.path, folder: g.folder, autoRename: existing != nil, replaceID: nil, progress: { s, _ in sent.value = s },
+                                                   cancelled: { job.cancelled }, tick: tick)
+                            if existing != nil { g.copies! += 1 }
+                        }
+                        if let cid = g.collectionID { try elvis.relate(cid, hit) }
+                        g.uploaded! += 1
+                        job.bytesDone = base + f.size
+                        break
+                    } catch let e as FRElvisError {
+                        if e.kind == "cancelled" { throw FRStop() }
+                        attempt += 1
+                        services.log("W-FROUTER-3 an upload failed (attempt \(attempt), \(e.kind ?? "error")\(e.code.map { " \($0)" } ?? ""))", warn: true)
+                        if (e.kind == "network" || e.kind == "server") && attempt <= retries {
+                            let wait = [2, 5, 10, 20, 30][min(attempt - 1, 4)]
+                            say(job, "Problem with \(f.name) (\(e.message)). Retrying in \(wait) s…")
+                            for _ in 0..<(wait * 5) { try checkCancel(job); usleep(200_000) }
+                            freshSession()
+                            continue
+                        }
+                        job.bytesDone = base
+                        let c = try ask(job, "upload_failed", "Couldn't upload \(f.name)", e.message,
+                                        [["id": "retry", "label": "Retry", "primary": true], ["id": "skip", "label": "Skip this file"], ["id": "cancel", "label": "Stop here"]])
+                        job.stage = "uploading"
+                        if c == "retry" { freshSession() }
+                        if c == "skip" { g.failed! += 1; break }
+                        attempt = 0
+                    }
+                }
+                emit(job)
+            }
+        }
+        job.current = nil
+    }
+
+    private func freshSession() {
+        do { try elvis?.relogin() } catch { services.log("W-FROUTER-4 signing in again before a retry failed", warn: true) }
+    }
+
+    // MARK: 9. Finish
+
+    private func mirrorDests(_ job: FRJob) -> [(String, [FRGroup])] {
+        var out: [String: [FRGroup]] = [:]
+        for g in job.groups where g.mirror {
+            let key = g.unit.map { job.units[$0].dest } ?? g.folder
+            out[key, default: []].append(g)
+        }
+        return out.keys.sorted().map { ($0, out[$0]!) }
+    }
+
+    private func finish(_ job: FRJob) {
+        let up = job.groups.reduce(0) { $0 + ($1.uploaded ?? 0) }
+        let skipped = job.groups.reduce(0) { $0 + ($1.skipped ?? 0) }
+        let failed = job.groups.reduce(0) { $0 + ($1.failed ?? 0) }
+        let conforming = job.groups.allSatisfy { $0.conforming }
+        var lines: [String] = []
+        for g in job.groups where !g.mirror {
+            let where_ = g.collection.isEmpty ? g.folder : "\(g.folder)/\(g.collection).collection"
+            lines.append("\(g.uploaded ?? 0) uploaded to \(where_)\(g.collectionNew == true ? " (new collection)" : "")\((g.skipped ?? 0) > 0 ? ", \(g.skipped!) skipped" : "")\((g.failed ?? 0) > 0 ? ", \(g.failed!) failed" : "")\((g.fileDated ?? 0) > 0 ? " · \(g.fileDated!) dated by file date" : "")")
+        }
+        for (dest, gs) in mirrorDests(job) {
+            func n(_ k: (FRGroup) -> Int?) -> Int { return gs.reduce(0) { $0 + (k($1) ?? 0) } }
+            let folders = gs.filter { $0.unit != nil }
+            let dated = gs.reduce(0) { $0 + ($1.fileDated ?? 0) }
+            lines.append("\(n { $0.uploaded }) uploaded to \(dest)\(folders.isEmpty ? "" : " (\(folders.count) folder(s)\(gs[0].folderNew == true ? ", new" : ""))")\(n { $0.skipped } > 0 ? ", \(n { $0.skipped }) skipped" : "")\(n { $0.failed } > 0 ? ", \(n { $0.failed }) failed" : "")\(dated > 0 ? " · placed by file date (no capture date)" : "")")
+        }
+        let opened = openNext(job, &lines, up: up, skipped: skipped, failed: failed)
+        job.summary = ["title": "Done", "text": lines.joined(separator: "\n"), "uploaded": up, "skipped": skipped, "failed": failed,
+                       "opened": opened.isEmpty ? NSNull() : opened.joined(separator: ", ") as Any, "conforming": conforming]
+        record(job, "done")
+        job.stage = "done"
+        services.log("FROUTER-2 Elvis drop done: \(up) uploaded, \(skipped) skipped, \(failed) failed", warn: failed > 0)
+        say(job, "Done: \(up) uploaded\(failed > 0 ? ", \(failed) failed" : "")")
+    }
+
+    private func openNext(_ job: FRJob, _ lines: inout [String], up: Int, skipped: Int, failed: Int) -> [String] {
+        let targets = job.zone["then_open"] as? [J] ?? []
+        if targets.isEmpty || (up == 0 && skipped == 0) { return [] }
+        if failed > 0 && FR.str(job.zone["open_when"]) != "always" {
+            lines.append("Didn't open \(targets.map { FR.str($0["name"]) }.joined(separator: ", ")) because \(failed) file(s) failed.")
+            return []
+        }
+        var opened: [String] = []
+        var folderSet = Set(job.units.filter { $0.kind == "folder" }.map { $0.src })
+        for f in job.files where f.rel.isEmpty && (f.unit == nil || job.units[f.unit!].kind == "file") { folderSet.insert(FR.dir(f.path)) }
+        let context: J = ["folders": folderSet.sorted(), "paths": Array(job.files.map { $0.path }.prefix(2000)), "source": "File Router",
+                          "zone": FR.str(job.zone["name"])]
+        for t in targets {
+            let ref = FR.str(t["ref"]), name = FR.str(t["name"])
+            let kind: Any = FR.str(t["kind"]) == "module" ? "module" as Any : (ref.isEmpty ? NSNull() as Any : "app" as Any)
+            let r = services.openTarget(["ref": ref, "name": name, "kind": kind, "context": context])
+            if FR.truthy(r["opened"]) { opened.append(name) } else { lines.append("Couldn't open \(name): \(FR.str(r["error"]))") }
+        }
+        return opened
+    }
+
+    private func record(_ job: FRJob, _ stage: String) {
+        var dests = job.groups.filter { !$0.mirror }.map { "\($0.folder)/\($0.collection.isEmpty ? "" : $0.collection + ".collection")" }
+        dests += mirrorDests(job).map { $0.0 + "/" }
+        let entry: J = ["when": FR.now("yyyy-MM-dd HH:mm"), "zone": FR.str(job.zone["name"]), "stage": stage, "files": job.files.count,
+                        "dry_run": job.dryRun, "destinations": dests, "summary": FR.str(job.summary?["text"]),
+                        "seconds": Int(Date().timeIntervalSince(job.started).rounded())]
+        var lines: [String] = []
+        if let d = FRConfig.read(FREngine.historyPath), let text = String(data: d, encoding: .utf8) {
+            lines = text.split(separator: "\n", omittingEmptySubsequences: true).map(String.init)
+        }
+        lines = Array(lines.suffix(FREngine.historyKeep - 1))
+        lines.append(FR.json(entry))
+        if !services.writeShared(FREngine.historyPath, lines.joined(separator: "\n") + "\n") {
+            services.log("W-FROUTER-5 the History could not be saved", warn: true)
+        }
+    }
+
+    // MARK: Connection test (Settings)
+
+    func testConnection() throws -> J {
+        let s = settings
+        let (user, pw) = try services.credential(name: FR.str(s["login_name"]), purpose: "Upload files to Elvis (\(FR.str(s["server"]))) as you.", reenter: false, message: nil)
+        let e = try services.makeElvis(FR.str(s["server"]))
+        let info = try e.login(user, pw)
+        func deepExists(_ p: String) throws -> Bool {
+            let parts = p.split(separator: "/").map(String.init)
+            var acc = ""
+            for x in parts { acc += "/" + x; if try !e.folderExists(acc) { return false } }
+            return !parts.isEmpty
+        }
+        func checkTree(_ root: String, _ cats: [J]) throws -> (Bool, [J]) {
+            let rootOK = root.contains("/") ? try e.folderExists(root) : false
+            var out: [J] = []
+            for c in cats {
+                let path = FR.str(c["path"])
+                if path.hasPrefix("/") {
+                    var fixed: [String] = []
+                    for x in path.split(separator: "/", omittingEmptySubsequences: false).dropFirst() { if x.contains("{") { break }; fixed.append(String(x)) }
+                    let p = "/" + fixed.joined(separator: "/")
+                    out.append(["cat": FR.str(c["cat"]), "folder": p, "exists": fixed.isEmpty ? true : try deepExists(p)])
+                } else {
+                    let p = "\(root)/\(FR.str(c["folder"]))"
+                    out.append(["cat": FR.str(c["cat"]), "folder": p, "exists": rootOK ? try e.folderExists(p) : false])
+                }
+            }
+            return (rootOK, out)
+        }
+        let (rootOK, cats) = try checkTree(FR.str(s["root"]), s["categories"] as? [J] ?? [])
+        var trees: [J] = []
+        for z in s["zones"] as? [J] ?? [] where FR.str(z["mode"]) == "tree" {
+            let (ok, zc) = try checkTree(FR.str(z["root"]), z["categories"] as? [J] ?? [])
+            trees.append(["zone": FR.str(z["name"]), "root": FR.str(z["root"]), "root_exists": ok, "categories": zc])
+        }
+        e.logout()
+        return ["server_version": info["serverVersion"] ?? NSNull(), "username": user, "root": FR.str(s["root"]),
+                "root_exists": rootOK, "categories": cats, "trees": trees]
+    }
+}
+
+/// A value shared between threads.
+final class FRLocked<T> {
+    private let lock = NSLock()
+    private var v: T
+    init(_ value: T) { v = value }
+    var value: T {
+        get { lock.lock(); defer { lock.unlock() }; return v }
+        set { lock.lock(); v = newValue; lock.unlock() }
+    }
+}

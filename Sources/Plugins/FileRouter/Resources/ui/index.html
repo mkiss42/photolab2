@@ -1,0 +1,868 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>File Router</title>
+<style>
+  :root { --bg:#f4f6f9; --surface:#fff; --surface-2:#f8f9fb; --line:#e1e6ed; --line-strong:#d3dae3; --text:#1f2a37; --text-2:#4a5666;
+    --muted:#7a8696; --accent:#6f93bd; --accent-soft:#e4ecf5; --accent-softer:#f1f5fa; --accent-ink:#47688f;
+    --ok:#4f9a78; --ok-soft:#e2f1e9; --warn:#b58a3c; --warn-soft:#f6eedc; --bad:#c0605c; --bad-soft:#f8e5e4; }
+  * { box-sizing:border-box; }
+  html,body { margin:0; height:100%; }
+  body { background:var(--bg); color:var(--text); font:13px/1.45 -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
+    -webkit-font-smoothing:antialiased; cursor:default; -webkit-user-select:none; }
+  .wrap { padding:20px 22px 40px; max-width:1100px; }
+  .top { display:flex; align-items:center; margin-bottom:16px; }
+  .top .spacer { flex:1; }
+  .badge { font-size:10.5px; font-weight:600; letter-spacing:.05em; text-transform:uppercase; border-radius:99px; padding:2px 9px; margin-left:10px; }
+  .badge.dry { background:var(--warn-soft); color:var(--warn); }
+  .badge.live { background:var(--ok-soft); color:var(--ok); }
+  button { font:inherit; color:inherit; border:1px solid var(--line-strong); background:var(--surface); border-radius:7px; padding:5px 12px; cursor:pointer; }
+  button:hover { border-color:#c4cdd8; }
+  button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+  button.danger { color:var(--bad); }
+  button.small { padding:2px 9px; font-size:12px; }
+  button + button { margin-left:8px; }
+  .tabbtn { border:0; background:transparent; padding:5px 10px; color:var(--muted); border-radius:7px; }
+  .tabbtn.on { background:var(--accent-soft); color:var(--accent-ink); }
+  .zones { display:grid; grid-template-columns:repeat(auto-fill, minmax(260px, 1fr)); grid-gap:14px; }
+  .zone { border:2px dashed var(--line-strong); border-radius:14px; background:var(--surface); padding:20px 18px 16px; min-height:170px;
+    display:flex; flex-direction:column; transition:border-color .15s, background-color .15s, transform .15s; }
+  .zone.over { border-color:var(--accent); background:var(--accent-softer); transform:scale(1.01); }
+  .zone h3 { margin:0 0 4px; font-size:15px; font-weight:600; }
+  .zone .kind { font-size:11px; color:var(--muted); text-transform:uppercase; letter-spacing:.05em; margin-bottom:8px; }
+  .zone .dest { color:var(--text-2); font-size:12px; word-break:break-word; flex:1; }
+  .zone .drop { color:var(--muted); font-size:12px; margin:12px 0 10px; display:flex; align-items:center; }
+  .zone .drop svg { width:22px; height:22px; margin-right:8px; opacity:.7; }
+  .card { background:var(--surface); border:1px solid var(--line); border-radius:10px; }
+  .pad { padding:16px 18px; }
+  h2.sec { font-size:11px; font-weight:600; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); margin:24px 0 8px 2px; }
+  .job h3 { margin:0; font-size:15px; }
+  .step { color:var(--text-2); margin-top:4px; }
+  .bar { height:6px; background:var(--accent-soft); border-radius:3px; overflow:hidden; margin:12px 0 6px; }
+  .bar div { height:100%; background:var(--accent); width:0; transition:width .3s; }
+  .bar.indet div { width:30%; animation:slide 1.2s ease-in-out infinite; }
+  @keyframes slide { 0% { margin-left:-30%; } 100% { margin-left:100%; } }
+  .meta { color:var(--muted); font-size:12px; }
+  .groups { margin-top:12px; }
+  .group { border-top:1px solid var(--line); padding:8px 0; display:flex; }
+  .group:first-child { border-top:0; }
+  .group .grow { flex:1; min-width:0; }
+  .mono { font-family:Menlo, monospace; font-size:11.5px; word-break:break-all; -webkit-user-select:text; }
+  .pill { font-size:10.5px; font-weight:600; border-radius:99px; padding:1px 7px; background:var(--accent-soft); color:var(--accent-ink); margin-left:6px; }
+  .halt { border:1px solid var(--warn); background:var(--warn-soft); border-radius:10px; padding:14px 16px; margin-top:14px; }
+  .halt.metadata, .halt.nonconforming, .halt.folder_missing, .halt.same_names, .halt.no_files, .halt.upload_failed, .halt.login_failed, .halt.network { border-color:var(--bad); background:var(--bad-soft); }
+  .halt.dry_run { border-color:var(--accent); background:var(--accent-softer); }
+  .halt h4 { margin:0 0 4px; font-size:14px; }
+  .halt p { margin:0 0 10px; color:var(--text-2); }
+  .items { max-height:260px; overflow:auto; background:var(--surface); border:1px solid var(--line); border-radius:8px; margin-bottom:12px; }
+  .items div { padding:6px 10px; border-top:1px solid var(--line); font-size:12px; -webkit-user-select:text; }
+  .items div:first-child { border-top:0; }
+  .items b { font-weight:600; }
+  .items span { color:var(--text-2); }
+  .done { border:1px solid var(--ok); background:var(--ok-soft); border-radius:10px; padding:14px 16px; margin-top:14px; white-space:pre-wrap; }
+  .loglines { margin-top:10px; font-family:Menlo, monospace; font-size:11px; color:var(--muted); white-space:pre-wrap; max-height:120px; overflow:auto; -webkit-user-select:text; }
+  .row { display:flex; align-items:center; padding:10px 18px; border-top:1px solid var(--line); }
+  .row:first-child { border-top:0; }
+  .row .lab { width:210px; flex:none; }
+  .row .lab span { display:block; color:var(--muted); font-size:11.5px; }
+  .row .ctl { flex:1; min-width:0; }
+  input[type=text], input[type=password] { font:inherit; border:1px solid var(--line-strong); border-radius:7px; padding:4px 8px; width:100%;
+    background:var(--surface); color:var(--text); outline:none; -webkit-user-select:text; }
+  input[type=text]:focus { border-color:var(--accent); box-shadow:0 0 0 3px var(--accent-soft); }
+  table.t { width:100%; border-collapse:collapse; }
+  table.t td { padding:4px 4px 4px 0; }
+  .toggle { position:relative; width:36px; height:21px; border-radius:11px; background:#cfd6df; border:0; padding:0; cursor:pointer; }
+  .toggle:after { content:""; position:absolute; top:2px; left:2px; width:17px; height:17px; border-radius:50%; background:#fff; transition:transform .2s; }
+  .toggle.on { background:var(--accent); }
+  .toggle.on:after { transform:translateX(15px); }
+  .fields { columns:3; column-gap:18px; font-size:12px; }
+  .fields label { display:block; break-inside:avoid; padding:2px 0; }
+  .note { color:var(--muted); font-size:12px; margin-top:6px; }
+  .hist div { padding:8px 14px; border-top:1px solid var(--line); font-size:12px; }
+  .hist div:first-child { border-top:0; }
+  .zones.cols-1 { grid-template-columns:1fr; } .zones.cols-2 { grid-template-columns:repeat(2, 1fr); }
+  .zones.cols-3 { grid-template-columns:repeat(3, 1fr); } .zones.cols-4 { grid-template-columns:repeat(4, 1fr); }
+  .zones.size-compact .zone { min-height:118px; padding:14px 14px 12px; } .zones.size-compact .zone .drop { margin:6px 0; }
+  .zones.size-tall .zone { min-height:250px; }
+  .zone { position:relative; }
+  .zone .grip { position:absolute; top:8px; right:8px; width:22px; height:22px; border-radius:6px; color:var(--muted); cursor:-webkit-grab;
+    display:flex; align-items:center; justify-content:center; opacity:0; transition:opacity .15s; }
+  .zone:hover .grip { opacity:.8; } .zone .grip:hover { background:var(--accent-soft); color:var(--accent-ink); }
+  .zone.dragging { opacity:.45; } body.zdrag, body.zdrag * { cursor:-webkit-grabbing !important; }
+  .zone .then { font-size:11.5px; color:var(--text-2); margin-top:6px; }
+  .zone .then b { font-weight:600; color:var(--accent-ink); }
+  .pop { position:absolute; right:22px; top:52px; z-index:5; background:var(--surface); border:1px solid var(--line-strong); border-radius:10px;
+    box-shadow:0 8px 28px rgba(20,30,45,.18); padding:12px 14px; width:300px; }
+  .pop .lbl { font-size:11px; color:var(--muted); text-transform:uppercase; letter-spacing:.05em; margin:4px 0 6px; }
+  .seg { display:inline-flex; border:1px solid var(--line-strong); border-radius:7px; overflow:hidden; margin-bottom:8px; }
+  .seg button { border:0; border-radius:0; margin:0; padding:3px 10px; background:var(--surface); }
+  .seg button + button { border-left:1px solid var(--line-strong); margin-left:0; }
+  .seg button.on { background:var(--accent-soft); color:var(--accent-ink); }
+  .zedit { margin-bottom:12px; }
+  .zedit .zhead { display:flex; align-items:center; padding:12px 16px; border-bottom:1px solid var(--line); }
+  .zedit .zhead .k { font-size:11px; color:var(--muted); text-transform:uppercase; letter-spacing:.05em; margin-right:10px; }
+  .zedit .zhead .grow { flex:1; }
+  .zedit .sub { padding:10px 16px; border-top:1px solid var(--line); }
+  .zedit .sub:first-of-type { border-top:0; }
+  .zedit .sub h4 { margin:0 0 6px; font-size:12px; font-weight:600; }
+  .chips { margin:4px 0; }
+  .chip { display:inline-flex; align-items:center; border:1px solid var(--line-strong); border-radius:99px; padding:2px 4px 2px 10px; margin:0 6px 6px 0;
+    background:var(--surface-2); font-size:12px; }
+  .chip .n { color:var(--muted); margin-right:6px; font-size:11px; }
+  .chip button { border:0; background:transparent; padding:0 5px; color:var(--muted); }
+  .chip .arrow { color:var(--muted); margin:0 4px 6px 0; }
+  select { font:inherit; color:var(--text); background:var(--surface); border:1px solid var(--line-strong); border-radius:7px; padding:3px 6px; }
+  .linkish { border:0; background:transparent; color:var(--accent-ink); padding:0; margin-left:10px; font-size:12px; }
+  .savebar { position:-webkit-sticky; position:sticky; bottom:0; background:var(--bg); padding:12px 0; border-top:1px solid var(--line); margin-top:18px; display:flex; align-items:center; }
+  .savebar .msg { color:var(--muted); margin-left:14px; font-size:12px; }
+  .savebar .msg.dirty { color:var(--warn); }
+  label.chk { display:inline-flex; align-items:center; font-size:12px; color:var(--text-2); }
+  label.chk input { margin-right:6px; }
+  .example { margin-top:6px; color:var(--muted); font-size:11.5px; }
+  .pill.warnpill { background:var(--warn-soft); color:var(--warn); }
+  .excrow { display:flex; align-items:center; flex-wrap:wrap; margin:4px 0 8px; }
+  .excrow .lab2 { width:190px; flex:none; font-size:12px; color:var(--text-2); }
+  .excrow .seg { margin:0 14px 4px 0; }
+  .excrow .seg .t { padding:3px 8px; color:var(--muted); background:var(--surface-2); border-right:1px solid var(--line-strong); font-size:11.5px; }
+  .example div { padding:1px 0; }
+  .example .warn { color:var(--bad); }
+  .uploadseg { display:flex; align-items:center; }
+  .uploadseg .seg { margin:0 12px 0 0; }
+  .example .mono { color:var(--text-2); }
+  [hidden] { display:none !important; }
+  @media (max-width: 760px) { .fields { columns:2; } .row .lab { width:150px; } }
+</style></head>
+<body>
+<div class="wrap">
+  <div class="top">
+    <button class="tabbtn on" data-tab="zones">Drop zones</button>
+    <button class="tabbtn" data-tab="history">History</button>
+    <button class="tabbtn" data-tab="settings">Settings</button>
+    <span class="badge" id="mode"></span>
+    <div class="spacer"></div>
+    <span class="meta" id="server"></span>
+    <button class="small" id="layout-btn" style="margin-left:12px">Layout</button>
+  </div>
+  <div class="pop" id="layout-pop" hidden>
+    <div class="lbl">Columns</div>
+    <div class="seg" id="lay-cols"></div>
+    <div class="lbl">Drop zone size</div>
+    <div class="seg" id="lay-size"></div>
+    <div class="note">To change the order, drag a drop zone by the handle in its top-right corner.</div>
+  </div>
+
+  <section id="tab-zones">
+    <div class="zones" id="zones"></div>
+    <div id="jobwrap" hidden>
+      <h2 class="sec">Current drop</h2>
+      <div class="card pad job" id="job"></div>
+    </div>
+  </section>
+
+  <section id="tab-history" hidden>
+    <div class="card hist" id="hist"></div>
+  </section>
+
+  <section id="tab-settings" hidden>
+    <div id="settings"></div>
+    <div class="savebar"><button class="primary" id="s-save">Save settings</button><button id="s-revert">Discard changes</button><span class="msg" id="s-msg">No unsaved changes</span></div>
+  </section>
+</div>
+<script src="ht-app.js"></script>
+<script>
+(function () {
+  "use strict";
+  var S = null, D = null, FIELDS = [], DEFREQ = [], BASE = [], EXT = [], JOB = null, TARGETS = [], TAB = "zones";
+  var NOMETA = [], VIDEO = [];
+  var SNAP = "", DIRTY = false;
+  function $(id) { return document.getElementById(id); }
+  function esc(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
+  function size(n) { if (n < 1048576) return (n / 1024).toFixed(0) + " KB"; if (n < 1073741824) return (n / 1048576).toFixed(1) + " MB"; return (n / 1073741824).toFixed(2) + " GB"; }
+  function toast(t) { HT.host("toast", { text: t }); }
+  function clone(o) { return JSON.parse(JSON.stringify(o)); }
+  function each(sel, fn, root) { Array.prototype.forEach.call((root || document).querySelectorAll(sel), fn); }
+
+  // ---------------------------------------------------------------- tabs (asks before leaving unsaved settings)
+  each(".tabbtn", function (b) {
+    b.addEventListener("click", function () { goTab(b.getAttribute("data-tab")); });
+  });
+  function goTab(t) {
+    if (t === TAB) return Promise.resolve(true);
+    var leave = TAB === "settings" && DIRTY ? askUnsaved() : Promise.resolve(true);
+    return leave.then(function (ok) {
+      if (!ok) return false;
+      TAB = t;
+      each(".tabbtn", function (x) { x.classList.toggle("on", x.getAttribute("data-tab") === t); });
+      ["zones", "history", "settings"].forEach(function (n) { $("tab-" + n).hidden = n !== t; });
+      $("layout-btn").hidden = t !== "zones";
+      $("layout-pop").hidden = true;
+      if (t === "history") loadHistory();
+      if (t === "settings") drawSettings();
+      return true;
+    });
+  }
+  function askUnsaved() {
+    return HT.host("ask", { title: "Save your changes to the File Router settings?",
+      text: "You changed settings without saving them.",
+      buttons: [{ label: "Keep editing", value: "cancel" }, { label: "Discard", value: "discard", danger: true },
+        { label: "Save", value: "save", primary: true }] }).then(function (r) {
+      var v = r && r.value;
+      if (v === "save") return saveSettings().then(function () { return true; }, function () { return false; });
+      if (v === "discard") { discard(); return true; }
+      return false;
+    });
+  }
+  // HomeTools asks before closing or leaving this panel while settings are unsaved.
+  HT.onRequest("save", function () { return saveSettings(); });
+  HT.onRequest("discard", function () { discard(); return { ok: true }; });
+
+  // ---------------------------------------------------------------- zones
+  var ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/></svg>';
+  var GRIP = '<svg width="12" height="14" viewBox="0 0 12 14" fill="currentColor"><circle cx="3.5" cy="3" r="1.3"/><circle cx="8.5" cy="3" r="1.3"/><circle cx="3.5" cy="7" r="1.3"/><circle cx="8.5" cy="7" r="1.3"/><circle cx="3.5" cy="11" r="1.3"/><circle cx="8.5" cy="11" r="1.3"/></svg>';
+  function thenText(z) {
+    var t = z.then_open || [];
+    return t.length ? 'Then opens: ' + t.map(function (x) { return "<b>" + esc(x.name) + "</b>"; }).join(" → ") : "Then: just says Done";
+  }
+  function drawZones() {
+    $("mode").textContent = S.dry_run ? "Dry run: nothing is uploaded" : "Live: uploads to Elvis";
+    $("mode").className = "badge " + (S.dry_run ? "dry" : "live");
+    $("server").textContent = S.server;
+    var lay = S.layout || { columns: 0, size: "regular" };
+    $("zones").className = "zones" + (lay.columns ? " cols-" + lay.columns : "") + " size-" + lay.size;
+    $("zones").innerHTML = S.zones.map(function (z) {
+      if (z.mode === "shortcut") {
+        return '<div class="zone" data-zone="' + esc(z.id) + '"><div class="grip" title="Drag to rearrange">' + GRIP + '</div>' +
+          '<div class="kind">Shortcut to a folder</div><h3>' + esc(z.name) + '</h3><div class="dest mono">' + esc(z.path) + '</div>' +
+          '<div class="then">' + thenText(z) + '</div>' +
+          '<div class="drop">' + ICON + 'Drop files or folders here: they’re copied into this folder</div>' +
+          '<div><button class="small" data-choose="' + esc(z.id) + '" data-both="1">Choose…</button><button class="small" data-openfolder="' + esc(z.id) + '">Open folder</button></div></div>';
+      }
+      var auto = z.mode === "auto" || z.mode === "tree", folders = z.upload === "folders";
+      var dest = z.mode === "auto" ? esc(S.root) + "/<i>category</i>/<i>year</i>/<i>date_Cat1_Cat2_Cat3</i>.collection"
+        : z.mode === "tree" ? esc(z.root) + "/<i>category</i>/<i>route</i>" + (folders ? "/<i>dropped folder</i>/…" : z.collection ? "/<i>date_Cat1_Cat2_Cat3</i>.collection" : "")
+        : esc(z.folder) + (folders ? "/<i>dropped folder</i>/…" : z.collection ? "/" + esc(z.collection) + ".collection" : "");
+      return '<div class="zone" data-zone="' + esc(z.id) + '"><div class="grip" title="Drag to rearrange">' + GRIP + '</div>' +
+        '<div class="kind">' + (auto ? (z.mode === "tree" ? "Automatic: from metadata" : "Automatic: job naming convention") : "Preset destination") +
+        (folders ? " · whole folders" : "") + '</div>' +
+        '<h3>' + esc(z.name) + '</h3><div class="dest mono">' + dest + '</div>' +
+        '<div class="then">' + thenText(z) + ' · ' + (z.required_fields || []).length + ' required fields' +
+        (excCount(z) ? ' · ' + excCount(z) + ' exception' + (excCount(z) > 1 ? "s" : "") : "") + '</div>' +
+        '<div class="drop">' + ICON + (folders ? "Drop folders here: they go up as they are (no XMP files allowed)"
+          : 'Drop DNG, JPG and PSD files here' + (S.extended_types || exc(z).no_meta.length ? " (and the extra types)" : "") + (exc(z).video ? ", and video" : "")) + '</div>' +
+        '<div><button class="small" data-choose="' + esc(z.id) + '" data-folders="' + (folders ? 1 : 0) + '">' + (folders ? "Choose folders…" : "Choose files…") + '</button></div></div>';
+    }).join("");
+    each("[data-choose]", function (b) {
+      b.addEventListener("click", function () {
+        var zid = b.getAttribute("data-choose"), fold = b.getAttribute("data-folders") === "1";
+        var zz = S.zones.filter(function (x) { return x.id === zid; })[0];
+        HT.host("choose_files", b.getAttribute("data-both") === "1" ? { types: [], multiple: true, both: true, prompt: "Choose the files and folders to copy into “" + (zz ? zz.path : "") + "”" }
+          : fold ? { types: [], multiple: true, folders: true, prompt: "Choose the folders to upload as they are" }
+          : { types: zz ? zoneTypes(zz) : types(), multiple: true, prompt: "Choose the files to route" }).then(function (r) {
+          if (r.paths && r.paths.length) start(zid, r.paths);
+        }).catch(function (e) { toast(e.message); });
+      });
+    });
+    each(".zone .grip", function (g) { g.addEventListener("mousedown", zoneDragStart); });
+    each("[data-openfolder]", function (b) {
+      b.addEventListener("click", function () {
+        var zz = S.zones.filter(function (x) { return x.id === b.getAttribute("data-openfolder"); })[0];
+        if (zz) HT.host("open_folder", { path: zz.path }).catch(function (e) { toast(e.message); });
+      });
+    });
+  }
+  function types() { return BASE.concat(S.extended_types ? EXT : []); }
+  function exc(z) { return z.exceptions || { v: 3, no_meta: [], exempt_folders: [], date_fallback: "through", video: false }; }
+  function zoneTypes(z, s) {
+    var t = BASE.concat((s || S).extended_types ? EXT : []);
+    NOMETA.forEach(function (n) { if (exc(z).no_meta.indexOf(n.key) >= 0) n.exts.forEach(function (x) { if (t.indexOf(x) < 0) t.push(x); }); });
+    if (exc(z).video) t = t.concat(VIDEO);
+    return t;
+  }
+  function excCount(z) {
+    var e = exc(z);
+    return e.no_meta.length + (e.exempt_folders.length ? 1 : 0) + (e.date_fallback !== "through" ? 1 : 0) + (e.video ? 1 : 0);
+  }
+  function zoneAt(x, y) {
+    if (TAB !== "zones") return S && S.zones.length === 1 ? S.zones[0].id : null;
+    var el = document.elementFromPoint(x, y);
+    var z = el && el.closest ? el.closest(".zone") : null;
+    if (z) return z.getAttribute("data-zone");
+    return S && S.zones.length === 1 ? S.zones[0].id : null;
+  }
+  HT.on("drag_over", function (p) {
+    var zid = zoneAt(p.x, p.y);
+    each(".zone", function (z) { z.classList.toggle("over", z.getAttribute("data-zone") === zid); });
+  });
+  HT.on("drag_leave", function () { each(".zone", function (z) { z.classList.remove("over"); }); });
+  HT.on("files_dropped", function (p) {
+    each(".zone", function (z) { z.classList.remove("over"); });
+    var zid = zoneAt(p.x, p.y);
+    if (!zid) { toast(TAB === "zones" ? "Drop the files onto one of the drop zones." : "Go to Drop zones and drop the files onto a zone."); return; }
+    start(zid, p.paths);
+  });
+  function start(zid, paths) {
+    goTab("zones").then(function (ok) {
+      if (!ok) return;
+      HT.backend("start", { zone: zid, paths: paths }).then(showJob).catch(function (e) { toast(e.message); });
+    });
+  }
+
+  // drag a zone by its handle to rearrange
+  var zdrag = null;
+  function zoneDragStart(e) {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    zdrag = { el: e.currentTarget.closest(".zone"), moved: false };
+    zdrag.el.classList.add("dragging");
+    document.body.classList.add("zdrag");
+  }
+  document.addEventListener("mousemove", function (e) {
+    if (!zdrag) return;
+    var over = null;
+    each(".zone", function (z) {
+      if (z === zdrag.el) return;
+      var r = z.getBoundingClientRect();
+      if (e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom) over = { z: z, r: r };
+    });
+    if (!over) return;
+    var after = (e.clientX - over.r.left) > over.r.width / 2;
+    var grid = $("zones");
+    if (after) grid.insertBefore(zdrag.el, over.z.nextSibling); else grid.insertBefore(zdrag.el, over.z);
+    zdrag.moved = true;
+  });
+  document.addEventListener("mouseup", function () {
+    if (!zdrag) return;
+    var d = zdrag;
+    zdrag = null;
+    d.el.classList.remove("dragging");
+    document.body.classList.remove("zdrag");
+    if (!d.moved) return;
+    var order = Array.prototype.map.call(document.querySelectorAll("#zones .zone"), function (z) { return z.getAttribute("data-zone"); });
+    arrange({ order: order });
+  });
+  function arrange(p) {
+    return HT.backend("arrange", p).then(function (r) {
+      S = r.settings;
+      if (D) { D.zones = reorderLike(D.zones, S.zones); D.layout = clone(S.layout); SNAP = JSON.stringify(withOrder(JSON.parse(SNAP || "{}"), S)); }
+      drawZones();
+      drawLayout();
+    }).catch(function (e) { toast(e.message); drawZones(); });
+  }
+  function reorderLike(list, ref) {
+    var pos = {};
+    ref.forEach(function (z, i) { pos[z.id] = i; });
+    return list.slice().sort(function (a, b) { return (a.id in pos ? pos[a.id] : 999) - (b.id in pos ? pos[b.id] : 999); });
+  }
+  function withOrder(snap, s) { if (snap.zones) { snap.zones = reorderLike(snap.zones, s.zones); snap.layout = clone(s.layout); } return snap; }
+
+  // layout popover
+  $("layout-btn").addEventListener("click", function (e) { e.stopPropagation(); $("layout-pop").hidden = !$("layout-pop").hidden; drawLayout(); });
+  document.addEventListener("mousedown", function (e) { if (!$("layout-pop").contains(e.target) && e.target !== $("layout-btn")) $("layout-pop").hidden = true; });
+  function drawLayout() {
+    var lay = S.layout || { columns: 0, size: "regular" };
+    $("lay-cols").innerHTML = [[0, "Fit"], [1, "1"], [2, "2"], [3, "3"], [4, "4"]].map(function (o) {
+      return '<button data-cols="' + o[0] + '" class="' + (lay.columns === o[0] ? "on" : "") + '">' + o[1] + '</button>';
+    }).join("");
+    $("lay-size").innerHTML = [["compact", "Compact"], ["regular", "Regular"], ["tall", "Tall"]].map(function (o) {
+      return '<button data-size="' + o[0] + '" class="' + (lay.size === o[0] ? "on" : "") + '">' + o[1] + '</button>';
+    }).join("");
+    each("[data-cols]", function (b) { b.onclick = function () { arrange({ layout: { columns: parseInt(b.getAttribute("data-cols"), 10) } }); }; });
+    each("[data-size]", function (b) { b.onclick = function () { arrange({ layout: { size: b.getAttribute("data-size") } }); }; });
+  }
+
+  // ---------------------------------------------------------------- job
+  HT.on("job", showJob);
+  function showJob(j) {
+    JOB = j;
+    $("jobwrap").hidden = !j;
+    if (!j) return;
+    var finished = ["done", "cancelled", "error"].indexOf(j.stage) >= 0;
+    var pct = j.bytes_total ? Math.min(100, j.bytes_done / j.bytes_total * 100) : 0;
+    var title = j.stage === "uploading" ? (j.action === "copy" ? "Copying" : "Uploading") : j.stage === "done" ? "Finished" : j.stage === "cancelled" ? "Cancelled" :
+      j.stage === "error" ? "Stopped" : j.halt ? "Waiting for you" : "Checking";
+    var h = '<div style="display:flex;align-items:center"><div style="flex:1"><h3>' + title + ' · ' + esc(j.zone) + (j.dry_run ? ' <span class="pill">dry run</span>' : "") + '</h3>' +
+      '<div class="step">' + esc(j.step) + '</div></div>' +
+      (finished ? '<button data-a="clear">New drop</button>' : '<button class="danger" data-a="cancel">Cancel</button>') + '</div>';
+    if (!finished) {
+      h += '<div class="bar' + (j.stage === "uploading" ? "" : " indet") + '"><div style="width:' + pct + '%"></div></div>' +
+        '<div class="meta">' + j.files + ' file(s)' + (j.bytes_total ? " · " + size(j.bytes_done) + " of " + size(j.bytes_total) : "") +
+        (j.current ? " · now: " + esc(j.current.name) : "") + (j.ignored.length ? " · ignored: " + esc(j.ignored.join(", ")) : "") + '</div>';
+    }
+    if (j.groups && j.groups.length) {
+      h += '<div class="groups">' + j.groups.map(function (g) {
+        var where = g.collection ? g.folder + "/" + g.collection + ".collection" : g.folder;
+        var tags = (g.collection_new ? '<span class="pill">new collection</span>' : (g.collection_id ? '<span class="pill">existing collection</span>' : "")) +
+          (g.folder_new ? '<span class="pill">new folder</span>' : "") +
+          (g.renamed ? '<span class="pill warnpill">renamed: same name was there</span>' : "") +
+          (g.file_dated ? '<span class="pill warnpill">' + g.file_dated + ' dated by file date</span>' : "") +
+          (g.followers ? '<span class="pill">' + g.followers + ' without metadata, follow the job</span>' : "");
+        var verb = g.copy ? " copied" : " uploaded";
+        var counts = g.uploaded != null ? g.uploaded + verb + (g.skipped ? ", " + g.skipped + " skipped" : "") + (g.failed ? ", " + g.failed + " failed" : "")
+          : (g.planned != null ? g.planned + (g.copy ? " to copy" : " to upload") : "");
+        return '<div class="group"><div class="grow"><div class="mono">' + esc(where) + '</div><div class="meta">' + counts + '</div></div><div>' + tags + '</div></div>';
+      }).join("") + '</div>';
+    }
+    if (j.halt) {
+      var hh = j.halt;
+      h += '<div class="halt ' + esc(hh.kind) + '"><h4>' + esc(hh.title) + '</h4><p>' + esc(hh.message) + '</p>' +
+        (hh.items && hh.items.length ? '<div class="items">' + hh.items.map(function (i) {
+          return '<div><b>' + esc(i.name) + '</b>' + (i.detail ? ' <span>— ' + esc(i.detail) + '</span>' : "") + '</div>';
+        }).join("") + (hh.more ? '<div>…and ' + hh.more + ' more</div>' : "") + '</div>' : "") +
+        hh.choices.map(function (c) {
+          return '<button class="' + (c.primary ? "primary" : "") + '" data-choice="' + esc(c.id) + '">' + esc(c.label) + '</button>';
+        }).join("") + '</div>';
+    }
+    if (finished && j.summary) {
+      h += '<div class="' + (j.stage === "done" ? "done" : "halt") + '"><b>' + esc(j.summary.title) + '</b>\n' + esc(j.summary.text || "") +
+        (j.summary.opened ? "\nOpened " + esc(j.summary.opened) + "." : "") + '</div>';
+    }
+    h += '<div class="loglines">' + esc((j.log || []).join("\n")) + '</div>';
+    $("job").innerHTML = h;
+    var lg = $("job").querySelector(".loglines");
+    if (lg) lg.scrollTop = lg.scrollHeight;
+    each("[data-choice]", function (b) {
+      b.addEventListener("click", function () {
+        each("[data-choice]", function (x) { x.disabled = true; }, $("job"));
+        HT.backend("resolve", { job: j.job, choice: b.getAttribute("data-choice") }).catch(function (e) { toast(e.message); });
+      });
+    }, $("job"));
+    var a = $("job").querySelector("[data-a]");
+    if (a) a.addEventListener("click", function () {
+      if (a.getAttribute("data-a") === "cancel") HT.backend("cancel", { job: j.job });
+      else { $("jobwrap").hidden = true; JOB = null; }
+    });
+  }
+
+  // ---------------------------------------------------------------- history
+  function loadHistory() {
+    HT.backend("history", {}).then(function (r) {
+      $("hist").innerHTML = r.history.length ? r.history.map(function (h) {
+        return '<div><b>' + esc(h.when) + '</b> · ' + esc(h.zone) + ' · ' + esc(h.stage) + (h.dry_run ? " (dry run)" : "") + ' · ' + h.files + ' file(s)' +
+          '<div class="mono" style="color:var(--muted)">' + esc((h.destinations || []).join("  ")) + '</div>' +
+          (h.summary ? '<div style="white-space:pre-wrap;color:var(--text-2)">' + esc(h.summary) + '</div>' : "") + '</div>';
+      }).join("") : '<div class="meta">Nothing routed yet.</div>';
+    });
+  }
+
+  // ---------------------------------------------------------------- settings (edits a draft D; Save sends it)
+  function row(label, sub, ctl) { return '<div class="row"><div class="lab">' + esc(label) + (sub ? '<span>' + esc(sub) + '</span>' : "") + '</div><div class="ctl">' + ctl + '</div></div>'; }
+  function input(path, value, extra) { return '<input type="text" data-bind="' + path + '" value="' + esc(value) + '"' + (extra || "") + '>'; }
+  function drawSettings(keepDraft) {
+    if (!keepDraft || !D) { D = clone(S); SNAP = JSON.stringify(D); }
+    HT.host("targets", {}).then(function (r) { TARGETS = r.targets || []; renderSettings(); }, function () { renderSettings(); });
+    renderSettings();
+  }
+  function renderSettings() {
+    var s = D;
+    var h = '<h2 class="sec" style="margin-top:0">Elvis</h2><div class="card">' +
+      row("Server address", "", input("server", s.server)) +
+      row("Login", "Kept in the Keychain; the same login as the File Router app", input("login_name", s.login_name, ' style="width:200px"') + ' <button class="small" id="s-test" style="margin-left:8px">Test connection</button><div class="note" id="s-test-out"></div>') +
+      row("Repository root", "Where the category folders of “" + autoName() + "” are", input("root", s.root)) +
+      '</div><h2 class="sec">Behaviour</h2><div class="card">' +
+      row("Dry run", "Check everything and show the plan, but upload nothing", '<button class="toggle' + (s.dry_run ? " on" : "") + '" data-flag="dry_run"></button>') +
+      row("Retries", "Automatic retries for a failed upload", input("retries", s.retries, ' style="width:60px"')) +
+      row("Extra file types", BASE.map(function (x) { return x.toUpperCase(); }).join(", ") + " always; on adds " + EXT.join(", ").toUpperCase(), '<button class="toggle' + (s.extended_types ? " on" : "") + '" data-flag="extended_types"></button>') +
+      '</div><h2 class="sec">Categories of “' + esc(autoName()) + '” (Supp Cat 1 → folder under the repository root)</h2><div class="card pad"><table class="t">' +
+      s.categories.map(function (c, i) {
+        return '<tr><td style="width:30%">' + input("categories." + i + ".cat", c.cat, ' placeholder="Supp Cat 1, e.g. Stock"') + '</td><td>' +
+          input("categories." + i + ".folder", c.folder, ' placeholder="Folder, e.g. 05 Stock"') + '</td><td style="width:30px"><button class="small danger" data-cat-rm="' + i + '">✕</button></td></tr>';
+      }).join("") + '</table><button class="small" id="s-cat-add" style="margin-top:8px">Add category</button></div>' +
+      '<h2 class="sec">Drop zones</h2><div class="note" style="margin:-4px 0 10px 2px">Each zone has its own required metadata and its own list of tools to open when it finishes. Order here = order on the Drop zones tab.</div>' +
+      s.zones.map(zoneEditor).join("") +
+      '<button class="small" id="s-zone-add">Add preset zone</button><button class="small" id="s-tree-add">Add automatic zone with its own folder tree</button>' +
+      '<button class="small" id="s-short-add">Add shortcut to a folder</button>';
+    $("settings").innerHTML = h;
+    wireSettings();
+    updateDirty();
+  }
+  function zoneEditor(z, i) {
+    var p = "zones." + i + ".";
+    var req = {};
+    (z.required_fields || []).forEach(function (f) { req[f] = true; });
+    var others = D.zones.filter(function (x, j) { return j !== i && x.mode !== "shortcut"; });
+    var h = '<div class="card zedit" data-zi="' + i + '"><div class="zhead"><span class="k">' + (z.mode === "auto" ? "Automatic" : z.mode === "tree" ? "Automatic · own tree" : z.mode === "shortcut" ? "Shortcut" : "Preset") + '</span>' +
+      '<div class="grow">' + input(p + "name", z.name, ' style="width:220px;font-weight:600"') + '</div>' +
+      '<button class="small" data-zcopy title="' + (z.mode === "auto" ? "Makes an automatic zone with its own folder tree, starting from this zone’s root, categories and settings" : "Makes a new zone with the same settings") + '">Copy to new drop zone</button>' +
+      '<button class="small" data-zmove="-1" title="Move up"' + (i === 0 ? " disabled" : "") + '>↑</button><button class="small" data-zmove="1" title="Move down"' + (i === D.zones.length - 1 ? " disabled" : "") + '>↓</button>' +
+      (z.mode !== "auto" ? '<button class="small danger" data-zrm>Remove</button>' : "") + '</div>';
+    var folders = z.upload === "folders";
+    if (z.mode === "shortcut") {
+      h += '<div class="sub"><h4>Folder</h4><div style="display:flex;align-items:center"><div style="flex:1">' +
+        input(p + "path", z.path, ' placeholder="/Volumes/Server/Jobs, or a folder on this Mac" data-shortpath') +
+        '</div><button class="small" data-pickfolder style="margin-left:8px">Choose…</button></div>' +
+        '<div class="note" data-pathstatus></div>' +
+        '<div class="note">What’s dropped here is copied into this folder as it is (files, and folders with everything in them), like dropping it on the folder in the Finder. ' +
+        'No metadata checks and no Elvis. If the folder is on a server, connect to it first; the zone says so if it isn’t mounted.</div></div>';
+    } else if (z.mode !== "auto") {
+      h += '<div class="sub"><h4>Uploads</h4><div class="uploadseg"><div class="seg">' +
+        '<button data-upload="files" class="' + (folders ? "" : "on") + '">Files</button>' +
+        '<button data-upload="folders" class="' + (folders ? "on" : "") + '">Whole folders, as they are</button></div>' +
+        '<span class="meta">' + (folders ? "Each dropped folder goes up with all its subfolders and every file in it (any type). No collection. Images must pass this zone’s required metadata (embedded in the files), and any XMP file stops the upload."
+          : "Image files (" + types().join(", ").toUpperCase() + "). Folders dropped here are opened and their images uploaded loose.") + '</span></div></div>';
+    }
+    if (z.mode === "preset") {
+      h += '<div class="sub"><table class="t"><tr><td class="meta" style="width:50%">Elvis folder</td><td class="meta">' + (folders ? "" : "Collection name (optional)") + '</td></tr><tr><td>' +
+        input(p + "folder", z.folder, ' placeholder="/Library/Folder"') + '</td><td>' + (folders ? '<span class="meta">Dropped folders land inside this folder.</span>' : input(p + "collection", z.collection)) + '</td></tr></table></div>';
+    } else if (z.mode === "tree") {
+      var cats = z.categories || [];
+      h += '<div class="sub"><h4>Folder tree</h4><table class="t"><tr><td class="meta" style="width:150px">Root folder</td><td>' +
+        input(p + "root", z.root, ' placeholder="/Folder in Elvis that holds the category folders"') + '</td></tr></table>' +
+        '<table class="t" style="margin-top:10px"><tr><td class="meta" style="width:24%">Supp Cat 1</td><td class="meta" style="width:30%">Folder under the root</td><td class="meta">Path below it (blank = year folder)</td><td></td></tr>' +
+        cats.map(function (c, k) {
+          return '<tr><td>' + input(p + "categories." + k + ".cat", c.cat, ' placeholder="Supp Cat 1"') + '</td><td>' +
+            input(p + "categories." + k + ".folder", c.folder, ' placeholder="Folder name in Elvis"') + '</td><td>' +
+            input(p + "categories." + k + ".path", c.path || "", ' placeholder="{year}"') + '</td><td style="width:30px"><button class="small danger" data-tcat-rm="' + k + '" title="Remove row">✕</button></td></tr>';
+        }).join("") + '</table>' +
+        '<div class="note">Path: blank puts files in the year folder. Add subfolders like <span class="mono">{year}/Ceremonies</span>, or start with <span class="mono">/</span> for a full Elvis path (the root and folder are then not used). ' +
+        'Fill-ins: <span class="mono">{year} {month} {day} {date} {Cat1} {Cat2} {Cat3}</span>.' + (folders ? " A dropped folder goes where its images point; they must all point to the same place." : "") + '</div>' +
+        '<div style="margin-top:8px"><button class="small" data-tcat-add>Add row</button><button class="small" data-tcat-copy>Copy rows from “' + esc(autoName()) + '”</button>' +
+        (folders ? "" : '<label class="chk" style="margin-left:14px"><input type="checkbox" data-coll' + (z.collection !== false ? " checked" : "") + '>Put each job in a collection (date_Cat1_Cat2_Cat3)</label>') + '</div>' +
+        '<div class="example" data-example>' + exampleHtml(z) + '</div></div>';
+    } else if (z.mode === "auto") {
+      h += '<div class="sub meta">Files go to ' + esc(D.root) + '/<i>category</i>/<i>year</i>, each job into its own collection (root and categories are at the top of Settings).</div>';
+    }
+    // pipeline
+    var then = z.then_open || [];
+    h += '<div class="sub"><h4>When this zone finishes, open</h4><div class="chips">' +
+      (then.length ? then.map(function (t, k) {
+        return (k ? '<span class="arrow">→</span>' : "") + '<span class="chip"><span class="n">' + (k + 1) + '</span>' + esc(t.name) +
+          ' <span class="meta" style="margin-left:4px">' + (t.kind === "module" ? "module" : "app") + '</span>' +
+          '<button data-tmove="' + k + ':-1" title="Earlier">‹</button><button data-tmove="' + k + ':1" title="Later">›</button><button data-trm="' + k + '" title="Remove">✕</button></span>';
+      }).join("") : '<span class="meta">Nothing: the router just says Done.</span>') + '</div>' +
+      '<select data-tadd><option value="">Add a tool to open…</option>' +
+      TARGETS.filter(function (t) { return t.exists !== false; }).map(function (t, k) {
+        return '<option value="' + k + '">' + esc(t.name) + (t.kind === "module" ? (t.opens ? " (opens the app)" : " (HomeTools only)") : " (app)") + '</option>';
+      }).join("") + '<option value="name">Another app, by name…</option></select>' +
+      '<label class="chk" style="margin-left:14px"><input type="checkbox" data-always' + (z.open_when === "always" ? " checked" : "") + '>Open them even if some files failed</label></div>';
+    if (z.mode === "shortcut") return h + '</div>';
+    // exceptions
+    var e = exc(z), auto = z.mode === "auto" || z.mode === "tree";
+    h += '<div class="sub"><h4>Exceptions</h4>' +
+      '<div class="excrow"><span class="lab2">Allowed to have no metadata</span>' + NOMETA.map(function (n) {
+        var on = e.no_meta.indexOf(n.key) >= 0;
+        return '<div class="seg"><span class="t">' + esc(n.label) + '</span><button data-nometa="' + n.key + '" data-v="1" class="' + (on ? "on" : "") + '">Yes</button>' +
+          '<button data-nometa="' + n.key + '" data-v="0" class="' + (on ? "" : "on") + '">No</button></div>';
+      }).join("") + '</div>' +
+      '<div class="excrow"><span class="lab2">Subfolders exempt from the check</span><div style="flex:1;min-width:220px">' +
+      '<input type="text" data-exempt value="' + esc(e.exempt_folders.join(", ")) + '" placeholder="e.g. Graphics, Logos, Screenshots"></div></div>' +
+      (auto ? '<div class="excrow"><span class="lab2">No capture date</span><select data-datefb>' +
+        [["through", "Let it through: it goes with the rest of the drop"], ["modified", "Use the file’s modified date"], ["created", "Use the file’s created date"], ["stop", "Stop and say so"]].map(function (o) {
+          return '<option value="' + o[0] + '"' + (e.date_fallback === o[0] ? " selected" : "") + '>' + o[1] + '</option>';
+        }).join("") + '</select></div>' : "") +
+      (folders ? "" : '<div class="excrow"><span class="lab2">Video files</span><div class="seg"><button data-video="1" class="' + (e.video ? "on" : "") + '">Yes</button>' +
+        '<button data-video="0" class="' + (e.video ? "" : "on") + '">No</button></div><span class="meta">' + VIDEO.join(", ").toUpperCase() + ', uploaded with no metadata check</span></div>') +
+      '<div class="note">“No metadata” types and images in exempt subfolders (names match any folder level, case doesn’t matter, * works as a wildcard) skip the required fields. ' +
+      '#####FILL##### still blocks them' + (folders ? ", and XMP files are never allowed" : "") + '. ' +
+      (auto ? "Exempt files with no Supp Cats, and files with no capture date (unless set otherwise above), go with the rest of the drop when it all goes to one place; in a folder they don’t decide where it goes. " : "") +
+      (auto ? "A file placed by its file date is flagged in the plan and the summary." : "") +
+      (folders ? " Video always goes up in folder uploads, unchecked." : "") + '</div></div>';
+    // metadata
+    h += '<div class="sub"><h4>Required metadata <span class="meta reqcount" style="font-weight:400">' + (z.required_fields || []).length + ' of ' + FIELDS.length + ' fields</span>' +
+      '<button class="linkish" data-req="toggle">' + (OPEN_REQ[z.id] ? "Hide" : "Edit") + '</button></h4>' +
+      '<div' + (OPEN_REQ[z.id] ? "" : " hidden") + '><div style="margin-bottom:8px"><button class="small" data-req="default">Turnover QC list</button><button class="small" data-req="all">All</button><button class="small" data-req="none">None</button>' +
+      (others.length ? ' <select data-req-copy style="margin-left:8px"><option value="">Copy from…</option>' + others.map(function (o) { return '<option value="' + esc(o.id) + '">' + esc(o.name) + '</option>'; }).join("") + '</select>' : "") +
+      '</div><div class="fields">' +
+      FIELDS.map(function (f) { return '<label><input type="checkbox" data-field="' + esc(f) + '"' + (req[f] ? " checked" : "") + '> ' + esc(f) + '</label>'; }).join("") +
+      '</div><div class="note">#####FILL##### in any field always blocks the upload.</div></div></div>';
+    return h + '</div>';
+  }
+  var OPEN_REQ = {};
+  // is a shortcut zone's folder there (a server may not be mounted) and writable?
+  function checkPath(card, z) {
+    var out = card.querySelector("[data-pathstatus]");
+    if (!out) return;
+    var path = String(z.path || "").trim();
+    if (!path) { out.textContent = ""; return; }
+    HT.backend("path_status", { path: path }).then(function (r) {
+      if (String(z.path || "").trim() !== path) return;
+      out.innerHTML = r.writable ? '<span style="color:var(--ok)">✓ Folder found.</span>'
+        : r.exists ? '<span style="color:var(--bad)">Folder found, but you can’t write to it.</span>'
+        : '<span style="color:var(--warn)">Not available right now. If it’s on a server, connect to it; the zone works once it’s mounted.</span>';
+    }).catch(function () {});
+  }
+  function focusZone(k) {
+    var cards = document.querySelectorAll(".zedit"), c = cards[k];
+    if (!c) return;
+    c.scrollIntoView({ block: "center" });
+    var n = c.querySelector('[data-bind="zones.' + k + '.name"]');
+    if (n) { n.focus(); n.select(); }
+  }
+  function copyName(name) {
+    var base = (name || "Drop zone") + " copy", n = base, k = 2;
+    var have = D.zones.map(function (z) { return String(z.name || "").toLowerCase(); });
+    while (have.indexOf(n.toLowerCase()) >= 0) { n = base + " " + k; k++; }
+    return n;
+  }
+  // "Copy to new drop zone": a new zone right after this one, with the same settings. Jobs (only one
+  // allowed) becomes an automatic zone with its own folder tree, starting from Jobs' root and categories.
+  function copyZone(i) {
+    var z = D.zones[i], c;
+    if (z.mode === "auto") {
+      c = { mode: "tree", upload: "files", collection: true, root: D.root,
+        categories: D.categories.map(function (x) { return { cat: x.cat, folder: x.folder, path: "" }; }),
+        required_fields: (z.required_fields || []).slice(), then_open: clone(z.then_open || []), open_when: z.open_when,
+        exceptions: clone(exc(z)) };
+    } else {
+      c = clone(z);
+    }
+    c.id = newId();
+    c.name = copyName(z.name);
+    D.zones.splice(i + 1, 0, c);
+    if (OPEN_REQ[z.id]) OPEN_REQ[c.id] = true;
+    renderSettings();
+    focusZone(i + 1);
+    toast("Copied. Change what’s different, then Save settings.");
+  }
+  function autoName() { var a = (D || S).zones.filter(function (z) { return z.mode === "auto"; })[0]; return a ? (a.name || "Jobs") : "Jobs"; }
+  function newId() { return "z-" + Math.random().toString(16).slice(2, 10); }
+  // where a file of each row would go under this zone's tree (same rules as _plan in router/engine.py)
+  var TOKENS = ["year", "month", "day", "date", "Cat1", "Cat2", "Cat3"];
+  function normPath(p) { return "/" + String(p).split("/").map(function (x) { return x.trim(); }).filter(function (x) { return x; }).join("/"); }
+  function routeOf(z, c, yr) {
+    var tpl = String(c.path || "").trim() || "{year}", bad = [];
+    var vals = { year: yr, month: "09", day: "22", date: yr + "0922", Cat1: String(c.cat).trim(), Cat2: "Gala", Cat3: "Day1" };
+    var filled = tpl.replace(/\{([^{}]*)\}/g, function (m, t) {
+      var k = TOKENS.filter(function (x) { return x.toLowerCase() === t.trim().toLowerCase(); })[0];
+      if (!k) { bad.push(m); return ""; }
+      return vals[k].replace(/\//g, "-");
+    });
+    if (/[{}]/.test(filled)) bad.push("an unmatched { or }");
+    if (bad.length) return { error: "unknown fill-in " + bad.join(", ") };
+    var root = normPath(z.root || ""), folder = String(c.folder || "").trim();
+    return { path: tpl.charAt(0) === "/" ? normPath(filled) : normPath(root + "/" + folder + "/" + filled), uses3: /\{\s*cat3\s*\}/i.test(tpl) };
+  }
+  function exampleHtml(z) {
+    var rows = (z.categories || []).filter(function (x) {
+      return String(x.cat || "").trim() && (String(x.folder || "").trim() || String(x.path || "").trim().charAt(0) === "/");
+    });
+    var anyAbs = rows.some(function (x) { return String(x.path || "").trim().charAt(0) === "/"; });
+    if (!rows.length || (!String(z.root || "").trim() && !anyAbs)) return "Enter a root folder and at least one row to see where files will go.";
+    var yr = String(new Date().getFullYear()), folders = z.upload === "folders", coll = !folders && z.collection !== false;
+    return '<div>Examples (capture date ' + yr + '-09-22, Supp Cat 2 “Gala”):</div>' + rows.slice(0, 8).map(function (c) {
+      var r = routeOf(z, c, yr), cat = String(c.cat).trim();
+      if (r.error) return '<div class="warn">' + esc(cat) + ': ' + esc(r.error) + '</div>';
+      var tail = folders ? "/<dropped folder>/…" : coll ? "/" + yr + "0922_" + cat + "_Gala" + (r.uses3 ? "_Day1" : "") + ".collection" : "/";
+      return '<div>' + esc(cat) + ' → <span class="mono">' + esc(r.path + tail) + '</span></div>';
+    }).join("") + (rows.length > 8 ? "<div>…</div>" : "");
+  }
+  function setPath(path, value) {
+    var parts = path.split("."), o = D;
+    for (var i = 0; i < parts.length - 1; i++) o = o[parts[i]];
+    o[parts[parts.length - 1]] = value;
+  }
+  function wireSettings() {
+    var root = $("settings");
+    each("[data-bind]", function (inp) {
+      inp.addEventListener("input", function () {
+        var path = inp.getAttribute("data-bind");
+        setPath(path, path === "retries" ? (parseInt(inp.value, 10) || 0) : inp.value);
+        var card = inp.closest(".zedit"), ex = card && card.querySelector("[data-example]");
+        if (ex) ex.innerHTML = exampleHtml(D.zones[parseInt(card.getAttribute("data-zi"), 10)]);
+        updateDirty();
+      });
+    }, root);
+    each("[data-flag]", function (b) {
+      b.onclick = function () { var k = b.getAttribute("data-flag"); D[k] = !D[k]; b.classList.toggle("on", D[k]); updateDirty(); };
+    }, root);
+    each("[data-cat-rm]", function (b) { b.onclick = function () { D.categories.splice(parseInt(b.getAttribute("data-cat-rm"), 10), 1); renderSettings(); }; }, root);
+    $("s-cat-add").onclick = function () { D.categories.push({ cat: "", folder: "" }); renderSettings(); };
+    $("s-zone-add").onclick = function () {
+      D.zones.push({ id: newId(), mode: "preset", upload: "files", exceptions: { v: 3, no_meta: [], exempt_folders: [], date_fallback: "through", video: false }, name: "", folder: "", collection: "", required_fields: DEFREQ.slice(), then_open: [], open_when: "done" });
+      renderSettings();
+    };
+    $("s-short-add").onclick = function () {
+      D.zones.push({ id: newId(), mode: "shortcut", upload: "files", name: "", path: "", required_fields: [], then_open: [], open_when: "done",
+        exceptions: { v: 3, no_meta: [], exempt_folders: [], date_fallback: "through", video: false } });
+      renderSettings();
+      focusZone(D.zones.length - 1);
+    };
+    $("s-tree-add").onclick = function () {
+      var a = D.zones.filter(function (z) { return z.mode === "auto"; })[0];
+      D.zones.push({ id: newId(), mode: "tree", upload: "files", collection: true, exceptions: clone(a && a.exceptions ? a.exceptions : { v: 3, no_meta: [], exempt_folders: [], date_fallback: "through", video: false }), name: "", root: "", categories: [{ cat: "", folder: "", path: "" }],
+        required_fields: (a ? a.required_fields : DEFREQ).slice(), then_open: a ? clone(a.then_open || []) : [], open_when: a ? a.open_when : "done" });
+      renderSettings();
+      var cards = document.querySelectorAll(".zedit"), last = cards[cards.length - 1];
+      if (last) { last.scrollIntoView({ block: "center" }); var n = last.querySelector("input[type=text]"); if (n) n.focus(); }
+    };
+    each(".zedit", function (card) {
+      var i = parseInt(card.getAttribute("data-zi"), 10), z = D.zones[i];
+      each("[data-zmove]", function (b) {
+        b.onclick = function () {
+          var j = i + parseInt(b.getAttribute("data-zmove"), 10);
+          if (j < 0 || j >= D.zones.length) return;
+          D.zones.splice(j, 0, D.zones.splice(i, 1)[0]);
+          renderSettings();
+        };
+      }, card);
+      card.querySelector("[data-zcopy]").onclick = function () { copyZone(i); };
+      var pick = card.querySelector("[data-pickfolder]");
+      if (pick) pick.onclick = function () {
+        HT.host("choose_files", { types: [], multiple: false, folders: true, create: true, prompt: "Choose the folder this drop zone copies into" }).then(function (r) {
+          if (r.paths && r.paths.length) {
+            z.path = r.paths[0];
+            card.querySelector("[data-shortpath]").value = z.path;
+            if (!z.name) { z.name = z.path.split("/").filter(function (x) { return x; }).pop() || ""; card.querySelector('[data-bind="zones.' + i + '.name"]').value = z.name; }
+            checkPath(card, z);
+            updateDirty();
+          }
+        }).catch(function (e) { toast(e.message); });
+      };
+      var sp = card.querySelector("[data-shortpath]");
+      if (sp) {
+        checkPath(card, z);
+        sp.addEventListener("input", function () { clearTimeout(sp._t); sp._t = setTimeout(function () { checkPath(card, z); }, 400); });
+      }
+      var rm = card.querySelector("[data-zrm]");
+      if (rm) rm.onclick = function () { D.zones.splice(i, 1); renderSettings(); };
+      function ensureExc() { z.exceptions = z.exceptions || { v: 3, no_meta: [], exempt_folders: [], date_fallback: "through", video: false }; return z.exceptions; }
+      each("[data-nometa]", function (b) {
+        b.onclick = function () {
+          var ex = ensureExc(), k = b.getAttribute("data-nometa"), on = b.getAttribute("data-v") === "1";
+          ex.no_meta = ex.no_meta.filter(function (x) { return x !== k; });
+          if (on) ex.no_meta = NOMETA.map(function (n) { return n.key; }).filter(function (x) { return x === k || ex.no_meta.indexOf(x) >= 0; });
+          each('[data-nometa="' + k + '"]', function (x) { x.classList.toggle("on", (x.getAttribute("data-v") === "1") === on); }, card);
+          updateDirty();
+        };
+      }, card);
+      var exi = card.querySelector("[data-exempt]");
+      if (exi) exi.addEventListener("input", function () {
+        ensureExc().exempt_folders = exi.value.split(",").map(function (x) { return x.trim(); }).filter(function (x) { return x; });
+        updateDirty();
+      });
+      var dfb = card.querySelector("[data-datefb]");
+      if (dfb) dfb.onchange = function () { ensureExc().date_fallback = dfb.value; updateDirty(); };
+      each("[data-video]", function (b) {
+        b.onclick = function () {
+          var on = b.getAttribute("data-video") === "1";
+          ensureExc().video = on;
+          each("[data-video]", function (x) { x.classList.toggle("on", (x.getAttribute("data-video") === "1") === on); }, card);
+          updateDirty();
+        };
+      }, card);
+      each("[data-upload]", function (b) {
+        b.onclick = function () { z.upload = b.getAttribute("data-upload"); renderSettings(); };
+      }, card);
+      var cc = card.querySelector("[data-coll]");
+      if (cc) cc.onchange = function () { z.collection = cc.checked; var ex = card.querySelector("[data-example]"); if (ex) ex.innerHTML = exampleHtml(z); updateDirty(); };
+      each("[data-tcat-rm]", function (b) {
+        b.onclick = function () { z.categories.splice(parseInt(b.getAttribute("data-tcat-rm"), 10), 1); renderSettings(); };
+      }, card);
+      var ta = card.querySelector("[data-tcat-add]");
+      if (ta) ta.onclick = function () { z.categories = z.categories || []; z.categories.push({ cat: "", folder: "", path: "" }); renderSettings(); };
+      var tc = card.querySelector("[data-tcat-copy]");
+      if (tc) tc.onclick = function () {
+        var have = {};
+        z.categories = (z.categories || []).filter(function (c) { return String(c.cat || "").trim() || String(c.folder || "").trim(); });
+        z.categories.forEach(function (c) { have[String(c.cat).trim().toLowerCase()] = true; });
+        D.categories.forEach(function (c) { if (c.cat && !have[c.cat.trim().toLowerCase()]) z.categories.push({ cat: c.cat, folder: c.folder, path: "" }); });
+        renderSettings();
+      };
+      each("[data-tmove]", function (b) {
+        b.onclick = function () {
+          var a = b.getAttribute("data-tmove").split(":"), k = parseInt(a[0], 10), j = k + parseInt(a[1], 10);
+          if (j < 0 || j >= z.then_open.length) return;
+          z.then_open.splice(j, 0, z.then_open.splice(k, 1)[0]);
+          renderSettings();
+        };
+      }, card);
+      each("[data-trm]", function (b) { b.onclick = function () { z.then_open.splice(parseInt(b.getAttribute("data-trm"), 10), 1); renderSettings(); }; }, card);
+      card.querySelector("[data-tadd]").onchange = function (e) {
+        var v = e.target.value;
+        if (!v) return;
+        if (v === "name") {
+          HT.host("ask", { title: "Open which app?", text: "Type the app's name as it appears in Applications (without .app).", input: "",
+            buttons: [{ label: "Cancel", value: null }, { label: "Add", value: "ok", primary: true }] }).then(function (r) {
+            if (r && r.value === "ok" && r.input && r.input.trim()) { z.then_open.push({ kind: "app", ref: "", name: r.input.trim() }); }
+            renderSettings();
+          });
+          return;
+        }
+        var t = TARGETS.filter(function (x) { return x.exists !== false; })[parseInt(v, 10)];
+        z.then_open = z.then_open || [];
+        z.then_open.push({ kind: t.kind, ref: t.ref, name: t.name });
+        renderSettings();
+      };
+      card.querySelector("[data-always]").onchange = function (e) { z.open_when = e.target.checked ? "always" : "done"; updateDirty(); };
+      each("[data-req]", function (b) {
+        b.onclick = function () {
+          var what = b.getAttribute("data-req");
+          if (what === "toggle") { OPEN_REQ[z.id] = !OPEN_REQ[z.id]; }
+          else z.required_fields = what === "all" ? FIELDS.slice() : what === "none" ? [] : DEFREQ.slice();
+          renderSettings();
+        };
+      }, card);
+      var cp = card.querySelector("[data-req-copy]");
+      if (cp) cp.onchange = function (e) {
+        var src = D.zones.filter(function (x) { return x.id === e.target.value; })[0];
+        if (src) { z.required_fields = (src.required_fields || []).slice(); OPEN_REQ[z.id] = true; }
+        renderSettings();
+      };
+      each("[data-field]", function (c) {
+        c.onchange = function () {
+          z.required_fields = Array.prototype.filter.call(card.querySelectorAll("[data-field]"), function (x) { return x.checked; })
+            .map(function (x) { return x.getAttribute("data-field"); });
+          card.querySelector(".reqcount").textContent = z.required_fields.length + " of " + FIELDS.length + " fields";
+          updateDirty();
+        };
+      }, card);
+    }, root);
+    $("s-test").onclick = function () {
+      // saving redraws Settings, so the result box is looked up again each time it's written
+      function out() { return $("s-test-out") || document.createElement("div"); }
+      out().textContent = "Connecting…";
+      saveSettings(true).then(function () { out().textContent = "Connecting…"; return HT.backend("test_connection", {}); }).then(function (r) {
+        var bad = r.categories.filter(function (c) { return !c.exists; });
+        out().innerHTML = "Signed in as " + esc(r.username) + " · Elvis " + esc(r.server_version || "?") + "<br>" +
+          (r.root_exists ? "Root folder found." : "Root folder <b>not found</b>: " + esc(r.root)) +
+          (bad.length ? "<br>Category folders not found: " + esc(bad.map(function (c) { return c.folder; }).join(", ")) : (r.root_exists ? " All category folders found." : "")) +
+          (r.trees || []).map(function (t) {
+            var tb = t.categories.filter(function (c) { return !c.exists; });
+            return "<br><b>" + esc(t.zone) + ":</b> " + (t.root_exists ? "root folder found." : "root folder <b>not found</b>: " + esc(t.root)) +
+              (tb.length ? " Category folders not found: " + esc(tb.map(function (c) { return c.folder; }).join(", ")) : (t.root_exists ? " All category folders found." : ""));
+          }).join("");
+      }).catch(function (e) { out().textContent = "Failed: " + e.message; });
+    };
+  }
+  function cleaned(d) {
+    var s = clone(d);
+    s.categories = s.categories.filter(function (c) { return c.cat || c.folder; });
+    s.zones.forEach(function (z) {
+      if (z.mode === "tree") z.categories = (z.categories || []).filter(function (c) { return String(c.cat || "").trim() || String(c.folder || "").trim() || String(c.path || "").trim(); });
+    });
+    return s;
+  }
+  function updateDirty() {
+    var now = D ? JSON.stringify(D) : SNAP;
+    var dirty = !!D && now !== SNAP;
+    if (dirty !== DIRTY) {
+      DIRTY = dirty;
+      HT.host("set_dirty", { dirty: dirty, what: "File Router settings" }).catch(function () {});
+    }
+    $("s-msg").textContent = dirty ? "Unsaved changes" : "No unsaved changes";
+    $("s-msg").className = "msg" + (dirty ? " dirty" : "");
+  }
+  function discard() { D = clone(S); SNAP = JSON.stringify(D); if (TAB === "settings") renderSettings(); updateDirty(); }
+  function saveSettings(quiet) {
+    var draft = cleaned(D);
+    return HT.backend("settings_save", { settings: draft }).then(function (r) {
+      S = r.settings; drawZones();
+      D = clone(S); SNAP = JSON.stringify(D);
+      if (TAB === "settings") renderSettings();
+      updateDirty();
+      if (quiet !== true) toast("Settings saved");
+      return { ok: true };
+    }).catch(function (e) { toast(e.message); throw e; });
+  }
+  $("s-save").onclick = function () { saveSettings().catch(function () {}); };   // the reason is already shown
+  $("s-revert").onclick = discard;
+
+  // ---------------------------------------------------------------- start
+  HT.backend("settings_get", {}).then(function (r) {
+    S = r.settings; FIELDS = r.fields; DEFREQ = r.default_required; BASE = r.base_types; EXT = r.extended_types;
+    NOMETA = r.no_meta_types || []; VIDEO = r.video_types || [];
+    drawZones();
+    return HT.backend("current", {});
+  }).then(function (r) { if (r.job) showJob(r.job); }).catch(function (e) {
+    $("zones").innerHTML = '<div class="card pad">The File Router couldn’t start: ' + esc(e.message) + '</div>';
+  });
+})();
+</script>
+</body></html>

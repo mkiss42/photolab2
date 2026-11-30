@@ -5,7 +5,7 @@ import AppKit
 import CoreServices
 
 enum App {
-    static let version = "1.0.0-alpha.54"   // must match VERSION (the build checks: E-BUILD-14)
+    static let version = "1.0.0-alpha.55"   // must match VERSION (the build checks: E-BUILD-14)
     static var files: AppFiles!
     static var log: Log!
     static var ops: FileOperations!
@@ -30,7 +30,11 @@ enum App {
                          logsDir: h + "/Library/Logs/PhotoLab")
         AppFiles.shared = files
         // alpha.49 (P27): the Turnover QC app's dictionary, shared with the app (written for the plugin, host.sharedText.append).
-        files.sharedToolDirs = [Paths.join(NSHomeDirectory(), "Library/Application Support/Turnover QC and Archive Prep")]
+        files.sharedTools = [
+            Paths.join(NSHomeDirectory(), "Library/Application Support/Turnover QC and Archive Prep"): ["custom_dictionary.txt"],
+            // alpha.55: File Router's settings, zones and History (shared with the File Router app)
+            Paths.join(NSHomeDirectory(), "Library/Application Support/HomeTools/module-data/local.hometools.file-router"):
+                ["settings.json", "automatic-zones.json", "history.jsonl"]]
         log = Log(files: files)
         Log.shared = log
         let platform = DarwinPlatform()
