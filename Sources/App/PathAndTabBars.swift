@@ -15,9 +15,15 @@ protocol PathBarDelegate: class {
 final class PathBarView: FillView, NSTextFieldDelegate {
     weak var delegate: PathBarDelegate?
     private let stack = NSStackView()
+    /// alpha.38 (user): the crumbs scroll sideways. When the path is wider than the bar, the folder you
+    /// are in stays in view and the top folders go off the left; a sideways scroll (or the wheel) shows
+    /// them, and the bar goes back to the end when the pointer leaves it.
+    private let scroll = PathScrollView()
+    private let doc = NSView()
     private let field = NSTextField()
     private(set) var path = "/"
     private(set) var isEditing = false
+    private var anchoredWidth: CGFloat = -1
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -26,14 +32,39 @@ final class PathBarView: FillView, NSTextFieldDelegate {
         stack.alignment = .centerY
         stack.distribution = .fill
         stack.detachesHiddenViews = true
-        stack.setHuggingPriority(NSLayoutConstraint.Priority(rawValue: 1), for: .horizontal)
-        addSubview(stack)
+        // Keeps its natural width (the crumbs never stretch to fill the bar).
+        stack.setHuggingPriority(NSLayoutConstraint.Priority(rawValue: 800), for: .horizontal)
+        scroll.drawsBackground = false
+        scroll.hasHorizontalScroller = false
+        scroll.hasVerticalScroller = false
+        scroll.verticalScrollElasticity = .none
+        scroll.horizontalScrollElasticity = .allowed
+        scroll.contentView.drawsBackground = false
+        addSubview(scroll)
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        doc.translatesAutoresizingMaskIntoConstraints = false
+        scroll.documentView = doc
+        doc.addSubview(stack)
         stack.translatesAutoresizingMaskIntoConstraints = false
+        let clip = scroll.contentView
+        let fill = doc.widthAnchor.constraint(greaterThanOrEqualTo: clip.widthAnchor)
         NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6),
-            stack.centerYAnchor.constraint(equalTo: centerYAnchor),
-            stack.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -6),
+            scroll.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6),
+            scroll.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
+            scroll.topAnchor.constraint(equalTo: topAnchor),
+            scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
+            doc.leadingAnchor.constraint(equalTo: clip.leadingAnchor),
+            doc.topAnchor.constraint(equalTo: clip.topAnchor),
+            doc.heightAnchor.constraint(equalTo: clip.heightAnchor),
+            fill,
+            stack.leadingAnchor.constraint(equalTo: doc.leadingAnchor),
+            stack.trailingAnchor.constraint(lessThanOrEqualTo: doc.trailingAnchor),
+            stack.centerYAnchor.constraint(equalTo: doc.centerYAnchor),
         ])
+        // The document is as wide as the crumbs (at least the bar).
+        let tight = doc.widthAnchor.constraint(equalTo: stack.widthAnchor)
+        tight.priority = NSLayoutConstraint.Priority(rawValue: 700)
+        tight.isActive = true
         field.isBezeled = false
         field.isBordered = false
         field.drawsBackground = true
@@ -106,12 +137,8 @@ final class PathBarView: FillView, NSTextFieldDelegate {
                 crumbs[0] = (rootTitle, "/")
             }
         }
-        var shown: [(name: String, path: String)?] = crumbs.map { Optional($0) }
-        if crumbs.count > 12 {
-            let head: [(name: String, path: String)?] = [Optional(crumbs[0]), nil]
-            let tail: [(name: String, path: String)?] = crumbs.suffix(10).map { Optional($0) }
-            shown = head + tail
-        }
+        // alpha.38: every folder (the bar scrolls; no "..." for long paths).
+        let shown: [(name: String, path: String)?] = crumbs.map { Optional($0) }
         for (i, c) in shown.enumerated() {
             if i > 0 {
                 let sep = makeLabel("\u{203A}")
@@ -144,11 +171,54 @@ final class PathBarView: FillView, NSTextFieldDelegate {
             }
             let isLast = i == shown.count - 1
             b.attributedTitle = attributed(title, font: isLast ? tm.boldFont : tm.font, color: isLast ? tm.text : tm.secondaryText)
-            // Above the search field's wish to be wide (250), below its minimum width (required).
-            b.setContentCompressionResistancePriority(NSLayoutConstraint.Priority(rawValue: 300), for: .horizontal)
-            (b.cell as? NSButtonCell)?.lineBreakMode = .byTruncatingMiddle
+            // alpha.38: full names (the bar scrolls instead of shortening them).
+            b.setContentCompressionResistancePriority(.required, for: .horizontal)
             stack.addArrangedSubview(b)
         }
+        for v in stack.arrangedSubviews { v.setContentCompressionResistancePriority(.required, for: .horizontal) }
+        anchoredWidth = -1
+        needsLayout = true
+    }
+
+    override func layout() {
+        super.layout()
+        if bounds.width != anchoredWidth {
+            anchoredWidth = bounds.width
+            DispatchQueue.main.async { [weak self] in self?.scrollToEnd() }   // after this layout pass
+        }
+    }
+
+    /// Show the end of the path (the folder you are in).
+    func scrollToEnd() {
+        layoutSubtreeIfNeeded()
+        anchoredWidth = bounds.width
+        let clip = scroll.contentView
+        let x = max(0, doc.frame.width - clip.bounds.width)
+        clip.scroll(to: NSPoint(x: x, y: 0))
+        scroll.reflectScrolledClipView(clip)
+    }
+
+    private var tracking: NSTrackingArea?
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let t = tracking { removeTrackingArea(t) }
+        let t = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self, userInfo: nil)
+        addTrackingArea(t)
+        tracking = t
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        // After a glance at the top folders: back to the folder you are in.
+        let clip = scroll.contentView
+        let end = max(0, doc.frame.width - clip.bounds.width)
+        if abs(clip.bounds.origin.x - end) < 1 { return }
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = 0.25
+            clip.animator().setBoundsOrigin(NSPoint(x: end, y: 0))
+        }, completionHandler: { [weak self] in
+            guard let s = self else { return }
+            s.scroll.reflectScrolledClipView(s.scroll.contentView)
+        })
     }
 
     @objc private func crumbClicked(_ sender: NSButton) {
@@ -163,7 +233,7 @@ final class PathBarView: FillView, NSTextFieldDelegate {
 
     func beginEditing() {
         isEditing = true
-        stack.isHidden = true
+        scroll.isHidden = true
         field.isHidden = false
         field.stringValue = path
         window?.makeFirstResponder(field)
@@ -174,7 +244,7 @@ final class PathBarView: FillView, NSTextFieldDelegate {
         guard isEditing else { return }
         isEditing = false
         field.isHidden = true
-        stack.isHidden = false
+        scroll.isHidden = false
         rebuild()
     }
 
@@ -203,6 +273,22 @@ final class PathBarView: FillView, NSTextFieldDelegate {
         endEditing()
     }
     #endif
+}
+
+/// alpha.38: the path bar's sideways strip. Sideways scrolls (trackpad, Shift-wheel) move it as usual;
+/// an up/down wheel moves it sideways too (a mouse has no sideways wheel). No scrollbars.
+final class PathScrollView: NSScrollView {
+    override func scrollWheel(with event: NSEvent) {
+        let dx = event.scrollingDeltaX, dy = event.scrollingDeltaY
+        if abs(dx) >= abs(dy) { super.scrollWheel(with: event); return }
+        let clip = contentView
+        guard let doc = documentView else { return }
+        let step = event.hasPreciseScrollingDeltas ? dy : dy * 12
+        let maxX = max(0, doc.frame.width - clip.bounds.width)
+        let x = min(maxX, max(0, clip.bounds.origin.x - step))
+        clip.scroll(to: NSPoint(x: x, y: 0))
+        reflectScrolledClipView(clip)
+    }
 }
 
 /// 1.0.0-alpha.5: a folder in the path bar can be dragged out, as in Finder's path bar: onto an

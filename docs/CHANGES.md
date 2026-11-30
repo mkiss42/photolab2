@@ -1,5 +1,20 @@
 # Changes
 
+## 1.0.0-alpha.38 — the path bar keeps the folder you are in in view, and scrolls sideways
+
+- When a pane is too narrow for the whole path, the path bar now hides the top folders off its left
+  side instead of cutting off the folder you are in; folder names are no longer shortened and long
+  paths no longer get a "..." in the middle.
+- Scroll sideways over the path bar (trackpad, Shift + wheel, or the plain wheel) to see the top
+  folders; when the pointer leaves the bar it slides back to the folder you are in.
+
+Test checklist (2 minutes):
+[ ] 1  About says 1.0.0-alpha.38. Open a deep folder, make the pane narrow: the folder you are in
+       (bold) stays at the right end, the top folders go off the left.
+[ ] 2  Two-finger swipe sideways (or the wheel) over the path bar: the top folders come into view;
+       click one: it opens. Move the pointer away: the bar slides back to the end.
+[ ] 3  Click the empty part of the bar: typing a path still works. Right-click and drops on crumbs too.
+
 ## 1.0.0-alpha.37 — the face tool's other tools, and the Goodbye Drill
 
 - Faces window: the three columns start as equal thirds and keep their share when the window is
