@@ -850,6 +850,17 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
         return removed.count
     }
 
+    /// alpha.38 (user): a renamed folder keeps its open/closed state (and so do the folders inside it).
+    func carryExpansion(from old: String, to new: String) {
+        let prefix = old + "/"
+        var moved: [String] = []
+        for p in expandedPaths where p == old || p.hasPrefix(prefix) { moved.append(p) }
+        for p in moved {
+            expandedPaths.remove(p)
+            expandedPaths.insert(new + String(p.dropFirst(old.count)))
+        }
+    }
+
     /// alpha.28: of these paths, the ones that show without opening a folder (top level, or in a
     /// folder that is open now) - so selecting moved items never opens their folder.
     func shownWithoutOpening(_ paths: [String]) -> [String] {

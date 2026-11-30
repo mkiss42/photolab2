@@ -1,5 +1,14 @@
 # Changes
 
+## 1.0.0-alpha.39 — a renamed folder stays open
+
+- Renaming an open (expanded) folder in list view closed it when you pressed Return; it now stays as
+  it was, open or closed, and so do the open folders inside it.
+
+Test checklist (1 minute):
+[ ] 1  About says 1.0.0-alpha.39. Open a folder's triangle, rename the folder (Return): it stays open.
+[ ] 2  Rename a closed folder: it stays closed.
+
 ## 1.0.0-alpha.38 — the path bar keeps the folder you are in in view, and scrolls sideways
 
 - When a pane is too narrow for the whole path, the path bar now hides the top folders off its left

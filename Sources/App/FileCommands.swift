@@ -403,6 +403,7 @@ extension BrowserPane {
         do {
             let (newPath, rec) = try App.ops.rename(e.path, to: newName)
             registerUndo(rec)
+            list.carryExpansion(from: e.path, to: newPath)
             if list.resultsMode {
                 list.updateResult(e.path, to: newPath)
             } else {
