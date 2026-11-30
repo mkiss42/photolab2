@@ -111,7 +111,7 @@ final class FaceSelfTest {
         let afterStop = wl.next() == nil && wl.add([mk(7)])   // the worker ended; a new add starts one
         check("T-FACE-14", "queue: one worker; screen grab and clicked picture first; Stop takes the rest off",
               started && !second && firstOut == 1 && order == [9, 4] && stopped == [2, 3, 5, 6] && afterStop,
-              "\(started) \(again) \(String(describing: firstOut)) \(order) \(stopped) \(afterStop)")
+              "\(started) \(second) \(String(describing: firstOut)) \(order) \(stopped) \(afterStop)")
         let g = FaceGrab.rect(box: [100, 100, 200, 220], width: 1000, height: 800)
         let edge = FaceGrab.rect(box: [0, 0, 50, 60], width: 120, height: 100)
         check("T-FACE-15", "Save Grabs crop: the face tool's head-and-shoulders box, kept inside the picture",
