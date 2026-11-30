@@ -841,7 +841,7 @@ final class TurnoverQCWindow: NSWindowController, NSWindowDelegate, NSOutlineVie
     private func doRenames(_ items: [(path: String, name: String)]) {
         let root = self.root
         runFix("Renaming") { [weak self] in
-            let r = self?.renameAll(items, root: root) ?? ([], nil)
+            let r: (errors: [String], newRoot: String?) = self?.renameAll(items, root: root) ?? (errors: [], newRoot: nil)
             if let nr = r.newRoot { DispatchQueue.main.sync { self?.jobMoved(to: nr) } }
             if r.errors.isEmpty { return nil }
             return "Some items could not be renamed (nothing else was changed):\n\n" + r.errors.prefix(10).joined(separator: "\n")
