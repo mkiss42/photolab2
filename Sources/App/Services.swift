@@ -5,7 +5,7 @@ import AppKit
 import CoreServices
 
 enum App {
-    static let version = "1.0.0-alpha.58"   // must match VERSION (the build checks: E-BUILD-14)
+    static let version = "1.0.0-alpha.59"   // must match VERSION (the build checks: E-BUILD-14)
     static var files: AppFiles!
     static var log: Log!
     static var ops: FileOperations!
@@ -36,7 +36,9 @@ enum App {
             Paths.join(NSHomeDirectory(), "Library/Application Support/HomeTools/module-data/local.hometools.file-router"):
                 ["settings.json", "automatic-zones.json", "history.jsonl"],
             // alpha.56: BinderDrop's settings and its page list / binders (shared with the BinderDrop app)
-            Paths.join(NSHomeDirectory(), "Library/Application Support/BinderDrop"): ["settings.json", "state.json"]]
+            Paths.join(NSHomeDirectory(), "Library/Application Support/BinderDrop"): ["settings.json", "state.json"],
+            // alpha.59: Turnover QC's Paperwork templates folder (the Job Paperwork Generator's setting, shared)
+            Paths.join(NSHomeDirectory(), "Library/Application Support/Job Paperwork Generator"): ["settings.json"]]
         log = Log(files: files)
         Log.shared = log
         let platform = DarwinPlatform()

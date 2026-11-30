@@ -42,15 +42,23 @@ final class TQCStartWindow: NSWindowController {
         choose.frame.origin = NSPoint(x: 460 - 20 - choose.frame.width, y: 18)
         choose.keyEquivalent = "\r"
         w.contentView?.addSubview(choose)
+        let paper = NSButton(title: "Paperwork\u{2026}", target: self, action: #selector(paperwork(_:)))
+        paper.bezelStyle = .rounded
+        paper.sizeToFit()
+        paper.frame.origin = NSPoint(x: choose.frame.minX - 8 - paper.frame.width, y: 18)
+        w.contentView?.addSubview(paper)
         let hint = NSTextField(labelWithString: "Settings: shared with the Turnover QC app on this Mac")
         hint.font = NSFont.systemFont(ofSize: 11)
         hint.textColor = NSColor.secondaryLabelColor
-        hint.frame = NSRect(x: 20, y: 22, width: 300, height: 16)
+        hint.frame = NSRect(x: 20, y: 22, width: max(80, paper.frame.minX - 28), height: 16)
+        hint.lineBreakMode = .byTruncatingTail
         w.contentView?.addSubview(hint)
         w.center()
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    @objc private func paperwork(_ sender: Any?) { TQCPaperworkWindow.show(loading: nil) }
 
     @objc private func choose(_ sender: Any?) {
         let p = NSOpenPanel()
@@ -69,6 +77,9 @@ final class TQCStartWindow: NSWindowController {
 /// "Drop a job folder here".
 final class TQCDropView: NSView {
     var onDrop: (([String]) -> Void)?
+    var onClick: (() -> Void)?
+    var title = "Drop a job folder here" { didSet { needsDisplay = true } }
+    var subtitle = "from PhotoLab or the Finder \u{2014} or a picture inside one" { didSet { needsDisplay = true } }
     private var hot = false { didSet { needsDisplay = true } }
 
     override init(frame: NSRect) {
@@ -85,8 +96,8 @@ final class TQCDropView: NSView {
         (hot ? NSColor.keyboardFocusIndicatorColor : NSColor.tertiaryLabelColor).setStroke()
         if hot { NSColor.keyboardFocusIndicatorColor.withAlphaComponent(0.08).setFill(); path.fill() }
         path.stroke()
-        let title = "Drop a job folder here" as NSString
-        let sub = "from PhotoLab or the Finder \u{2014} or a picture inside one" as NSString
+        let title = self.title as NSString
+        let sub = self.subtitle as NSString
         let ta: [NSAttributedString.Key: Any] = [.font: NSFont.boldSystemFont(ofSize: 15), .foregroundColor: NSColor.labelColor]
         let sa: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 12), .foregroundColor: NSColor.secondaryLabelColor]
         let ts = title.size(withAttributes: ta), ss = sub.size(withAttributes: sa)
@@ -107,6 +118,7 @@ final class TQCDropView: NSView {
         return hot ? .generic : []
     }
     override func draggingExited(_ sender: NSDraggingInfo?) { hot = false }
+    override func mouseUp(with event: NSEvent) { onClick?() }
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
         hot = false
         let p = paths(sender)

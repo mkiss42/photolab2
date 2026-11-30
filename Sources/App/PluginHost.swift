@@ -535,6 +535,37 @@ final class PluginProcess {
             }
             reply(id, ["ok": true])
 
+        case "host.files.writeNew":
+            // alpha.59 (Turnover QC's paperwork PDF): new content saved as a new file - temporary name,
+            // read back, then put in place (FileOperations.writeNewFile, never overwrites). replace: an
+            // older file of that name goes to the Trash once the new one is in place; where there is no
+            // Trash the new one keeps a free name ("name 2.pdf") and the answer says so.
+            guard let folder = params["folder"] as? String, let name = params["name"] as? String, usable(folder),
+                let b64 = params["data"] as? String, let data = Data(base64Encoded: b64), FileOperations.nameProblem(name) == nil else {
+                fail(id, PluginProtocol.Code.refused, "not a file a plugin may save"); return
+            }
+            do {
+                try App.ops.ensureFolders(folder)
+                var (path, _) = try App.ops.writeNewFile(data, in: folder, name: name)
+                var note = ""
+                let target = Paths.join(folder, name)
+                if (params["replace"] as? NSNumber)?.boolValue == true, path != target, Sys.exists(target) {
+                    if App.ops.hasTrash(folder) {
+                        let t = App.ops.trash([target])
+                        if t.failed.isEmpty, !Sys.exists(target) {
+                            path = try App.ops.rename(path, to: name).0
+                        } else {
+                            note = "The earlier \(name) could not be put in the Trash, so the new one is \(Paths.lastComponent(path))."
+                        }
+                    } else {
+                        note = "An earlier \(name) is there and this volume has no Trash, so the new one is \(Paths.lastComponent(path))."
+                    }
+                }
+                reply(id, ["path": path, "note": note])
+            } catch {
+                fail(id, PluginProtocol.Code.failed, (error as? FileOpError)?.description ?? "\(error)")
+            }
+
         case "host.files.moveTo":
             // alpha.56 (BinderDrop): an earlier version moved aside ("z_Previous Versions"), or back where it was:
             // into `folder` (made if missing) as `name`, a free name ("name 2") if taken. Never overwrites.

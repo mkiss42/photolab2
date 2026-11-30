@@ -231,11 +231,12 @@ final class TurnoverQCWindow: NSWindowController, NSWindowDelegate, NSOutlineVie
         rescanButton = NSButton(title: "Rescan", target: self, action: #selector(rescan(_:)))
         stopButton = NSButton(title: "Stop", target: self, action: #selector(stop(_:)))
         let showJob = NSButton(title: "Show Job in PhotoLab", target: self, action: #selector(showJob(_:)))
+        let paperwork = NSButton(title: "Paperwork\u{2026}", target: self, action: #selector(openPaperwork(_:)))
         archiveButton = NSButton(title: "Prepare for Archive", target: self, action: #selector(prepareForArchive(_:)))
         archiveButton.isEnabled = false
         archiveButton.toolTip = "When everything is resolved: each raw's XMP sidecar is embedded into it and checked; then the sidecars and camera JPGs go to the Trash"
 
-        for v in [header, subtitle, countsLine, pill, leftScroll, detailScroll, progressBar, statusLine, rescanButton, stopButton, showJob, archiveButton] as [NSView] {
+        for v in [header, subtitle, countsLine, pill, leftScroll, detailScroll, progressBar, statusLine, rescanButton, stopButton, showJob, paperwork, archiveButton] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             content.addSubview(v)
         }
@@ -264,7 +265,9 @@ final class TurnoverQCWindow: NSWindowController, NSWindowDelegate, NSOutlineVie
             progressBar.centerYAnchor.constraint(equalTo: rescanButton.centerYAnchor),
             statusLine.leadingAnchor.constraint(equalTo: progressBar.trailingAnchor, constant: 10),
             statusLine.centerYAnchor.constraint(equalTo: rescanButton.centerYAnchor),
-            statusLine.trailingAnchor.constraint(lessThanOrEqualTo: showJob.leadingAnchor, constant: -10),
+            statusLine.trailingAnchor.constraint(lessThanOrEqualTo: paperwork.leadingAnchor, constant: -10),
+            paperwork.trailingAnchor.constraint(equalTo: showJob.leadingAnchor, constant: -8),
+            paperwork.centerYAnchor.constraint(equalTo: archiveButton.centerYAnchor),
             archiveButton.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -14),
             archiveButton.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -12),
             rescanButton.trailingAnchor.constraint(equalTo: archiveButton.leadingAnchor, constant: -8),
@@ -1192,6 +1195,11 @@ final class TurnoverQCWindow: NSWindowController, NSWindowDelegate, NSOutlineVie
 
     @objc private func showJob(_ sender: Any?) {
         PluginKit.shared.call("host.reveal", ["path": root]) { _ in }
+    }
+
+    /// alpha.59: this job's paperwork (the app's Paperwork tab).
+    @objc private func openPaperwork(_ sender: Any?) {
+        TQCPaperworkWindow.show(loading: root)
     }
 }
 

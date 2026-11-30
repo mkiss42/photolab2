@@ -53,6 +53,7 @@ enum TQCSelfTest {
         } else {
             check("T-TQC-7", "Prepare for Archive plan", false, "no scan")
         }
+        TQCPaperworkSelfTest.run(job: job, check: check)
         check("T-TQC-8", "nothing in the job changed (the plugin only reads)", listing() == before)
         print("PASSED \(passed) FAILED \(failed)")
         return failed == 0 ? 0 : 1

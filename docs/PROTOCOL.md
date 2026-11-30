@@ -98,6 +98,7 @@ The plugin may ask PhotoLab (host requests; PhotoLab answers on the plugin's std
 | `host.sharedText.append` | path, text | ok | only the files AppFiles.sharedTools names, in their folder |
 | `host.sharedText.write` | path, text | ok | (alpha.55) the same files, replaced whole: temporary name, read back, renamed over |
 | `host.files.makeFolders` | paths | ok | (alpha.55) made where missing; existing folders used as they are |
+| `host.files.writeNew` | folder, name, data (base64), replace | path, note | (alpha.59) a new file through FileOperations.writeNewFile (temporary name, read back, put in place; never overwrites); replace: the older file of that name goes to the Trash once the new one is in place (no Trash: the new one keeps "name 2", said in note) |
 | `host.files.moveTo` | path, folder, name | path | (alpha.56) into `folder` (made if missing) as `name`, or a free "name 2"; never overwrites (BinderDrop's earlier versions into "z_Previous Versions", and back on Undo) |
 | `host.files.copy` | sources, into, conflict (keepBoth / skip / replace) | done [{from, to}], skipped, failed, notes, cancelled | (alpha.55) PhotoLab's checked copy; progress events {call, bytes, total, files, filesTotal}; Replace sends the old item to the Trash, and where there is none PhotoLab asks before replacing files permanently (never a folder) |
 

@@ -1,5 +1,27 @@
 # Changes
 
+## 1.0.0-alpha.59 — Turnover QC plugin: Paperwork and Add to Dashboard
+
+- Turnover QC's Paperwork, as in the Turnover QC app: "Paperwork…" in the plugin's start window, or in a
+  job's window (that job is read straight away). Drop a job folder or its 02 Selects: the ten job-system
+  fields and the 3-star count, each with Copy; Generate Paperwork fills Turnover.pdf, Archive.pdf and
+  Alert.pdf from the same templates folder into one "<collection> - RF.pdf" in Downloads. Generating the
+  same job again puts the earlier PDF in the Trash (the app overwrote it).
+- Add to Dashboard and Copy for Bookmark work as in the app, with the same board address and suite login
+  (Tracking Board… in the Paperwork window = the app's Settings > Tracking board; shared with the app).
+- Export / import of the plugins' settings: done by Justin's alpha.57 (Export PhotoLab Data > "Plugins added
+  on this Mac, and their settings"), which also carries the templates folder setting now.
+
+Test checklist (5 minutes, on the iMac with Chrome and the templates):
+[ ] 1  Re-add the Turnover QC plugin from this disk image (Add Plugin > Replace). Turnover QC > Paperwork…:
+       the templates folder is the app's and the pill says "Templates ready".
+[ ] 2  Drop a finished job: the ten fields and the 3-star count match what the app shows for it.
+[ ] 3  Generate Paperwork: the PDF is in Downloads; Open PDF: the three pages are filled. Generate again:
+       still one PDF (the earlier one is in the Trash).
+[ ] 4  Add to Dashboard: Chrome's board opens ADD NEW with the ten fields filled (Always Allow if macOS
+       asks about the Keychain). Don't click Apply unless it's a real job.
+[ ] 5  A job's window (QC) > Paperwork…: that job is read without dropping it.
+
 ## 1.0.0-alpha.58 — lab network 1 (P20): one face database for the lab, change notices between Macs
 
 - Window > Lab Network: tick "Take part in the lab network" and type the lab code (the same on every
