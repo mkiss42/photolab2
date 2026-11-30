@@ -239,6 +239,91 @@ final class FaceSelfTest {
         check("T-FACE-26", "unknown faces grouped by person (3 of one, 2 of another, 1 stranger)",
               cs.map { $0.members } == [[0, 2, 3], [1, 4], [5]], "\(cs.map { $0.members })")
 
+        // ---- alpha.58 (P20): the lab network.
+        check("T-FACE-27", "lab network: SHA-256 and HMAC give the standard test vectors",
+              LabHash.hex(LabHash.sha256(Array("abc".utf8))) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+                && LabHash.hex(LabHash.sha256([])) == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+                && LabHash.hex(LabHash.sha256(Array("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq".utf8))) == "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"
+                && LabHash.hex(LabHash.hmac(key: Array("Jefe".utf8), Array("what do ya want for nothing?".utf8))) == "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
+                && LabHash.hex(LabHash.hmac(key: [UInt8](repeating: 0xaa, count: 131), Array("Test Using Larger Than Block-Size Key - Hash Key First".utf8))) == "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54")
+        // Two Macs' face databases, kept the same through a real server on this Mac (any free port).
+        let lab1 = FaceDB(path: Paths.join(dir, "lab1.sqlite"), origin: "MAC-LAB-1", files: files)
+        let lab2 = FaceDB(path: Paths.join(dir, "lab2.sqlite"), origin: "MAC-LAB-2", files: files)
+        var noticed = 0
+        lab1.onLocalChange = { noticed += 1 }
+        let la = randomVector(&seed), lb = randomVector(&seed)
+        lab1.addFace(person: "Cleo Example", vector: la, source: "test")
+        lab2.addFace(person: "cleo example", vector: near(la, &seed, 0.3), source: "test")      // named on both at once
+        lab2.addFace(person: "Dan Example", vector: lb, source: "test")
+        let srv = LabServer(identity: LabIdentity(id: "MAC-LAB-1", name: "One", code: "lab secret"))
+        srv.handler = { m, p, _, _ in
+            guard m == "changes.since" else { return m == "changes.notify" ? [:] : nil }
+            var have: [String: Int] = [:]
+            for (k, v) in p["have"] as? [String: Any] ?? [:] { have[k] = (v as? NSNumber)?.intValue ?? 0 }
+            let r = lab1.records(after: have, limit: p["limit"] as? Int ?? 500)
+            return ["records": r.records, "more": r.more]
+        }
+        if srv.start(port: 0) {
+            let me2 = LabIdentity(id: "MAC-LAB-2", name: "Two", code: "lab secret")
+            let wrong = LabClient.call(host: "127.0.0.1", port: srv.port, me: LabIdentity(id: "MAC-X", name: "X", code: "guess"), method: "changes.since")
+            let unknown = LabClient.call(host: "127.0.0.1", port: srv.port, me: me2, method: "files.delete")
+            var wrongOK = false, unknownOK = false
+            if case .failed(let w) = wrong { wrongOK = w == "code" }
+            if case .failed(let w) = unknown { unknownOK = w == "unknown method" }
+            check("T-FACE-28", "lab network: nothing is answered without the lab code; unknown requests are refused",
+                  wrongOK && unknownOK && srv.refused == 1, "\(wrong) \(unknown)")
+            // Pull in rounds of 1 record (paging), then both ways.
+            var rounds = 0, got = 0
+            while rounds < 20 {
+                rounds += 1
+                guard case .ok(let r, let pid, _) = LabClient.call(host: "127.0.0.1", port: srv.port, me: me2, method: "changes.since",
+                                                                   params: ["have": lab2.heads(), "limit": 1]), pid == "MAC-LAB-1" else { break }
+                got += lab2.merge(records: r["records"] as? [[String: Any]] ?? [])
+                if !(r["more"] as? Bool ?? false) { break }
+            }
+            let back = lab2.records(after: lab1.heads(), limit: 500)
+            _ = lab1.merge(records: back.records)
+            lab1.mergeSameNames()
+            lab2.mergeSameNames()
+            _ = lab2.merge(records: lab1.records(after: lab2.heads(), limit: 500).records)
+            _ = lab1.merge(records: lab2.records(after: lab1.heads(), limit: 500).records)
+            let names1 = lab1.livePeople.map { "\($0.name):\($0.faceCount)" }, names2 = lab2.livePeople.map { "\($0.name):\($0.faceCount)" }
+            let m2 = lab2.match(near(la, &seed, 0.2))
+            check("T-FACE-29", "lab network: two Macs end up with the same people and faces; one name named on both at once is one person",
+                  got == 2 && names1 == names2 && names1.count == 2 && names1.contains("Dan Example:1") && m2.isMatch && lab1.heads() == lab2.heads()
+                    && noticed >= 2, "got \(got) / \(names1) / \(names2) / noticed \(noticed)")
+            srv.stop()
+        } else {
+            check("T-FACE-28", "lab network: test server started", false)
+        }
+        // Newest rename wins, whichever arrives last.
+        if let cleo = lab1.person(named: "Cleo Example")?.id {
+            lab1.renamePerson(cleo, to: "Cleo Old")
+            usleep(5000)
+            lab2.renamePerson(cleo, to: "Cleo New")
+            _ = lab1.merge(records: lab2.records(after: lab1.heads(), limit: 500).records)
+            _ = lab2.merge(records: lab1.records(after: lab2.heads(), limit: 500).records)
+            let again = FaceDB(path: Paths.join(dir, "lab2.sqlite"), origin: "MAC-LAB-2", files: files)
+            check("T-FACE-30", "lab network: the newest rename wins on both Macs (and after reopening)",
+                  lab1.people[cleo]?.name == "Cleo New" && lab2.people[cleo]?.name == "Cleo New" && again.people[cleo]?.name == "Cleo New",
+                  "\(lab1.people[cleo]?.name ?? "-") \(lab2.people[cleo]?.name ?? "-") \(again.people[cleo]?.name ?? "-")")
+        }
+        // The same share on two Macs: mounted under other names, by name or address, or one folder deeper.
+        let macA = [VolumeRecord(name: "Shoots", path: "/Volumes/Shoots", isLocal: false, isRoot: false, isRemovable: false,
+                                 remountURL: "smb://fileserver.local/Shoots", source: "//anna@fileserver._smb._tcp.local/Shoots")]
+        let macB = [VolumeRecord(name: "Shoots-1", path: "/Volumes/Shoots-1", isLocal: false, isRoot: false, isRemovable: false,
+                                 remountURL: "smb://10.0.0.5/Shoots", source: "//bob@10.0.0.5/Shoots"),
+                    VolumeRecord(name: "Job", path: "/Volumes/Job", isLocal: false, isRoot: false, isRemovable: false,
+                                 remountURL: nil, source: "//bob@fileserver/Work/Job"),
+                    VolumeRecord(name: "Disk", path: "/Volumes/Disk", isLocal: true, isRoot: false, isRemovable: true, remountURL: nil)]
+        let sp = LabSharePath.from("/Volumes/Shoots/2026/Day 1/A_0001.CR3", volumes: macA)
+        let deep = LabSharePath(host: "fileserver", share: "Work", rel: "Job/Edit/B.jpg")
+        check("T-FACE-31", "lab network: a picture on a share is found under the other Mac's own mount (never a local disk; no '..')",
+              sp?.local(volumes: macB) == "/Volumes/Shoots-1/2026/Day 1/A_0001.CR3" && deep.local(volumes: macB) == "/Volumes/Job/Edit/B.jpg"
+                && LabSharePath.from("/Volumes/Disk/x.jpg", volumes: macB) == nil
+                && LabSharePath(["host": "h", "share": "Shoots", "rel": "../etc"]) == nil,
+              "\(sp?.local(volumes: macB) ?? "-") \(deep.local(volumes: macB) ?? "-")")
+
         // ---- Export / Import PhotoLab Data.
         let local: [String: Any] = ["ingest.presets": ["A": 1], "photoSort": "name", "faces.origin": "MAC-ONE", "NSWindow Frame X": "1 2 3 4"]
         let imported: [String: Any] = ["ingest.presets": ["A": 2], "photoSort": "name", "goodbye.mark": 8, "faces.origin": "MAC-TWO",

@@ -30,6 +30,30 @@ expires. Error codes: `E-NET-n` (peer), `E-PLUGIN-n` (plugin).
 
 Server-side writes go through FileOperations like local ones (CLAUDE.md rule 3).
 
+### As built (1.0.0-alpha.58, protocol 1): Sources/Core/LabNet.swift
+
+Simpler than the draft above, same pieces: one short TCP connection per request (port 51844, any
+free port if taken), nothing kept open. Frames as above (4-byte length + JSON).
+
+1. server -> client: `{"hello": {protocol, id, name, nonce}}`
+2. client -> server: `{"hello": {...its own...}, "proof": HMAC(code, server nonce + "|" + client id),
+   "method", "params"}` - a wrong proof gets `{"error": "code"}` and nothing else; another protocol
+   gets `{"error": "protocol"}`.
+3. server -> client: `{"proof": HMAC(code, client nonce + "|" + server id), "result"}` or
+   `{"proof", "error": "unknown method"}`; the client trusts nothing without the proof.
+
+HMAC is HMAC-SHA-256, hex. Bonjour TXT: `id`, `v` (protocol). The `id` is the Mac's face-record origin.
+
+| Method | Params | Result |
+|---|---|---|
+| `changes.since` | have {origin: newest seq seen}, limit (1-2000) | records (face records, oldest first per origin), more |
+| `changes.notify` | - | {} ; the receiver then asks `changes.since` |
+| `files.changed` | files [{host, share, rel, old [size, mtime], new [size, mtime]}], folders [{host, share, rel}] | counts mapped |
+
+`host` / `share` / `rel`: the server and share path the volume was mounted from (share may include
+the folder it was mounted at) and the path below the mount; the receiver maps it to its own mount
+(same server, else the only volume with that share). `rel` never contains `..`.
+
 ## 2. Plugin protocol (PhotoLab -> plugin process, PLAN.md section 9)
 
 - PhotoLab starts the plugin program and talks on its stdin/stdout: one JSON object per line

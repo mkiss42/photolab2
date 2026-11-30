@@ -19,6 +19,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Archives.setup()                   // 1.0.0-alpha.22: Find Anything's indexes in the sidebar (read-only)
         IngestManager.shared.startWatching() // PhotoLab: Auto-ingest when a card is inserted (if it is on)
         Faces.shared.registerHotKey()        // PhotoLab P22: Identify from Screen, Ctrl-Option-Cmd-F
+        LabNetwork.shared.apply()            // alpha.58 (P20): the lab network, if a lab code is set
         _ = App.launched
         // 0.17.1: keep what happened if Find ever stops unexpectedly; offer last time's report.
         let pending = Paths.join(App.files.logsDir, "crash-pending.txt")
@@ -940,6 +941,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         win.addItem(NSMenuItem.separator())
         // 0.16: named workspaces (saved sets of windows).
         win.addItem(item("Copies and Copy Queue", #selector(showCopyQueue(_:)), "", [], target: self))
+        win.addItem(item("Lab Network", #selector(showLabNetwork(_:)), "", [], target: self))
         // PhotoLab: how copy progress shows (the small panel, or Find's Copies window opening by itself).
         let prog = NSMenuItem(title: "Copy Progress", action: nil, keyEquivalent: "")
         let progMenu = NSMenu()
@@ -1016,6 +1018,7 @@ extension AppDelegate: NSMenuDelegate {
     }
 
     @objc func showCopyQueue(_ sender: Any?) { CopyQueueWindowController.show() }
+    @objc func showLabNetwork(_ sender: Any?) { LabNetworkWindow.show() }
 
     @objc func setProgressStyle(_ sender: NSMenuItem) {
         guard let v = sender.representedObject as? String else { return }

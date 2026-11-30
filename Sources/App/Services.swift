@@ -5,7 +5,7 @@ import AppKit
 import CoreServices
 
 enum App {
-    static let version = "1.0.0-alpha.57"   // must match VERSION (the build checks: E-BUILD-14)
+    static let version = "1.0.0-alpha.58"   // must match VERSION (the build checks: E-BUILD-14)
     static var files: AppFiles!
     static var log: Log!
     static var ops: FileOperations!
@@ -81,6 +81,7 @@ enum App {
         FileOperations.metadataRewritten = { path, old, new in
             App.thumbs?.restamp(path: path, keys: [256, 512, 768, 1024].map { path + "|\($0)" }, from: old, to: new)
             App.previews?.restamp(path: path, keys: [path], from: old, to: new)
+            LabNetwork.shared.noteRewritten(path, old: old, new: new)      // alpha.58: the other Macs too
         }
         BulkLister.install()   // fast folder listing (getattrlistbulk); readdir + lstat if it can't be used
         indexes = IndexStore(files: files, folder: Paths.join(files.supportDir, "Indexes"))

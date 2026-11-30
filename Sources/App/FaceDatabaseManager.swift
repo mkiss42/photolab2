@@ -48,6 +48,10 @@ final class FaceDatabaseManager: NSWindowController, NSWindowDelegate, NSTableVi
         build()
         if !w.setFrameUsingName("PhotoLabFaceDBManager") { w.center() }
         w.setFrameAutosaveName("PhotoLabFaceDBManager")
+        // alpha.58: names from another Mac of the lab network show up while the window is open.
+        NotificationCenter.default.addObserver(forName: .photoLabFacesChanged, object: nil, queue: .main) { [weak self] _ in
+            if self?.window?.isVisible == true { self?.reload() }
+        }
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }

@@ -21,6 +21,9 @@ struct FacePerson {
     var deleted = false
     var mergedInto: String?
     var faceCount = 0
+    /// alpha.58 (P20): the clock of the name in use; a rename with an older clock (from a Mac that
+    /// was offline) is kept in the log but does not win.
+    var nameHLC = ""
 }
 
 struct FaceRecord {
@@ -68,6 +71,9 @@ final class FaceDB {
     private var owners: [String] = []
     private var dirty = true
     var margin: Float = 0                       // 0 = the face tool's rule only
+    /// alpha.58 (P20): called (on the changing thread, lock held) after this Mac made a record, so the
+    /// lab network can tell the other PhotoLabs.
+    var onLocalChange: (() -> Void)?
 
     /// files nil: in memory only (tests).
     init(path: String, origin: String, files: AppFiles?) {
@@ -148,15 +154,20 @@ final class FaceDB {
         CREATE INDEX IF NOT EXISTS faces_person ON faces (person);
         INSERT OR IGNORE INTO meta VALUES ('format', '\(FaceDB.formatVersion)');
         """)
+        // alpha.58: the name's clock (newest rename wins); added to databases made before.
+        var has = false
+        run("PRAGMA table_info(people)") { s in if FaceDB.text(s, 1) == "name_hlc" { has = true } }
+        if !has { exec("ALTER TABLE people ADD COLUMN name_hlc TEXT") }
     }
 
     private func loadState() {
-        run("SELECT id, name, created, deleted, merged_into FROM people") { s in
+        run("SELECT id, name, created, deleted, merged_into, name_hlc FROM people") { s in
             let id = FaceDB.text(s, 0)
             var p = FacePerson(id: id, name: FaceDB.text(s, 1), created: sqlite3_column_double(s, 2))
             p.deleted = sqlite3_column_int(s, 3) != 0
             let m = FaceDB.text(s, 4)
             p.mergedInto = m.isEmpty ? nil : m
+            p.nameHLC = FaceDB.text(s, 5)
             self.people[id] = p
         }
         run("SELECT id, person, model, vector, source, box, score, added_by, added, confirmed, deleted FROM faces") { s in
@@ -187,7 +198,7 @@ final class FaceDB {
                 run("INSERT OR IGNORE INTO people (id, name, created) VALUES (?, ?, ?)", [id, p.name, p.created])
             }
         case "rename":
-            if let id = r["id"] as? String, let n = r["name"] as? String { run("UPDATE people SET name = ? WHERE id = ?", [n, id]) }
+            if let id = r["id"] as? String, let p = people[id] { run("UPDATE people SET name = ?, name_hlc = ? WHERE id = ?", [p.name, p.nameHLC, id]) }
         case "merge":
             if let from = r["from"] as? String, let into = r["into"] as? String {
                 run("UPDATE faces SET person = ? WHERE person = ?", [into, from])
@@ -257,7 +268,11 @@ final class FaceDB {
             if people[id] == nil { people[id] = FacePerson(id: id, name: name, created: at) }
         case "rename":
             guard let id = r["id"] as? String, let name = r["name"] as? String else { return false }
+            // Newest rename wins (hybrid logical clock), whatever order the records arrive in.
+            let hl = r["hlc"] as? String ?? ""
+            if let cur = people[id]?.nameHLC, !cur.isEmpty, hl <= cur { break }
             people[id]?.name = name
+            people[id]?.nameHLC = hl
         case "merge":
             guard let from = r["from"] as? String, let into = r["into"] as? String, from != into else { return false }
             for (k, f) in faces where f.person == from { faces[k]?.person = into }
@@ -309,6 +324,7 @@ final class FaceDB {
         exec("BEGIN")
         apply(r)
         exec("COMMIT")
+        onLocalChange?()
         return r
     }
 
@@ -382,6 +398,63 @@ final class FaceDB {
         exec("BEGIN")
         for r in records where apply(r) { n += 1 }
         exec("COMMIT")
+        return n
+    }
+
+    // MARK: Lab network (P20)
+
+    /// The newest record number seen from every Mac (origin -> seq).
+    func heads() -> [String: Int] {
+        lock.lock(); defer { lock.unlock() }
+        var out: [String: Int] = [:]
+        if h != nil {
+            run("SELECT origin, MAX(seq) FROM records GROUP BY origin") { s in out[FaceDB.text(s, 0)] = Int(sqlite3_column_int64(s, 1)) }
+        } else {
+            for r in memRecords { if let o = r["o"] as? String, let q = r["seq"] as? Int { out[o] = max(out[o] ?? 0, q) } }
+        }
+        return out
+    }
+
+    /// The records another Mac has not seen (it has `have`: origin -> newest seq), oldest first per
+    /// Mac, at most `limit`. Only Macs with something new are looked up (the primary key's index).
+    func records(after have: [String: Int], limit: Int) -> (records: [[String: Any]], more: Bool) {
+        let mine = heads()
+        lock.lock(); defer { lock.unlock() }
+        var out: [[String: Any]] = []
+        var more = false
+        for (o, top) in mine.sorted(by: { $0.key < $1.key }) where top > (have[o] ?? 0) {
+            let room = limit - out.count
+            if room <= 0 { more = true; break }
+            let from = have[o] ?? 0
+            if h != nil {
+                run("SELECT json FROM records WHERE origin = ? AND seq > ? ORDER BY seq LIMIT ?", [o, from, room + 1]) { s in
+                    if let r = (try? JSONSerialization.jsonObject(with: Data(FaceDB.text(s, 0).utf8))) as? [String: Any] { out.append(r) }
+                }
+            } else {
+                out += memRecords.filter { ($0["o"] as? String) == o && ($0["seq"] as? Int ?? 0) > from }
+                    .sorted { ($0["seq"] as? Int ?? 0) < ($1["seq"] as? Int ?? 0) }.prefix(room + 1)
+            }
+            if out.count > limit { out.removeLast(out.count - limit); more = true; break }
+        }
+        return (out, more)
+    }
+
+    /// Two Macs that named the same new person at the same time made two people of one name: all
+    /// but the one with the smallest id are merged into it. Every Mac picks the same one, so they
+    /// agree. Returns how many were merged.
+    @discardableResult
+    func mergeSameNames() -> Int {
+        lock.lock(); defer { lock.unlock() }
+        var groups: [String: [String]] = [:]
+        for p in people.values where !p.deleted { groups[p.name.lowercased(), default: []].append(p.id) }
+        var n = 0
+        for (_, ids) in groups where ids.count > 1 {
+            let keep = ids.min()!
+            for id in ids where id != keep {
+                record(["t": "merge", "from": id, "into": keep])
+                n += 1
+            }
+        }
         return n
     }
 

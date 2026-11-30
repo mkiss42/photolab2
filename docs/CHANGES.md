@@ -1,5 +1,32 @@
 # Changes
 
+## 1.0.0-alpha.58 — lab network 1 (P20): one face database for the lab, change notices between Macs
+
+- Window > Lab Network: tick "Take part in the lab network" and type the lab code (the same on every
+  Mac). Off until then; nothing answers on the network without the code, and the code itself never
+  crosses it (each side proves it knows it, HMAC-SHA-256). The window lists the other PhotoLabs found
+  (Bonjour) and their state: ok / wrong code / other version / unreachable.
+- The main face database is kept the same on every Mac: a name, face, rename, merge or delete made on
+  one Mac reaches the others within a second or two (a notice, then they ask for what they have not
+  seen); each Mac also asks every other once a minute in case a notice was lost - one small request,
+  no file reads. A person named on two Macs at once becomes one person; when two Macs rename the
+  same person, the newest rename wins everywhere. A road database (Database Manager) stays on its Mac.
+- Pictures on a share whose metadata PhotoLab rewrote (stars, labels, keywords, face tools, plugins):
+  the other Macs showing them re-read just those pictures' details and keep their thumbnails (same
+  pixels) instead of reading the folder and making thumbnails again. Folders changed by a drop or a
+  copy are re-read on the other Macs showing them. The share is found under each Mac's own mount
+  (other volume name, server by name or by address, mounted one folder deeper).
+- docs/PROTOCOL.md section 1 (as built); PLAN.md decision log "Lab network 1". Face Self-Test
+  T-FACE-27..31.
+
+Test checklist (5 minutes, two Macs on the same subnet, e.g. the 10.13 Mac and an arm64 one):
+[ ] 1  Both: Window > Lab Network, same code, tick. Each lists the other as "ok" within a few seconds.
+[ ] 2  Mac A: name a face (Faces window). Mac B: Database Manager open - the name appears within ~2 s.
+[ ] 3  Mac B: a wrong code - Mac A lists it as "wrong code"; nothing arrives either way. Put it back.
+[ ] 4  Both show the same share folder in a contact sheet. Mac A: give 3 pictures a star. Mac B: the
+       3 stars appear without the sheet reloading and without new thumbnails being made.
+[ ] 5  Mac A: drop a file into that folder. Mac B: it appears.
+
 ## 1.0.0-alpha.57 — plugins: one write queue, pictures refreshed one by one, PhotoLab hands them what it has
 
 Agreed with Justin:

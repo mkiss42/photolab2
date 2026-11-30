@@ -91,6 +91,8 @@ final class Faces: NSObject {
         dbLock.lock(); defer { dbLock.unlock() }
         if let x = dbStore { return x }
         let x = FaceDB(path: Faces.databasePath(databaseName), origin: origin, files: App.files)
+        // alpha.58 (P20): the main database is shared on the lab network.
+        if databaseName == "faces" { x.onLocalChange = { LabNetwork.shared.facesChanged() } }
         dbStore = x
         return x
     }
