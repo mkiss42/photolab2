@@ -78,6 +78,82 @@ final class LabNetwork: NSObject, NetServiceDelegate, NetServiceBrowserDelegate 
 
     var identity: LabIdentity { return LabIdentity(id: Faces.shared.origin, name: ArchiveSharing.computerName, code: code, port: port) }
 
+    // MARK: Server mode (P21): the Mac that hosts shared folders works for the others from its own disk
+
+    private static let serverKey = "lab.server"
+    private static let serverFoldersKey = "lab.serverFolders"
+    private static let serverShareKey = "lab.serverShare"         // 100 / 50 / 25 (% of the cores)
+    var serverOn: Bool {
+        get { return d.bool(forKey: LabNetwork.serverKey) }
+        set { d.set(newValue, forKey: LabNetwork.serverKey) }
+    }
+    /// Folders picked by hand (when `sharing -l` needs an administrator, or to add more).
+    var serverFolders: [String] {
+        get { return d.stringArray(forKey: LabNetwork.serverFoldersKey) ?? [] }
+        set { d.set(newValue, forKey: LabNetwork.serverFoldersKey) }
+    }
+    var serverPercent: Int {
+        get { let v = d.integer(forKey: LabNetwork.serverShareKey); return [100, 50, 25].contains(v) ? v : 50 }
+        set { d.set(newValue, forKey: LabNetwork.serverShareKey) }
+    }
+    /// At most this many pictures worked on for others at a time.
+    var serverWorkers: Int { return max(1, ProcessInfo.processInfo.activeProcessorCount * serverPercent / 100) }
+
+    private let servedLock = NSLock()
+    private var served: [ServedShare] = []
+    private(set) var sharingListWorked = false
+
+    /// The shares this Mac serves now (any thread); empty when server mode is off.
+    var servedShares: [ServedShare] { servedLock.lock(); defer { servedLock.unlock() }; return served }
+
+    /// Re-reads the shared folders (off the main thread): `sharing -l`, then the picked folders.
+    private func refreshServed() {
+        let on = isOn && serverOn
+        let picked = serverFolders
+        DispatchQueue.global(qos: .utility).async {
+            var list: [ServedShare] = []
+            var worked = false
+            if on {
+                if let out = LabNetwork.run("/usr/sbin/sharing", ["-l"], timeout: 5) {
+                    let found = ServedShares.parse(out).filter { Sys.exists($0.path) }
+                    worked = !found.isEmpty
+                    list = found
+                }
+                for s in ServedShares.fromFolders(picked) where !list.contains(where: { $0.name.lowercased() == s.name.lowercased() }) {
+                    list.append(s)
+                }
+            }
+            self.servedLock.lock()
+            let changed = list != self.served
+            self.served = list
+            self.servedLock.unlock()
+            DispatchQueue.main.async {
+                self.sharingListWorked = worked
+                if changed { App.log.info("LAB server mode: \(list.count) shared folder(s) served") }
+                self.post()
+            }
+        }
+    }
+
+    /// Runs a read-only system tool and returns what it printed (nil on failure or after `timeout`).
+    private static func run(_ tool: String, _ args: [String], timeout: Double) -> String? {
+        guard Sys.exists(tool) else { return nil }
+        let p = Process()
+        p.launchPath = tool
+        p.arguments = args
+        let out = Pipe()
+        p.standardOutput = out
+        p.standardError = FileHandle.nullDevice
+        do { try p.run() } catch { return nil }
+        let killer = DispatchWorkItem { if p.isRunning { p.terminate() } }
+        DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: killer)
+        let data = out.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
+        killer.cancel()
+        guard p.terminationStatus == 0 else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
     // MARK: Macs typed in (other subnets, where Bonjour does not reach)
 
     private static let typedKey = "lab.typedMacs"
@@ -167,6 +243,7 @@ final class LabNetwork: NSObject, NetServiceDelegate, NetServiceBrowserDelegate 
         browser.delegate = self
         browser.searchForServices(ofType: LabWire.bonjourType, inDomain: "local.")
         syncTyped()
+        refreshServed()
         if timer == nil {
             let t = Timer(timeInterval: 60, repeats: true) { [weak self] _ in self?.pullAll() }
             RunLoop.main.add(t, forMode: .common)
@@ -185,6 +262,7 @@ final class LabNetwork: NSObject, NetServiceDelegate, NetServiceBrowserDelegate 
         server?.stop()
         server = nil
         peers = [:]
+        refreshServed()
         App.log.info("LAB network off")
     }
 
@@ -430,7 +508,8 @@ final class LabNetwork: NSObject, NetServiceDelegate, NetServiceBrowserDelegate 
         case "ping":
             return [:]
         case "thumbs.have", "thumbs.get":
-            return LabThumbs.shared.answer(method, params, store: App.thumbs, volumes: VolumeRegistry.shared.volumes)
+            return LabThumbs.shared.answer(method, params, store: App.thumbs, volumes: VolumeRegistry.shared.volumes,
+                                           served: servedShares, workers: serverWorkers)
         default:
             return nil
         }
@@ -453,12 +532,15 @@ final class LabNetworkWindow: NSWindowController, NSWindowDelegate {
     private let onBox = NSButton(checkboxWithTitle: "Take part in the lab network", target: nil, action: nil)
     private let codeField = NSSecureTextField()
     private let typedField = NSTextField()
+    private let serverBox = NSButton(checkboxWithTitle: "Server mode: this Mac shares the lab's folders - it makes their thumbnails for the other Macs from its own disk", target: nil, action: nil)
+    private let serverShare = NSPopUpButton()
+    private let serverInfo = NSTextField(wrappingLabelWithString: "")
     private let status = NSTextField(labelWithString: "")
     private let list = NSTextField(labelWithString: "")
     private var observer: NSObjectProtocol?
 
     init() {
-        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 480, height: 440), styleMask: [.titled, .closable, .resizable],
+        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 560), styleMask: [.titled, .closable, .resizable],
                          backing: .buffered, defer: false)
         w.title = "Lab Network"
         w.isReleasedWhenClosed = false
@@ -489,7 +571,17 @@ final class LabNetworkWindow: NSWindowController, NSWindowDelegate {
         typedField.target = self
         typedField.action = #selector(applyChanges(_:))
         row.orientation = .horizontal
-        let stack = NSStackView(views: [intro, onBox, row, typedLabel, typedField, status, list])
+        serverBox.target = self
+        serverBox.action = #selector(applyChanges(_:))
+        serverShare.addItems(withTitles: ["Work for others: everything", "Work for others: half of this Mac", "Work for others: a quarter of this Mac"])
+        serverShare.target = self
+        serverShare.action = #selector(applyChanges(_:))
+        let addFolder = NSButton(title: "Add Shared Folder...", target: self, action: #selector(addServedFolder(_:)))
+        let clearFolders = NSButton(title: "Clear Added", target: self, action: #selector(clearServedFolders(_:)))
+        let serverRow = NSStackView(views: [serverShare, addFolder, clearFolders])
+        serverRow.orientation = .horizontal
+        serverInfo.textColor = .secondaryLabelColor
+        let stack = NSStackView(views: [intro, onBox, row, typedLabel, typedField, serverBox, serverRow, serverInfo, status, list])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 10
@@ -502,6 +594,7 @@ final class LabNetworkWindow: NSWindowController, NSWindowDelegate {
             intro.widthAnchor.constraint(equalTo: stack.widthAnchor),
             list.widthAnchor.constraint(equalTo: stack.widthAnchor),
             typedLabel.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            serverInfo.widthAnchor.constraint(equalTo: stack.widthAnchor),
             typedField.widthAnchor.constraint(equalTo: stack.widthAnchor),
             codeField.widthAnchor.constraint(greaterThanOrEqualToConstant: 200)])
     }
@@ -517,6 +610,8 @@ final class LabNetworkWindow: NSWindowController, NSWindowDelegate {
             return
         }
         lab.typedMacs = macs
+        lab.serverOn = serverBox.state == .on
+        lab.serverPercent = [100, 50, 25][max(0, min(2, serverShare.indexOfSelectedItem))]
         if onBox.state == .on && lab.code.isEmpty {
             onBox.state = .off
             status.stringValue = "Type the lab code first."
@@ -527,9 +622,31 @@ final class LabNetworkWindow: NSWindowController, NSWindowDelegate {
         refresh()
     }
 
+    @objc private func addServedFolder(_ sender: Any?) {
+        guard let f = FolderChooser.choose(title: "Shared Folder", prompt: "Add",
+                                           start: nil, message: "A folder this Mac shares over the network (File Sharing). Its share name is the folder's name.") else { return }
+        let lab = LabNetwork.shared
+        if !lab.serverFolders.contains(f) { lab.serverFolders.append(f) }
+        lab.apply()
+    }
+
+    @objc private func clearServedFolders(_ sender: Any?) {
+        LabNetwork.shared.serverFolders = []
+        LabNetwork.shared.apply()
+    }
+
     func refresh() {
         if typedField.currentEditor() == nil { typedField.stringValue = LabNetwork.shared.typedMacs.joined(separator: ", ") }
         let lab = LabNetwork.shared
+        serverBox.state = lab.serverOn ? .on : .off
+        serverShare.selectItem(at: [100, 50, 25].firstIndex(of: lab.serverPercent) ?? 1)
+        if lab.serverOn && lab.isOn {
+            let sh = lab.servedShares
+            serverInfo.stringValue = (sh.isEmpty ? "No shared folders known yet." : "Serving: " + sh.map { $0.name }.joined(separator: ", ") + ".")
+                + (lab.sharingListWorked ? "" : " (macOS did not list this Mac's shared folders - it may need an administrator; add them with Add Shared Folder.)")
+        } else {
+            serverInfo.stringValue = "Turn on only on the Mac whose disks the lab's shares are."
+        }
         onBox.state = lab.isOn ? .on : .off
         codeField.placeholderString = lab.code.isEmpty ? "the same on every Mac of the lab" : "set (type to change)"
         if !lab.isOn {

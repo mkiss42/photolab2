@@ -1,5 +1,28 @@
 # Changes
 
+## 1.0.0-alpha.64 — server mode 1 (P21): the Mac that hosts the shares makes their thumbnails
+
+- Window > Lab Network > Server mode, on the Mac whose disks the lab's shares are (off by default).
+  The other Macs then get the thumbnails of those shares from it: it makes them from its own disk
+  (a fast local read) instead of every Mac reading the pictures over the network. Thumbnails another
+  Mac already has still come from that Mac's cache, as in alpha.62.
+- Which folders: what macOS lists as shared (File Sharing; this may need an administrator - the
+  window says so), plus folders added with "Add Shared Folder..." (share name = the folder's name).
+- "Work for others": everything / half / a quarter of that Mac (pictures made at once), always at
+  low priority, so the person at that Mac keeps working.
+- The server Mac checks that it is the same file (same size, same date within the network's
+  rounding) before making anything. It writes nothing anywhere but its own thumbnail cache.
+- A Mac that sends a batch only partly (busy, or time up) no longer makes the asking Mac give up the
+  rest. Face Self-Test T-FACE-35.
+
+Test checklist (5 minutes; the Mac hosting a share + another Mac):
+[ ] 1  Host Mac: Window > Lab Network, tick Server mode. "Serving: ..." lists its shares (or use
+       Add Shared Folder... and pick the shared folder).
+[ ] 2  Other Mac: open a folder of that share no Mac has opened before. Thumbnails appear; its log
+       has "LAB thumbs: N of M from other Macs" with N about M.
+[ ] 3  Host Mac: keep working in PhotoLab meanwhile (scroll a contact sheet) - it stays smooth.
+[ ] 4  Set "a quarter" and repeat on another new folder: slower to fill on the other Mac, still fine.
+
 ## 1.0.0-alpha.63 — lab network: Macs typed in (other parts of the network)
 
 - Window > Lab Network has a field for Macs that are not found by themselves (another subnet:

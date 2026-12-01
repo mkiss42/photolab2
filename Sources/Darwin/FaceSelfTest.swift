@@ -352,6 +352,7 @@ final class FaceSelfTest {
                 && LabSharePath(["host": "h", "share": "Shoots", "rel": "../etc"]) == nil,
               "\(sp?.local(volumes: macB) ?? "-") \(deep.local(volumes: macB) ?? "-")")
 
+        func tcache2() -> PreviewCache { return PreviewCache(files: files, limitBytes: 1 << 20, folder: "LabThumbsTest2") }
         // alpha.62: shared thumbnails - answered from the cache only, same size or bigger, safe names.
         let tcache = PreviewCache(files: files, limitBytes: 1 << 20, folder: "LabThumbsTest")
         let jpg = Data([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 0xff, 0xd9])
@@ -367,6 +368,32 @@ final class FaceSelfTest {
               h256.count == 1 && h256[0] == [0, 512] && h768.isEmpty && tget.count == 1 && tdata == jpg,
               "\(h256) \(h768) \(tget.count)")
         _ = tcache.clear()
+
+        // alpha.64 (P21): server mode - the shares this Mac serves, and thumbnails made here for others.
+        let sharingOut = "List of Share Points\nname:\t\tShoots\npath:\t\t/Volumes/Drive/Shoots\n\tafp:\t{\n\t\tname:\tShoots\n\t\tshared:\t1\n\t}\n\tsmb:\t{\n\t\tname:\tShoots SMB\n\t\tshared:\t1\n\t}\n\nname:\t\tPublic\npath:\t\t/Users/someone/Public\n\tsmb:\t{\n\t\tname:\tPublic\n\t\tshared:\t0\n\t}\n\nname:\t\tWork\npath:\t\t/Volumes/Drive/Work\n"
+        let parsed = ServedShares.parse(sharingOut)
+        let servedRoot = Paths.join(dir, "served")
+        _ = files.makeDir(Paths.join(servedRoot, "Shoots/2026"))
+        _ = files.writeText("picture", to: Paths.join(servedRoot, "Shoots/2026/X.jpg"))
+        var se: Int32 = 0
+        let xst = Sys.lstatInfo(Paths.join(servedRoot, "Shoots/2026/X.jpg"), &se)
+        let shares = [ServedShare(name: "Shoots", path: Paths.join(servedRoot, "Shoots"))]
+        let sfolder = LabSharePath(host: "any-name", share: "shoots", rel: "2026").dict
+        let sx = Double(xst?.size ?? 0), sm = xst?.modified ?? 0
+        let sitems: [[Any]] = [["X.jpg", sx, sm + 0.0004], ["X.jpg", sx + 1, sm], ["../X.jpg", sx, sm], ["Gone.jpg", 1.0, 1.0]]
+        var madeFor: [String] = []
+        let fakeMake: (String, Int, Int64, Double) -> Data? = { p, px, _, _ in madeFor.append("\(Paths.lastComponent(p))|\(px)"); return Data("made".utf8) }
+        let sh = LabThumbs.shared.answer("thumbs.have", ["folder": sfolder, "px": 300, "items": sitems], store: tcache2(), volumes: [],
+                                         served: shares, workers: 1, make: fakeMake)?["have"] as? [[Int]] ?? []
+        let sg = LabThumbs.shared.answer("thumbs.get", ["folder": sfolder, "items": sitems.map { $0 + [512] }], store: tcache2(), volumes: [],
+                                         served: shares, workers: 1, make: fakeMake)?["thumbs"] as? [[Any]] ?? []
+        check("T-FACE-35", "server mode: shares read from 'sharing -l' (SMB name, not unshared ones); a served folder's thumbnails are made here only for the same file",
+              parsed == [ServedShare(name: "Shoots SMB", path: "/Volumes/Drive/Shoots"), ServedShare(name: "Work", path: "/Volumes/Drive/Work")]
+                && ServedShares.local(LabSharePath(host: "h", share: "SHOOTS", rel: "2026/X.jpg"), in: shares) == Paths.join(servedRoot, "Shoots/2026/X.jpg")
+                && ServedShares.local(LabSharePath(host: "h", share: "Other", rel: ""), in: shares) == nil
+                && sh == [[0, 512]] && sg.count == 1 && (sg.first?[0] as? Int) == 0
+                && (sg.first?[1] as? String).flatMap { Data(base64Encoded: $0) } == Data("made".utf8) && madeFor == ["X.jpg|512"],
+              "\(parsed) / \(sh) / \(sg.count) / \(madeFor)")
 
         // ---- Export / Import PhotoLab Data.
         let local: [String: Any] = ["ingest.presets": ["A": 1], "photoSort": "name", "faces.origin": "MAC-ONE", "NSWindow Frame X": "1 2 3 4"]

@@ -120,7 +120,7 @@ final class LabThumbs {
                 for p in stored { state.expected.remove(p) }
                 cond.broadcast()
                 cond.unlock()
-                if stored.count < part.count { break }       // that Mac lost some meanwhile: the rest are made here
+                if stored.isEmpty { break }      // that Mac has nothing more for us: the rest are made here
             }
         }
         App.log.info("LAB thumbs: \(got) of \(items.count) from other Macs (no share reads for those)")
@@ -149,9 +149,17 @@ final class LabThumbs {
     // MARK: Answering (another Mac asks; worker thread)
 
     /// Local cache only; never the share.
-    func answer(_ method: String, _ params: [String: Any], store: PreviewCache?, volumes: [VolumeRecord]) -> [String: Any]? {
-        guard let store = store, let fd = params["folder"] as? [String: Any], let sp = LabSharePath(fd),
-            let folder = sp.local(volumes: volumes) else { return method.hasPrefix("thumbs.") ? ["have": [], "thumbs": []] : nil }
+    func answer(_ method: String, _ params: [String: Any], store: PreviewCache?, volumes: [VolumeRecord],
+                served: [ServedShare] = [], workers: Int = 1,
+                make: (String, Int, Int64, Double) -> Data? = LabThumbs.makeHere) -> [String: Any]? {
+        guard let store = store, let fd = params["folder"] as? [String: Any], let sp = LabSharePath(fd) else {
+            return method.hasPrefix("thumbs.") ? ["have": [], "thumbs": []] : nil
+        }
+        // Server mode: a folder this Mac shares - its thumbnails are made here from its own disk.
+        if let here = ServedShares.local(sp, in: served) {
+            return serve(method, params, folder: here, workers: workers, make: make)
+        }
+        guard let folder = sp.local(volumes: volumes) else { return ["have": [], "thumbs": []] }
         func item(_ a: [Any]) -> (path: String, size: Int64, modified: Double)? {
             guard a.count >= 3, let n = a[0] as? String, !n.isEmpty, !n.contains("/"), n != "..",
                 let s = (a[1] as? NSNumber)?.int64Value, let m = (a[2] as? NSNumber)?.doubleValue else { return nil }
@@ -181,5 +189,80 @@ final class LabThumbs {
         default:
             return nil
         }
+    }
+
+    // MARK: Server mode (P21)
+
+    /// Pictures made for others at once, over all requests (set from the server-mode share).
+    private static var slots = DispatchSemaphore(value: 1)
+    private static var slotCount = 1
+    private static let slotLock = NSLock()
+
+    private static func setSlots(_ n: Int) {
+        slotLock.lock(); defer { slotLock.unlock() }
+        if n != slotCount { slots = DispatchSemaphore(value: n); slotCount = n }
+    }
+
+    /// The thumbnail of a picture on this Mac's own disk, from this Mac's cache or made now (JPEG).
+    static func makeHere(_ path: String, _ px: Int, _ size: Int64, _ modified: Double) -> Data? {
+        guard let store = App.thumbs else { return nil }
+        if let d = store.get(path: path + "|\(px)", size: size, modified: modified) { return d }
+        _ = ImageMeta.thumbnail(path: path, maxPixels: px, size: size, modified: modified)
+        return store.get(path: path + "|\(px)", size: size, modified: modified)
+    }
+
+    private func serve(_ method: String, _ params: [String: Any], folder: String, workers: Int,
+                       make: (String, Int, Int64, Double) -> Data?) -> [String: Any] {
+        // The file here must be the one the other Mac sees (same size; date within SMB's rounding).
+        func here(_ a: [Any]) -> (path: String, size: Int64, modified: Double)? {
+            guard a.count >= 3, let n = a[0] as? String, !n.isEmpty, !n.contains("/"), n != "..",
+                let s = (a[1] as? NSNumber)?.int64Value, let m = (a[2] as? NSNumber)?.doubleValue else { return nil }
+            let p = folder + "/" + n
+            var e: Int32 = 0
+            guard let st = Sys.lstatInfo(p, &e), !st.isDirectory,
+                ServedShares.sameFile(size: s, modified: m, size: st.size, modified: st.modified) else { return nil }
+            return (p, st.size, st.modified)
+        }
+        if method == "thumbs.have" {
+            let px = params["px"] as? Int ?? 256
+            let p = LabThumbs.buckets.first { $0 >= px } ?? 1024
+            var have: [[Int]] = []
+            for (i, a) in (params["items"] as? [[Any]] ?? []).prefix(5000).enumerated() where here(a) != nil { have.append([i, p]) }
+            return ["have": have]
+        }
+        guard method == "thumbs.get" else { return [:] }
+        LabThumbs.setSlots(max(1, workers))
+        let items = Array((params["items"] as? [[Any]] ?? []).prefix(LabThumbs.chunk))
+        let deadline = Date().addingTimeInterval(6)          // the asking Mac waits 10 s at most
+        var made = [Data?](repeating: nil, count: items.count)
+        var next = 0, bytes = 0
+        let lock = NSLock()
+        LabThumbs.slotLock.lock(); let sem = LabThumbs.slots; LabThumbs.slotLock.unlock()
+        DispatchQueue.concurrentPerform(iterations: max(1, min(workers, items.count))) { _ in
+            while true {
+                lock.lock()
+                let i = next
+                next += 1
+                let full = bytes > LabThumbs.maxAnswerBytes
+                lock.unlock()
+                if i >= items.count || full || Date() > deadline { return }
+                guard let it = here(items[i]), items[i].count >= 4, let p = items[i][3] as? Int, LabThumbs.buckets.contains(p) else { continue }
+                sem.wait()
+                let d = make(it.path, p, it.size, it.modified)
+                sem.signal()
+                if let d = d {
+                    lock.lock(); made[i] = d; bytes += d.count; lock.unlock()
+                }
+            }
+        }
+        var out: [[Any]] = []
+        var total = 0
+        for (i, d) in made.enumerated() {
+            guard let d = d else { continue }
+            if total + d.count > LabThumbs.maxAnswerBytes { break }
+            total += d.count
+            out.append([i, d.base64EncodedString()])
+        }
+        return ["thumbs": out]
     }
 }
