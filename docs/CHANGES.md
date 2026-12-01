@@ -1,13 +1,22 @@
 # Changes
 
-## 1.0.0-alpha.71 — New Folder Inside
+## 1.0.0-alpha.71 — New Folder Inside; space-bar preview never shows the previous picture; drops keep folders open
 
 - Right-click a folder > New Folder Inside... (top section of the menu): name it, and it is made inside
   that folder; the window opens the folder with the new one selected. Undo removes it (to the Trash).
+- Space-bar preview: while the next picture is being read, the window shows nothing (or that picture's
+  own thumbnail when PhotoLab already has one) - never the previous picture.
+- List view: dropping files into an expanded folder (from another pane or window) leaves it expanded.
+  The folder's own reload right after the drop re-opened its row, which was taken for "a folder that
+  opened while dragging" and closed again. A collapsed folder still stays collapsed.
 
-Test checklist (1 minute):
+Test checklist (3 minutes):
 [ ] 1  Right-click a folder > New Folder Inside..., type a name, Create: PhotoLab opens that folder with
        the new folder selected. Edit > Undo puts it in the Trash.
+[ ] 2  Space-bar preview on a folder of big RAWs, arrow through quickly: the previous picture never
+       stays up while the next one loads.
+[ ] 3  List view, a folder expanded: drag files from another pane onto it - it stays expanded. A
+       collapsed folder: it stays collapsed.
 
 ## 1.0.0-alpha.70 — BinderDrop: changed pages after editing, versions side by side, combined PDF without InDesign
 

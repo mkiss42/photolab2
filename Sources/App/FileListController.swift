@@ -890,18 +890,23 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
 
     func outlineViewItemWillExpand(_ notification: Notification) {
         guard let node = notification.userInfo?["NSObject"] as? FileNode else { return }
+        let wasOpen = expandedPaths.contains(node.path)
         expandedPaths.insert(node.path)
         let byUser = internalExpansions == 0
         let duringDrag = Date().timeIntervalSince(lastDropHover) < 1.5
         // 1.0.0-alpha.28 (user): a folder that opened by itself while something was dragged over it
         // closes again when the drag is over (it keeps the state it had).
-        if byUser && duringDrag {
+        // alpha.71 (user: an expanded folder collapsed after a drop into it): only while the mouse button
+        // is still down (a drag really in progress) and only a folder that was closed before - the
+        // folder's own reload right after the drop re-opens its row, and that was taken for a drag-open.
+        let dragging = duringDrag && NSEvent.pressedMouseButtons & 1 != 0
+        if byUser && dragging && !wasOpen {
             dragOpened.insert(node.path); scheduleDragCleanup()
             Log.shared?.info("DROP-T a folder opened while dragging over it (closes again after the drag)")
         }
         // Option-click on a triangle (or Option-Right) opens every subfolder too, like Finder.
         // Only for an expansion the user made; never for Find re-opening folders after a reload.
-        if byUser && !duringDrag && NSEvent.modifierFlags.contains(.option) && !isUnderRecursive(node.path) {
+        if byUser && !duringDrag && !wasOpen && NSEvent.modifierFlags.contains(.option) && !isUnderRecursive(node.path) {
             recursiveRoots.insert(node.path)
             recursiveCount = 0
             if node.children == nil {

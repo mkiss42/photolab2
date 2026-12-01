@@ -76,6 +76,11 @@ final class PreviewCanvas: NSView {
         refSize = .zero
         finalKnown = false
         image = nil
+        // alpha.71 (user): the previous picture is not left on screen while the next one is read - nothing
+        // shows until the new picture (or its own thumbnail) is there.
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        picture.contents = nil
+        CATransaction.commit()
     }
 
     private var finalKnown = false

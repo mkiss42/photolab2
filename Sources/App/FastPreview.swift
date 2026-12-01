@@ -604,6 +604,9 @@ final class FastPreview: NSObject, NSWindowDelegate {
         if let i = img, let cg = i.cgImage(forProposedRect: nil, context: nil, hints: nil) {
             canvas.setImage(cg, isFull: isFull)
             facesFor(cg, isFull: isFull)
+        } else if img == nil {
+            canvas.clear()      // alpha.71: "Loading..." on an empty window, never over the previous picture
+            faceOverlay.faces = []
         }
         note.stringValue = text ?? ""
         note.isHidden = text == nil
