@@ -199,9 +199,9 @@ final class FaceSelfTest {
         let l2 = tw.listed
         usleep(20_000)
         _ = files.writeText("x", to: Paths.join(walk2, "a/W.jpg"))
-        let s3 = tw.scan()
+        let ws3 = tw.scan()
         let l3 = tw.listed
-        let g3 = FaceWalk.groups(listing: s3, isRaw: { PhotoFormats.isRaw($0) }, isImage: { PhotoFormats.isImage($0) },
+        let g3 = FaceWalk.groups(listing: ws3, isRaw: { PhotoFormats.isRaw($0) }, isImage: { PhotoFormats.isImage($0) },
                                  isSidecar: { PhotoFormats.isSidecar($0) }).map { Paths.lastComponent($0.primary) }
         check("T-FACE-32", "watching a tree: a round lists only the folders that changed (3, then 0, then 1) and finds the new picture",
               l1 == 3 && l2 == 0 && l3 == 1 && Set(g3) == ["X.jpg", "W.jpg", "Y.jpg", "Z.jpg"] && g3.count == 4, "\(l1) \(l2) \(l3) \(g3)")
