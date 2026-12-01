@@ -49,6 +49,13 @@ extension BrowserPane {
     }
 
     /// Reload the list (keeps expanded folders) and select these full paths.
+    /// alpha.67: after a rename - the contact sheet shows the new names (and keeps the pictures) at once,
+    /// only for the renamed items; then the folder is read again as before.
+    func afterRename(_ pairs: [(from: String, to: String)], select: [String]) {
+        grid.renamed(pairs)
+        refreshList(select: select)
+    }
+
     func refreshList(select paths: [String]) {
         if list.resultsMode { return }
         // 0.17: a reload while a name is typed in place would cover the field (new rows are drawn over
@@ -388,7 +395,7 @@ extension BrowserPane {
                 registerUndo(rec)
                 let newRep = pairs.first { $0.from == e.path }?.to ?? Paths.join(Paths.parent(e.path), newName)
                 App.log.info("RENAME SET \(members.count) files -> \(FileSets.split(newName).stem)")
-                refreshList(select: [newRep])
+                afterRename(pairs, select: [newRep])
             } catch {
                 showFailure("Rename failed", error)
             }
@@ -400,8 +407,9 @@ extension BrowserPane {
             list.carryExpansion(from: e.path, to: newPath)
             if list.resultsMode {
                 list.updateResult(e.path, to: newPath)
+                grid.renamed([(from: e.path, to: newPath)])
             } else {
-                refreshList(select: [newPath])
+                afterRename([(from: e.path, to: newPath)], select: [newPath])
             }
         } catch {
             showFailure("Rename failed", error)

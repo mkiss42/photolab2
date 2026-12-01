@@ -103,6 +103,30 @@ final class ThumbnailGrid: NSView {
 
     static var memoryCount: Int { return latestKey.count }
 
+    /// alpha.67 (user: after a rename the thumbnails did not update at once): a renamed file keeps its
+    /// thumbnail - the picture did not change, only the path its cache key is made from.
+    static func carryThumbnails(_ pairs: [(from: String, to: String)]) {
+        for p in pairs {
+            guard let k = latestKey[p.from], k.hasPrefix(p.from + "|"), let img = cache.object(forKey: NSString(string: k)) else { continue }
+            let nk = p.to + String(k.dropFirst(p.from.count))
+            cache.setObject(img, forKey: NSString(string: nk))
+            latestKey[p.to] = nk
+        }
+    }
+
+    /// alpha.67: the renamed items change in place at once (new name, same picture): only their tiles are
+    /// drawn again; the folder's reload that follows finds their thumbnails ready.
+    func renamed(_ pairs: [(from: String, to: String)]) {
+        ThumbnailGrid.carryThumbnails(pairs)
+        for p in pairs {
+            guard let i = indexByPath[p.from], i < entries.count else { continue }
+            entries[i] = entries[i].renamed(to: p.to)
+            indexByPath[p.from] = nil
+            indexByPath[p.to] = i
+            setNeedsDisplay(rect(of: i))
+        }
+    }
+
     static func cachedThumbnail(for path: String) -> NSImage? {
         guard let k = latestKey[path] else { return nil }
         return cache.object(forKey: NSString(string: k))

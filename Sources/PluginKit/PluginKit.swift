@@ -340,18 +340,36 @@ extension PluginKit {
 
     private static var observers: [NSObjectProtocol] = []
 
+    /// alpha.67 (user: plugin windows always on top of PhotoLab's, without keeping the focus): the
+    /// plugin's windows float while PhotoLab (the program that started this one) or the plugin itself is
+    /// in front, and go back to the normal level when another app is - so they never cover Photoshop.
+    static func applyLevels() {
+        let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        let host = getppid(), me = ProcessInfo.processInfo.processIdentifier
+        let target: NSWindow.Level = (front == host || front == me) ? .floating : .normal
+        for w in NSApp.windows where w.isVisible && w.sheetParent == nil && w.styleMask.contains(.titled)
+            && (w.level == .normal || w.level == .floating) && w.level != target {
+            w.level = target
+        }
+    }
+
     /// Started by PluginApp: every window of the plugin gets the theme when it becomes key or main.
     static func watchWindows() {
         if !observers.isEmpty { return }
+        observers.append(NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { _ in
+            applyLevels()
+        })
         for n in [NSWindow.didBecomeKeyNotification, NSWindow.didBecomeMainNotification, NSWindow.didUpdateNotification] {
             observers.append(NotificationCenter.default.addObserver(forName: n, object: nil, queue: .main) { note in
                 guard let w = note.object as? NSWindow else { return }
                 if n == NSWindow.didUpdateNotification {
+                    if w.isVisible && w.level == .normal && w.styleMask.contains(.titled) && w.sheetParent == nil { applyLevels() }
                     // cheap: only when a scroll view without our scroller has appeared
                     if let v = w.contentView, PluginKit.needsScrollers(v) { PluginKit.styleScrollers(in: v) }
                     return
                 }
                 PluginKit.applyTheme(to: w)
+                applyLevels()
             })
         }
     }
@@ -394,5 +412,134 @@ final class PluginScroller: NSScroller {
         let k = PluginKit.shared.color("secondaryText", PluginKit.shared.isDark ? NSColor(white: 0.75, alpha: 1) : NSColor(white: 0.35, alpha: 1))
         k.withAlphaComponent(0.6).setFill()
         NSBezierPath(roundedRect: r, xRadius: min(r.width, r.height) / 2, yRadius: min(r.width, r.height) / 2).fill()
+    }
+}
+
+// MARK: alpha.67 - PhotoLab-style dialogs in plugins (the user: Turnover QC's "Prepare for Archive" showed a
+// standard macOS dialog; it should look like PhotoLab's, in PhotoLab's appearance theme).
+
+/// Drawn as PhotoLab's own ThemedAlert: the theme's background, a coloured edge (accent; warning / error
+/// colours for those styles), the plugin's icon, bold title, the default button in the accent colour.
+/// Same calls as NSAlert (messageText, informativeText, alertStyle, accessoryView, addButton, runModal).
+final class PluginAlert: NSObject {
+    var messageText = ""
+    var informativeText = ""
+    var alertStyle: NSAlert.Style = .informational
+    var accessoryView: NSView?
+    var icon: NSImage?
+    private(set) var buttons: [NSButton] = []
+    let window: NSPanel
+
+    override init() {
+        window = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 460, height: 160), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        super.init()
+    }
+
+    @discardableResult
+    func addButton(withTitle title: String) -> NSButton {
+        let b = NSButton(title: title, target: self, action: #selector(clicked(_:)))
+        b.bezelStyle = .rounded
+        b.tag = 1000 + buttons.count
+        if buttons.isEmpty { b.keyEquivalent = "\r" }
+        let lower = title.lowercased()
+        if lower == "cancel" || lower == "stop" || lower == "don\u{2019}t" || lower == "no" { b.keyEquivalent = "\u{1b}" }
+        buttons.append(b)
+        return b
+    }
+
+    @objc private func clicked(_ sender: NSButton) { NSApp.stopModal(withCode: NSApplication.ModalResponse(rawValue: sender.tag)) }
+
+    private final class Fill: NSView {
+        var color = NSColor.windowBackgroundColor
+        override func draw(_ dirtyRect: NSRect) { color.setFill(); dirtyRect.fill() }
+    }
+
+    private func build() {
+        if buttons.isEmpty { addButton(withTitle: "OK") }
+        let k = PluginKit.shared, dark = k.isDark
+        let bg = k.color("background", dark ? NSColor(white: 0.14, alpha: 1) : NSColor(white: 0.97, alpha: 1))
+        let text = k.color("text", dark ? NSColor(white: 0.95, alpha: 1) : .black)
+        let secondary = k.color("secondaryText", dark ? NSColor(white: 0.7, alpha: 1) : NSColor(white: 0.35, alpha: 1))
+        let accent = k.color("accent", NSColor(srgbRed: 0.25, green: 0.55, blue: 0.85, alpha: 1))
+        let content = Fill(frame: NSRect(x: 0, y: 0, width: 460, height: 160))
+        content.color = bg
+        window.contentView = content
+        window.appearance = k.nsAppearance ?? window.appearance
+        window.backgroundColor = bg
+        window.title = ""
+
+        let edge = Fill()
+        edge.color = alertStyle == .critical ? k.color("error", .systemRed) : (alertStyle == .warning ? k.color("warning", .systemOrange) : accent)
+        let iv = NSImageView()
+        iv.image = icon ?? NSApp.applicationIconImage
+        iv.imageScaling = .scaleProportionallyUpOrDown
+
+        let textWidth = max(360, min(620, accessoryView?.frame.width ?? 0))
+        let title = NSTextField(wrappingLabelWithString: messageText)
+        title.font = NSFont.boldSystemFont(ofSize: 14)
+        title.textColor = text
+        title.preferredMaxLayoutWidth = textWidth
+        let info = NSTextField(wrappingLabelWithString: informativeText)
+        info.font = NSFont.systemFont(ofSize: 12)
+        info.textColor = secondary
+        info.isSelectable = true
+        info.preferredMaxLayoutWidth = textWidth
+        info.isHidden = informativeText.isEmpty
+        var views: [NSView] = [title, info]
+        if let acc = accessoryView {
+            if acc.frame.width > 0 { acc.widthAnchor.constraint(equalToConstant: acc.frame.width).isActive = true }
+            if acc.frame.height > 0 { acc.heightAnchor.constraint(equalToConstant: acc.frame.height).isActive = true }
+            views.append(acc)
+        }
+        let textStack = NSStackView(views: views)
+        textStack.orientation = .vertical
+        textStack.alignment = .leading
+        textStack.spacing = 8
+        let row = NSStackView(views: Array(buttons.reversed()))
+        row.orientation = .horizontal
+        row.spacing = 10
+        for b in buttons { b.widthAnchor.constraint(greaterThanOrEqualToConstant: 84).isActive = true }
+        for v in [edge, iv, textStack, row] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; content.addSubview(v) }
+        NSLayoutConstraint.activate([
+            edge.leadingAnchor.constraint(equalTo: content.leadingAnchor), edge.topAnchor.constraint(equalTo: content.topAnchor),
+            edge.bottomAnchor.constraint(equalTo: content.bottomAnchor), edge.widthAnchor.constraint(equalToConstant: 4),
+            iv.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 22), iv.topAnchor.constraint(equalTo: content.topAnchor, constant: 20),
+            iv.widthAnchor.constraint(equalToConstant: 52), iv.heightAnchor.constraint(equalToConstant: 52),
+            textStack.leadingAnchor.constraint(equalTo: iv.trailingAnchor, constant: 16), textStack.topAnchor.constraint(equalTo: content.topAnchor, constant: 20),
+            textStack.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -22),
+            title.widthAnchor.constraint(equalToConstant: textWidth), info.widthAnchor.constraint(equalToConstant: textWidth),
+            row.topAnchor.constraint(equalTo: textStack.bottomAnchor, constant: 20), row.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -20),
+            row.leadingAnchor.constraint(greaterThanOrEqualTo: iv.trailingAnchor, constant: 16), row.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -18),
+        ])
+        if let d = buttons.first {
+            d.bezelColor = accent
+            let lum = accent.usingColorSpace(.sRGB).map { 0.2126 * $0.redComponent + 0.7152 * $0.greenComponent + 0.0722 * $0.blueComponent } ?? 0
+            let para = NSMutableParagraphStyle()
+            para.alignment = .center
+            d.attributedTitle = NSAttributedString(string: d.title, attributes: [.foregroundColor: lum > 0.45 ? NSColor.black : NSColor.white,
+                                                                                .font: NSFont.systemFont(ofSize: 13), .paragraphStyle: para])
+        }
+        content.layoutSubtreeIfNeeded()
+        window.setContentSize(content.fittingSize)
+        window.initialFirstResponder = buttons.first
+    }
+
+    /// Waits for a button: .alertFirstButtonReturn (1000) for the first, 1001 ...
+    @discardableResult
+    func runModal() -> NSApplication.ModalResponse {
+        build()
+        if let parent = NSApp.keyWindow ?? NSApp.mainWindow, parent !== window {
+            let pf = parent.frame, f = window.frame
+            window.setFrameOrigin(NSPoint(x: pf.midX - f.width / 2, y: pf.midY - f.height / 2 + pf.height / 8))
+        } else {
+            window.center()
+        }
+        window.level = .modalPanel
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+        let r = NSApp.runModal(for: window)
+        window.orderOut(nil)
+        return r
     }
 }

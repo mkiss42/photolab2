@@ -400,7 +400,7 @@ final class FRWindow: NSObject, WKScriptMessageHandler, WKUIDelegate, WKNavigati
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         if closing { return true }
         if engine.busy {
-            let a = NSAlert()
+            let a = PluginAlert()
             a.messageText = "Close File Router while a drop is still being routed?"
             a.informativeText = "Closing stops it. Files already uploaded stay in Elvis, files already copied stay where they are."
             a.addButton(withTitle: "Keep Working")
@@ -409,7 +409,7 @@ final class FRWindow: NSObject, WKScriptMessageHandler, WKUIDelegate, WKNavigati
             if let c = engine.current() { _ = engine.cancel(FR.str(c["job"])) }
         }
         if dirty {
-            let a = NSAlert()
+            let a = PluginAlert()
             a.messageText = "Save your File Router settings before closing?"
             a.informativeText = "You changed settings without saving them."
             a.addButton(withTitle: "Save")
@@ -442,14 +442,14 @@ final class FRWindow: NSObject, WKScriptMessageHandler, WKUIDelegate, WKNavigati
     // MARK: Page dialogs (alert / confirm), new windows -> default browser
 
     func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping () -> Void) {
-        let a = NSAlert()
+        let a = PluginAlert()
         a.messageText = String(message.prefix(2000))
         a.runModal()
         completionHandler()
     }
 
     func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (Bool) -> Void) {
-        let a = NSAlert()
+        let a = PluginAlert()
         a.messageText = String(message.prefix(2000))
         a.addButton(withTitle: "OK")
         a.addButton(withTitle: "Cancel")

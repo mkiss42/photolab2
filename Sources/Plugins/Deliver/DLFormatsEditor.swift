@@ -335,7 +335,7 @@ final class DLFormatsEditor: NSObject, NSTableViewDataSource, NSTableViewDelegat
 
     @objc private func removeFormat(_ sender: Any?) {
         guard let i = index, list.count > 1 else { return }
-        let a = NSAlert()
+        let a = PluginAlert()
         a.messageText = "Remove the format \u{201C}\(list[i].name)\u{201D}?"
         a.informativeText = DLFormat.builtIn.contains(where: { $0.id == list[i].id }) ? "It is one of the built-in formats: Restore Built-in puts it back." : "This can\u{2019}t be undone once you click Done."
         a.addButton(withTitle: "Remove")

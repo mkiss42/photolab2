@@ -159,6 +159,7 @@ final class FolderChooser: NSObject, NSTableViewDataSource, NSTableViewDelegate,
     }
 
     private func runModal() -> [String] {
+        window.level = .modalPanel        // alpha.67: never behind a plugin's (floating) window
         window.center()
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)

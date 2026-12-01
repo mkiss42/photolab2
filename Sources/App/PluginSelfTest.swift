@@ -21,6 +21,16 @@ enum PluginSelfTest {
         check("T-PLUG-5", "a plugin's error output goes into the log without file or folder names",
               PluginProtocol.safeLogLine("Fatal error: file /Volumes/Share/Job/A.jpg not found, see ~/x") == "Fatal error: file <path> not found, see <path>"
                 && PluginProtocol.safeLogLine("caf\u{00E9} /a/b") == "caf? <path>", PluginProtocol.safeLogLine("Fatal error: file /Volumes/Share/Job/A.jpg not found, see ~/x"))
+        // alpha.67: installed plugins are brought to the version PhotoLab carries; others are left alone.
+        func fake(_ id: String, _ v: String, _ at: String) -> InstalledPlugin? {
+            return PluginProtocol.Manifest(json: ["id": id, "name": id, "version": v, "protocol": PluginProtocol.version, "executable": "X"])
+                .map { InstalledPlugin(path: at, manifest: $0) }
+        }
+        let inst = [fake("a", "1.0.0-alpha.60", "/i/A"), fake("b", "1.0.0-alpha.67", "/i/B"), fake("c", "1.0.0-alpha.60", "/i/C")].compactMap { $0 }
+        let bund = [fake("a", "1.0.0-alpha.67", "/b/A"), fake("b", "1.0.0-alpha.67", "/b/B"), fake("d", "1.0.0-alpha.67", "/b/D")].compactMap { $0 }
+        let up = PluginStore.outdated(installed: inst, bundled: bund)
+        check("T-PLUG-6", "plugin update at launch: an older installed plugin is replaced by PhotoLab's copy; the current one, one PhotoLab does not carry and one never added are left alone",
+              up.count == 1 && up.first?.0.path == "/i/A" && up.first?.1.path == "/b/A", "\(up.map { $0.0.path })")
         guard let man = m else { lines.append("PASSED \(passed) FAILED \(failed)"); return (lines.joined(separator: "\n") + "\n", failed) }
         let exe = Paths.join(bundle, "Contents/MacOS/" + man.executable)
         let p = Process()

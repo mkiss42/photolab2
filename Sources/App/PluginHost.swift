@@ -109,6 +109,51 @@ final class PluginStore {
         add(picked)
     }
 
+    /// alpha.67 (user: the plugins had not changed after installing a new PhotoLab - the copies PhotoLab
+    /// runs are its own, in Application Support, and stayed at the version first added): PhotoLab carries
+    /// the plugins built with it (Contents/Resources/Plugins) and, at launch, brings every installed plugin
+    /// to that version. Plugins not added on this Mac stay not added. The old copy goes to the Trash
+    /// (FileOperations' replace: the new copy is checked, then put in place). Off the main thread.
+    var bundledFolder: String { return Paths.join(Bundle.main.resourcePath ?? "", "Plugins") }
+
+    /// Installed plugins whose version is not the one this PhotoLab carries (plugins not installed: none).
+    static func outdated(installed: [InstalledPlugin], bundled: [InstalledPlugin]) -> [(InstalledPlugin, InstalledPlugin)] {
+        var out: [(InstalledPlugin, InstalledPlugin)] = []
+        for old in installed {
+            if let new = bundled.first(where: { $0.manifest.id == old.manifest.id }), new.manifest.version != old.manifest.version { out.append((old, new)) }
+        }
+        return out
+    }
+
+    func updateFromApp() {
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            guard let s = self else { return }
+            let bundled = ((try? FileManager.default.contentsOfDirectory(atPath: s.bundledFolder)) ?? [])
+                .filter { $0.lowercased().hasSuffix("." + PluginProtocol.fileExtension) }
+                .compactMap { n -> InstalledPlugin? in
+                    let p = Paths.join(s.bundledFolder, n)
+                    return PluginProtocol.readManifest(bundle: p).map { InstalledPlugin(path: p, manifest: $0) }
+                }
+            if bundled.isEmpty { return }
+            var changed = false
+            for (old, new) in PluginStore.outdated(installed: s.list(), bundled: bundled) {
+                let name = Paths.lastComponent(new.path)
+                if Paths.lastComponent(old.path) != name {
+                    if !App.ops.trash([old.path]).failed.isEmpty { App.log.warn("W-PLUGIN-3 update: the old copy of \(ascii(old.manifest.name)) could not go to the Trash"); continue }
+                }
+                let r = App.ops.copy([new.path], into: s.folder, choose: { _ in .replace })
+                if let f = r.failed.first {
+                    App.log.error("E-PLUGIN-3 update of \(ascii(old.manifest.name)) failed: \(f.error.code)")
+                    continue
+                }
+                App.files.clearQuarantine(Paths.join(s.folder, name))
+                App.log.info("PLUGIN-3 updated: \(ascii(old.manifest.name)) \(ascii(old.manifest.version)) -> \(ascii(new.manifest.version))")
+                changed = true
+            }
+            if changed { DispatchQueue.main.async { NotificationCenter.default.post(name: .photoLabPluginsChanged, object: nil) } }
+        }
+    }
+
     func add(_ sources: [String]) {
         _ = App.files.makeDir(folder)
         var problems: [String] = []

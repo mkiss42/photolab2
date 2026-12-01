@@ -19,6 +19,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Archives.setup()                   // 1.0.0-alpha.22: Find Anything's indexes in the sidebar (read-only)
         IngestManager.shared.startWatching() // PhotoLab: Auto-ingest when a card is inserted (if it is on)
         Faces.shared.registerHotKey()        // PhotoLab P22: Identify from Screen, Ctrl-Option-Cmd-F
+        PluginStore.shared.updateFromApp()   // alpha.67: installed plugins brought to this PhotoLab's version
+        WindowLevels.start()                 // alpha.67: dialogs and tool windows above the browser windows
         LabNetwork.shared.apply()            // alpha.58 (P20): the lab network, if a lab code is set
         _ = App.launched
         // 0.17.1: keep what happened if Find ever stops unexpectedly; offer last time's report.

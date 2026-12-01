@@ -121,7 +121,7 @@ final class DLWindow: NSWindowController, NSWindowDelegate, NSTableViewDataSourc
     private init() {
         let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 760), styleMask: [.titled, .closable, .miniaturizable, .resizable],
                          backing: .buffered, defer: false)
-        w.title = "Deliver"
+        w.title = "Deliver \u{2014} \(version)"      // alpha.67: the running version, to check at a glance
         w.minSize = NSSize(width: 520, height: 620)
         w.isReleasedWhenClosed = false
         super.init(window: w)
@@ -454,7 +454,7 @@ final class DLWindow: NSWindowController, NSWindowDelegate, NSTableViewDataSourc
         var cancelled = false
         if !clashes.isEmpty {
             DispatchQueue.main.sync {
-                let a = NSAlert()
+                let a = PluginAlert()
                 a.messageText = clashes.count == 1 ? "\u{201C}\(DLRunner.name(clashes[0].target))\u{201D} is already in the output folder"
                     : "\(clashes.count) of these are already in the output folder"
                 a.informativeText = "Keep Both saves the new ones as \u{201C}name 2\u{201D}. Replace puts the earlier ones in the Trash first. Skip delivers only the others."

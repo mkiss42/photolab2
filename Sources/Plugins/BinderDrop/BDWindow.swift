@@ -263,14 +263,14 @@ final class BDWindow: NSObject, WKScriptMessageHandler, WKUIDelegate, WKNavigati
     // MARK: Page dialogs; the page never navigates away
 
     func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping () -> Void) {
-        let a = NSAlert()
+        let a = PluginAlert()
         a.messageText = String(message.prefix(2000))
         a.runModal()
         completionHandler()
     }
 
     func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (Bool) -> Void) {
-        let a = NSAlert()
+        let a = PluginAlert()
         a.messageText = String(message.prefix(2000))
         a.addButton(withTitle: "OK")
         a.addButton(withTitle: "Cancel")

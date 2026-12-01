@@ -244,6 +244,9 @@ final class ThemedAlert: NSObject {
         } else {
             window.center()
         }
+        // alpha.67: above every other window, plugin windows included (they float while PhotoLab is in front).
+        window.level = .modalPanel
+        NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
         let r = NSApp.runModal(for: window)
         window.orderOut(nil)

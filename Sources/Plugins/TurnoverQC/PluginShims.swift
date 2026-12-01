@@ -16,7 +16,7 @@ enum Sys {
 }
 
 typealias AtomicInt = PluginAtomicInt
-typealias ThemedAlert = NSAlert
+typealias ThemedAlert = PluginAlert      // alpha.67: PhotoLab-style dialogs
 
 func itemID(_ s: String) -> NSUserInterfaceItemIdentifier { return NSUserInterfaceItemIdentifier(rawValue: s) }
 

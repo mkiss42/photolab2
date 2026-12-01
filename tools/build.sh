@@ -408,6 +408,23 @@ if [ "$WITH_SELFTEST" = 1 ]; then
   fi
 fi
 
+# ---- Plugins inside the app (alpha.67) -------------------------------------------------------
+# PhotoLab brings every installed plugin to its own version at launch (PluginStore.updateFromApp), so
+# the plugins travel inside the app too; the app is signed again afterwards.
+if [ -d "$BUILD/Plugins" ] && [ -n "$(ls "$BUILD/Plugins")" ]; then
+  rm -rf "$APP/Contents/Resources/Plugins"
+  cp -R "$BUILD/Plugins" "$APP/Contents/Resources/Plugins"
+  if codesign --force --sign - "$APP" >> "$RAW" 2>&1 && codesign --verify --strict "$APP" >> "$RAW" 2>&1; then
+    note "plugins inside the app: $(ls "$APP/Contents/Resources/Plugins" | tr '\n' ' ')- app signed again, verified"
+    # every plugin inside the app carries this release's version (what installed copies are updated to)
+    for PI in "$APP/Contents/Resources/Plugins"/*.photolabplugin/Contents/Resources/plugin.json; do
+      grep -q "\"version\": *\"$VERSION\"" "$PI" || fail "E-BUILD-18" "a plugin inside the app is not version $VERSION"
+    done
+  else
+    fail "E-BUILD-5" "codesign failed on the app bundle after adding the plugins"
+  fi
+fi
+
 # ---- Disk image ----------------------------------------------------------------------------
 if [ "$WITH_DMG" = 1 ]; then
   STAGE="$BUILD/dmg-stage"; rm -rf "$STAGE"; mkdir -p "$STAGE"

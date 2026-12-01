@@ -1,5 +1,33 @@
 # Changes
 
+## 1.0.0-alpha.67 — plugins update with PhotoLab; Rename box; windows on top; PhotoLab-style plugin dialogs
+
+- Plugins update themselves: PhotoLab now carries its plugins inside the app and, when it starts,
+  brings every plugin added on this Mac to its own version (the old copy goes to the Trash). Until now
+  the copies PhotoLab runs (~/Library/Application Support/PhotoLab/Plugins) stayed at the version first
+  added - which is why alpha.65's Deliver queue, dark log, scroll bars and "_Layer" -> "_Flat" never
+  showed. Deliver's window title shows its version.
+- Contact Sheet: after a rename the renamed items change at once (new name, same thumbnail) - only
+  their tiles; the folder is read again as before.
+- Rename box: the "Name:" fields are twice as long; "Now" and "Becomes" share the width evenly when
+  the box is resized (the divider can still be dragged); the last column stays at the right edge, as
+  wide as its text; the box opens at the size it had when last closed.
+- Windows on top: PhotoLab's dialogs and tool windows (Rename, Metadata Template, Copy Queue, Info,
+  Settings ...) and plugin windows stay above the PhotoLab browser windows while you work in PhotoLab,
+  without taking the keyboard from them; they drop back when another app (e.g. Photoshop) is in front.
+  Choose windows and confirmations are above everything.
+- Plugin dialogs look like PhotoLab's (Turnover QC's Prepare for Archive and the others), in the theme.
+
+Test checklist (5 minutes):
+[ ] 1  Install, start PhotoLab, open Deliver: its title says 1.0.0-alpha.67; the queue and log are
+       light text on black; scroll bars dark; Edit Formats > PSD_Flat shows "Replaces ending: _Layer".
+[ ] 2  Contact sheet: rename 2 pictures (F2 / batch): only those 2 tiles change, at once.
+[ ] 3  Rename box: the Name field is long; resize the box - the Now/Becomes divider stays centred;
+       close and reopen - same size.
+[ ] 4  Open Deliver and the Metadata Template, click into the PhotoLab window: both stay on top and
+       you can work in PhotoLab. Switch to Photoshop: they don't cover it.
+[ ] 5  Turnover QC > Prepare for Archive: the confirmation is a PhotoLab-style dialog.
+
 ## 1.0.0-alpha.66 — server mode 2: picture details from the host Mac
 
 - A contact sheet on a share whose host Mac is in server mode gets its pictures' details - stars,

@@ -43,6 +43,16 @@ struct FileEntry {
     /// Precomputed key for natural sorting (see NaturalSort).
     let sortKey: [UInt32]
 
+    /// alpha.67: the same file under a new path (after a rename) - everything else as it was.
+    func renamed(to newPath: String) -> FileEntry {
+        var e = FileEntry(name: Paths.lastComponent(newPath), path: newPath, kind: kind, size: size, modified: modified, created: created,
+                          isHidden: Paths.lastComponent(newPath).hasPrefix(".") || isHidden, linkToDirectory: linkToDirectory,
+                          device: device, inode: inode, permissions: permissions)
+        e.added = added
+        e.matchDistance = matchDistance
+        return e
+    }
+
     init(name: String, path: String, kind: EntryKind, size: Int64, modified: Double, created: Double,
          isHidden: Bool, linkToDirectory: Bool, device: UInt64, inode: UInt64, permissions: UInt32) {
         self.name = name

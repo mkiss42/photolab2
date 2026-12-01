@@ -463,7 +463,7 @@ final class TQCPaperworkWindow: NSWindowController {
 
     /// Where Add to Dashboard finds the board, and the suite login (the Turnover QC app's: shared).
     @objc private func trackingBoard(_ sender: Any?) {
-        let a = NSAlert()
+        let a = PluginAlert()
         a.messageText = "Tracking board (Add to Dashboard)"
         a.informativeText = "Where Add to Dashboard finds the tracking board, and the suite login it uses when Chrome lands on the suite\u{2019}s login page. Shared with the Turnover QC app on this Mac; the password is kept in this Mac\u{2019}s Keychain, never in a file or the log."
         let v = NSView(frame: NSRect(x: 0, y: 0, width: 420, height: 128))
@@ -512,7 +512,7 @@ final class TQCPaperworkWindow: NSWindowController {
     }
 
     private func ask(_ title: String, _ text: String, _ ok: String, other: String = "Cancel") -> Bool {
-        let a = NSAlert()
+        let a = PluginAlert()
         a.messageText = title
         a.informativeText = text
         a.addButton(withTitle: ok)

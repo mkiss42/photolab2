@@ -37,6 +37,64 @@ final class BatchRenameSheet: NSResponder, NSTableViewDataSource, NSTableViewDel
     private let table = NSTableView()
     private let summary = NSTextField(labelWithString: "")
     private var renameButton: NSButton!
+    private var tableScroll: NSScrollView!
+    private var layingOut = false
+    private var lastClipWidth: CGFloat = 0
+    static let sizeKey = "batchRenameSize"
+
+    /// The note column's width: its longest text (0 when there is none).
+    private var noteWidth: CGFloat {
+        let font = NSFont.systemFont(ofSize: NSFont.systemFontSize)
+        var w: CGFloat = 0
+        for it in plan.items {
+            let t = it.problem ?? (it.unchanged ? "unchanged" : "")
+            if t.isEmpty { continue }
+            w = max(w, ceil((t as NSString).size(withAttributes: [.font: font]).width) + 12)
+        }
+        return min(w, 360)
+    }
+
+    private var spacing: CGFloat { return table.intercellSpacing.width }
+
+    /// `centre`: put the divider back in the middle (the box was resized); otherwise keep the user's split
+    /// and only fit the columns to the width.
+    private func layoutColumns(centre: Bool) {
+        guard let clip = tableScroll?.contentView, table.tableColumns.count == 3, !layingOut else { return }
+        layingOut = true
+        defer { layingOut = false }
+        let oldC = table.tableColumns[0], newC = table.tableColumns[1], noteC = table.tableColumns[2]
+        let nw = noteWidth
+        noteC.minWidth = 0
+        noteC.maxWidth = 10000
+        noteC.width = nw
+        let available = max(160, clip.bounds.width - nw - spacing * 3)
+        if centre || oldC.width + newC.width < 1 {
+            oldC.width = floor(available / 2)
+        } else {
+            oldC.width = min(max(80, oldC.width), available - 80)
+        }
+        newC.width = available - oldC.width
+        lastClipWidth = clip.bounds.width
+    }
+
+    @objc private func columnDragged(_ n: Notification) {
+        if layingOut { return }
+        guard let c = n.userInfo?["NSTableColumn"] as? NSTableColumn, c.identifier.rawValue == "old" else {
+            // A drag on the second divider: the note column is fixed - put everything back in line.
+            layoutColumns(centre: false)
+            return
+        }
+        layoutColumns(centre: false)
+    }
+
+    @objc private func panelResized(_ n: Notification) {
+        guard let clip = tableScroll?.contentView, abs(clip.bounds.width - lastClipWidth) > 0.5 else { return }
+        layoutColumns(centre: true)
+    }
+
+    private func rememberSize() {
+        UserDefaults.standard.set(NSStringFromSize(panel.contentRect(forFrameRect: panel.frame).size), forKey: BatchRenameSheet.sizeKey)
+    }
 
     static func show(_ entries: [FileEntry], from pane: BrowserPane) {
         guard let w = pane.window else { return }
@@ -48,10 +106,13 @@ final class BatchRenameSheet: NSResponder, NSTableViewDataSource, NSTableViewDel
     private init(entries: [FileEntry], pane: BrowserPane) {
         self.entries = entries
         self.pane = pane
-        panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 640, height: 520), styleMask: [.titled, .resizable],
+        // alpha.67 (user): the box opens at the size it had when last closed.
+        let saved = NSSizeFromString(UserDefaults.standard.string(forKey: BatchRenameSheet.sizeKey) ?? "")
+        let size = saved.width >= 780 && saved.height >= 420 ? saved : NSSize(width: 820, height: 560)
+        panel = NSPanel(contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled, .resizable],
                         backing: .buffered, defer: false)
         super.init()
-        panel.minSize = NSSize(width: 520, height: 400)
+        panel.minSize = NSSize(width: 780, height: 420)
         build()
         update()
     }
@@ -96,7 +157,9 @@ final class BatchRenameSheet: NSResponder, NSTableViewDataSource, NSTableViewDel
             f.delegate = self
             f.translatesAutoresizingMaskIntoConstraints = false
         }
-        for f in [findField, replaceField, addField, baseField, varField] { f.widthAnchor.constraint(equalToConstant: 260).isActive = true }
+        for f in [findField, replaceField, addField] { f.widthAnchor.constraint(equalToConstant: 260).isActive = true }
+        // alpha.67 (user): the "Name:" fields twice as long.
+        for f in [baseField, varField] { f.widthAnchor.constraint(equalToConstant: 520).isActive = true }
         varStart.widthAnchor.constraint(equalToConstant: 60).isActive = true
         startField.widthAnchor.constraint(equalToConstant: 60).isActive = true
         sepField.widthAnchor.constraint(equalToConstant: 40).isActive = true
@@ -123,12 +186,21 @@ final class BatchRenameSheet: NSResponder, NSTableViewDataSource, NSTableViewDel
             let c = NSTableColumn(identifier: itemID(id))
             c.title = t
             c.width = w
+            c.minWidth = id == "note" ? 0 : 80
+            if id == "note" { c.resizingMask = [] }      // sized to its text, kept at the right edge
             table.addTableColumn(c)
         }
+        // alpha.67 (user): "Now" and "Becomes" share the width evenly whenever the box is resized (the divider
+        // stays centred); the divider can still be dragged; the last column stays at the right edge, as wide
+        // as its longest text. Columns are laid out here, not by NSTableView's automatic resizing.
+        table.columnAutoresizingStyle = .noColumnAutoresizing
+        table.allowsColumnReordering = false
+        NotificationCenter.default.addObserver(self, selector: #selector(columnDragged(_:)), name: NSTableView.columnDidResizeNotification, object: table)
         table.dataSource = self
         table.delegate = self
         table.usesAlternatingRowBackgroundColors = true
         let scroll = NSScrollView()
+        tableScroll = scroll
         scroll.documentView = table
         scroll.hasVerticalScroller = true
         scroll.borderType = .bezelBorder
@@ -166,6 +238,9 @@ final class BatchRenameSheet: NSResponder, NSTableViewDataSource, NSTableViewDel
         ])
         showModeRows()
         panel.initialFirstResponder = findField
+        NotificationCenter.default.addObserver(self, selector: #selector(panelResized(_:)), name: NSWindow.didResizeNotification, object: panel)
+        content.layoutSubtreeIfNeeded()
+        layoutColumns(centre: true)
     }
 
     private func showModeRows() {
@@ -244,6 +319,7 @@ final class BatchRenameSheet: NSResponder, NSTableViewDataSource, NSTableViewDel
         plan = RenamePlan.make(paths: entries.map { $0.path }, isFolder: { folders.contains($0) }, rule: rule,
                                existing: { [weak self] d in self?.existing(d) ?? [] })
         table.reloadData()
+        layoutColumns(centre: false)      // the note column follows its text
         let unchanged = plan.items.filter { $0.unchanged && $0.problem == nil }.count
         var t = "\(plan.changes) will be renamed"
         if unchanged > 0 { t += " \u{00B7} \(unchanged) unchanged" }
@@ -291,6 +367,7 @@ final class BatchRenameSheet: NSResponder, NSTableViewDataSource, NSTableViewDel
     // MARK: Buttons
 
     @objc private func cancel(_ sender: Any?) {
+        rememberSize()
         panel.sheetParent?.endSheet(panel)
     }
 
@@ -309,11 +386,12 @@ final class BatchRenameSheet: NSResponder, NSTableViewDataSource, NSTableViewDel
             }
             DispatchQueue.main.async {
                 guard let s = self else { return }
+                s.rememberSize()
                 s.panel.sheetParent?.endSheet(s.panel)
                 switch result {
                 case .done(let pairs, let rec):
                     p.registerUndo(rec)
-                    p.refreshList(select: pairs.map { $0.to })
+                    p.afterRename(pairs, select: pairs.map { $0.to })
                     App.log.info("Batch rename: \(pairs.count) items")
                 case .failed(let e):
                     p.showFailure("Batch rename did not run \u{2014} every item kept its name", e)
