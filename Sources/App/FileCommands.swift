@@ -432,6 +432,38 @@ extension BrowserPane {
         }
     }
 
+    /// alpha.71 (user): right-click a folder > New Folder Inside...: a named folder inside it. Made off the
+    /// main thread (the folder may be on a share); the window then shows it inside, selected.
+    @objc func newFolderInside(_ sender: Any?) {
+        guard let f = selection.first, selection.count == 1, isPlainFolder(f) else { NSSound.beep(); return }
+        let a = ThemedAlert()
+        a.messageText = "New folder inside \u{201C}\(Paths.lastComponent(f.path))\u{201D}"
+        let field = NSTextField(string: "untitled folder")
+        field.frame = NSRect(x: 0, y: 0, width: 300, height: 22)
+        a.accessoryView = field
+        _ = a.addButton(withTitle: "Create")
+        _ = a.addButton(withTitle: "Cancel")
+        a.window.initialFirstResponder = field
+        guard a.runModal() == .alertFirstButtonReturn else { return }
+        let name = field.stringValue.trimmingCharacters(in: .whitespaces)
+        if name.isEmpty { return }
+        if let why = FileOperations.nameProblem(name) { showMessage("\u{201C}\(name)\u{201D} can\u{2019}t be used", why); return }
+        let dir = f.path
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            do {
+                let (p, rec) = try App.ops.createFolder(in: dir, name: name)
+                DispatchQueue.main.async {
+                    guard let s = self else { return }
+                    s.registerUndo(rec)
+                    App.log.info("NEW FOLDER inside a folder")
+                    if s.list.resultsMode { s.refreshList(select: [dir]) } else { s.navigate(to: dir, select: [Paths.lastComponent(p)]) }
+                }
+            } catch {
+                DispatchQueue.main.async { self?.showFailure("New folder failed", error) }
+            }
+        }
+    }
+
     /// Finder's "New Folder with Selection": a new folder next to the items, with the items moved into it.
     @objc func newFolderWithSelection(_ sender: Any?) {
         let sel = selection
@@ -1167,6 +1199,10 @@ extension BrowserPane {
             m.addItem(menuItem("Open in New Tab", #selector(openSelectedInNewTab(_:))))
             m.addItem(menuItem("Open in New Pane", #selector(openSelectedInNewPane(_:))))
             m.addItem(menuItem("Open in New Window", #selector(openSelectedInNewWindow(_:))))
+        }
+        // alpha.71 (user): a new folder inside the folder right-clicked
+        if let f = one, isPlainFolder(f), ftpBrowser == nil {
+            m.addItem(menuItem("New Folder Inside\u{2026}", #selector(newFolderInside(_:))))
         }
         if let first = sel.first, !isPlainFolder(first) {
             let sub = NSMenu()
