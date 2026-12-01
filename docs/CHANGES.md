@@ -1,5 +1,27 @@
 # Changes
 
+## 1.0.0-alpha.62 — shared thumbnails between the lab's Macs
+
+- A contact sheet on a share first asks the other PhotoLabs of the lab network for the thumbnails it
+  does not have yet (one short question to every Mac, then the thumbnails from the Mac holding the
+  most, 150 at a time). Those pictures are not read from the share at all; the rest are made as
+  before. So a folder's thumbnails are read from the file server about once per lab instead of once
+  per Mac.
+- A Mac answers only from its own thumbnail cache - it never reads the share for another Mac. It may
+  send a bigger size than asked (a Retina Mac's), never a smaller one.
+- Never slower than before by more than a moment: a thumbnail waits at most 1.2 s for the other Macs'
+  answer, and up to 3 s for its own picture once a Mac said it is sending it; then it is made here.
+  Local disks and Macs with the lab network off work exactly as before.
+- The log says per folder how many thumbnails came from other Macs ("LAB thumbs: ...").
+  docs/PROTOCOL.md: thumbs.have / thumbs.get. Face Self-Test T-FACE-33.
+
+Test checklist (5 minutes, two Macs with the lab network on):
+[ ] 1  Mac A: open a share folder of 100+ pictures in a contact sheet; let the thumbnails finish.
+[ ] 2  Mac B (that never showed it): open the same folder. Thumbnails appear at once; the log has
+       "LAB thumbs: N of M from other Macs" with N about M.
+[ ] 3  Mac B: a folder no other Mac has opened - thumbnails come as before (no visible wait).
+[ ] 4  Turn Mac A's lab network off; Mac B opens another folder: still fine, just made from the share.
+
 ## 1.0.0-alpha.61 — lab network on by default; Goodbye Drill watches cheaply
 
 - The lab network is on by default with the office's code "stills" (Window > Lab Network still turns

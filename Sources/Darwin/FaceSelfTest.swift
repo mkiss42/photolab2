@@ -343,6 +343,22 @@ final class FaceSelfTest {
                 && LabSharePath(["host": "h", "share": "Shoots", "rel": "../etc"]) == nil,
               "\(sp?.local(volumes: macB) ?? "-") \(deep.local(volumes: macB) ?? "-")")
 
+        // alpha.62: shared thumbnails - answered from the cache only, same size or bigger, safe names.
+        let tcache = PreviewCache(files: files, limitBytes: 1 << 20, folder: "LabThumbsTest")
+        let jpg = Data([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 0xff, 0xd9])
+        tcache.put(jpg, path: "/Volumes/Shoots-1/2026/X.jpg|512", size: 1000, modified: 5.5)
+        let tfolder = LabSharePath(host: "fileserver", share: "Shoots", rel: "2026").dict
+        let titems: [[Any]] = [["X.jpg", 1000.0, 5.5], ["Y.jpg", 10.0, 1.0], ["../X.jpg", 1000.0, 5.5], ["X.jpg", 999.0, 5.5]]
+        let h256 = LabThumbs.shared.answer("thumbs.have", ["folder": tfolder, "px": 256, "items": titems], store: tcache, volumes: macB)?["have"] as? [[Int]] ?? []
+        let h768 = LabThumbs.shared.answer("thumbs.have", ["folder": tfolder, "px": 768, "items": titems], store: tcache, volumes: macB)?["have"] as? [[Int]] ?? []
+        let tget = LabThumbs.shared.answer("thumbs.get", ["folder": tfolder, "items": [["X.jpg", 1000.0, 5.5, 512], ["../X.jpg", 1000.0, 5.5, 512]]],
+                                           store: tcache, volumes: macB)?["thumbs"] as? [[Any]] ?? []
+        let tdata = (tget.first?[1] as? String).flatMap { Data(base64Encoded: $0) }
+        check("T-FACE-33", "shared thumbnails: another Mac gets the cached one (same size or bigger), nothing for changed files or '..'",
+              h256.count == 1 && h256[0] == [0, 512] && h768.isEmpty && tget.count == 1 && tdata == jpg,
+              "\(h256) \(h768) \(tget.count)")
+        _ = tcache.clear()
+
         // ---- Export / Import PhotoLab Data.
         let local: [String: Any] = ["ingest.presets": ["A": 1], "photoSort": "name", "faces.origin": "MAC-ONE", "NSWindow Frame X": "1 2 3 4"]
         let imported: [String: Any] = ["ingest.presets": ["A": 2], "photoSort": "name", "goodbye.mark": 8, "faces.origin": "MAC-TWO",

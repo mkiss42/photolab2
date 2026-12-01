@@ -106,6 +106,7 @@ final class LabNetwork: NSObject, NetServiceDelegate, NetServiceBrowserDelegate 
                 return
             }
             server = s
+            ImageMeta.beforeMakingThumbnail = { LabThumbs.shared.waitFor($0) }
         }
         published?.stop()
         let ns = NetService(domain: "local.", type: LabWire.bonjourType, name: me.name, port: Int32(port))
@@ -182,6 +183,11 @@ final class LabNetwork: NSObject, NetServiceDelegate, NetServiceBrowserDelegate 
                 self.post()
             }
         }
+    }
+
+    /// Macs answering right now, for shared thumbnails (main thread).
+    func thumbPeers() -> [(host: String, port: Int)] {
+        return peers.values.filter { $0.state == "ok" }.map { (host: $0.host, port: $0.port) }
     }
 
     private func usable() -> [(String, Peer)] {
@@ -352,6 +358,8 @@ final class LabNetwork: NSObject, NetServiceDelegate, NetServiceBrowserDelegate 
                 }
             }
             return ["files": files.count, "folders": folders.count]
+        case "thumbs.have", "thumbs.get":
+            return LabThumbs.shared.answer(method, params, store: App.thumbs, volumes: VolumeRegistry.shared.volumes)
         default:
             return nil
         }

@@ -257,6 +257,7 @@ final class ThumbnailGrid: NSView {
         queue.cancelAllOperations()
         track.cancelAllOperations()
         trackStarted = false
+        labAsked = false
         pending.removeAll()
         relayout()
         needsDisplay = true
@@ -851,10 +852,17 @@ final class ThumbnailGrid: NSView {
         return NSRect(x: box.midX - w / 2, y: box.midY - h / 2, width: w, height: h)
     }
 
+    /// alpha.62: the other PhotoLabs were asked for this folder's thumbnails (once per listing).
+    private var labAsked = false
+
     private func request(_ e: FileEntry, key k: String) {
         if pending.contains(k) { return }
         pending.insert(k)
         let px = pixelBucket
+        if !labAsked {
+            labAsked = true
+            LabThumbs.shared.prepare(entries, px: px)
+        }
         let path = e.path
         let size = e.size, modified = e.modified
         queue.addOperation { [weak self] in

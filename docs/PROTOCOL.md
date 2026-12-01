@@ -50,6 +50,9 @@ HMAC is HMAC-SHA-256, hex. Bonjour TXT: `id`, `v` (protocol). The `id` is the Ma
 | `changes.notify` | - | {} ; the receiver then asks `changes.since` |
 | `files.changed` | files [{host, share, rel, old [size, mtime], new [size, mtime]}], folders [{host, share, rel}] | counts mapped |
 
+| `thumbs.have` | folder {host, share, rel}, px, items [[name, size, mtime]] (<= 5000) | have [[item, px held]] - from the cache only; px held >= px asked |
+| `thumbs.get` | folder, items [[name, size, mtime, px]] (<= 150) | thumbs [[item, JPEG base64]], at most 6 MB per answer |
+
 `host` / `share` / `rel`: the server and share path the volume was mounted from (share may include
 the folder it was mounted at) and the path below the mount; the receiver maps it to its own mount
 (same server, else the only volume with that share). `rel` never contains `..`.

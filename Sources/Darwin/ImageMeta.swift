@@ -99,12 +99,20 @@ enum ImageMeta {
     /// at reduced size (it never uses the tiny EXIF thumbnail). Other files: Quick Look's thumbnail.
     /// Thumbnails never wait for a slow full read (Photoshop): saved preview or Photoshop's own thumbnail.
     /// PhotoLab: kept on disk between launches (Caches/PhotoLab/Thumbs) when size and date are given.
+    /// alpha.62: set by the lab network; called before a thumbnail is made from the file (any thread).
+    static var beforeMakingThumbnail: ((String) -> Void)?
+
     static func thumbnail(path: String, maxPixels: Int, size: Int64? = nil, modified: Double? = nil) -> CGImage? {
         // 1.0.0-alpha.22 Archives: the thumbnail Find Anything stored in its index (nothing else is read).
         if ArchiveCatalog.isArchive(path) { return ArchiveThumbs.data(path).flatMap { decodeStored($0) } }
         if let sz = size, let m = modified, let store = App.thumbs {
             let key = path + "|\(maxPixels)"
             if let d = store.get(path: key, size: sz, modified: m), let img = decodeStored(d) { return img }
+            // alpha.62: another PhotoLab of the lab network may be sending this one; look again after.
+            if let wait = beforeMakingThumbnail {
+                wait(path)
+                if let d = store.get(path: key, size: sz, modified: m), let img = decodeStored(d) { return img }
+            }
             guard let made = preview(path: path, maxPixels: maxPixels, allowSlow: false, size: sz, modified: m)?.image else { return nil }
             if let d = jpegData(made, quality: 0.8) { store.put(d, path: key, size: sz, modified: m) }
             return made
