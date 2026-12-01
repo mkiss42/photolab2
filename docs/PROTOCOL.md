@@ -54,6 +54,11 @@ cam, lens, iso, f, x, dt, md, rs}]] (keys only when known), serving (false: not 
 serves). Same-file check as for thumbnails; one folder at a time for others; at most 8 s.
 A Mac in server mode adds `srv=1` to its Bonjour TXT record.
 
+`clip.get` (alpha.69): folder, items [[name, size, mtime]] (<= 400), describe (true when asking a
+host) -> vectors [[item, 512 float32 little-endian, base64]]. Answered from the Mac's description
+store (stamps compared within 2 ms); a host in server mode with the CLIP model also describes
+pictures of its own shares (same-file check, at most 9 s, capped like thumbnails).
+
 Since alpha.63 the client's hello also carries `port` (the port it listens on, 0 if none): a server
 that does not know that Mac (another subnet, typed in only on the other side) asks it back at the
 address the request came from. `ping` -> {} checks that a Mac answers (used when faces are not shared).

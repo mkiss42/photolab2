@@ -945,6 +945,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // 0.16: named workspaces (saved sets of windows).
         win.addItem(item("Copies and Copy Queue", #selector(showCopyQueue(_:)), "", [], target: self))
         win.addItem(item("Lab Network", #selector(showLabNetwork(_:)), "", [], target: self))
+        win.addItem(item("AI Models", #selector(showAIModels(_:)), "", [], target: self))
         // PhotoLab: how copy progress shows (the small panel, or Find's Copies window opening by itself).
         let prog = NSMenuItem(title: "Copy Progress", action: nil, keyEquivalent: "")
         let progMenu = NSMenu()
@@ -1022,6 +1023,7 @@ extension AppDelegate: NSMenuDelegate {
 
     @objc func showCopyQueue(_ sender: Any?) { CopyQueueWindowController.show() }
     @objc func showLabNetwork(_ sender: Any?) { LabNetworkWindow.show() }
+    @objc func showAIModels(_ sender: Any?) { AIModelsWindow.show() }
 
     @objc func setProgressStyle(_ sender: NSMenuItem) {
         guard let v = sender.representedObject as? String else { return }

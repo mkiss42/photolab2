@@ -43,7 +43,10 @@ final class SemanticSearch {
     func cancel() { cancelFlag.value += 1 }
 
     /// Runs off the main thread; `update(ranked, status, finished)` on the main thread.
-    func run(_ query: Query, root: String, subfolders: Bool, top: Int,
+    /// PhotoLab 1's threshold for text searches (score 0.20 = "20%" in the Match column).
+    static let defaultMinPercent = 20
+
+    func run(_ query: Query, root: String, subfolders: Bool, top: Int, minScore: Float? = nil,
              update: @escaping ([FileEntry], String, Bool) -> Void) {
         cancelFlag.value += 1
         let token = cancelFlag.value
@@ -97,20 +100,35 @@ final class SemanticSearch {
             let fromStore = scores.count
             var lastShown = Date.distantPast
             func show(_ done: Bool) {
-                let ranked = ClipStore.best(scores, top: top).compactMap { (p, s) -> FileEntry? in
+                let pool = minScore.map { m in scores.filter { $0.value >= m } } ?? scores
+                let ranked = ClipStore.best(pool, top: top).compactMap { (p, s) -> FileEntry? in
                     guard var e = byPath[p] else { return nil }
                     e.matchDistance = max(0, Int(((1 - Double(s)) * 10000).rounded()))
                     return e
                 }
                 let left = total - scores.count
+                let above = minScore.map { String(format: " above %.0f%%", Double($0) * 100) } ?? ""
                 let status = done
-                    ? "\(ranked.count) best of \(scores.count) picture\(scores.count == 1 ? "" : "s") (\(String(format: "%.1f", Date().timeIntervalSince(started))) s)"
+                    ? "\(ranked.count) match\(ranked.count == 1 ? "" : "es")\(above) of \(scores.count) picture\(scores.count == 1 ? "" : "s") (\(String(format: "%.1f", Date().timeIntervalSince(started))) s)"
                     : "Describing pictures\u{2026} \(scores.count) of \(total) (\(left) to go)"
                 say(ranked, status, done)
                 lastShown = Date()
             }
             show(missing.isEmpty)
             if missing.isEmpty { self.logDone(total, fromStore, started); return }
+            // 3b. The other Macs of the lab: descriptions they hold, or the host describes its own.
+            if LabNetwork.shared.isOn {
+                var byFolder: [String: [FileEntry]] = [:]
+                for e in missing { byFolder[Paths.parent(e.path), default: []].append(e) }
+                for (_, list) in byFolder.sorted(by: { $0.key < $1.key }) {
+                    if stop() { return }
+                    let got = LabClip.fetch(list, stop: stop)
+                    for (p, v) in got { scores[p] = ClipStore.score(q, v) }
+                    if !got.isEmpty && Date().timeIntervalSince(lastShown) > 0.5 { show(false) }
+                }
+                missing = missing.filter { scores[$0.path] == nil }
+                if missing.isEmpty { show(true); self.logDone(total, fromStore, started); return }
+            }
             // 4. The rest: from their thumbnails, a few at a time (CLIP itself runs one at a time).
             missing.sort { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
             var next = 0
@@ -185,8 +203,22 @@ extension BrowserPane {
         let tops = [50, 100, 200, 500, 2000]
         topPop.addItems(withTitles: tops.map { "Best \($0)" })
         topPop.selectItem(at: tops.firstIndex(of: BrowserPane.semanticTop) ?? 1)
-        let box = NSView(frame: NSRect(x: 0, y: 0, width: 340, height: 56))
+        let d = UserDefaults.standard
+        let minBox = NSButton(checkboxWithTitle: "Only matches above", target: nil, action: nil)
+        minBox.frame = NSRect(x: 0, y: 0, width: 160, height: 20)
+        minBox.state = d.object(forKey: "semantic.useMin") as? Bool == false ? .off : .on
+        let minField = NSTextField(frame: NSRect(x: 162, y: 0, width: 44, height: 22))
+        let savedMin = d.object(forKey: "semantic.minPercent") as? Int ?? SemanticSearch.defaultMinPercent
+        minField.stringValue = "\(savedMin)"
+        minField.alignment = .right
+        let pct = NSTextField(labelWithString: "%  (default \(SemanticSearch.defaultMinPercent))")
+        pct.frame = NSRect(x: 210, y: 2, width: 130, height: 18)
+        field.frame.origin.y = 56
+        subs.frame.origin.y = 28
+        topPop.frame.origin.y = 26
+        let box = NSView(frame: NSRect(x: 0, y: 0, width: 340, height: 82))
         box.addSubview(field); box.addSubview(subs); box.addSubview(topPop)
+        box.addSubview(minBox); box.addSubview(minField); box.addSubview(pct)
         a.accessoryView = box
         a.addButton(withTitle: "Find")
         a.addButton(withTitle: "Cancel")
@@ -198,7 +230,11 @@ extension BrowserPane {
             UserDefaults.standard.set(text, forKey: "semantic.lastText")
             UserDefaults.standard.set(subs.state == .on, forKey: "semantic.subfolders")
             BrowserPane.semanticTop = tops[max(0, topPop.indexOfSelectedItem)]
-            s.runSemantic(.text(text), title: "\u{201C}\(text)\u{201D}", subfolders: subs.state == .on)
+            let pctValue = max(0, min(100, Int(minField.stringValue.trimmingCharacters(in: .whitespaces)) ?? SemanticSearch.defaultMinPercent))
+            UserDefaults.standard.set(minBox.state == .on, forKey: "semantic.useMin")
+            UserDefaults.standard.set(pctValue, forKey: "semantic.minPercent")
+            s.runSemantic(.text(text), title: "\u{201C}\(text)\u{201D}", subfolders: subs.state == .on,
+                          minScore: minBox.state == .on ? Float(pctValue) / 100 : nil)
         }
     }
 
@@ -212,12 +248,14 @@ extension BrowserPane {
     private func semanticModelsMissing(_ name: String) {
         guard let w = window else { return }
         let a = NSAlert()
-        a.messageText = "The CLIP model is not on this Mac"
-        a.informativeText = "Finding pictures by description needs \(name) next to the face models (or in PhotoLab's Models folder). Nothing was changed."
-        a.beginSheetModal(for: w, completionHandler: nil)
+        a.messageText = "A CLIP model is not on this Mac"
+        a.informativeText = "This needs \(name). Window > AI Models shows what is missing; drop the files there to import them. Nothing was changed."
+        a.addButton(withTitle: "Open AI Models")
+        a.addButton(withTitle: "Cancel")
+        a.beginSheetModal(for: w) { r in if r == .alertFirstButtonReturn { AIModelsWindow.show() } }
     }
 
-    private func runSemantic(_ q: SemanticSearch.Query, title: String, subfolders: Bool, root: String? = nil) {
+    private func runSemantic(_ q: SemanticSearch.Query, title: String, subfolders: Bool, root: String? = nil, minScore: Float? = nil) {
         let scope = root ?? (list.resultsMode ? Paths.parent(selectedPictures.first?.path ?? currentPath) : currentPath)
         endSearchUI(reload: false)
         recursiveToken += 1
@@ -233,7 +271,7 @@ extension BrowserPane {
         updateStatus()
         let ticket = UUID().uuidString
         archiveSearchTicket = ticket
-        SemanticSearch.shared.run(q, root: scope, subfolders: subfolders, top: BrowserPane.semanticTop) { [weak self] ranked, status, done in
+        SemanticSearch.shared.run(q, root: scope, subfolders: subfolders, top: BrowserPane.semanticTop, minScore: minScore) { [weak self] ranked, status, done in
             guard let s = self, s.archiveSearchTicket == ticket, s.list.resultsMode, s.list.scoreResults else { return }
             s.list.replaceResults(ranked)
             if s.viewMode != "list" { s.refreshGrid() }

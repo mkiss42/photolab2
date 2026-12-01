@@ -274,12 +274,16 @@ final class LabNetwork: NSObject, NetServiceDelegate, NetServiceBrowserDelegate 
         // Host Macs (server mode) answering now, for any thread; typed-in Macs may be hosts too.
         let hosts = usable().filter { $0.1.state == "ok" && ($0.1.server || $0.1.typed || $0.0.hasPrefix("learned:")) }
             .map { (host: $0.1.host, port: $0.1.port) }
-        snapLock.lock(); hostSnap = hosts; snapLock.unlock()
+        let ok = usable().filter { $0.1.state == "ok" }.map { (host: $0.1.host, port: $0.1.port) }
+        snapLock.lock(); hostSnap = hosts; okSnap = ok; snapLock.unlock()
         NotificationCenter.default.post(name: .photoLabLabChanged, object: nil)
     }
 
     private let snapLock = NSLock()
     private var hostSnap: [(host: String, port: Int)] = []
+    private var okSnap: [(host: String, port: Int)] = []
+    /// Macs answering now (any thread).
+    func okPeersSnapshot() -> [(host: String, port: Int)] { snapLock.lock(); defer { snapLock.unlock() }; return okSnap }
     /// Macs that may host shares (any thread).
     func serverPeers() -> [(host: String, port: Int)] { snapLock.lock(); defer { snapLock.unlock() }; return hostSnap }
 
@@ -525,6 +529,8 @@ final class LabNetwork: NSObject, NetServiceDelegate, NetServiceBrowserDelegate 
             return [:]
         case "facts.get":
             return RemoteFacts.answer(params, served: servedShares)
+        case "clip.get":
+            return LabClip.answer(params, served: servedShares, workers: serverWorkers)
         case "thumbs.have", "thumbs.get":
             return LabThumbs.shared.answer(method, params, store: App.thumbs, volumes: VolumeRegistry.shared.volumes,
                                            served: servedShares, workers: serverWorkers)

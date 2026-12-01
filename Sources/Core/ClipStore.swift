@@ -57,6 +57,27 @@ final class ClipStore {
         return out
     }
 
+    /// Every vector of one folder with the stamp it was made for: path -> (size, date, vector).
+    /// For answering another Mac, which compares the stamps itself (SMB rounds dates).
+    func all(folder: String) -> [String: (Int64, Double, [Float])] {
+        lock.lock(); defer { lock.unlock() }
+        guard let db = h else { return [:] }
+        var st: OpaquePointer?
+        guard sqlite3_prepare_v2(db, "SELECT path, size, mtime, v FROM vec WHERE folder = ? AND model = ?", -1, &st, nil) == SQLITE_OK,
+            let s = st else { return [:] }
+        defer { sqlite3_finalize(s) }
+        sqlite3_bind_text(s, 1, folder, -1, ClipStore.transient)
+        sqlite3_bind_text(s, 2, ClipStore.model, -1, ClipStore.transient)
+        var out: [String: (Int64, Double, [Float])] = [:]
+        while sqlite3_step(s) == SQLITE_ROW {
+            guard let c = sqlite3_column_text(s, 0) else { continue }
+            let n = Int(sqlite3_column_bytes(s, 3))
+            guard n == 512 * 4, let b = sqlite3_column_blob(s, 3), let v = ClipStore.vector(Data(bytes: b, count: n)) else { continue }
+            out[String(cString: c)] = (sqlite3_column_int64(s, 1), sqlite3_column_double(s, 2), v)
+        }
+        return out
+    }
+
     func put(_ path: String, size: Int64, modified: Double, vector: [Float]) {
         guard vector.count == 512 else { return }
         lock.lock(); defer { lock.unlock() }

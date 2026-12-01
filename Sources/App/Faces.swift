@@ -52,9 +52,15 @@ final class Faces: NSObject {
     let queue = DispatchQueue(label: "photolab.faces", qos: .userInitiated)
     private let d = UserDefaults.standard
 
-    /// The folder with the buffalo_l models (det_10g.onnx, w600k_r50.onnx).
+    /// The folder with the buffalo_l models (det_10g.onnx, w600k_r50.onnx): PhotoLab's Models folder
+    /// (Window > AI Models) when they are there, else the folder picked before.
     var modelsDir: String {
-        get { return d.string(forKey: "faces.models") ?? Paths.join(App.files.facesDir, "buffalo_l") }
+        get {
+            let fm = FileManager.default
+            let own = AIModels.folder
+            if fm.fileExists(atPath: Paths.join(own, "det_10g.onnx")) && fm.fileExists(atPath: Paths.join(own, "w600k_r50.onnx")) { return own }
+            return d.string(forKey: "faces.models") ?? Paths.join(App.files.facesDir, "buffalo_l")
+        }
         set { d.set(newValue, forKey: "faces.models") }
     }
 
@@ -142,7 +148,7 @@ final class Faces: NSObject {
         }
         m.addItem(NSMenuItem.separator())
         for (t, s) in [("Face Database Info", #selector(info(_:))), ("Import Face Database", #selector(importDB(_:))),
-                       ("Export Face Database", #selector(exportDB(_:))), ("Face Models Folder", #selector(chooseModels(_:)))] {
+                       ("Export Face Database", #selector(exportDB(_:))), ("AI Models\u{2026}", #selector(showAIModels(_:)))] {
             let it = NSMenuItem(title: t, action: s, keyEquivalent: "")
             it.target = self
             m.addItem(it)
@@ -254,7 +260,7 @@ final class Faces: NSObject {
         guard let found = FaceEngine.shared.faces(in: px, models: modelsDir) else {
             let e = FaceEngine.shared.lastError
             App.log.warn("E-FACES-1 \(e)")
-            r.error = e + (FaceEngine.runtimeVersion == nil ? "" : "\n\nFaces > Face Models Folder chooses the folder.")
+            r.error = e + (FaceEngine.runtimeVersion == nil ? "" : "\n\nWindow > AI Models shows what is missing; drop the model files there to import them.")
             r.engineMissing = true
             return r
         }
@@ -327,6 +333,8 @@ final class Faces: NSObject {
             }
         }
     }
+
+    @objc func showAIModels(_ sender: Any?) { AIModelsWindow.show() }
 
     @objc func chooseModels(_ sender: Any?) {
         guard let path = FolderChooser.choose(title: "Face Models", prompt: "Choose", start: modelsDir.isEmpty ? nil : modelsDir,

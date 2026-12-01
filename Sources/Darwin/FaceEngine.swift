@@ -98,6 +98,11 @@ final class FaceEngine {
     /// The runtime's version, or nil when this build has no engine.
     static var runtimeVersion: String? { return pl_ort_version().map { String(cString: $0) } }
 
+    /// AI Models imported new files: load again on the next use.
+    func forgetModels() {
+        lock.lock(); loadedFrom = ""; lock.unlock()
+    }
+
     /// Load the two models from `dir` (det_10g.onnx, w600k_r50.onnx); kept until another folder.
     func load(_ dir: String) -> Bool {
         lock.lock(); defer { lock.unlock() }

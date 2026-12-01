@@ -431,12 +431,27 @@ final class FaceSelfTest {
             let got = cs.vectors(folder: "/Volumes/Share/Job", valid: ["/Volumes/Share/Job/A.jpg": (10, 1.5), "/Volumes/Share/Job/B.jpg": (20, 9.9)])
             var q = [Float](repeating: 0, count: 512); q[0] = 0.8; q[1] = 0.6
             let best = ClipStore.best(["a": 0.2, "b": 0.9, "c": 0.5, "d": 0.9], top: 3).map { $0.0 }
+            let allJob = cs.all(folder: "/Volumes/Share/Job")
             check("T-FACE-38", "semantic search: descriptions remembered per folder, only while the picture is unchanged; best first",
-                  got.count == 1 && got["/Volumes/Share/Job/A.jpg"] == v1 && abs(ClipStore.score(q, v1) - 0.8) < 1e-6 && best == ["b", "d", "c"],
+                  got.count == 1 && got["/Volumes/Share/Job/A.jpg"] == v1 && abs(ClipStore.score(q, v1) - 0.8) < 1e-6 && best == ["b", "d", "c"]
+                    && allJob.count == 2 && allJob["/Volumes/Share/Job/B.jpg"]?.0 == 20 && allJob["/Volumes/Share/Job/B.jpg"]?.1 == 2.5
+                    && allJob["/Volumes/Share/Job/B.jpg"]?.2 == v2,
                   "\(got.keys.sorted()) \(best)")
         } else {
             check("T-FACE-38", "semantic search: description store opened", false)
         }
+
+        // AI Models: dropped files and folders sorted into models PhotoLab uses and the rest.
+        let mdrop = Paths.join(dir, "modeldrop")
+        _ = files.makeDir(Paths.join(mdrop, "buffalo_l"))
+        for n in ["buffalo_l/det_10g.onnx", "buffalo_l/w600k_r50.onnx", "buffalo_l/readme.txt", "clip-merges.txt", "notes.txt"] {
+            _ = files.writeText("x", to: Paths.join(mdrop, n))
+        }
+        let sorted = AIModels.sort([Paths.join(mdrop, "buffalo_l"), Paths.join(mdrop, "clip-merges.txt"), Paths.join(mdrop, "notes.txt")])
+        check("T-FACE-39", "AI Models: a dropped folder gives its model files; unknown dropped files are named, a folder's other files ignored",
+              sorted.models.map { Paths.lastComponent($0) }.sorted() == ["clip-merges.txt", "det_10g.onnx", "w600k_r50.onnx"]
+                && sorted.unknown == ["notes.txt"] && AIModels.knownNames.count == 7,
+              "\(sorted.models.map { Paths.lastComponent($0) }) \(sorted.unknown)")
 
         // ---- Export / Import PhotoLab Data.
         let local: [String: Any] = ["ingest.presets": ["A": 1], "photoSort": "name", "faces.origin": "MAC-ONE", "NSWindow Frame X": "1 2 3 4"]

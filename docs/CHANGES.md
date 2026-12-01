@@ -1,5 +1,32 @@
 # Changes
 
+## 1.0.0-alpha.69 — AI Models window; "only matches above"; descriptions shared over the lab
+
+- Window > AI Models (also Faces > AI Models...): every model file PhotoLab uses, grouped by what it
+  is for (Faces, CLIP pictures, CLIP text), each group with a light - green: all there, orange: works
+  but a recommended file is missing, red: missing - and one line on top: "You have all the models
+  PhotoLab uses" or "Missing X - drop them below to import".
+- Drop model files, or a folder of them (e.g. buffalo_l), on the window: they are copied (checked)
+  into PhotoLab's own Models folder; a different file of the same name goes to the Trash first;
+  other files are named and left alone. Your dropped files can be deleted afterwards.
+  "Show Models Folder" opens it in a PhotoLab window. Models in a face models folder picked before
+  keep working (marked "in the folder used before") until imported.
+- Find by Description: "Only matches above [20] %" (ticked by default; 20 % = PhotoLab 1's 0.20).
+  Pictures below it are not listed at all; the number and tick are remembered.
+- Searching a folder on a share now asks the other PhotoLabs first: descriptions they already hold
+  (nothing read on their side), then the host Mac (server mode) describes pictures of its own shares
+  from its own disk (capped, low priority). The rest are described here as before. The log says how
+  many came from other Macs ("LAB clip: ..."). docs/PROTOCOL.md: clip.get.
+- Face Self-Test T-FACE-39 (and T-FACE-38 extended).
+
+Test checklist (5 minutes):
+[ ] 1  Window > AI Models: the lights match what you have. Drop the buffalo_l folder and the two
+       CLIP text files: all green; "Show Models Folder" shows them in a PhotoLab window.
+[ ] 2  Faces and Find by Description still work (now from the Models folder).
+[ ] 3  Find by Description with "Only matches above 20 %": fewer, better results; untick: as before.
+[ ] 4  Two Macs, lab network on: Mac A searches a share folder; Mac B then searches the same folder:
+       almost instant, log "LAB clip: N picture description(s) from other Macs".
+
 ## 1.0.0-alpha.68 — Find by Description and Find Similar Pictures (P25)
 
 - File > Find by Description... (Cmd-Option-Shift-F): describe what is in the pictures, in English
