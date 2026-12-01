@@ -121,7 +121,7 @@ final class DLWindow: NSWindowController, NSWindowDelegate, NSTableViewDataSourc
     private init() {
         let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 760), styleMask: [.titled, .closable, .miniaturizable, .resizable],
                          backing: .buffered, defer: false)
-        w.title = "Deliver \u{2014} \(version)"      // alpha.67: the running version, to check at a glance
+        w.title = "Deliver \u{2014} \((Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1")"      // alpha.67: the running version (NSObject.version shadowed the global here)
         w.minSize = NSSize(width: 520, height: 620)
         w.isReleasedWhenClosed = false
         super.init(window: w)
