@@ -4,7 +4,7 @@ name: clip
 # kept as an artifact (clip-model) to copy to the lab Macs.
 on:
   push:
-    paths: ['tools/clip/**', 'Sources/Darwin/ClipEngine.swift', '.github/workflows/clip.yml']
+    paths: ['tools/clip/**', 'Sources/Darwin/ClipEngine.swift', 'Sources/Core/ClipTokenizer.swift', '.github/workflows/clip.yml']
   workflow_dispatch:
 
 jobs:
@@ -30,6 +30,7 @@ jobs:
           tools/fetch_meanshape.sh
           mkdir -p /tmp/clip
           python tools/clip/export_clip.py /tmp/clip/clip-vit-b32-visual.onnx
+          python tools/clip/export_clip_text.py /tmp/clip
           python -c "import onnx; m=onnx.load('/tmp/clip/clip-vit-b32-visual.onnx'); print('opset', [o.version for o in m.opset_import], 'MB', round(m.ByteSize()/1e6))"
           curl -sSLf -o /tmp/clip/t1.jpg https://raw.githubusercontent.com/deepinsight/insightface/master/python-package/insightface/data/images/t1.jpg
       - name: Build (no self-tests; the build workflow runs those)
@@ -44,7 +45,23 @@ jobs:
             echo "== $R"
             python tools/clip/compare.py --model /tmp/clip/clip-vit-b32-visual.onnx --image /tmp/clip/t1.jpg --swift /tmp/clip/swift-$R.json
           done
+      - name: PhotoLab's CLIP text side (tokens + vectors) against the reference
+        run: |
+          set -e
+          EXE=build/PhotoLab.app/Contents/MacOS/PhotoLab
+          P=("a photo of a dog" "Two  people shaking hands." "bride and groom, outdoor wedding!" "a photo of a café terrace in Paris"
+             "a red 1960s car's headlight" "x-ray 3d render, 4k #hdr" "children's choir at Christmas" "Ünïcödé naïve résumé"
+             "$(python -c "print(' '.join(['very long caption'] * 40))")")
+          for R in arm64 x86_64; do
+            echo "== $R"
+            if [ $R = arm64 ]; then "$EXE" --cliptext /tmp/clip/clip-vit-b32-text.onnx /tmp/clip/clip-merges.txt "${P[@]}" > /tmp/clip/text-$R.json
+            else arch -x86_64 "$EXE" --cliptext /tmp/clip/clip-vit-b32-text.onnx /tmp/clip/clip-merges.txt "${P[@]}" > /tmp/clip/text-$R.json; fi
+            python tools/clip/compare_text.py --model /tmp/clip/clip-vit-b32-text.onnx --swift /tmp/clip/text-$R.json
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: clip-model
-          path: /tmp/clip/clip-vit-b32-visual.onnx
+          path: |
+            /tmp/clip/clip-vit-b32-visual.onnx
+            /tmp/clip/clip-vit-b32-text.onnx
+            /tmp/clip/clip-merges.txt

@@ -65,6 +65,23 @@ if let i = arguments.index(of: "--clipembed"), i + 2 < arguments.count {
     exit(0)
 }
 
+// PhotoLab P25: CLIP's token ids and 512 numbers for phrases (the clip workflow compares them with Hugging Face's).
+// --cliptext MODEL MERGES "phrase" ["phrase" ...]
+if let i = arguments.index(of: "--cliptext"), i + 3 < arguments.count {
+    App.start()
+    var out: [[String: Any]] = []
+    for t in arguments[(i + 3)...] {
+        guard let r = ClipEngine.shared.embedText(t, model: arguments[i + 1], merges: arguments[i + 2]) else {
+            print("ERROR " + ClipEngine.shared.lastError)
+            exit(1)
+        }
+        out.append(["text": t, "ids": r.ids, "vector": r.vector.map { Double($0) }])
+    }
+    let d = try? JSONSerialization.data(withJSONObject: ["phrases": out])
+    print(d.flatMap { String(data: $0, encoding: .utf8) } ?? "ERROR")
+    exit(0)
+}
+
 // PhotoLab P22: the face engine's numbers for one picture as JSON (CI compares them with the face tool's code).
 if let i = arguments.index(of: "--faceattrs"), i + 2 < arguments.count {
     App.start()

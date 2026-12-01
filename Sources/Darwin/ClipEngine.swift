@@ -14,6 +14,9 @@ import PLOrt
 final class ClipEngine {
     static let shared = ClipEngine()
     static let fileName = "clip-vit-b32-visual.onnx"
+    /// P25: the text half and its tokenizer's merges (tools/clip/export_clip_text.py), kept beside it.
+    static let textFileName = "clip-vit-b32-text.onnx"
+    static let mergesFileName = "clip-merges.txt"
     static let mean: [Float] = [0.48145466, 0.4578275, 0.40821073]
     static let std: [Float] = [0.26862954, 0.26130258, 0.27577711]
 
@@ -23,9 +26,53 @@ final class ClipEngine {
     private(set) var lastError = ""
 
     /// Where the model is looked for (the first that exists).
-    static func candidates(faceModels: String) -> [String] {
-        return [Paths.join(faceModels, fileName), Paths.join(Paths.parent(faceModels), fileName),
-                Paths.join(Paths.join(App.files.supportDir, "Models"), fileName)]
+    static func candidates(faceModels: String, name: String = fileName) -> [String] {
+        return [Paths.join(faceModels, name), Paths.join(Paths.parent(faceModels), name),
+                Paths.join(Paths.join(App.files.supportDir, "Models"), name)]
+    }
+
+    /// The text model and its merges, when both are there (the same places as the picture model).
+    static func textPaths(faceModels: String) -> (model: String, merges: String)? {
+        let fm = FileManager.default
+        guard let m = candidates(faceModels: faceModels, name: textFileName).first(where: { fm.fileExists(atPath: $0) }),
+            let g = candidates(faceModels: faceModels, name: mergesFileName).first(where: { fm.fileExists(atPath: $0) }) else { return nil }
+        return (m, g)
+    }
+
+    private var textSession: UnsafeMutableRawPointer?
+    private var textFrom = ""
+    private var tokenizer: ClipTokenizer?
+    private var tokenizerFrom = ""
+
+    /// 512 numbers of length 1 for a text (no prompt added here), or nil (lastError).
+    func embedText(_ text: String, model: String, merges: String) -> (vector: [Float], ids: [Int])? {
+        lock.lock(); defer { lock.unlock() }
+        if tokenizer == nil || tokenizerFrom != merges {
+            tokenizer = ClipTokenizer(mergesFile: merges)
+            tokenizerFrom = merges
+        }
+        guard let tok = tokenizer else { lastError = "CLIP: the merges file could not be read"; return nil }
+        if textSession == nil || textFrom != model {
+            if let s = textSession { pl_ort_close(s); textSession = nil }
+            var err = [CChar](repeating: 0, count: 512)
+            guard let s = pl_ort_open(model, 0, &err, 512) else { lastError = "CLIP text model: " + String(cString: err); return nil }
+            textSession = s
+            textFrom = model
+        }
+        guard let s = textSession else { return nil }
+        let ids = tok.ids(text)
+        let blob = ids.map { Float($0) }
+        var outs = [UnsafeMutablePointer<Float>?](repeating: nil, count: 4)
+        var sizes = [Int64](repeating: 0, count: 4)
+        var err = [CChar](repeating: 0, count: 512)
+        let shape: [Int64] = [1, Int64(ClipTokenizer.contextLength)]
+        let rc = blob.withUnsafeBufferPointer { ip in pl_ort_run(s, ip.baseAddress, shape, 2, &outs, &sizes, 4, &err, 512) }
+        defer { for o in outs { if let o = o { pl_ort_free(o) } } }
+        guard rc == 0 else { lastError = "CLIP text: " + String(cString: err); return nil }
+        guard let i = sizes.firstIndex(of: 512), let p = outs[i] else { lastError = "CLIP text: no 512-number output"; return nil }
+        let v = Array(UnsafeBufferPointer(start: p, count: 512))
+        let n = sqrt(v.reduce(0) { $0 + $1 * $1 })
+        return (n > 0 ? v.map { $0 / n } : v, ids)
     }
 
     static func modelPath(faceModels: String) -> String? {
