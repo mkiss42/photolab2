@@ -29,9 +29,10 @@ final class ClipTokenizer {
                 return p.count == 2 ? (String(p[0]), String(p[1])) : nil
             }
         guard !pairs.isEmpty else { return nil }
-        byteToChar = ClipTokenizer.bytesToUnicode()
+        let table = ClipTokenizer.bytesToUnicode()
+        byteToChar = table
         // The vocabulary lists the byte characters in CLIP's table order (printable ones first), not by byte value.
-        let ordered = ClipTokenizer.tableOrder().map { byteToChar[$0] }
+        let ordered = ClipTokenizer.tableOrder().map { table[$0] }
         var vocab = ordered
         vocab += ordered.map { $0 + "</w>" }
         vocab += pairs.map { $0.0 + $0.1 }
