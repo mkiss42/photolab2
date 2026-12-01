@@ -43,6 +43,9 @@ free port if taken), nothing kept open. Frames as above (4-byte length + JSON).
    `{"proof", "error": "unknown method"}`; the client trusts nothing without the proof.
 
 HMAC is HMAC-SHA-256, hex. Bonjour TXT: `id`, `v` (protocol). The `id` is the Mac's face-record origin.
+Since alpha.63 the client's hello also carries `port` (the port it listens on, 0 if none): a server
+that does not know that Mac (another subnet, typed in only on the other side) asks it back at the
+address the request came from. `ping` -> {} checks that a Mac answers (used when faces are not shared).
 
 | Method | Params | Result |
 |---|---|---|

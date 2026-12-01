@@ -48,6 +48,7 @@ final class LabNetwork: NSObject, NetServiceDelegate, NetServiceBrowserDelegate 
         var name: String
         var state = "found"          // found / ok / wrong code / other version / unreachable
         var lastOK: Date?
+        var typed = false            // typed in (other subnet)
     }
 
     /// By Bonjour name (main thread).
@@ -75,7 +76,53 @@ final class LabNetwork: NSObject, NetServiceDelegate, NetServiceBrowserDelegate 
         set { d.set(newValue, forKey: LabNetwork.onKey) }
     }
 
-    var identity: LabIdentity { return LabIdentity(id: Faces.shared.origin, name: ArchiveSharing.computerName, code: code) }
+    var identity: LabIdentity { return LabIdentity(id: Faces.shared.origin, name: ArchiveSharing.computerName, code: code, port: port) }
+
+    // MARK: Macs typed in (other subnets, where Bonjour does not reach)
+
+    private static let typedKey = "lab.typedMacs"
+    /// "name", "address" or "name:port", as typed in Window > Lab Network.
+    var typedMacs: [String] {
+        get { return d.stringArray(forKey: LabNetwork.typedKey) ?? [] }
+        set { d.set(newValue, forKey: LabNetwork.typedKey) }
+    }
+
+    /// Peers for the typed Macs: added, dropped when no longer typed (main thread).
+    private func syncTyped() {
+        var wanted: [String: (String, Int)] = [:]
+        for t in typedMacs { if let hp = LabWire.parseTyped(t) { wanted["typed:" + t] = hp } }
+        for k in peers.keys where k.hasPrefix("typed:") && wanted[k] == nil { peers[k] = nil }
+        for (k, hp) in wanted where peers[k] == nil {
+            peers[k] = Peer(host: hp.0, port: hp.1, id: "", name: String(k.dropFirst(6)), state: "found", lastOK: nil, typed: true)
+            pull(k)
+        }
+        post()
+    }
+
+    /// A Mac proved the code in a request to us (worker thread): one Bonjour does not show (another
+    /// subnet, and it has us typed in) is asked back at the address it came from.
+    private func heard(id: String, name: String, host: String, port: Int) {
+        guard port > 0 else { return }
+        DispatchQueue.main.async {
+            guard self.isOn, !self.peers.values.contains(where: { $0.id == id }) else { return }
+            let k = "learned:" + id
+            self.peers[k] = Peer(host: host, port: port, id: id, name: name, state: "found", lastOK: nil, typed: false)
+            App.log.info("LAB network: a Mac on another subnet asked first; asking it back")
+            self.post()
+            self.pull(k)
+        }
+    }
+
+    /// Learned from its answer: who a typed Mac is (main thread).
+    private func learn(_ key: String, id: String, name: String) {
+        guard var p = peers[key], p.id != id || p.name != name, key.hasPrefix("typed:") || p.id.isEmpty else { return }
+        p.id = id
+        p.name = name
+        peers[key] = p
+        // A Mac that is both found and typed is the same Mac: keep the found one only.
+        for (k, q) in peers where k != key && q.id == id && k.hasPrefix("learned:") { peers[k] = nil }
+        post()
+    }
     var port: Int { return server?.port ?? 0 }
 
     // MARK: On and off
@@ -101,6 +148,7 @@ final class LabNetwork: NSObject, NetServiceDelegate, NetServiceBrowserDelegate 
             let s = LabServer(identity: me)
             s.log = { App.log.info($0) }
             s.handler = { [weak self] m, p, id, name in self?.answer(m, p, peerID: id, peerName: name) }
+            s.onPeer = { [weak self] id, name, host, port in self?.heard(id: id, name: name, host: host, port: port) }
             if !s.start(port: LabWire.defaultPort) && !s.start(port: 0) {
                 App.log.warn("E-LAB-3 the lab network could not open a port; it stays off")
                 return
@@ -108,6 +156,7 @@ final class LabNetwork: NSObject, NetServiceDelegate, NetServiceBrowserDelegate 
             server = s
             ImageMeta.beforeMakingThumbnail = { LabThumbs.shared.waitFor($0) }
         }
+        server?.update(identity)          // with the port now known
         published?.stop()
         let ns = NetService(domain: "local.", type: LabWire.bonjourType, name: me.name, port: Int32(port))
         ns.setTXTRecord(NetService.data(fromTXTRecord: ["id": Data(me.id.utf8), "v": Data(String(LabWire.protocolVersion).utf8)]))
@@ -117,6 +166,7 @@ final class LabNetwork: NSObject, NetServiceDelegate, NetServiceBrowserDelegate 
         browser.stop()
         browser.delegate = self
         browser.searchForServices(ofType: LabWire.bonjourType, inDomain: "local.")
+        syncTyped()
         if timer == nil {
             let t = Timer(timeInterval: 60, repeats: true) { [weak self] _ in self?.pullAll() }
             RunLoop.main.add(t, forMode: .common)
@@ -187,11 +237,19 @@ final class LabNetwork: NSObject, NetServiceDelegate, NetServiceBrowserDelegate 
 
     /// Macs answering right now, for shared thumbnails (main thread).
     func thumbPeers() -> [(host: String, port: Int)] {
-        return peers.values.filter { $0.state == "ok" }.map { (host: $0.host, port: $0.port) }
+        return usable().filter { $0.1.state == "ok" }.map { (host: $0.1.host, port: $0.1.port) }
     }
 
+    /// One entry per Mac (a Mac found by Bonjour and also typed in counts once: the found one).
     private func usable() -> [(String, Peer)] {
-        return peers.filter { $0.value.state != "other version" }.map { ($0.key, $0.value) }
+        var byID: [String: (String, Peer)] = [:]
+        var unknown: [(String, Peer)] = []
+        for (k, p) in peers where p.state != "other version" {
+            if p.id.isEmpty { unknown.append((k, p)); continue }
+            if let have = byID[p.id], !have.1.typed || p.typed { continue }
+            byID[p.id] = (k, p)
+        }
+        return Array(byID.values) + unknown
     }
 
     // MARK: Faces
@@ -213,7 +271,7 @@ final class LabNetwork: NSObject, NetServiceDelegate, NetServiceBrowserDelegate 
 
     /// Ask one Mac for the face records not seen here (main thread).
     private func pull(_ key: String) {
-        guard isOn, let p = peers[key], sharedDB != nil else { return }
+        guard isOn, let p = peers[key] else { return }
         let me = identity
         // Off the notice queue: a Mac that does not answer holds up nothing else.
         DispatchQueue.global(qos: .utility).async {
@@ -224,13 +282,24 @@ final class LabNetwork: NSObject, NetServiceDelegate, NetServiceBrowserDelegate 
             }
             if busy { return }
             defer { self.queue.sync { _ = self.pulling.remove(key) } }
-            guard let db = self.sharedDB else { return }
+            guard let db = self.sharedDB else {
+                // Faces not shared on this Mac now: still see whether that Mac answers (thumbnails, notices).
+                switch LabClient.call(host: p.host, port: p.port, me: me, method: "ping", timeout: 5) {
+                case .ok(_, let pid, let pname):
+                    self.setState(key, "ok")
+                    if p.id != pid || p.typed { DispatchQueue.main.async { self.learn(key, id: pid, name: pname) } }
+                case .failed(let why):
+                    self.setState(key, why == "code" || why == "proof" ? "wrong code" : why == "protocol" ? "other version" : "unreachable")
+                }
+                return
+            }
             var got = 0, rounds = 0
             while rounds < 40 {
                 rounds += 1
                 switch LabClient.call(host: p.host, port: p.port, me: me, method: "changes.since", params: ["have": db.heads(), "limit": 500], timeout: 10) {
-                case .ok(let r, _, _):
+                case .ok(let r, let pid, let pname):
                     self.setState(key, "ok")
+                    if p.id != pid || p.typed { DispatchQueue.main.async { self.learn(key, id: pid, name: pname) } }
                     let recs = r["records"] as? [[String: Any]] ?? []
                     got += db.merge(records: recs)
                     if !(r["more"] as? Bool ?? false) || recs.isEmpty { rounds = 999 }
@@ -358,6 +427,8 @@ final class LabNetwork: NSObject, NetServiceDelegate, NetServiceBrowserDelegate 
                 }
             }
             return ["files": files.count, "folders": folders.count]
+        case "ping":
+            return [:]
         case "thumbs.have", "thumbs.get":
             return LabThumbs.shared.answer(method, params, store: App.thumbs, volumes: VolumeRegistry.shared.volumes)
         default:
@@ -381,12 +452,13 @@ final class LabNetworkWindow: NSWindowController, NSWindowDelegate {
 
     private let onBox = NSButton(checkboxWithTitle: "Take part in the lab network", target: nil, action: nil)
     private let codeField = NSSecureTextField()
+    private let typedField = NSTextField()
     private let status = NSTextField(labelWithString: "")
     private let list = NSTextField(labelWithString: "")
     private var observer: NSObjectProtocol?
 
     init() {
-        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 460, height: 320), styleMask: [.titled, .closable, .resizable],
+        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 480, height: 440), styleMask: [.titled, .closable, .resizable],
                          backing: .buffered, defer: false)
         w.title = "Lab Network"
         w.isReleasedWhenClosed = false
@@ -412,8 +484,12 @@ final class LabNetworkWindow: NSWindowController, NSWindowDelegate {
         list.maximumNumberOfLines = 0
         list.textColor = .secondaryLabelColor
         let row = NSStackView(views: [codeLabel, codeField, save])
+        let typedLabel = NSTextField(wrappingLabelWithString: "Macs on another part of the network (where they are not found by themselves) - names or addresses, separated by commas; on one of the two Macs is enough:")
+        typedField.placeholderString = "edit-mac-3.local, 10.0.4.21"
+        typedField.target = self
+        typedField.action = #selector(applyChanges(_:))
         row.orientation = .horizontal
-        let stack = NSStackView(views: [intro, onBox, row, status, list])
+        let stack = NSStackView(views: [intro, onBox, row, typedLabel, typedField, status, list])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 10
@@ -425,6 +501,8 @@ final class LabNetworkWindow: NSWindowController, NSWindowDelegate {
             stack.topAnchor.constraint(equalTo: v.topAnchor, constant: 16),
             intro.widthAnchor.constraint(equalTo: stack.widthAnchor),
             list.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            typedLabel.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            typedField.widthAnchor.constraint(equalTo: stack.widthAnchor),
             codeField.widthAnchor.constraint(greaterThanOrEqualToConstant: 200)])
     }
 
@@ -432,6 +510,13 @@ final class LabNetworkWindow: NSWindowController, NSWindowDelegate {
         let lab = LabNetwork.shared
         let typed = codeField.stringValue.trimmingCharacters(in: .whitespaces)
         if !typed.isEmpty { lab.code = typed }
+        let macs = typedField.stringValue.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        let bad = macs.filter { LabWire.parseTyped($0) == nil }
+        if !bad.isEmpty {
+            status.stringValue = "Not a Mac name or address: \(bad.joined(separator: ", "))"
+            return
+        }
+        lab.typedMacs = macs
         if onBox.state == .on && lab.code.isEmpty {
             onBox.state = .off
             status.stringValue = "Type the lab code first."
@@ -443,6 +528,7 @@ final class LabNetworkWindow: NSWindowController, NSWindowDelegate {
     }
 
     func refresh() {
+        if typedField.currentEditor() == nil { typedField.stringValue = LabNetwork.shared.typedMacs.joined(separator: ", ") }
         let lab = LabNetwork.shared
         onBox.state = lab.isOn ? .on : .off
         codeField.placeholderString = lab.code.isEmpty ? "the same on every Mac of the lab" : "set (type to change)"
@@ -453,6 +539,6 @@ final class LabNetworkWindow: NSWindowController, NSWindowDelegate {
         }
         status.stringValue = lab.port > 0 ? "On (port \(lab.port)). Faces: \(Faces.shared.databaseName == "faces" ? "shared" : "not shared while another face database is in use")." : "Could not start (see the log)."
         let ps = lab.peers.values.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-        list.stringValue = ps.isEmpty ? "No other PhotoLab found yet." : ps.map { "\($0.name): \($0.state)" }.joined(separator: "\n")
+        list.stringValue = ps.isEmpty ? "No other PhotoLab found yet." : ps.map { "\($0.name)\($0.typed ? " (typed in)" : ""): \($0.state)" }.joined(separator: "\n")
     }
 }

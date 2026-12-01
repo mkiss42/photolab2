@@ -282,8 +282,10 @@ final class FaceSelfTest {
             let r = lab1.records(after: have, limit: p["limit"] as? Int ?? 500)
             return ["records": r.records, "more": r.more]
         }
+        var heardPeer = ""
+        srv.onPeer = { id, _, host, port in heardPeer = "\(id) \(host) \(port)" }
         if srv.start(port: 0) {
-            let me2 = LabIdentity(id: "MAC-LAB-2", name: "Two", code: "lab secret")
+            let me2 = LabIdentity(id: "MAC-LAB-2", name: "Two", code: "lab secret", port: 4242)
             let wrong = LabClient.call(host: "127.0.0.1", port: srv.port, me: LabIdentity(id: "MAC-X", name: "X", code: "guess"), method: "changes.since")
             let unknown = LabClient.call(host: "127.0.0.1", port: srv.port, me: me2, method: "files.delete")
             var wrongOK = false, unknownOK = false
@@ -311,6 +313,13 @@ final class FaceSelfTest {
             check("T-FACE-29", "lab network: two Macs end up with the same people and faces; one name named on both at once is one person",
                   got == 2 && names1 == names2 && names1.count == 2 && names1.contains("Dan Example:1") && m2.isMatch && lab1.heads() == lab2.heads()
                     && noticed >= 2, "got \(got) / \(names1) / \(names2) / noticed \(noticed)")
+            let pt = [LabWire.parseTyped("edit-mac-3.local"), LabWire.parseTyped("10.0.4.21:51900"), LabWire.parseTyped("[fe80::1]:51900"),
+                      LabWire.parseTyped("fe80::1")].map { $0.map { "\($0.host) \($0.port)" } ?? "-" }
+            let ptBad = [LabWire.parseTyped(""), LabWire.parseTyped("a b"), LabWire.parseTyped("host:99999"), LabWire.parseTyped("smb://x")].allSatisfy { $0 == nil }
+            check("T-FACE-34", "lab network: typed-in Macs are understood, and a Mac that asked is learned with its own port (other subnets)",
+                  heardPeer == "MAC-LAB-2 127.0.0.1 4242"
+                    && pt == ["edit-mac-3.local 51844", "10.0.4.21 51900", "fe80::1 51900", "fe80::1 51844"] && ptBad,
+                  "\(heardPeer) / \(pt) / \(ptBad)")
             srv.stop()
         } else {
             check("T-FACE-28", "lab network: test server started", false)

@@ -1,5 +1,22 @@
 # Changes
 
+## 1.0.0-alpha.63 — lab network: Macs typed in (other parts of the network)
+
+- Window > Lab Network has a field for Macs that are not found by themselves (another subnet:
+  another floor, wired vs Wi-Fi): names or addresses separated by commas ("edit-mac-3.local,
+  10.0.4.21", or "name:port"). Typing a Mac in on ONE of the two is enough: when it is asked, it
+  learns the asking Mac's address and asks back.
+- A Mac that is both found and typed in is counted once. A typed Mac that does not answer is tried
+  again once a minute (one connection attempt, 3 s at most).
+- The list marks typed Macs "(typed in)". docs/PROTOCOL.md: the hello carries the Mac's port; new
+  request "ping". Face Self-Test T-FACE-34.
+
+Test checklist (3 minutes; any two Macs, even on the same subnet):
+[ ] 1  Mac A: Window > Lab Network, type Mac B's address (System Settings > Network shows it), Apply.
+       Mac B shows in A's list as "(typed in): ok" with its name, and only once.
+[ ] 2  If the two are on different subnets: Mac B lists Mac A within a minute without typing anything.
+[ ] 3  Type a made-up address: it shows "unreachable"; nothing else slows down.
+
 ## 1.0.0-alpha.62 — shared thumbnails between the lab's Macs
 
 - A contact sheet on a share first asks the other PhotoLabs of the lab network for the thumbnails it

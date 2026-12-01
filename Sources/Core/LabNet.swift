@@ -167,6 +167,39 @@ enum LabWire {
         return (try? JSONSerialization.jsonObject(with: Data(body))) as? [String: Any]
     }
 
+    /// "10.0.4.21" / "fe80::1" for an accepted connection's address ("" if unknown).
+    static func numericHost(_ a: sockaddr_storage, _ len: socklen_t) -> String {
+        var a = a
+        var host = [CChar](repeating: 0, count: 1025)   // NI_MAXHOST
+        let rc = withUnsafePointer(to: &a) { p in
+            p.withMemoryRebound(to: sockaddr.self, capacity: 1) { getnameinfo($0, len, &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST) }
+        }
+        guard rc == 0 else { return "" }
+        var s = String(cString: host)
+        if s.hasPrefix("::ffff:") && s.contains(".") { s = String(s.dropFirst(7)) }       // IPv4 through the IPv6 socket
+        return s
+    }
+
+    /// "host" or "host:port" (IPv6 as "[addr]:port") as typed in -> host and port.
+    static func parseTyped(_ t: String) -> (host: String, port: Int)? {
+        let s = t.trimmingCharacters(in: .whitespaces)
+        guard !s.isEmpty, !s.contains(" "), !s.contains("/") else { return nil }
+        if s.hasPrefix("[") {
+            guard let close = s.firstIndex(of: "]") else { return nil }
+            let h = String(s[s.index(after: s.startIndex)..<close])
+            let rest = s[s.index(after: close)...]
+            if rest.isEmpty { return (h, defaultPort) }
+            guard rest.hasPrefix(":"), let p = Int(rest.dropFirst()), p > 0, p < 65536 else { return nil }
+            return (h, p)
+        }
+        let parts = s.split(separator: ":", omittingEmptySubsequences: false)
+        if parts.count == 2 {
+            guard let p = Int(parts[1]), p > 0, p < 65536, !parts[0].isEmpty else { return nil }
+            return (String(parts[0]), p)
+        }
+        return (s, defaultPort)          // a name, an IPv4 address or a bare IPv6 address
+    }
+
     /// Connects with a time limit (a Mac that is off must not hold anyone up). -1 on failure.
     static func connect(host: String, port: Int, timeout: Double) -> Int32 {
         var hints = addrinfo()
@@ -224,6 +257,9 @@ struct LabIdentity {
     var id: String
     var name: String
     var code: String
+    /// The port this Mac listens on (0 = not listening); told in the hello so a Mac on another subnet
+    /// that was asked can ask back without being typed in itself.
+    var port = 0
 }
 
 // MARK: - Server
@@ -233,6 +269,9 @@ final class LabServer {
     /// -> result. Runs on a worker thread.
     var handler: (String, [String: Any], String, String) -> [String: Any]? = { _, _, _, _ in nil }
     var log: (String) -> Void = { _ in }
+    /// A peer proved the code: (id, name, its address as seen here, the port it listens on or 0).
+    /// Worker thread.
+    var onPeer: (String, String, String, Int) -> Void = { _, _, _, _ in }
 
     private let lock = NSLock()
     private var identity: LabIdentity
@@ -318,7 +357,9 @@ final class LabServer {
 
     private func acceptLoop(_ s: Int32) {
         while true {
-            let c = accept(s, nil, nil)
+            var from = sockaddr_storage()
+            var fromLen = socklen_t(MemoryLayout<sockaddr_storage>.size)
+            let c = withUnsafeMutablePointer(to: &from) { p in p.withMemoryRebound(to: sockaddr.self, capacity: 1) { accept(s, $0, &fromLen) } }
             if c < 0 {
                 if !isRunning { return }
                 if errno == EINTR { continue }
@@ -326,14 +367,15 @@ final class LabServer {
                 continue
             }
             if slots.wait(timeout: .now() + 2) == .timedOut { close(c); continue }   // busy: the peer tries later
+            let addr = LabWire.numericHost(from, fromLen)
             workers.async { [weak self] in
                 defer { self?.slots.signal() }
-                self?.serve(c)
+                self?.serve(c, from: addr)
             }
         }
     }
 
-    private func serve(_ c: Int32) {
+    private func serve(_ c: Int32, from addr: String) {
         defer { close(c) }
         LabWire.setTimeout(c, 5)
         lock.lock(); let me = identity; lock.unlock()
@@ -352,6 +394,7 @@ final class LabServer {
             _ = LabWire.write(c, ["error": "code"])
             return
         }
+        if !addr.isEmpty { onPeer(pid, pname, addr, hello["port"] as? Int ?? 0) }
         let method = req["method"] as? String ?? ""
         let params = req["params"] as? [String: Any] ?? [:]
         let back = LabHash.proof(code: me.code, nonce: hello["nonce"] as? String ?? "", id: me.id)
@@ -383,7 +426,7 @@ enum LabClient {
         let sid = hello["id"] as? String ?? "", sname = hello["name"] as? String ?? ""
         let nonce = LabHash.nonce()
         let req: [String: Any] = [
-            "hello": ["protocol": LabWire.protocolVersion, "id": me.id, "name": me.name, "nonce": nonce],
+            "hello": ["protocol": LabWire.protocolVersion, "id": me.id, "name": me.name, "nonce": nonce, "port": me.port],
             "proof": LabHash.proof(code: me.code, nonce: hello["nonce"] as? String ?? "", id: me.id),
             "method": method, "params": params]
         guard LabWire.write(s, req), let ans = LabWire.read(s) else { return .failed("no answer") }
