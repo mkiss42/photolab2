@@ -118,7 +118,9 @@ final class ThumbnailGrid: NSView {
     /// drawn again; the folder's reload that follows finds their thumbnails ready.
     func renamed(_ pairs: [(from: String, to: String)]) {
         ThumbnailGrid.carryThumbnails(pairs)
+        PhotoFactsStore.shared.renamed(pairs)
         for p in pairs {
+            if let f = facts[p.from] { facts[p.to] = f }      // the stars, labels and camera line stay under the tile
             guard let i = indexByPath[p.from], i < entries.count else { continue }
             entries[i] = entries[i].renamed(to: p.to)
             indexByPath[p.from] = nil

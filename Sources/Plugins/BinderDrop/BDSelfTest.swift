@@ -14,6 +14,21 @@ final class BDFakeEnv: BDEnv {
     var copies: [String] = []
     var thumbs: [String] = []
     let lock = NSLock()
+    // alpha.70
+    var prints: [String: String] = [:]        // page id -> what the page looks like (the stand-in's "print")
+    var actions: [String] = []
+    var combined: [(files: [String], path: String)] = []
+    var lastEditPage = ""
+    func combinePDFs(_ files: [String], folder: String, name: String) -> (String?, String?) {
+        lock.lock(); defer { lock.unlock() }
+        if let missing = files.first(where: { !files.contains($0) && !self.files.contains($0) }) { return (nil, "missing \(missing)") }
+        var dest = BD.join(folder, name), n = 2
+        let (stem, ext) = BD.splitext(name)
+        while self.files.contains(dest) { dest = BD.join(folder, "\(stem) \(n)\(ext)"); n += 1 }
+        self.files.insert(dest)
+        combined.append((files, dest))
+        return (dest, nil)
+    }
 
     func exists(_ path: String) -> Bool { lock.lock(); defer { lock.unlock() }; return files.contains(path) || FileManager.default.fileExists(atPath: path) }
     func moveTo(_ path: String, folder: String, name: String) -> String? {
@@ -49,6 +64,7 @@ final class BDFakeEnv: BDEnv {
     func indesign(_ job: J, timeout: Double) throws -> J {
         lock.lock(); defer { lock.unlock() }
         let a = BD.str(job["action"])
+        actions.append(a + (BD.str(job["pdf"]).isEmpty ? "" : "+pdf"))
         if a == "ping" { return ["ok": true, "version": "13.1 (test)", "presets": ["[High Quality Print]", "[Smallest File Size]"]] }
         var res: J = ["ok": true, "orientation": BD.str(job["caption"]).contains("_V") ? "vertical" : "horizontal", "log": [Any]()]
         for k in ["pdf", "idml", "indd"] where !BD.str(job[k]).isEmpty { files.insert(BD.str(job[k])) }
@@ -83,6 +99,15 @@ final class BDFakeEnv: BDEnv {
             let path = BD.str(job["path"])
             guard var ids = binders[path] else { throw BDError("Binder file not found") }
             if a == "binder_status" { statusAsks += 1; return ["ok": true, "open": editing.contains(path)] }
+            var pr: J = [:]
+            for id in ids { pr[id] = prints[id] ?? "page " + id }
+            if ["binder_edit", "binder_sync"].contains(a) { res["prints"] = pr }
+            if a == "binder_edit" { lastEditPage = BD.str(job["page_id"]) }
+            if a == "binder_pages" {
+                var made: [String] = []
+                for p in job["pages"] as? [J] ?? [] where ids.contains(BD.str(p["id"])) { files.insert(BD.str(p["pdf"])); made.append(BD.str(p["id"])) }
+                res["made"] = made
+            }
             if a == "binder_edit" { editing.insert(path) }
             else if ["binder_sync", "binder_export", "binder_close", "binder_reorder"].contains(a) { editing.remove(path) }
             if a == "binder_reorder" {
@@ -167,8 +192,11 @@ enum BDSelfTest {
         r0["rev"] = 1; r0["status"] = "queued"
         core.put("make", r0.s("id"))
         core.drain()
-        check("T-BD-7", r0.s("pdf").hasSuffix("_0LA0001_R.pdf") && env.moves.contains { $0.1.contains("/z_Previous Versions/") && $0.1.hasSuffix("_0LA0001.pdf") }
-              && b?.strings("pages").count == 2, "a changed photo: _R page in place, the earlier PDF in z_Previous Versions", r0.s("pdf"))
+        check("T-BD-7", r0.s("pdf").hasSuffix("_0LA0001_R.pdf") && !env.moves.contains { $0.0.hasSuffix("_0LA0001.pdf") }
+              && env.files.contains(BD.join(out, "20261010_IAS Anniv_Public Speaker_0LA0001.pdf")) && env.files.contains(r0.s("pdf"))
+              && r0.strings("versions").first == BD.join(out, "20261010_IAS Anniv_Public Speaker_0LA0001.pdf")
+              && b?.strings("pages").count == 2, "a changed photo: _R page in place, the earlier PDF stays beside it (no z_Previous Versions)",
+              r0.s("pdf") + " versions \(r0.strings("versions")) moves \(env.moves.map { $0.0 })")
         _ = core.binderAction("edit", [:])
         add("20261010_IAS Anniv_Public Speaker_0LA0003.jpg")
         core.drain()
@@ -216,10 +244,43 @@ enum BDSelfTest {
               && g!.s("pdf").hasSuffix("_p01.pdf"), "Make 4-up: four pages become one", BD.str(made["error"]))
         let undone = core.groupAction("undo", ["binder": b!.s("id"), "id": g!.s("id")])
         check("T-BD-10", BD.truthy(undone["ok"]) && b?.strings("pages") == ids && core.st.records.allSatisfy { $0.s("group").isEmpty && !$0.s("pdf").isEmpty },
-              "Undo: the four pages come back, their PDFs back out of z_Previous Versions", BD.str(undone["error"]))
+              "Undo: the four pages come back, with their own PDFs", BD.str(undone["error"]))
+        // T-BD-16 (alpha.70): edited in InDesign - only the pages changed there get new PDFs (_R, _RA ...), at once
+        do {
+            let pages0 = b!.strings("pages")
+            let target = pages0[1]
+            let rT = core.find(target)!
+            let oldPDF = rT.s("pdf"), oldRev = rT.i("rev")
+            let otherPDFs = pages0.filter { $0 != target }.map { core.pagePDF(b!, $0) }
+            env.lock.lock(); env.actions.removeAll(); env.lock.unlock()
+            _ = core.binderAction("edit", ["page": target])
+            let wentTo = env.lastEditPage
+            env.lock.lock(); env.prints[target] = "page \(target), cropped differently"; env.binders[b!.s("indd")]?.append("xADDED1"); env.lock.unlock()
+            let r = core.binderAction("resume", [:])
+            core.drain()
+            let newPDF = rT.s("pdf")
+            let extra = core.pagePDF(b!, "xADDED1")
+            check("T-BD-16", BD.truthy(r["ok"]) && wentTo == target && rT.i("rev") == oldRev + 1 && newPDF != oldPDF && env.files.contains(newPDF)
+                  && env.files.contains(oldPDF) && rT.strings("versions").contains(oldPDF) && newPDF.hasSuffix(BDNames.revSuffix(oldRev + 1) + ".pdf")
+                  && pages0.filter { $0 != target }.map { core.pagePDF(b!, $0) } == otherPDFs
+                  && extra.hasSuffix("_added_1.pdf") && env.thumbs.contains(target) && core.updating.isEmpty
+                  && env.actions.filter { $0.hasPrefix("binder_pages") }.count == 1,
+                  "edited in InDesign: the changed page and the added page get new PDFs, the rest are left; Open for Editing goes to the selected page",
+                  "\(oldPDF) -> \(newPDF) rev \(rT.i("rev")) extra \(extra) went \(wentTo) \(env.actions)")
+        }
+        env.lock.lock(); env.actions.removeAll(); env.lock.unlock()
+        let order = b!.strings("pages")
         let closed = core.binderAction("close", ["combine": true])
-        check("T-BD-11", BD.truthy(closed["ok"]) && b?.s("status") == "closed" && env.files.contains(BD.join(out, "Combined/20261010_IAS Anniv_Public Speaker.pdf"))
-              && core.currentBinder() == nil, "Close Binder with the combined PDF", BD.str(closed["error"]))
+        let first = env.combined.last
+        check("T-BD-11", BD.truthy(closed["ok"]) && b?.s("status") == "closed" && first?.path == BD.join(out, "Combined/20261010_IAS Anniv_Public Speaker.pdf")
+              && first?.files == order.map { core.pagePDF(b!, $0) } && !env.actions.contains("binder_export+pdf")
+              && core.currentBinder() == nil, "Close Binder: the combined PDF is the pages' latest PDFs in BinderDrop's order, not an InDesign export",
+              BD.str(closed["error"]) + " \(env.actions)")
+        // T-BD-17 (alpha.70): made again, it is the next version beside the first
+        let again = core.binderAction("combined", ["binder": b!.s("id")])
+        check("T-BD-17", BD.truthy(again["ok"]) && env.combined.last?.path == BD.join(out, "Combined/20261010_IAS Anniv_Public Speaker_R.pdf")
+              && env.files.contains(BD.join(out, "Combined/20261010_IAS Anniv_Public Speaker.pdf")) && !env.moves.contains { $0.0.contains("/Combined/") },
+              "the combined PDF made again: _R beside the first, nothing moved", BD.str(again["error"]))
         let state = env.written[BDState.statePath] ?? ""
         let reread = BDStore()
         BDState.readData = { $0 == BDState.statePath ? state.data(using: .utf8) : nil }

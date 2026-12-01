@@ -44,12 +44,6 @@ extension BDCore {
         return binderActionLocked(op, body)
     }
 
-    private func retireCombined(_ b: D) {
-        let rev = b.i("combined_rev")
-        retire(b.s("combined"), "\(b.s("name"))\(BDNames.revSuffix(rev)).pdf")
-        if !b.s("combined_idml").isEmpty { retire(b.s("combined_idml"), "\(b.s("name"))\(BDNames.revSuffix(rev)).idml") }
-    }
-
     func binderActionLocked(_ op: String, _ body: J) -> J {
         let bid = BD.truthy(body["binder"]) ? BD.str(body["binder"]) : st.currentBinder
         guard let b = findBinder(bid) else { return ["error": "No binder to work on"] }
@@ -61,7 +55,12 @@ extension BDCore {
                 if b.s("status") != "open" { return ["error": "\(b.s("name")) isn't being built right now"] }
                 if !env.exists(b.s("indd")) { return ["error": "\(b.s("name")) has no pages yet"] }
                 busy = "Opening \(b.s("name")) in InDesign"
-                try runIndesign(["action": "binder_edit", "path": b.s("indd")])
+                // alpha.70: straight to the page selected in BinderDrop; the pages' prints are kept, so the
+                // ones changed in InDesign are known when the binder comes back.
+                let page = BD.str(body["page"])
+                let res = try runIndesign(["action": "binder_edit", "path": b.s("indd"), "page_id": page.isEmpty ? NSNull() : page])
+                applyBinderResult(b, res)
+                b["edit_prints"] = BDCore.hashedPrints(res["prints"])
                 b["status"] = "editing"
                 b["edit_started"] = Date().timeIntervalSince1970
                 forgetEditWatch(b.s("id"))
@@ -71,10 +70,14 @@ extension BDCore {
                 return ["ok": true]
             case "resume":
                 if b.s("status") != "editing" { return ["ok": true] }
+                if updating.isEmpty { updating = "Updating \(b.s("name")) from InDesign\u{2026}" }
+                defer { updating = "" }
                 busy = "Reading \(b.s("name")) back from InDesign"
                 let res = try runIndesign(["action": "binder_sync", "path": b.s("indd"), "force": force])
                 b["status"] = "open"
                 applyBinderResult(b, res)
+                save()
+                try exportChangedPages(b, res, force: force)      // alpha.70: only the pages changed there
                 save()
                 log("Resumed building \(b.s("name")) (\(b.strings("pages").count) pages)")
                 put("pending", b.s("id"))
@@ -88,21 +91,14 @@ extension BDCore {
                     let res = try runIndesign(["action": "binder_sync", "path": b.s("indd"), "force": force])
                     applyBinderResult(b, res)
                     b["status"] = "open"
+                    try exportChangedPages(b, res, force: force)
                 }
                 if env.exists(b.s("indd")) {
                     busy = "Closing \(b.s("name"))"
                     try doPending(b, force: force)
                     if makePDF {
-                        let (pdf, idml) = combinedPaths(b)
-                        if !b.s("combined").isEmpty {
-                            retire(b.s("combined"), "\(b.s("name"))\(BDNames.revSuffix(b.i("combined_rev"))).pdf")
-                            b["combined_rev"] = b.i("combined_rev") + 1
-                        }
-                        busy = "Making the combined PDF of \(b.s("name"))"
-                        let res = try runIndesign(["action": "binder_export", "path": b.s("indd"), "pdf": pdf, "idml": idml,
-                                                   "preset": st.set("preset"), "force": force, "close_after": true], timeout: 3600)
-                        applyBinderResult(b, res)
-                        b["combined"] = pdf; b["combined_idml"] = idml
+                        // alpha.70 (user): the pages' latest PDFs put together in BinderDrop's order, no InDesign export.
+                        try makeCombined(b, force: force, closeAfter: true)
                     } else {
                         try runIndesign(["action": "binder_close", "path": b.s("indd"), "force": force])
                     }
@@ -118,13 +114,7 @@ extension BDCore {
                 return ["ok": true]
             case "combined":
                 if b.s("status") == "editing" { return ["error": "Resume building first; \(b.s("name")) is open for editing"] }
-                let (pdf, idml) = combinedPaths(b)
-                if !b.s("combined").isEmpty { retireCombined(b); b["combined_rev"] = b.i("combined_rev") + 1 }
-                busy = "Making the combined PDF of \(b.s("name"))"
-                let res = try runIndesign(["action": "binder_export", "path": b.s("indd"), "pdf": pdf, "idml": idml, "preset": st.set("preset"),
-                                           "force": force, "close_after": b.s("status") == "closed"], timeout: 3600)
-                applyBinderResult(b, res)
-                b["combined"] = pdf; b["combined_idml"] = idml
+                let pdf = try makeCombined(b, force: force, closeAfter: b.s("status") == "closed")
                 save()
                 log("Combined PDF of \(b.s("name")) made (\(b.strings("pages").count) pages)")
                 return ["ok": true, "pdf": pdf]
@@ -141,15 +131,14 @@ extension BDCore {
             case "reorder":
                 if b.s("status") == "editing" { return ["error": "\(b.s("name")) is open in InDesign for editing"] }
                 let ids = (body["ids"] as? [Any] ?? []).compactMap { $0 as? String }
-                var pdf = "", idml = ""
-                if !b.s("combined").isEmpty { (pdf, idml) = combinedPaths(b); retireCombined(b) }
                 busy = "Putting \(b.s("name")) in the new order"
-                let res = try runIndesign(["action": "binder_reorder", "path": b.s("indd"), "ids": ids, "pdf": pdf, "idml": idml,
-                                           "preset": st.set("preset"), "force": force, "close_after": b.s("status") == "closed"], timeout: 3600)
+                let res = try runIndesign(["action": "binder_reorder", "path": b.s("indd"), "ids": ids, "pdf": "", "idml": "",
+                                           "preset": st.set("preset"), "force": force, "close_after": b.s("status") == "closed" && b.s("combined").isEmpty], timeout: 3600)
                 applyBinderResult(b, res)
-                if !pdf.isEmpty { b["combined"] = pdf; b["combined_idml"] = idml; b["combined_rev"] = b.i("combined_rev") + 1 }
+                let had = !b.s("combined").isEmpty
+                if had { try makeCombined(b, force: force, closeAfter: b.s("status") == "closed") }
                 save()
-                log("New page order applied to \(b.s("name"))\(pdf.isEmpty ? "" : " and its combined PDF")")
+                log("New page order applied to \(b.s("name"))\(had ? " and its combined PDF made again" : "")")
                 return ["ok": true]
             default:
                 return ["error": "Unknown binder action"]
@@ -222,7 +211,11 @@ extension BDCore {
         for pid in order + pend {
             if let g = findGroup(pid), !g.b("gone") { items.append(groupItem(g, pend.contains(pid))) }
             else if let r = find(pid) { items.append(photoItem(r, pend.contains(pid))) }
-            else { items.append(["id": pid, "kind": "extra", "label": "Added in InDesign", "thumb": "/thumb/" + pid]) }
+            else {
+                let ep = findBinder(bid).map { pagePDF($0, pid) } ?? ""
+                let v = !ep.isEmpty && env.exists(ep) ? "?v=\(BDCore.mtime(ep))-\(BD.base(ep).count)" : ""
+                items.append(["id": pid, "kind": "extra", "label": "Added in InDesign", "thumb": "/thumb/" + pid + v])
+            }
         }
         return items
     }
@@ -260,7 +253,7 @@ extension BDCore {
             x["exists"] = env.exists(b.s("indd"))
             return x
         }
-        return ["version": BDState.version, "settings": st.settingsCopy(), "watching": st.watching, "busy": busy,
+        return ["version": BDState.version, "settings": st.settingsCopy(), "watching": st.watching, "busy": busy, "updating": updating,
                 "records": recs, "counts": counts, "presets": st["presets"] ?? [Any](), "indesign_version": BD.str(st["indesign_version"]),
                 "log": recentLog, "combines": st.combines.suffix(20).map { $0.v }, "queue": queueSize, "dryrun": false,
                 "binders": binders, "current_binder": currentBinder()?.s("id") ?? ""]

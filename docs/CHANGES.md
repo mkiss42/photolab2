@@ -1,5 +1,33 @@
 # Changes
 
+## 1.0.0-alpha.70 — BinderDrop: changed pages after editing, versions side by side, combined PDF without InDesign
+
+- Contact Sheet: after a rename the details under the renamed thumbnails (stars, labels, camera line)
+  stay; they no longer disappear until a refresh.
+- BinderDrop (updates itself with PhotoLab):
+  - Closing the binder after editing it in InDesign makes new PDFs at once for the pages changed there
+    (moved, cropped, relinked, retyped - and pages added in InDesign), and only those. BinderDrop notes
+    what each page looks like when it opens the binder for you and compares when it comes back.
+  - New versions are named _R, _RA, _RB ... and the earlier PDFs stay where they are, beside them -
+    nothing goes into "z_Previous Versions" any more (replaced photos in the Links folder still do).
+  - The combined PDF (Close Binder, Make combined PDF, a new page order) is the pages' latest PDFs put
+    together by PhotoLab in BinderDrop's order - no export from InDesign. Made again, it is _R, _RA ...
+    beside the earlier one.
+  - The Editing tab shows the changed pages as they are now (and pages added in InDesign).
+  - Open for Editing goes to the page selected in the Editing tab (the first of several).
+  - From the moment the binder is closed in InDesign until its changed pages are made, a "Updating the
+    binder..." screen covers the window, so nothing can be changed meanwhile.
+
+Test checklist (5 minutes):
+[ ] 1  Contact sheet: rename 2 pictures - their stars and details stay under the thumbnails.
+[ ] 2  BinderDrop with a binder of 4+ pages: select page 3 in Editing, Open for Editing - InDesign
+       shows page 3. Re-crop that photo, add a page, save and close.
+[ ] 3  The "Updating the binder..." screen appears within a few seconds and goes away by itself.
+       The output folder has the new _R PDF of that page beside the old one, plus "<binder>_added_1.pdf";
+       no other page got a new PDF. The Editing thumbnail shows the new crop.
+[ ] 4  Close Binder with the combined PDF: Combined/<binder>.pdf has the pages in BinderDrop's order,
+       with the new crop. Make combined PDF again: <binder>_R.pdf appears beside the first.
+
 ## 1.0.0-alpha.69 — AI Models window; "only matches above"; descriptions shared over the lab
 
 - Window > AI Models (also Faces > AI Models...): every model file PhotoLab uses, grouped by what it

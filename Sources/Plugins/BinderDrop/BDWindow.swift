@@ -57,7 +57,17 @@ final class BDSchemeHandler: NSObject, WKURLSchemeHandler {
             }) { return (d, "image/png") }
         }
         if let g = core.findGroup(id) { return (BDSchemeHandler.groupSVG(g), "image/svg+xml") }
-        if t == nil { return (BDSchemeHandler.placeholder("Added in InDesign", ""), "image/svg+xml") }
+        if t == nil {
+            // alpha.70: a page added in InDesign has its own PDF once the binder came back from editing
+            for b in core.st.binders {
+                let pdf = core.pagePDF(b, id)
+                if !pdf.isEmpty && core.env.exists(pdf),
+                    let d = BDThumbs.shared.cached("t:\(id):\(q):\(pdf)", { BDThumbs.pdfPage(pdf, max: 600).flatMap { BDThumbs.png($0) } }) {
+                    return (d, "image/png")
+                }
+            }
+            return (BDSchemeHandler.placeholder("Added in InDesign", ""), "image/svg+xml")
+        }
         return (BDSchemeHandler.placeholder("", t?.s("orientation") ?? ""), "image/svg+xml")
     }
 

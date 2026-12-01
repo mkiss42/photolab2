@@ -208,6 +208,14 @@ input.bad{border-color:var(--red)}
 .spec b{color:var(--ink);font-weight:600}
 .inline{display:flex;align-items:center;font-size:14px}
 
+/* alpha.70: the whole window waits while a binder closed in InDesign is read back */
+.updating{position:fixed;inset:0;z-index:90;background:rgba(8,14,24,.78);display:flex;align-items:center;justify-content:center;cursor:wait}
+.updating[hidden]{display:none}
+.updating .box{background:var(--panel2);border:1px solid var(--line);border-radius:14px;padding:26px 34px;text-align:center;max-width:460px;box-shadow:0 12px 40px rgba(0,0,0,.45)}
+.updating .big{width:46px;height:46px;border:4px solid rgba(255,255,255,.18);border-top-color:#2fc2b4;border-radius:50%;margin:0 auto 16px;animation:spin .9s linear infinite}
+.updating b{display:block;font-size:16px;color:var(--ink);margin-bottom:6px}
+.updating span{display:block;color:var(--muted);font-size:13px;min-height:1.2em}
+@keyframes spin{to{transform:rotate(360deg)}}
 /* dialogs, toast, busy */
 .veil{position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(5,10,18,.62);display:flex;align-items:center;justify-content:center;z-index:20}
 .dialog{background:var(--panel);border:1px solid #34557a;border-radius:12px;padding:20px 22px;width:480px;max-width:calc(100% - 32px);box-shadow:0 20px 50px rgba(0,0,0,.5)}
@@ -460,7 +468,7 @@ input.bad{border-color:var(--red)}
         <div class="idv">JPEG, TIFF and PNG files are also checked for a complete ending, so a copy that pauses isn't picked up halfway. Raise this for slow server or card copies.</div>
       </div>
       <div class="field">
-        <div class="idv" style="font-size:13.5px">When a photo that already has a page is replaced or edited, its page is made again as <b style="color:var(--ink)">_R</b>, then _RA, _RB… The earlier PDFs move to z_Previous Versions, and the page in the binder is swapped in place.</div>
+        <div class="idv" style="font-size:13.5px">When a photo that already has a page is replaced or edited, or its page is changed in InDesign, its page is made again as <b style="color:var(--ink)">_R</b>, then _RA, _RB… The earlier PDFs stay beside the new ones, and the page in the binder is swapped in place.</div>
       </div>
       <label class="check"><input type="checkbox" data-k="notify"><span>Show a notification for each finished page</span></label>
     </div>
@@ -490,6 +498,7 @@ input.bad{border-color:var(--red)}
 <div class="veil" id="verGuard" hidden><div class="dialog"><h3>Restart BinderDrop</h3><p id="verGuardText"></p>
   <div class="btns"><button class="btn primary" id="verRestart">Quit the old one</button></div></div></div>
 <div class="toast" id="toast" role="status"></div>
+<div class="updating" id="updating" hidden role="alert" aria-live="assertive"><div class="box"><div class="big"></div><b id="updTitle">Updating the binder…</b><span id="updText"></span><span>Please wait - BinderDrop makes the changed pages again.</span></div></div>
 <div class="busy" id="busy" hidden><span class="spin"></span><span id="busyText">Working with InDesign…</span></div>
 <div class="quit-screen" id="quitScreen"><div><h1 style="font-weight:600">BinderDrop has quit</h1><p style="color:var(--muted)">You can close this window. Open the app again to resume watching.</p></div></div>
 
@@ -573,7 +582,7 @@ Array.prototype.forEach.call(document.querySelectorAll(".tabs button"),function(
 
 // ---------- binder actions
 function setBusy(on, text){opBusy=on;$("busy").hidden=!on;if(text)$("busyText").textContent=text;renderBinder();if(S&&TAB==="seq")renderSeqBar()}
-var OPMSG={edit:"Opened in InDesign. Save and close it when you're done, then click Resume Building.",resume:"Building again",close:"Binder closed",combined:"Combined PDF made",continue:"Building this binder again",update:"Updating the binder",reorder:"New order applied"};
+var OPMSG={edit:"Opened in InDesign. Save and close it when you're done - BinderDrop carries on by itself.",resume:"Building again",close:"Binder closed",combined:"Combined PDF made",continue:"Building this binder again",update:"Updating the binder",reorder:"New order applied"};
 var OPBUSY={edit:"Opening the binder in InDesign…",resume:"Reading the binder back from InDesign…",close:"Closing the binder…",combined:"Making the combined PDF…",reorder:"Putting the pages in order…"};
 function binderOp(op, body){
   setBusy(true, OPBUSY[op]||"Working with InDesign…");
@@ -623,7 +632,7 @@ function renderBinder(){
     var dis=opBusy?" disabled":"";
     if(cur.status==="editing"){
       acts='<button class="btn primary" data-op="resume"'+dis+'>Resume Building</button><button class="btn" data-op="close"'+dis+'>Close Binder</button>';
-      strip="Save and close the binder in InDesign, then click Resume Building. New photos still get their PDFs now and go into the binder when you resume.";
+      strip="Save and close the binder in InDesign: BinderDrop notices, makes the pages you changed again and carries on by itself (or click Resume Building). New photos still get their PDFs now and go into the binder then.";
     } else {
       acts='<button class="btn" data-op="edit"'+dis+(cur.exists?'':' disabled title="No pages yet"')+'>Open for Editing</button>'+
         (cur.pending?'<button class="btn" data-op="update"'+dis+'>Update binder</button>':'')+
@@ -891,10 +900,10 @@ function renderGrid(){
   $("seqCount").textContent = SEQ.which===null ? "" : plural(SEQ.items.length,"page");
   var msg="";
   if(SEQ.which===null) msg="<b>Nothing to sequence yet</b>Pages appear here once they're made.";
-  else if(locked) msg="<b>"+esc(b.name)+" is open in InDesign for editing</b>Make your changes there, save and close it, then click Resume Building (top right). These thumbnails show the pages as they were when you opened it.";
+  else if(locked) msg="<b>"+esc(b.name)+" is open in InDesign for editing</b>Make your changes there, then save and close it: BinderDrop carries on by itself and makes the changed pages again. These thumbnails show the pages as they were when you opened it.";
   else if(!SEQ.items.length) msg="<b>No pages yet</b>Pages appear here as they're made.";
   $("seqMsg").hidden=!msg; if($("seqMsg").innerHTML!==msg) $("seqMsg").innerHTML=msg; $("seqMsg").className="seqmsg"+(locked?" editing":"");
-  $("seqHint").textContent = b ? "Drag pages into order, or select one and use Option + arrow keys. Apply order rearranges the InDesign binder"+(b.combined?" and remakes its combined PDF (the previous one moves to z_Previous Versions).":".")
+  $("seqHint").textContent = b ? "Drag pages into order, or select one and use Option + arrow keys. Apply order rearranges the InDesign binder"+(b.combined?" and makes its combined PDF again (as _R, _RA ...; the earlier one stays).":".")
     : "Drag pages into order. Apply order saves it as the order Combine uses.";
   grid.hidden=!SEQ.items.length;
   if(locked) grid.classList.add("locked"); else grid.classList.remove("locked");
@@ -920,6 +929,8 @@ function renderGrid(){
 }
 // ---- selecting pages and putting photos together on 4-up / 3-up pages
 function selItems(){return SEQ.items.filter(function(it){return SEQ.sel[it.id]})}
+// alpha.70: Open for Editing goes to the page selected in the Editing tab (the first of several)
+function firstSelPage(bid){ if(SEQ.which!==bid) return ""; var s=selItems(); return s.length ? s[0].id : ""; }
 function photoCount(items){var n=0;items.forEach(function(it){n+=it.kind==="group"?it.photos.length:(it.kind==="photo"?1:0)});return n}
 function renderPageTools(){
   // forget selections of pages that are gone
@@ -1054,7 +1065,7 @@ function undoPage(id){
   var text = g.undo==="pages" ? "The pages it was made from come back in its place, with the PDFs they had."
     : g.undo==="singles" ? "Its photos go back to their own pages in its place, with the PDFs they had before."
     : "This page filled up by itself as photos arrived, so each photo gets its own page, in its place.";
-  modal({title:"Undo the "+name+" page "+g.label+"?", text:text+" The "+name+" page's PDF moves to z_Previous Versions."+(SEQ.dirty?" Your new page order is applied first.":""),
+  modal({title:"Undo the "+name+" page "+g.label+"?", text:text+" The "+name+" page's PDF stays in the output folder."+(SEQ.dirty?" Your new page order is applied first.":""),
     buttons:[CANCEL,{label:"Undo page",value:true,primary:true}]}).then(function(ok){
       if(ok) groupOp("undo",{id:id},"Putting the pages back in InDesign…");
     });
@@ -1068,7 +1079,7 @@ $("mk3").onclick=function(){makePage("3up")};
 $("splitBtn").onclick=function(){
   var gs=selItems().filter(function(it){return it.kind==="group"});
   modal({title:gs.length>1?"Split "+gs.length+" pages into singles?":"Split this page into singles?",
-    text:"Each photo gets its own page again, in the same place. The "+(gs.length>1?"pages'":"page's")+" PDF moves to z_Previous Versions.",
+    text:"Each photo gets its own page again, in the same place. The "+(gs.length>1?"pages'":"page's")+" PDF stays in the output folder.",
     buttons:[CANCEL,{label:"Split",value:true,primary:true}]}).then(function(ok){
       if(!ok) return;
       var chain=Promise.resolve();
@@ -1185,7 +1196,8 @@ $("seqEdit").addEventListener("click",function(e){
   modal({title:"Open "+b.name+" for editing?",text:(SEQ.dirty?"Your new page order is applied first. ":"")+"BinderDrop hands the binder to you in InDesign. Rearrange, add or delete pages, then save and close it there and click Resume Building. New photos keep getting their PDFs meanwhile.",
     buttons:[CANCEL,{label:"Open for Editing",value:true,primary:true}]}).then(function(ok){
       if(!ok) return;
-      applyOrder().then(function(ok2){ if(ok2) binderOp("edit",{binder:b.id}).then(function(){ SEQ.loadedKey=""; loadSeq(true); }); });
+      var pg=firstSelPage(b.id);
+      applyOrder().then(function(ok2){ if(ok2) binderOp("edit",{binder:b.id,page:pg}).then(function(){ SEQ.loadedKey=""; loadSeq(true); }); });
     });
 });
 
@@ -1204,6 +1216,9 @@ function render(){
   var on=S.watching;
   $("state").className="state"+(on?" on":"");
   $("stateText").textContent = S.busy ? "Building: "+S.busy : (on ? "Watching for new photos" : "Not watching");
+  // alpha.70: nothing can be changed while a binder closed in InDesign is read back and its changed pages made
+  $("updating").hidden = !S.updating;
+  if(S.updating){ $("updTitle").textContent = S.updating; $("updText").textContent = S.busy || ""; }
   $("startBtn").textContent = on ? "Pause" : "Start watching";
   $("startBtn").className = "btn"+(on?"":" primary");
   renderBinder(); renderPages(); renderSettings();
@@ -1229,7 +1244,7 @@ document.addEventListener("click",function(e){
     var op=t.getAttribute("data-op"), holder=t.closest("[data-b]"), bid=t.getAttribute("data-bid")||(holder?holder.getAttribute("data-b"):S.current_binder), b=binderById(bid);
     if(!b) return;
     if(op==="close") closeBinder(b);
-    else if(op==="edit") modal({title:"Open "+b.name+" for editing?",text:"BinderDrop hands the binder to you in InDesign. Rearrange, add or delete pages, then save and close it there and click Resume Building. New photos keep getting their PDFs meanwhile.",buttons:[CANCEL,{label:"Open for Editing",value:true,primary:true}]}).then(function(ok){if(ok)binderOp("edit",{binder:b.id})});
+    else if(op==="edit") modal({title:"Open "+b.name+" for editing?",text:"BinderDrop hands the binder to you in InDesign. Rearrange, add or delete pages, then save and close it there and click Resume Building. New photos keep getting their PDFs meanwhile.",buttons:[CANCEL,{label:"Open for Editing",value:true,primary:true}]}).then(function(ok){if(ok)binderOp("edit",{binder:b.id,page:firstSelPage(b.id)})});
     else binderOp(op,{binder:b.id});
   }
   else if(t.getAttribute("data-open")){api("/api/open",{path:t.getAttribute("data-open")})}

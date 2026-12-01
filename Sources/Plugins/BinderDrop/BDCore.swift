@@ -1,8 +1,10 @@
 // BDCore.swift - BinderDrop plugin: the engine, ported from BinderDrop 1.4.3's server.py. Watches a folder
 // of photos; for every new photo InDesign makes a binder page: its own PDF, plus either one growing
 // InDesign binder or one InDesign file per photo; 4-up / 3-up pages; Sequencing; revisions (_R, _RA...).
-// InDesign makes the pages; every other change (earlier versions into "z_Previous Versions", Links copies,
-// folders, BinderDrop's own settings and state) is done by PhotoLab.
+// InDesign makes the pages; every other change (Links copies, folders, BinderDrop's own settings and state,
+// the combined PDF put together from the pages' PDFs) is done by PhotoLab.
+// alpha.70 (user): earlier versions stay where they are, beside the new _R, _RA, _RB ... versions (they no
+// longer move into "z_Previous Versions"; only replaced Links copies still go to Links/z_Previous Versions).
 
 import Foundation
 #if canImport(CommonCrypto)
@@ -21,6 +23,10 @@ final class BDCore {
     private let qSem = DispatchSemaphore(value: 0)
     private let busyBox = BDBox("")
     var busy: String { get { return busyBox.value } set { busyBox.value = newValue } }
+    /// alpha.70: shown over the whole window while a binder closed in InDesign is being read back and its
+    /// changed pages made again (the user can't change anything meanwhile).
+    private let updatingBox = BDBox("")
+    var updating: String { get { return updatingBox.value } set { updatingBox.value = newValue } }
 
     init(env: BDEnv) { self.env = env }
 
@@ -278,13 +284,17 @@ final class BDCore {
             let locked = env.listNames(dir).contains { BDCore.lockMatches($0, inddStem: stem) }
             var askNow = false
             if locked {
+                if w.missingSince != nil { updating = "" }      // the lock came back (InDesign saved): not closed
                 w.lockSeen = true
                 w.missingSince = nil
             } else {
                 let started = BDCore.num(b["edit_started"]) ?? 0
                 if w.lockSeen {
-                    if w.missingSince == nil { w.missingSince = now }
-                    askNow = now - (w.missingSince ?? now) >= 3 && now >= w.nextAsk     // gone for a moment: ask InDesign
+                    if w.missingSince == nil {
+                        w.missingSince = now
+                        updating = "\(b.s("name")) was closed in InDesign. Updating the binder\u{2026}"   // alpha.70: the overlay, at once
+                    }
+                    askNow = now - (w.missingSince ?? now) >= 1 && now >= w.nextAsk     // gone a moment: ask InDesign
                 } else {
                     askNow = now - started >= 20 && now >= w.nextAsk                      // never seen one: ask now and then
                 }
@@ -297,9 +307,12 @@ final class BDCore {
                     closed = !BD.truthy(res["open"])
                 }
                 w.nextAsk = now + 15
+                if !closed && w.lockSeen { updating = "" }       // still open there after all
                 if closed {
                     log("\(b.s("name")) was closed in InDesign: building again")
+                    if updating.isEmpty { updating = "\(b.s("name")) was closed in InDesign. Updating the binder\u{2026}" }
                     let r = binderAction("resume", ["binder": id])
+                    updating = ""
                     if BD.truthy(r["error"]) { log("Could not resume building \(b.s("name")): \(BD.str(r["error"]))", "warn") }
                     else { resumed.append(id) }
                     forgetEditWatch(id)
@@ -434,16 +447,134 @@ final class BDCore {
 
     func refreshCombined(_ b: D, _ reason: String) throws {
         if b.s("combined").isEmpty { return }
-        let (pdf, idml) = combinedPaths(b)
-        let rev = b.i("combined_rev")
-        retire(b.s("combined"), "\(b.s("name"))\(BDNames.revSuffix(rev)).pdf")
-        if !b.s("combined_idml").isEmpty { retire(b.s("combined_idml"), "\(b.s("name"))\(BDNames.revSuffix(rev)).idml") }
-        let res = try runIndesign(["action": "binder_export", "path": b.s("indd"), "pdf": pdf, "idml": idml,
-                                   "preset": st.set("preset"), "close_after": b.s("status") == "closed"], timeout: 3600)
+        let p = try makeCombined(b, force: false, closeAfter: b.s("status") == "closed")
+        log("Combined PDF of \(b.s("name")) made again (\(reason)): \(BD.base(p)); the earlier one is kept beside it")
+    }
+
+    // MARK: alpha.70 - pages' own PDFs, the combined PDF from them, pages changed in InDesign
+
+    /// The latest PDF of a binder page: its photo's or 4-up / 3-up page's, or (a page added in InDesign) the
+    /// one BinderDrop exported for it.
+    func pagePDF(_ b: D, _ id: String) -> String {
+        if let g = findGroup(id), !g.b("gone") { return g.s("pdf") }
+        if let r = find(id) { return r.s("pdf") }
+        return BD.str((b["extra_pdfs"] as? J)?[id])
+    }
+
+    /// Where a page's next PDF goes, and what to record once it is made.
+    func nextPagePDF(_ b: D, _ id: String) -> (String, () -> Void) {
+        if let g = findGroup(id), !g.b("gone") {
+            let rev = freeRev(g.s("base"), g.s("pdf").isEmpty ? g.i("rev") : g.i("rev") + 1, current: "")
+            let pdf = BD.join(outDir, g.s("base") + BDNames.revSuffix(rev) + ".pdf")
+            return (pdf, { if !g.s("pdf").isEmpty { g["versions"] = g.strings("versions") + [g.s("pdf")] }; g["rev"] = rev; g["pdf"] = pdf; g["updated"] = BD.nowISO() })
+        }
+        if let r = find(id) {
+            let rev = freeRev(r.s("stem"), r.s("pdf").isEmpty ? r.i("rev") : r.i("rev") + 1, current: "")
+            let pdf = BD.join(outDir, r.s("stem") + BDNames.revSuffix(rev) + ".pdf")
+            return (pdf, { if !r.s("pdf").isEmpty { r["versions"] = r.strings("versions") + [r.s("pdf")] }; r["rev"] = rev; r["pdf"] = pdf; r["updated"] = BD.nowISO() })
+        }
+        // A page added in InDesign: "<binder>_added_<n>", then its own _R, _RA ...
+        var bases = b["extra_bases"] as? J ?? [:]
+        var base = BD.str(bases[id])
+        if base.isEmpty {
+            var n = bases.count + 1
+            while true {
+                base = "\(b.s("name"))_added_\(n)"
+                if !env.exists(BD.join(outDir, base + ".pdf")) && !bases.values.contains(where: { BD.str($0) == base }) { break }
+                n += 1
+            }
+            bases[id] = base
+            b["extra_bases"] = bases
+        }
+        let rev = freeRev(base, 0, current: "")
+        let pdf = BD.join(outDir, base + BDNames.revSuffix(rev) + ".pdf")
+        return (pdf, { var e = b["extra_pdfs"] as? J ?? [:]; e[id] = pdf; b["extra_pdfs"] = e })
+    }
+
+    /// InDesign exports the given binder pages each to its own new PDF (the earlier ones stay).
+    func exportPages(_ b: D, _ ids: [String], force: Bool, why: String) throws {
+        if ids.isEmpty { return }
+        var pages: [J] = [], done: [String: () -> Void] = [:]
+        for id in ids {
+            let (pdf, record) = nextPagePDF(b, id)
+            pages.append(["id": id, "pdf": pdf])
+            done[id] = record
+        }
+        busy = "Making \(ids.count == 1 ? "1 page" : "\(ids.count) pages") of \(b.s("name")) again"
+        let res = try runIndesign(["action": "binder_pages", "path": b.s("indd"), "pages": pages, "preset": st.set("preset"),
+                                   "force": force, "close_after": b.s("status") == "closed"], timeout: 3600)
         applyBinderResult(b, res)
-        b["combined"] = pdf; b["combined_idml"] = idml
+        let made = (res["made"] as? [Any] ?? []).map { BD.str($0) }
+        for id in made { done[id]?() }
+        env.thumbsChanged(made)
+        let names = made.map { BD.base(pagePDF(b, $0)) }
+        log("\(why): \(names.joined(separator: ", "))")
+    }
+
+    /// Text -> short fingerprint (FNV-1a 64), for the pages' prints kept in BinderDrop's state.
+    static func textHash(_ s: String) -> String {
+        var a: UInt64 = 0xcbf29ce484222325
+        for b in s.utf8 { a = (a ^ UInt64(b)) &* 0x100000001b3 }
+        return String(a, radix: 16)
+    }
+
+    static func hashedPrints(_ p: Any?) -> J {
+        var out: J = [:]
+        for (k, v) in p as? J ?? [:] { out[k] = textHash(BD.str(v)) }
+        return out
+    }
+
+    /// After the binder comes back from editing: the pages that look different now (or were added in
+    /// InDesign) get new PDFs at once - only those.
+    func exportChangedPages(_ b: D, _ syncRes: J, force: Bool) throws {
+        let before = b["edit_prints"] as? J ?? [:]
+        b["edit_prints"] = nil
+        let after = BDCore.hashedPrints(syncRes["prints"])
+        if before.isEmpty || after.isEmpty { return }
+        let changed = b.strings("pages").filter { id in
+            guard let now = after[id] else { return false }
+            return BD.str(before[id]) != BD.str(now) || pagePDF(b, id).isEmpty
+        }
+        if changed.isEmpty { log("\(b.s("name")): no page was changed in InDesign"); return }
+        try exportPages(b, changed, force: force, why: "Changed in InDesign, new PDF\(changed.count == 1 ? "" : "s") made")
+    }
+
+    /// The combined PDF: every page's latest own PDF, in BinderDrop's order for the binder, put together by
+    /// PhotoLab - no export from InDesign (pages without a PDF of their own get one first). A new file, with
+    /// the next _R, _RA ... ending after the first; the earlier ones stay. The IDML (a setting) still comes
+    /// from InDesign.
+    @discardableResult
+    func makeCombined(_ b: D, force: Bool, closeAfter: Bool) throws -> String {
+        let ids = b.strings("pages")
+        if ids.isEmpty { throw BDError("\(b.s("name")) has no pages") }
+        let missing = ids.filter { let p = pagePDF(b, $0); return p.isEmpty || !env.exists(p) }
+        if !missing.isEmpty { try exportPages(b, missing, force: force, why: "Pages without a PDF of their own, PDF made") }
+        let files = ids.map { pagePDF(b, $0) }
+        if let bad = files.firstIndex(where: { $0.isEmpty || !env.exists($0) }) {
+            throw BDError("Page \(bad + 1) of \(b.s("name")) has no PDF, so the combined PDF was not made")
+        }
+        let dir = BD.join(outDir, "Combined")
+        env.makeFolders([dir])
+        let rev = b.i("combined_rev")
+        let name = b.s("name") + BDNames.revSuffix(rev)
+        busy = "Putting the combined PDF of \(b.s("name")) together"
+        let (made, err) = env.combinePDFs(files, folder: dir, name: name + ".pdf")
+        guard let pdf = made else { throw BDError(err ?? "PhotoLab could not put the combined PDF together") }
+        if !b.s("combined").isEmpty && b.s("combined") != pdf { b["combined_versions"] = b.strings("combined_versions") + [b.s("combined")] }
+        b["combined"] = pdf
         b["combined_rev"] = rev + 1
-        log("Combined PDF of \(b.s("name")) remade (\(reason); previous version kept, \(BDNames.revSuffix(rev + 1)))")
+        if st.on("make_idml") {
+            let idml = BD.join(dir, name + ".idml")
+            if !env.exists(idml) {
+                let res = try runIndesign(["action": "binder_export", "path": b.s("indd"), "pdf": "", "idml": idml,
+                                           "preset": st.set("preset"), "force": force, "close_after": closeAfter], timeout: 3600)
+                applyBinderResult(b, res)
+                b["combined_idml"] = idml
+            }
+        } else if closeAfter {
+            try runIndesign(["action": "binder_close", "path": b.s("indd"), "force": force])
+        }
+        return pdf
     }
 
     // MARK: 4-up / 3-up pages
@@ -510,22 +641,20 @@ final class BDCore {
         return r.s("source")
     }
 
-    /// Earlier PDF / .indd / .idml into z_Previous Versions. Returns {kind: [was, went]} for Undo.
+    /// The page's current PDF / .indd / .idml become earlier versions: they stay where they are (alpha.70)
+    /// and are remembered. Returns {kind: [was, is]} for Undo.
     @discardableResult
     func retireOutputs(_ o: D) -> J {
-        var moved: J = [:]
+        var kept: J = [:]
         for k in ["pdf", "indd", "idml"] {
             let p = o.s(k)
             if !p.isEmpty && env.exists(p) {
-                let dest = retire(p)
-                if !dest.isEmpty {
-                    o["versions"] = o.strings("versions") + [dest]
-                    moved[k] = [p, dest]
-                }
+                o["versions"] = o.strings("versions") + [p]
+                kept[k] = [p, p]
             }
             o[k] = ""
         }
-        return moved
+        return kept
     }
 
     func restoreOutputs(_ o: D, _ moved: J?) -> Bool {
@@ -535,6 +664,11 @@ final class BDCore {
             let pair = (v as? [Any] ?? []).map { BD.str($0) }
             guard pair.count == 2 else { ok = false; continue }
             let (orig, dest) = (pair[0], pair[1])
+            if orig == dest {
+                // kept in place (alpha.70): it is the current one again
+                if env.exists(orig) { o[k] = orig; o["versions"] = o.strings("versions").filter { $0 != orig } } else { ok = false }
+                continue
+            }
             if env.exists(dest) && !env.exists(orig), let back = env.moveTo(dest, folder: BD.dir(orig), name: BD.base(orig)), back == orig {
                 o[k] = orig
                 o["versions"] = o.strings("versions").filter { $0 != dest }
@@ -570,6 +704,7 @@ final class BDCore {
             g["base"] = groupBase(groupCaption(recs.map { $0.v }, ["caption_mode": "filename", "exclude_on": false, "replace_on": false]))
         }
         if revision && !binderOnly { retireOutputs(g); g["rev"] = g.i("rev") + 1 }
+        if !binderOnly { g["rev"] = freeRev(g.s("base"), g.i("rev"), current: g.s("pdf")) }
         let stem = g.s("base") + BDNames.revSuffix(g.i("rev"))
         let singleMode = st.set("mode") != "binder"
         var page: J = ["layout": g.s("layout"), "side": g.s("side"), "auto": g.b("auto")]
@@ -660,8 +795,7 @@ final class BDCore {
             for k in ["pdf", "indd", "idml"] {
                 let p = r.s(k)
                 if !p.isEmpty && env.exists(p) && BD.splitext(BD.base(p)).0 != r.s("stem") + suffix {
-                    let dest = retire(p)
-                    if !dest.isEmpty { r["versions"] = r.strings("versions") + [dest] }
+                    r["versions"] = r.strings("versions") + [p]      // stays beside the new version (alpha.70)
                     r[k] = ""
                 }
             }
@@ -697,8 +831,21 @@ final class BDCore {
         r.v = v
     }
 
+    /// alpha.70: earlier versions stay in the output folder, so a page made again at a revision whose file is
+    /// already there (an Undo, a split) takes the next free one - nothing is ever written over.
+    func freeRev(_ base: String, _ rev: Int, current: String) -> Int {
+        var n = rev
+        while n < rev + 400 {
+            let p = BD.join(outDir, base + BDNames.revSuffix(n) + ".pdf")
+            if p == current || !env.exists(p) { return n }
+            n += 1
+        }
+        return n
+    }
+
     func buildSingle(_ r: D, _ image: String, place: (String, [String], Bool)? = nil, binderOnly: Bool = false, force: Bool = false) throws {
         let binderMode = st.set("mode") == "binder"
+        if !binderOnly && !r.s("stem").isEmpty { r["rev"] = freeRev(r.s("stem"), r.i("rev"), current: r.s("pdf")) }
         let stem = r.s("stem") + BDNames.revSuffix(r.i("rev"))
         var job: J = ["action": "make", "base_template": templatePath, "image": image,
                       "caption": r.s("caption").isEmpty ? BDNames.captionFor(r.s("name"), st.settingsCopy()) : r.s("caption"),

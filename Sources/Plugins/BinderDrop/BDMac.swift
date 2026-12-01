@@ -63,6 +63,12 @@ final class BDMacEnv: BDEnv {
         return res
     }
 
+    func combinePDFs(_ files: [String], folder: String, name: String) -> (String?, String?) {
+        let r = kit.callAndWait("host.pdf.combine", ["sources": files, "folder": folder, "name": name], timeout: 3600)
+        if let p = r.result?["path"] as? String { return (p, nil) }
+        return (nil, r.message ?? "PhotoLab did not answer")
+    }
+
     func indesignRunning() -> Bool {
         return NSWorkspace.shared.runningApplications.contains { ($0.bundleIdentifier ?? "").hasPrefix("com.adobe.InDesign") }
     }

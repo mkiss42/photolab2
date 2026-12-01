@@ -3,7 +3,7 @@
 // PhotoLab's BinderDrop plugin prepends  var JOB = {...};  instead and reads the result as the script's
 // value (the last line, ser(R)), so no job or result file is written.
 // Job actions: ping | import_preset | make | combine | binder_sync | binder_reorder | binder_export
-//              | binder_edit | binder_close | binder_status
+//              | binder_edit | binder_close | binder_status | binder_pages
 // Binder pages are tagged with page.insertLabel("bd_id", <BinderDrop page id>), so BinderDrop can find
 // them again after the user reorders, adds or deletes pages in InDesign.
 
@@ -399,12 +399,61 @@ function exportPdfOf(d, pdf, idml, preset) {
     if (idml) d.exportFile(ExportFormat.INDESIGN_MARKUP, File(idml));
 }
 
+// What a page looks like, as text: every frame, picture (its crop = its bounds inside the frame), link and
+// text on it. Two prints differ when the page was changed in InDesign (moved, cropped, relinked, retyped).
+function r1(n) { return Math.round(n * 10) / 10; }
+function pagePrint(sp) {
+    var out = [];
+    var items = sp.allPageItems;
+    for (var i = 0; i < items.length; i++) {
+        var it = items[i], s = "";
+        try { s += it.constructor.name; } catch (e0) {}
+        try { var g = it.geometricBounds; s += "@" + r1(g[0]) + "," + r1(g[1]) + "," + r1(g[2]) + "," + r1(g[3]); } catch (e1) {}
+        try { s += "r" + r1(it.absoluteRotationAngle); } catch (e2) {}
+        try { s += "s" + r1(it.absoluteHorizontalScale) + "x" + r1(it.absoluteVerticalScale); } catch (e3) {}
+        try { if (it.itemLink && it.itemLink.isValid) s += "L" + it.itemLink.filePath; } catch (e4) {}
+        try { if (it.constructor.name === "TextFrame") s += "T" + String(it.contents); } catch (e5) {}
+        try { s += "v" + it.visible; } catch (e6) {}
+        out.push(s);
+    }
+    try { out.push("P" + sp.pages.length); } catch (e7) {}
+    return out.join("|");
+}
+function pagePrints(d) {
+    var p = {};
+    for (var i = 0; i < d.spreads.length; i++) { var id = pageId(d.spreads[i]); if (id) p[id] = pagePrint(d.spreads[i]); }
+    return p;
+}
+
 function binderSync(job) {
     var d = openBinder(job.path, job.force);
     var r = listIds(d);
     if (r.changed || d.modified) d.save();
     R.binderIds = r.ids;
+    R.prints = pagePrints(d);
     R.pages = d.pages.length;
+    if (job.close_after) d.close(SaveOptions.NO);
+}
+
+// Each page asked for, on its own PDF (the binder's own pages, as they are now): job.pages = [{id, pdf}].
+function binderPages(job) {
+    var p = app.pdfExportPresets.itemByName(job.preset);
+    if (!p.isValid) throw new Error("PDF preset not found in InDesign: " + job.preset);
+    var d = openBinder(job.path, job.force);
+    listIds(d);
+    try { app.pdfExportPreferences.viewPDF = false; } catch (e) {}
+    R.made = [];
+    for (var i = 0; i < job.pages.length; i++) {
+        var sp = spreadById(d, job.pages[i].id);
+        if (!sp) { L("A page to export is no longer in the binder"); continue; }
+        var first = sp.pages[0].documentOffset + 1, last = sp.pages[sp.pages.length - 1].documentOffset + 1;
+        app.pdfExportPreferences.pageRange = first === last ? "+" + first : "+" + first + "-+" + last;
+        d.exportFile(ExportFormat.PDF_TYPE, File(job.pages[i].pdf), false, p);
+        R.made.push(job.pages[i].id);
+    }
+    app.pdfExportPreferences.pageRange = PageRange.ALL_PAGES;
+    if (d.modified) d.save();
+    R.binderIds = listIds(d).ids;
     if (job.close_after) d.close(SaveOptions.NO);
 }
 
@@ -440,8 +489,29 @@ function binderExport(job) {
 
 function binderEdit(job) {
     var d = findOpen(job.path);
-    if (d && !userHasIt(d)) { d.close(SaveOptions.YES); d = null; }
+    // The pages' prints as they are now (what was changed is known when the binder comes back).
+    if (!d || !userHasIt(d)) {
+        var q = d ? d : app.open(File(job.path), false);
+        var r = listIds(q);
+        if (r.changed || q.modified) q.save();
+        R.prints = pagePrints(q);
+        R.binderIds = r.ids;
+        q.close(SaveOptions.YES);
+        d = null;
+    }
     if (!d) d = app.open(File(job.path), true);
+    // Straight to the page that was selected in BinderDrop (the first of several).
+    if (job.page_id) {
+        try {
+            var sp = spreadById(d, job.page_id);
+            if (sp) {
+                var w = d.layoutWindows[0];
+                w.activePage = sp.pages[0];
+                try { w.zoom(ZoomOptions.FIT_SPREAD); } catch (ez) {}
+                R.at_page = true;
+            }
+        } catch (eg) { L("Could not go to the selected page: " + eg); }
+    }
     R.pages = d.pages.length;
 }
 
@@ -563,6 +633,8 @@ try {
         binderClose(job);
     } else if (job.action === "binder_status") {
         binderStatus(job);
+    } else if (job.action === "binder_pages") {
+        binderPages(job);
     } else {
         throw new Error("Unknown action " + job.action);
     }

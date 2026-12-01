@@ -112,6 +112,7 @@ The plugin may ask PhotoLab (host requests; PhotoLab answers on the plugin's std
 | `host.cancel` | call | - (notification) | stops a running request between files |
 | `host.reveal` | path, open | ok | a PhotoLab window on its folder, the item selected; (alpha.60) open: true shows the folder's own contents |
 | (notice to plugin) `appearance` | appearance, theme | - | (alpha.65) PhotoLab's theme changed. `theme` (also in describe/run): dark, background, sidebar, alternateRow, text, secondaryText, accent, selection, separator, warning, error (hex), fontFamily, fontSize |
+| `host.pdf.combine` | sources, folder, name | path, pages | (alpha.70) PhotoLab puts the PDFs together in that order as a new file (PDFKit; never over another file: "name 2"), read back and its page count checked |
 | `host.chooseFolder` | title, prompt, message, start | path, or cancelled | (alpha.60) PhotoLab's own folder chooser (never the system's panel) |
 | `host.choose` | title, prompt, message, start, folders, files, types, multiple, saveName | paths ([] = cancelled) | (alpha.60) PhotoLab's own chooser: folders, files of `types`, or a save location (saveName: the name field; never an existing file - Keep Both gives a free name). Nothing is changed. PluginKit.choose works from the main thread |
 | `host.exif.read` | files, args | records | reading arguments only (PluginProtocol.exifArgsAllowed) |

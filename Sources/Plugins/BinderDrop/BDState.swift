@@ -20,6 +20,9 @@ protocol BDEnv: AnyObject {
     /// Pages changed: thumbnails of these ids are out of date.
     func thumbsChanged(_ ids: [String])
     func indesignForward()
+    /// alpha.70: PhotoLab puts these PDFs together, in this order, as a new file `name` in `folder`.
+    /// (the file made, or nil and why)
+    func combinePDFs(_ files: [String], folder: String, name: String) -> (String?, String?)
     /// alpha.64: is InDesign running (asked without starting it)?
     func indesignRunning() -> Bool
     /// alpha.64: the names in a folder (to see InDesign's .idlk lock files).

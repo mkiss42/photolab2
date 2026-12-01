@@ -7,6 +7,7 @@
 // A plugin that is missing, crashes or hangs never stops PhotoLab. Logs: PLUGIN-n, no file names.
 
 import AppKit
+import Quartz        // alpha.70: PDFKit, for host.pdf.combine
 
 extension Notification.Name {
     static let photoLabPluginsChanged = Notification.Name("PhotoLabPluginsChanged")
@@ -551,6 +552,37 @@ final class PluginProcess {
             reply(id, ["embedded": r.embedded, "failed": r.failed.map { ["path": $0.path, "why": $0.why] }, "notes": r.notes, "cancelled": r.cancelled])
 
         // MARK: alpha.57 (protocol 3): what PhotoLab hands a plugin, from what it already holds.
+
+        case "host.pdf.combine":
+            // alpha.70 (BinderDrop: the combined PDF is the pages' own PDFs put together, no InDesign export).
+            // {sources: [pdf], folder, name} -> {path, pages}: a new file (never over another: "name 2" if
+            // taken), read back and its page count checked before it is reported.
+            let sources = (params["sources"] as? [Any] ?? []).compactMap { $0 as? String }
+            let folder = params["folder"] as? String ?? "", name = params["name"] as? String ?? ""
+            if sources.isEmpty || folder.isEmpty || name.isEmpty { fail(id, PluginProtocol.Code.badParams, "sources, folder and name are needed"); return }
+            let out = PDFDocument()
+            var expected = 0
+            for (i, src) in sources.enumerated() {
+                guard let d = PDFDocument(url: URL(fileURLWithPath: src)) else {
+                    fail(id, PluginProtocol.Code.failed, "PDF \(i + 1) of \(sources.count) could not be read; nothing was made")
+                    return
+                }
+                for p in 0..<d.pageCount {
+                    if let page = d.page(at: p)?.copy() as? PDFPage { out.insert(page, at: out.pageCount); expected += 1 }
+                }
+            }
+            guard expected > 0, let data = out.dataRepresentation() else { fail(id, PluginProtocol.Code.failed, "the combined PDF could not be made; nothing was written"); return }
+            do {
+                let (path, _) = try App.ops.writeNewFile(data, in: folder, name: name)
+                guard let back = PDFDocument(url: URL(fileURLWithPath: path)), back.pageCount == expected else {
+                    fail(id, PluginProtocol.Code.failed, "the combined PDF did not read back with \(expected) pages")
+                    return
+                }
+                App.log.info("PLUGIN-PDF combined \(sources.count) PDF(s), \(expected) page(s)")
+                reply(id, ["path": path, "pages": expected])
+            } catch {
+                fail(id, PluginProtocol.Code.failed, (error as? FileOpError)?.description ?? "\(error)")
+            }
 
         case "host.chooseFolder", "host.choose":
             // alpha.60: PhotoLab's own chooser (FolderChooser), never the system's open/save panels (the user).

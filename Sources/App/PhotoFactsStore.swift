@@ -187,6 +187,14 @@ final class PhotoFactsStore {
     /// PhotoLab: written by PhotoLab - read again next time. (The listing in memory still has the old
     /// size and date, so the remembered values would otherwise come back: a DNG, which has no sidecar
     /// whose date would change, kept showing its old stars.)
+    /// alpha.70 (user: after a rename the details under the thumbnails disappeared until a refresh): a
+    /// renamed file keeps its details - a rename changes no size or date, its sidecar moves with it.
+    func renamed(_ pairs: [(from: String, to: String)]) {
+        lock.lock()
+        for p in pairs { if let m = memo[p.from] { memo[p.to] = m } }
+        lock.unlock()
+    }
+
     func forget(_ paths: [String]) {
         lock.lock()
         for p in paths { memo.removeValue(forKey: p) }
