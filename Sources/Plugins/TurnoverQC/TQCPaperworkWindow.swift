@@ -22,6 +22,7 @@ final class TQCPaperworkWindow: NSWindowController {
     private let pill = NSTextField(labelWithString: "")
     private let tplPath = NSTextField(labelWithString: "")
     private let tplDetail = NSTextField(wrappingLabelWithString: "")
+    private var footerStack: NSStackView!
     private let drop = TQCDropView(frame: NSRect(x: 0, y: 0, width: 600, height: 70))
     private let notice = NSTextField(wrappingLabelWithString: "")
     private let sourceLabel = NSTextField(labelWithString: "Drop a job to fill these in")
@@ -100,8 +101,26 @@ final class TQCPaperworkWindow: NSWindowController {
         stack.edgeInsets = NSEdgeInsets(top: 18, left: 20, bottom: 18, right: 20)
         stack.translatesAutoresizingMaskIntoConstraints = false
         doc.addSubview(stack)
+        // alpha.64 (user: "no Generate Paperwork button and no Add to Dashboard"): the action buttons live in a
+        // bar fixed at the bottom of the window, always in view; the fields above it scroll.
+        let footer = NSStackView()
+        footer.orientation = .vertical
+        footer.alignment = .leading
+        footer.spacing = 8
+        footer.edgeInsets = NSEdgeInsets(top: 10, left: 20, bottom: 14, right: 20)
+        footer.translatesAutoresizingMaskIntoConstraints = false
+        let line = NSBox()
+        line.boxType = .separator
+        line.translatesAutoresizingMaskIntoConstraints = false
+        content.addSubview(line)
+        content.addSubview(footer)
+        footerStack = footer
         NSLayoutConstraint.activate([
-            scroll.topAnchor.constraint(equalTo: content.topAnchor), scroll.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+            footer.leadingAnchor.constraint(equalTo: content.leadingAnchor), footer.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            footer.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+            line.leadingAnchor.constraint(equalTo: content.leadingAnchor), line.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            line.bottomAnchor.constraint(equalTo: footer.topAnchor),
+            scroll.topAnchor.constraint(equalTo: content.topAnchor), scroll.bottomAnchor.constraint(equalTo: line.topAnchor),
             scroll.leadingAnchor.constraint(equalTo: content.leadingAnchor), scroll.trailingAnchor.constraint(equalTo: content.trailingAnchor),
             stack.topAnchor.constraint(equalTo: doc.topAnchor), stack.leadingAnchor.constraint(equalTo: doc.leadingAnchor),
             stack.trailingAnchor.constraint(equalTo: doc.trailingAnchor), stack.bottomAnchor.constraint(equalTo: doc.bottomAnchor),
@@ -161,15 +180,15 @@ final class TQCPaperworkWindow: NSWindowController {
 
         genButton = button("Generate Paperwork", #selector(generate(_:)), primary: true)
         clearButton = button("Clear", #selector(clear(_:)))
-        revealButton = button("Show in Finder", #selector(reveal(_:)))
+        revealButton = button("Show in PhotoLab", #selector(reveal(_:)))
         openButton = button("Open PDF", #selector(openPDF(_:)))
         resultLabel.font = NSFont.systemFont(ofSize: 12)
         resultLabel.preferredMaxLayoutWidth = 300
-        add(row([genButton, clearButton, resultLabel, revealButton, openButton]), gap: 16)
+        footerStack.addArrangedSubview(row([genButton, clearButton, resultLabel, revealButton, openButton]))
         dashButton = button("Add to Dashboard", #selector(addToDashboard(_:)))
         bookButton = button("Copy for Bookmark", #selector(copyForBookmark(_:)))
         let board = button("Tracking Board\u{2026}", #selector(trackingBoard(_:)))
-        add(row([dashButton, bookButton, board]), gap: 12)
+        footerStack.addArrangedSubview(row([dashButton, bookButton, board]))
         add(label("Finds or opens the tracking board in Chrome (logging in to the suite if a login is saved), opens ADD NEW and fills in these ten fields. Check them there, then click Apply.",
                   size: 12, color: tm.secondaryText), gap: 6)
         for b in [genButton, clearButton, dashButton, bookButton] as [NSButton] { b.isEnabled = false }

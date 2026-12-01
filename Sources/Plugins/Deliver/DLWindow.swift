@@ -50,7 +50,40 @@ final class DLDropView: NSView {
     }
 }
 
-final class DLWindow: NSWindowController, NSWindowDelegate {
+/// One picture in the queue list (alpha.64).
+final class DLQueueItem {
+    let drop: Int
+    let source: String
+    let name: String
+    let format: String
+    var state: DLItemState = .waiting
+    init(drop: Int, source: String, format: String) {
+        self.drop = drop; self.source = source; self.format = format
+        name = (source as NSString).lastPathComponent
+    }
+    var stateText: String {
+        switch state {
+        case .waiting: return "waiting"
+        case .working: return "working\u{2026}"
+        case .done: return "done"
+        case .failed(let why): return "failed: " + why
+        case .skipped(let why): return "skipped: " + why
+        case .stopped: return "stopped"
+        }
+    }
+    /// User: done files green, those not yet done white.
+    var color: NSColor {
+        switch state {
+        case .waiting: return NSColor(white: 0.96, alpha: 1)
+        case .working: return NSColor(srgbRed: 1.0, green: 0.82, blue: 0.35, alpha: 1)
+        case .done: return NSColor(srgbRed: 0.36, green: 0.86, blue: 0.47, alpha: 1)
+        case .failed: return NSColor(srgbRed: 1.0, green: 0.45, blue: 0.42, alpha: 1)
+        case .skipped, .stopped: return NSColor(white: 0.6, alpha: 1)
+        }
+    }
+}
+
+final class DLWindow: NSWindowController, NSWindowDelegate, NSTableViewDataSource, NSTableViewDelegate {
     static var shared: DLWindow?
     static func show() {
         let c = shared ?? DLWindow()
@@ -60,6 +93,10 @@ final class DLWindow: NSWindowController, NSWindowDelegate {
         NSApp.activate(ignoringOtherApps: true)
     }
 
+    /// alpha.64 (user: the log was light grey on white): the queue and the log are light text on black.
+    static let logBackground = NSColor(white: 0.06, alpha: 1)
+    static let logText = NSColor(white: 0.9, alpha: 1)
+
     let env = DLMacEnv()
     var settings = DLSettings.load()
     private let formatPopup = NSPopUpButton(frame: .zero, pullsDown: false)
@@ -68,18 +105,24 @@ final class DLWindow: NSWindowController, NSWindowDelegate {
     private let drop = DLDropView(frame: .zero)
     private let progress = NSProgressIndicator()
     private let status = NSTextField(labelWithString: "")
+    private let queueLabel = NSTextField(labelWithString: "Queue")
     private var stopButton: NSButton!
     private var selectionButton: NSButton!
+    private var clearButton: NSButton!
+    private let queueTable = NSTableView()
     private let results = NSTextView()
     private let work = DispatchQueue(label: "photolab.deliver.work")
+    private let lister = DispatchQueue(label: "photolab.deliver.list")
     private var pending = 0
+    private var dropCount = 0
+    private var queue: [DLQueueItem] = []
     private let stopFlag = PluginAtomicInt()
 
     private init() {
-        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 560), styleMask: [.titled, .closable, .miniaturizable, .resizable],
+        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 760), styleMask: [.titled, .closable, .miniaturizable, .resizable],
                          backing: .buffered, defer: false)
         w.title = "Deliver"
-        w.minSize = NSSize(width: 480, height: 480)
+        w.minSize = NSSize(width: 520, height: 620)
         w.isReleasedWhenClosed = false
         super.init(window: w)
         w.delegate = self
@@ -87,7 +130,8 @@ final class DLWindow: NSWindowController, NSWindowDelegate {
         build()
         refreshFormats()
         refreshFolder()
-        w.center()
+        if !w.setFrameUsingName("PhotoLabDeliver") { w.center() }
+        _ = w.setFrameAutosaveName("PhotoLabDeliver")
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
@@ -107,6 +151,17 @@ final class DLWindow: NSWindowController, NSWindowDelegate {
         return s
     }
 
+    private func darkScroll(_ doc: NSView) -> NSScrollView {
+        let sv = NSScrollView()
+        sv.documentView = doc
+        sv.hasVerticalScroller = true
+        sv.borderType = .bezelBorder
+        sv.drawsBackground = true
+        sv.backgroundColor = DLWindow.logBackground
+        sv.verticalScroller = PluginScroller()
+        return sv
+    }
+
     private func build() {
         guard let content = window?.contentView else { return }
         formatPopup.target = self
@@ -115,6 +170,7 @@ final class DLWindow: NSWindowController, NSWindowDelegate {
         summary.font = NSFont.systemFont(ofSize: 11)
         summary.textColor = NSColor.secondaryLabelColor
         summary.lineBreakMode = .byTruncatingTail
+        summary.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         folderLabel.lineBreakMode = .byTruncatingMiddle
         folderLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let choose = NSButton(title: "Choose\u{2026}", target: self, action: #selector(chooseFolder(_:)))
@@ -123,7 +179,9 @@ final class DLWindow: NSWindowController, NSWindowDelegate {
         selectionButton = NSButton(title: "Deliver PhotoLab\u{2019}s Selection", target: self, action: #selector(deliverSelection(_:)))
         stopButton = NSButton(title: "Stop", target: self, action: #selector(stop(_:)))
         stopButton.isEnabled = false
-        for b in [edit, choose, show, selectionButton!, stopButton!] { b.bezelStyle = .rounded }
+        stopButton.toolTip = "Stop now: the picture being made is closed without saving, and nothing waiting is started"
+        clearButton = NSButton(title: "Clear Finished", target: self, action: #selector(clearFinished(_:)))
+        for b in [edit, choose, show, selectionButton!, stopButton!, clearButton!] { b.bezelStyle = .rounded }
         progress.isIndeterminate = false
         progress.minValue = 0
         progress.maxValue = 1
@@ -132,24 +190,49 @@ final class DLWindow: NSWindowController, NSWindowDelegate {
         status.lineBreakMode = .byTruncatingTail
         status.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         drop.onDrop = { [weak self] paths in self?.deliver(paths) }
+
+        // the queue
+        for (id, title, w) in [("name", "Picture", 210), ("format", "Format", 100), ("state", "Status", 200)] {
+            let c = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(id))
+            c.title = title
+            c.width = CGFloat(w)
+            c.minWidth = 60
+            queueTable.addTableColumn(c)
+        }
+        queueTable.dataSource = self
+        queueTable.delegate = self
+        queueTable.rowHeight = 18
+        queueTable.backgroundColor = DLWindow.logBackground
+        queueTable.gridStyleMask = []
+        queueTable.usesAlternatingRowBackgroundColors = false
+        queueTable.columnAutoresizingStyle = .lastColumnOnlyAutoresizingStyle
+        queueTable.headerView?.wantsLayer = true
+        let qs = darkScroll(queueTable)
+        queueLabel.font = NSFont.boldSystemFont(ofSize: 12)
+
+        // the log
         results.isEditable = false
-        results.font = NSFont.systemFont(ofSize: 11)
-        results.textContainerInset = NSSize(width: 4, height: 4)
-        let rs = NSScrollView()
-        rs.documentView = results
-        rs.hasVerticalScroller = true
-        rs.borderType = .bezelBorder
+        results.font = NSFont.userFixedPitchFont(ofSize: 11) ?? NSFont.systemFont(ofSize: 11)
+        results.textContainerInset = NSSize(width: 6, height: 6)
+        results.drawsBackground = true
+        results.backgroundColor = DLWindow.logBackground
+        results.textColor = DLWindow.logText
         results.autoresizingMask = [.width]
         results.isVerticallyResizable = true
         results.textContainer?.widthTracksTextView = true
+        let rs = darkScroll(results)
+        let logLabel = NSTextField(labelWithString: "Log")
+        logLabel.font = NSFont.boldSystemFont(ofSize: 12)
 
         let r1 = row([label("Format:"), formatPopup, edit])
         let r1b = row([label(""), summary])
         let r2 = row([label("Output folder:"), folderLabel, choose, show])
         let r4 = row([progress, stopButton])
-        let views: [NSView] = [r1, r1b, r2, drop, selectionButton, r4, status, rs]
+        let qh = row([queueLabel, NSView(), clearButton])
+        let views: [NSView] = [r1, r1b, r2, drop, selectionButton, r4, status, qh, qs, logLabel, rs]
         for v in views { v.translatesAutoresizingMaskIntoConstraints = false; content.addSubview(v) }
         let m: CGFloat = 16
+        let queueHeight = qs.heightAnchor.constraint(equalTo: rs.heightAnchor, multiplier: 1.6)
         NSLayoutConstraint.activate([
             r1.topAnchor.constraint(equalTo: content.topAnchor, constant: m),
             r1.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: m),
@@ -164,22 +247,70 @@ final class DLWindow: NSWindowController, NSWindowDelegate {
             drop.topAnchor.constraint(equalTo: r2.bottomAnchor, constant: 14),
             drop.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: m),
             drop.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -m),
-            drop.heightAnchor.constraint(equalToConstant: 150),
+            drop.heightAnchor.constraint(equalToConstant: 120),
             selectionButton.topAnchor.constraint(equalTo: drop.bottomAnchor, constant: 10),
             selectionButton.centerXAnchor.constraint(equalTo: content.centerXAnchor),
-            r4.topAnchor.constraint(equalTo: selectionButton.bottomAnchor, constant: 14),
+            r4.topAnchor.constraint(equalTo: selectionButton.bottomAnchor, constant: 12),
             r4.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: m),
             r4.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -m),
             status.topAnchor.constraint(equalTo: r4.bottomAnchor, constant: 6),
             status.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: m),
             status.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -m),
-            rs.topAnchor.constraint(equalTo: status.bottomAnchor, constant: 8),
+            qh.topAnchor.constraint(equalTo: status.bottomAnchor, constant: 10),
+            qh.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: m),
+            qh.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -m),
+            qs.topAnchor.constraint(equalTo: qh.bottomAnchor, constant: 4),
+            qs.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: m),
+            qs.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -m),
+            logLabel.topAnchor.constraint(equalTo: qs.bottomAnchor, constant: 10),
+            logLabel.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: m),
+            rs.topAnchor.constraint(equalTo: logLabel.bottomAnchor, constant: 4),
             rs.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: m),
             rs.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -m),
             rs.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -m),
-            rs.heightAnchor.constraint(greaterThanOrEqualToConstant: 90),
+            rs.heightAnchor.constraint(greaterThanOrEqualToConstant: 70),
+            queueHeight,
         ])
         status.stringValue = "Choose a format and an output folder, then drop pictures."
+        updateQueueLabel()
+    }
+
+    // MARK: queue table
+
+    func numberOfRows(in tableView: NSTableView) -> Int { return queue.count }
+
+    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+        guard row < queue.count else { return nil }
+        let q = queue[row]
+        let id = tableColumn?.identifier.rawValue ?? "name"
+        let t = NSTextField(labelWithString: id == "name" ? q.name : (id == "format" ? q.format : q.stateText))
+        t.font = NSFont.systemFont(ofSize: 12)
+        t.textColor = id == "format" ? NSColor(white: 0.62, alpha: 1) : q.color
+        t.lineBreakMode = id == "name" ? .byTruncatingMiddle : .byTruncatingTail
+        t.drawsBackground = false
+        t.toolTip = id == "state" ? q.stateText : q.source
+        return t
+    }
+
+    private func updateQueueLabel() {
+        let waiting = queue.filter { $0.state == .waiting || $0.state == .working }.count
+        let done = queue.filter { $0.state == .done }.count
+        queueLabel.stringValue = queue.isEmpty ? "Queue" : "Queue \u{2014} \(done) done, \(waiting) still to do"
+        clearButton.isEnabled = queue.contains { $0.state != .waiting && $0.state != .working }
+    }
+
+    private func setState(drop: Int, source: String, _ st: DLItemState) {
+        guard let i = queue.firstIndex(where: { $0.drop == drop && $0.source == source }) else { return }
+        queue[i].state = st
+        queueTable.reloadData(forRowIndexes: IndexSet(integer: i), columnIndexes: IndexSet(integersIn: 0..<queueTable.numberOfColumns))
+        if st == .working { queueTable.scrollRowToVisible(i) }
+        updateQueueLabel()
+    }
+
+    @objc private func clearFinished(_ sender: Any?) {
+        queue = queue.filter { $0.state == .waiting || $0.state == .working }
+        queueTable.reloadData()
+        updateQueueLabel()
     }
 
     // MARK: format and folder
@@ -188,7 +319,10 @@ final class DLWindow: NSWindowController, NSWindowDelegate {
         formatPopup.removeAllItems()
         for f in settings.formats { formatPopup.addItem(withTitle: f.name) }
         if let i = settings.formats.firstIndex(where: { $0.id == settings.current }) { formatPopup.selectItem(at: i) }
-        summary.stringValue = settings.format.summary + (settings.format.suffix.isEmpty ? " \u{00B7} same name" : " \u{00B7} name + \u{201C}\(settings.format.suffix)\u{201D}")
+        let f = settings.format
+        var naming = f.suffix.isEmpty ? " \u{00B7} same name" : " \u{00B7} name + \u{201C}\(f.suffix)\u{201D}"
+        if !f.replaces.isEmpty { naming += " (replacing \u{201C}\(f.replaces)\u{201D})" }
+        summary.stringValue = f.summary + naming
     }
 
     private func refreshFolder() {
@@ -277,20 +411,43 @@ final class DLWindow: NSWindowController, NSWindowDelegate {
             return
         }
         let format = settings.format, outDir = settings.outputFolder, app = settings.photoshopApp
+        dropCount += 1
+        let dropID = dropCount
         pending += 1
         updateBusy()
-        appendResult("\u{25B8} \(dropped.count) item\(dropped.count == 1 ? "" : "s") dropped \u{2192} \(format.name)" + (pending > 1 ? " (waiting for the one before)" : ""))
-        work.async { [weak self] in self?.runDrop(dropped, format: format, outDir: outDir, app: app) }
+        appendLog("\u{25B8} drop \(dropID): \(dropped.count) item\(dropped.count == 1 ? "" : "s") \u{2192} \(format.name)")
+        // The pictures are listed in the background, in drop order; then they show in the queue as waiting.
+        lister.async { [weak self] in
+            let fm = FileManager.default
+            func isDir(_ p: String) -> Bool { var d: ObjCBool = false; return fm.fileExists(atPath: p, isDirectory: &d) && d.boolValue }
+            let pics = DLPlan.pictures(dropped, isDir: isDir, list: { (try? fm.contentsOfDirectory(atPath: $0)) ?? [] })
+            DispatchQueue.main.async {
+                guard let s = self else { return }
+                if pics.isEmpty { s.appendLog("   drop \(dropID): no pictures in it.") }
+                s.queue += pics.map { DLQueueItem(drop: dropID, source: $0, format: format.name) }
+                s.queueTable.reloadData()
+                s.updateQueueLabel()
+                s.work.async { s.runDrop(dropID, pics, format: format, outDir: outDir, app: app) }
+            }
+        }
     }
 
-    private func runDrop(_ dropped: [String], format: DLFormat, outDir: String, app: String) {
+    private func finishDrop(_ line: String) {
+        DispatchQueue.main.async {
+            self.pending -= 1
+            self.updateBusy()
+            self.appendLog(line)
+        }
+    }
+
+    private func runDrop(_ dropID: Int, _ pics: [String], format: DLFormat, outDir: String, app: String) {
         let fm = FileManager.default
+        if pics.isEmpty { finishDrop("   drop \(dropID): nothing to deliver."); return }
         if stopFlag.value != 0 {
-            DispatchQueue.main.async { self.pending -= 1; self.updateBusy(); self.appendResult("   stopped: nothing was delivered.") }
+            DispatchQueue.main.async { for p in pics { self.setState(drop: dropID, source: p, .stopped) } }
+            finishDrop("   drop \(dropID): stopped, nothing was delivered.")
             return
         }
-        func isDir(_ p: String) -> Bool { var d: ObjCBool = false; return fm.fileExists(atPath: p, isDirectory: &d) && d.boolValue }
-        let pics = DLPlan.pictures(dropped, isDir: isDir, list: { (try? fm.contentsOfDirectory(atPath: $0)) ?? [] })
         var plan = DLPlan.make(pics, format: format, outDir: outDir, exists: { fm.fileExists(atPath: $0) })
         var replace = false
         let clashes = plan.items.filter { $0.clash }
@@ -315,11 +472,13 @@ final class DLWindow: NSWindowController, NSWindowDelegate {
             }
         }
         if cancelled {
-            DispatchQueue.main.async { self.pending -= 1; self.updateBusy(); self.appendResult("   cancelled: nothing was delivered.") }
+            DispatchQueue.main.async { for p in pics { self.setState(drop: dropID, source: p, .skipped("cancelled")) } }
+            finishDrop("   drop \(dropID): cancelled, nothing was delivered.")
             return
         }
         let runner = DLRunner(env: env, format: format, photoshopApp: app)
         runner.cancelled = { [weak self] in (self?.stopFlag.value ?? 1) != 0 }
+        runner.itemState = { [weak self] src, st in DispatchQueue.main.async { self?.setState(drop: dropID, source: src, st) } }
         runner.progress = { [weak self] done, total, name in
             DispatchQueue.main.async {
                 guard let s = self else { return }
@@ -330,17 +489,10 @@ final class DLWindow: NSWindowController, NSWindowDelegate {
         }
         let r = runner.run(plan, outDir: outDir, replace: replace)
         if !r.made.isEmpty || replace { PluginKit.shared.foldersChanged([outDir]) }
-        DispatchQueue.main.async {
-            self.pending -= 1
-            self.updateBusy()
-            self.status.stringValue = r.summary
-            var lines = ["   " + r.summary]
-            for m in r.made.prefix(200) { lines.append("   \u{2713} " + DLRunner.name(m)) }
-            if r.made.count > 200 { lines.append("   \u{2026} and \(r.made.count - 200) more") }
-            for f in r.failed { lines.append("   \u{2717} \(f.name): \(f.why)") }
-            for s in r.skipped { lines.append("   \u{2013} \(s.name): \(s.why)") }
-            self.appendResult(lines.joined(separator: "\n"))
-        }
+        var lines = ["   drop \(dropID): " + r.summary]
+        for f in r.failed { lines.append("   \u{2717} \(f.name): \(f.why)") }
+        DispatchQueue.main.async { self.status.stringValue = r.summary }
+        finishDrop(lines.joined(separator: "\n"))
     }
 
     private func updateBusy() {
@@ -348,17 +500,22 @@ final class DLWindow: NSWindowController, NSWindowDelegate {
         if pending == 0 { stopFlag.value = 0 }      // Stop ends the drop in progress and the ones waiting
         if pending == 0 { progress.doubleValue = 0 }
         drop.subtitle = pending > 0 ? "busy \u{2014} more drops wait their turn" : "from PhotoLab or the Finder \u{2014} files or folders"
+        updateQueueLabel()
     }
 
-    private func appendResult(_ s: String) {
+    private func appendLog(_ s: String) {
         let a = NSAttributedString(string: (results.string.isEmpty ? "" : "\n") + s,
-                                   attributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.labelColor])
+                                   attributes: [.font: results.font ?? NSFont.systemFont(ofSize: 11), .foregroundColor: DLWindow.logText])
         results.textStorage?.append(a)
         results.scrollToEndOfDocument(nil)
     }
 
     @objc private func stop(_ sender: Any?) {
         stopFlag.value = 1
-        status.stringValue = "Stopping after the picture in progress\u{2026}"
+        env.stop()      // the Photoshop step or DNG conversion running is cut short
+        status.stringValue = "Stopping: the picture being made is closed without saving\u{2026}"
+        for q in queue where q.state == .waiting { q.state = .stopped }
+        queueTable.reloadData()
+        updateQueueLabel()
     }
 }

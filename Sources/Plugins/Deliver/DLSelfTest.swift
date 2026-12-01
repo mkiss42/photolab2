@@ -13,17 +13,30 @@ final class DLFakeEnv: DLEnv {
     var logs: [String] = []
     var photoshopFails = false
     var hasDNG = true
+    var steps: [String] = []
+    var closed: [Int] = []
+    var onStep: ((String) -> Void)? = nil
+    private var nextID = 100
 
     func exists(_ path: String) -> Bool { return files.contains(path) }
     func photoshop(_ script: String, app: String, timeout: Int) -> (answer: String?, error: String?) {
         scripts.append(script)
-        if photoshopFails { return ("{\"ok\":false,\"error\":\"The action could not be played\"}", nil) }
-        // The job is the JSON after the last "dl(".
-        guard let r = script.range(of: "\ndl(", options: .backwards),
-            let j = DLScripts.parse(String(script[r.upperBound...]).replacingOccurrences(of: ");", with: "")),
-            let out = j["out"] as? String else { return (nil, "no job") }
-        files.insert(out)
-        return ("{\"ok\":true,\"width\":3600,\"height\":2400}", nil)
+        // The call is the script's last line: dlOpen({job}); dlAdjust({job}, id); dlSave({job}, id); dlClose(id);
+        guard let last = script.split(separator: "\n").last.map(String.init), let paren = last.firstIndex(of: "(") else { return (nil, "no call") }
+        let fn = String(last[..<paren])
+        steps.append(fn)
+        onStep?(fn)
+        if fn == "dlClose" {
+            if let id = Int(last[last.index(after: paren)...].replacingOccurrences(of: ");", with: "")) { closed.append(id) }
+            return ("{\"ok\":true}", nil)
+        }
+        if photoshopFails && fn == "dlOpen" { nextID += 1; return ("{\"ok\":false,\"error\":\"The action could not be played\"}", nil) }
+        var body = String(last[last.index(after: paren)...]).replacingOccurrences(of: ");", with: "")
+        if let comma = body.range(of: "}, ", options: .backwards) { body = String(body[..<comma.lowerBound]) + "}" }
+        guard let j = DLScripts.parse(body), let out = j["out"] as? String else { return (nil, "no job") }
+        if fn == "dlOpen" { nextID += 1; return ("{\"ok\":true,\"id\":\(nextID)}", nil) }
+        if fn == "dlSave" { files.insert(out); return ("{\"ok\":true,\"width\":3600,\"height\":2400}", nil) }
+        return ("{\"ok\":true}", nil)
     }
     func dngConverter() -> String? { return hasDNG ? "/Applications/Adobe DNG Converter.app/Contents/MacOS/Adobe DNG Converter" : nil }
     func runDNG(_ exe: String, _ args: [String], timeout: Int) -> (status: Int32, error: String) {
@@ -124,17 +137,19 @@ enum DLSelfTest {
         var c = f("psd-cmyk"); c.actionSet = "Lab Actions"; c.actionName = "CMYK for print"
         let j4 = DLScripts.job(c, source: "/a/A.NEF", target: "/o/A_CMYK_Flat.psd")
         let j5 = DLScripts.job(f("jpg-light"), source: "/a/A.NEF", target: "/o/A.jpg")
-        check("T-DL-9", "Photoshop jobs: sRGB q12 8-bit 3600; Adobe RGB 16-bit smart object with layers; flattened 16-bit; the CMYK action, colour kept; q10 3000",
+        check("T-DL-9", "Photoshop jobs: sRGB q12 8-bit 3600 flattened to preserve appearance; Adobe RGB 16-bit smart object with layers; flattened 16-bit; the CMYK action, colour kept; q10 3000",
               j1["color"] as? String == "sRGB IEC61966-2.1" && j1["quality"] as? Int == 12 && j1["bits"] as? Int == 8 && j1["longSide"] as? Int == 3600 && j1["flatten"] as? Bool == true
+                && j1["flattenConvert"] as? Bool == true && j5["flattenConvert"] as? Bool == false && j3["flattenConvert"] as? Bool == false
                 && j2["smart"] as? Bool == true && j2["flatten"] as? Bool == false && j2["bits"] as? Int == 16 && j2["color"] as? String == "Adobe RGB (1998)"
                 && j3["smart"] as? Bool == false && j3["flatten"] as? Bool == true && j3["bits"] as? Int == 16 && j3["longSide"] as? Int == 0
                 && j4["actionName"] as? String == "CMYK for print" && j4["actionSet"] as? String == "Lab Actions" && j4["color"] as? String == "" && j4["bits"] as? Int == 0
                 && j5["quality"] as? Int == 10 && j5["longSide"] as? Int == 3000 && j5["color"] as? String == "Adobe RGB (1998)")
-        let sc = DLScripts.deliverScript(DLScripts.job(f("jpg-inet"), source: "/Volumes/Share/Caf\u{00E9} \"Job\"/A.NEF", target: "/o/A_Inet.jpg"))
-        check("T-DL-10", "the script never saves over anything: Save As a copy, close without saving, never enlarge; names travel as plain ASCII",
+        let sc = DLScripts.stepScript(.save, DLScripts.job(f("jpg-inet"), source: "/Volumes/Share/Caf\u{00E9} \"Job\"/A.NEF", target: "/o/A_Inet.jpg"), id: 7)
+        check("T-DL-10", "the script never saves over anything: Save As a copy, close without saving, never enlarge; flatten-to-preserve-appearance via Convert to Profile; names as plain ASCII",
               sc.contains("doc.saveAs(out, o, true") && sc.contains("SaveOptions.DONOTSAVECHANGES") && sc.contains("if (out.exists) throw")
                 && sc.contains("Math.max(w, h) > J.longSide") && sc.contains("Caf\\u00e9") && !sc.unicodeScalars.contains { $0.value > 127 }
-                && !sc.contains("doc.save()"))
+                && !sc.contains("doc.save()") && sc.contains("putBoolean(cTID('Fltt'), true)") && sc.contains("sTID('convertToProfile')")
+                && sc.hasSuffix(", 7);\n") && sc.contains("\ndlSave({"))
         let asc = DLScripts.appleScript("say(\"hi\")", photoshop: "", timeout: 900)
         check("T-DL-11", "AppleScript: Photoshop by application id, the script quoted, a time limit",
               asc.contains("tell application id \"com.adobe.Photoshop\"") && asc.contains("do javascript \"say(\\\"hi\\\")\"") && asc.contains("with timeout of 900 seconds"))
@@ -143,8 +158,9 @@ enum DLSelfTest {
         let env = DLFakeEnv()
         env.files = Set(inPics + [(outDir as NSString).appendingPathComponent("A_Inet.jpg")])
         let r1 = DLRunner(env: env, format: f("jpg-inet"), photoshopApp: "").run(inet, outDir: outDir, replace: false)
-        check("T-DL-12", "a drop with Skip: three made by Photoshop, the clash skipped, nothing trashed",
-              r1.made.count == 3 && r1.skipped.count == 1 && env.trashed.isEmpty && env.scripts.count == 3 && r1.failed.isEmpty, r1.summary)
+        check("T-DL-12", "a drop with Skip: three made by Photoshop (open, adjust, save each), the clash skipped, nothing trashed",
+              r1.made.count == 3 && r1.skipped.count == 1 && env.trashed.isEmpty && env.scripts.count == 9 && r1.failed.isEmpty
+                && env.steps == ["dlOpen", "dlAdjust", "dlSave", "dlOpen", "dlAdjust", "dlSave", "dlOpen", "dlAdjust", "dlSave"], r1.summary)
         let env2 = DLFakeEnv()
         env2.files = env.files.subtracting(r1.made)
         let r2 = DLRunner(env: env2, format: f("jpg-inet"), photoshopApp: "").run(inet, outDir: outDir, replace: true)
@@ -156,18 +172,48 @@ enum DLSelfTest {
         let r4 = DLRunner(env: env4, format: f("dng"), photoshopApp: "").run(dngPlan, outDir: outDir, replace: false)
         let env5 = DLFakeEnv(); env5.files = Set(inPics); env5.hasDNG = false
         let r5 = DLRunner(env: env5, format: f("dng"), photoshopApp: "").run(dngPlan, outDir: outDir, replace: false)
-        check("T-DL-14", "Photoshop errors are reported per picture; DNG runs DNG Converter only for raws; no DNG Converter: nothing runs",
-              r3.failed.count == 4 && r3.made.isEmpty && r4.made.count == 2 && env4.dngRuns.count == 2 && env4.scripts.isEmpty
+        check("T-DL-14", "Photoshop errors are reported per picture (nothing left open); DNG runs DNG Converter only for raws; no DNG Converter: nothing runs",
+              r3.failed.count == 4 && r3.made.isEmpty && !env3.steps.contains("dlSave") && r4.made.count == 2 && env4.dngRuns.count == 2 && env4.scripts.isEmpty
                 && r5.failed.count == 2 && env5.dngRuns.isEmpty, "\(r3.summary) \(r4.summary) \(r5.summary)")
-        var n = 0
-        let rs = DLRunner(env: DLFakeEnv(), format: f("jpg-print"), photoshopApp: "")
-        rs.cancelled = { n += 1; return n > 2 }
+        let envS = DLFakeEnv()
+        let rs = DLRunner(env: envS, format: f("jpg-print"), photoshopApp: "")
+        rs.cancelled = { envS.steps.filter { $0 == "dlSave" }.count >= 2 }
         let r6 = rs.run(DLPlan.make(inPics, format: f("jpg-print"), outDir: "/o", exists: { _ in false }), outDir: "/o", replace: false)
         let logs = env.logs + env2.logs + env3.logs + env4.logs + env5.logs
         check("T-DL-15", "Stop: the rest is left; the logs are ASCII and name no file or folder",
               r6.stopped && r6.made.count == 2 && r6.skipped.count == 2
                 && !logs.contains { l in l.unicodeScalars.contains { $0.value > 127 } || l.contains("A.NEF") || l.contains("A_Inet") || l.contains("/") },
               logs.joined(separator: " | "))
+
+        // 17 alpha.64: Stop in the middle of a picture - the step running ends, the document is closed unsaved,
+        // the queue shows it and the rest as stopped
+        let env7 = DLFakeEnv()
+        var stopNow = false
+        env7.onStep = { fn in if fn == "dlAdjust" && env7.steps.filter({ $0 == "dlAdjust" }).count == 2 { stopNow = true } }
+        var states: [String: DLItemState] = [:]
+        let r7runner = DLRunner(env: env7, format: f("jpg-print"), photoshopApp: "")
+        r7runner.cancelled = { stopNow }
+        r7runner.itemState = { states[DLRunner.name($0)] = $1 }
+        let p7 = DLPlan.make(["/a/A.NEF", "/a/B.NEF", "/a/C.NEF"], format: f("jpg-print"), outDir: "/o", exists: { _ in false })
+        let r7 = r7runner.run(p7, outDir: "/o", replace: false)
+        check("T-DL-17", "Stop during a picture: no save for it, its document closed without saving, the rest not started; queue states done/stopped",
+              r7.stopped && r7.made == ["/o/A.jpg"] && env7.steps == ["dlOpen", "dlAdjust", "dlSave", "dlOpen", "dlAdjust", "dlClose"]
+                && env7.closed == [102] && states["A.NEF"] == .done && states["B.NEF"] == .stopped && states["C.NEF"] == .stopped,
+              env7.steps.joined(separator: ",") + " closed \(env7.closed)")
+
+        // 18 alpha.64: PSD_Flat replaces "_Layer"; other formats and other names unchanged
+        let fl = DLPlan.make(["/a/Shot_Layer.psd", "/a/Shot_layer.psd", "/a/_Layer.psd", "/a/Plain.psd"], format: f("psd-flat"), outDir: "/o", exists: { _ in false })
+        let inl = DLPlan.make(["/a/Shot_Layer.psd"], format: f("jpg-inet"), outDir: "/o", exists: { _ in false })
+        check("T-DL-18", "PSD_Flat: Shot_Layer.psd -> Shot_Flat.psd (any case); a name that is only \"_Layer\" keeps it; JPG_Inet keeps _Layer",
+              names(fl) == ["Shot_Flat.psd", "Shot_Flat 2.psd", "_Layer_Flat.psd", "Plain_Flat.psd"] && names(inl) == ["Shot_Layer_Inet.jpg"]
+                && f("psd-flat").replaces == "_Layer" && f("jpg-inet").replaces == "", names(fl).joined(separator: ","))
+
+        // 19 alpha.64: settings from alpha.60 (no new keys) get the built-in values for them
+        DLSettings.read = { _ in "{\"formats\":[{\"id\":\"jpg-inet\",\"name\":\"JPG_Inet\",\"kind\":\"jpg\",\"colorSpace\":\"sRGB\"},{\"id\":\"psd-flat\",\"name\":\"PSD_Flat\",\"kind\":\"psd\"},{\"id\":\"mine\",\"name\":\"Mine\",\"kind\":\"jpg\"}]}".data(using: .utf8) }
+        let old = DLSettings.load()
+        DLSettings.read = oldRead
+        check("T-DL-19", "older settings: JPG_Inet flattens on conversion, PSD_Flat replaces _Layer, the user's own format neither",
+              old.formats[0].flattenOnConvert && old.formats[1].replaces == "_Layer" && !old.formats[2].flattenOnConvert && old.formats[2].replaces == "")
 
         // 16 the fixture is untouched
         let after = (try? fm.contentsOfDirectory(atPath: inDir))?.sorted() ?? []

@@ -12,9 +12,13 @@
 import Foundation
 
 enum PSDImageCheck {
-    /// Resources a metadata write may change: IPTC (1028), copyright flag (1034), URL (1035), XMP (1060),
-    /// the IPTC digest (1061).
-    static let metadataResources: Set<Int> = [1028, 1034, 1035, 1060, 1061]
+    /// Resources a metadata write may change: IPTC (1028), copyright flag (1034), URL (1035), EXIF data 1
+    /// and 3 (1058, 1059), XMP (1060), the IPTC digest (1061).
+    /// alpha.64 (user: every PSD failed with E-OP-VERIFY): ExifTool re-serializes a PSD's EXIF resource
+    /// whenever it edits IPTC or XMP there (WritePhotoshop.pl, on purpose); EXIF written by Photoshop /
+    /// Camera Raw then comes back laid out differently though no value changed. EXIF is metadata - no
+    /// pixel lives there - so it may change; the picture, the colour profile and the layers may not.
+    static let metadataResources: Set<Int> = [1028, 1034, 1035, 1058, 1059, 1060, 1061]
 
     struct Layout: Equatable {
         let colorMode: Range<Int>          // header + colour mode data (from 0)
@@ -73,21 +77,39 @@ enum PSDImageCheck {
     }
 
     static func samePicture(_ da: Data, _ db: Data) -> Bool? {
+        guard let d = difference(da, db) else { return nil }
+        return d.isEmpty
+    }
+
+    /// "" = the same picture; otherwise which part differs (ASCII, no names: it goes into the log);
+    /// nil = can't tell.
+    static func difference(_ da: Data, _ db: Data) -> String? {
         guard let la = layout(da), let lb = layout(db) else { return nil }
-        if la.colorMode.count != lb.colorMode.count || la.tail.count != lb.tail.count || la.resources != lb.resources { return false }
-        return da.withUnsafeBytes { (pa: UnsafePointer<UInt8>) -> Bool in
-            db.withUnsafeBytes { (pb: UnsafePointer<UInt8>) -> Bool in
+        if la.colorMode.count != lb.colorMode.count { return "the header or colour mode data" }
+        if la.tail.count != lb.tail.count { return "the layers and picture data (size)" }
+        for k in Set(la.resources.keys).union(lb.resources.keys).sorted() where la.resources[k] != lb.resources[k] {
+            return "image resource \(k)" + (k == 1039 ? " (colour profile)" : "")
+        }
+        return da.withUnsafeBytes { (pa: UnsafePointer<UInt8>) -> String in
+            db.withUnsafeBytes { (pb: UnsafePointer<UInt8>) -> String in
                 // The header's channels/size/depth/mode and the colour data; then layers and pixels.
-                memcmp(pa, pb, la.colorMode.count) == 0
-                    && memcmp(pa + la.tail.lowerBound, pb + lb.tail.lowerBound, la.tail.count) == 0
+                if memcmp(pa, pb, la.colorMode.count) != 0 { return "the header or colour mode data" }
+                if memcmp(pa + la.tail.lowerBound, pb + lb.tail.lowerBound, la.tail.count) != 0 { return "the layers and picture data" }
+                return ""
             }
         }
+    }
+
+    static func difference(_ a: String, _ b: String) -> String? {
+        guard let da = try? Data(contentsOf: URL(fileURLWithPath: a), options: .alwaysMapped),
+            let db = try? Data(contentsOf: URL(fileURLWithPath: b), options: .alwaysMapped) else { return nil }
+        return difference(da, db)
     }
 }
 
 extension PSDImageCheck {
     /// A small RGB PSD for the self-tests: 2x2 pixels, an ICC resource, an XMP resource (and IPTC).
-    static func sample(xmp: String, iptc: Bool = false, pixel: UInt8, icc: UInt8 = 0x01) -> Data {
+    static func sample(xmp: String, iptc: Bool = false, pixel: UInt8, icc: UInt8 = 0x01, exif: [UInt8] = [0x4d, 0x4d, 0, 0x2a, 0, 0, 0, 8]) -> Data {
         var d = Data()
         func u16(_ v: Int) { d.append(UInt8(v >> 8 & 0xff)); d.append(UInt8(v & 0xff)) }
         func u32(_ v: Int) { u16(v >> 16 & 0xffff); u16(v & 0xffff) }
@@ -105,6 +127,7 @@ extension PSDImageCheck {
         u32(0)                                                             // no colour mode data
         var r = Data()
         resource(1039, Data([0, 0, 0, icc, 7]), into: &r)                 // "ICC profile"
+        resource(1058, Data(exif), into: &r)                              // "EXIF data 1"
         resource(1060, Data(xmp.utf8), into: &r)
         if iptc { resource(1028, Data([0x1c, 0x02, 0x78, 0x00, 0x01, 0x41]), into: &r) }
         u32(r.count); d.append(r)

@@ -13,6 +13,7 @@
 }
 *{box-sizing:border-box}
 html,body{margin:0;height:100%}
+::-webkit-scrollbar{width:12px;height:12px;background:transparent}::-webkit-scrollbar-thumb{background:var(--muted);border-radius:6px;border:3px solid transparent;background-clip:padding-box}::-webkit-scrollbar-corner{background:transparent}
 body{background:var(--bg);color:var(--ink);font:15px/1.45 var(--ui);-webkit-font-smoothing:antialiased}
 button,input,select,textarea{font:inherit;color:inherit}
 :focus-visible{outline:2px solid var(--teal);outline-offset:2px}
@@ -106,6 +107,11 @@ details.log summary{cursor:pointer;color:var(--muted);font-size:13.5px}
 .logbox{margin-top:8px;max-height:220px;overflow:auto;background:#0a1320;border:1px solid var(--line);border-radius:8px;padding:10px;font:12px/1.55 var(--path);color:#b8c8d9;white-space:pre-wrap}
 .logbox .error{color:var(--red)} .logbox .warn{color:var(--amber)}
 
+/* alpha.64: the drop zone (a copy of what is dropped goes into the watch folder) */
+.dropzone{border:2px dashed var(--line);border-radius:12px;padding:16px 18px;margin:0 0 16px;text-align:center;color:var(--muted);transition:background .15s,border-color .15s}
+.dropzone b{display:block;color:var(--ink);font-size:15px;margin-bottom:2px}
+.dropzone.over{border-color:#2fc2b4;background:rgba(47,194,180,.10);color:var(--ink)}
+.dropzone.busy{opacity:.7}
 /* sequencing */
 .seqbar{display:flex;align-items:center;flex-wrap:wrap;margin-bottom:10px}
 .seqbar select{width:auto;max-width:330px;text-overflow:ellipsis}
@@ -257,7 +263,7 @@ input.bad{border-color:var(--red)}
   </div>
   <nav class="tabs" role="tablist">
     <button data-tab="pages" class="on" role="tab">Pages</button>
-    <button data-tab="seq" role="tab">Sequencing</button>
+    <button data-tab="seq" role="tab">Editing</button>
     <button data-tab="settings" role="tab">Settings</button>
   </nav>
   <div class="state" id="state"><span class="dot"></span><span id="stateText">Not watching</span></div>
@@ -268,6 +274,7 @@ input.bad{border-color:var(--red)}
 <main>
 <!-- ============================== PAGES ============================== -->
 <section id="tab-pages">
+  <div class="dropzone" id="dropZone"><b>Drop photos here</b><span id="dropHint">A copy goes into the watch folder (Settings); the originals stay where they are.</span></div>
   <div class="binder" id="binderBox" hidden>
     <div class="head">
       <div class="stack" aria-hidden="true"><i></i><i></i><i></i></div>
@@ -294,7 +301,7 @@ input.bad{border-color:var(--red)}
     </div>
     <div class="row" style="margin-top:10px">
       <input type="text" id="combineName" placeholder="Name (automatic from the photos)">
-      <select id="order" style="width:auto"><option value="sequence">In Sequencing order</option><option value="name">In filename order</option><option value="added">In the order they arrived</option></select>
+      <select id="order" style="width:auto"><option value="sequence">In Editing order</option><option value="name">In filename order</option><option value="added">In the order they arrived</option></select>
       <button class="btn primary" id="combineBtn" disabled>Combine selected</button>
     </div>
     <div class="combos" id="combos"></div>
@@ -468,7 +475,7 @@ input.bad{border-color:var(--red)}
 
     <div class="box">
       <h2>Start fresh</h2>
-      <p class="hint" style="margin:0 0 10px">Clears BinderDrop's memory: the Pages list, the current and earlier binders, the pages in Sequencing, 4-up/3-up pages, all thumbnails and the activity log. Your settings stay, and the PDFs and InDesign files in your output folder are left exactly where they are.</p>
+      <p class="hint" style="margin:0 0 10px">Clears BinderDrop's memory: the Pages list, the current and earlier binders, the pages in Editing, 4-up/3-up pages, all thumbnails and the activity log. Your settings stay, and the PDFs and InDesign files in your output folder are left exactly where they are.</p>
       <button class="btn danger" id="purgeBtn">Start fresh…</button>
     </div>
   </div>
@@ -504,6 +511,13 @@ function api(path, body, readOnly){
   if(!readOnly) GEN++;
   return fetch(path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body||{})}).then(function(r){return r.json()});
 }
+// alpha.64: drops on the window (the native side copies them into the watch folder through PhotoLab)
+window.bdDrag=function(on){var z=$("dropZone");if(z)z.classList.toggle("over",!!on)};
+window.bdDropped=function(r){var z=$("dropZone");if(z){z.classList.remove("over");z.classList.remove("busy")}
+  if(r.busy){if(z)z.classList.add("busy");$("dropHint").textContent="Copying "+r.busy+" into the watch folder\u2026";return}
+  $("dropHint").textContent="A copy goes into the watch folder (Settings); the originals stay where they are.";
+  if(r.error){toast(r.error,true);return}
+  toast(r.copied+" photo"+(r.copied===1?"":"s")+" copied into the watch folder"+(r.skipped?" ("+r.skipped+" already there)":"")+(r.watching?"":". Click Start watching to build their pages."))};
 function toast(msg, err){var t=$("toast");t.textContent=msg;t.className="toast"+(err?" err":"");t.style.display="block";clearTimeout(t._h);t._h=setTimeout(function(){t.style.display="none"},err?6000:3400)}
 function esc(s){return String(s==null?"":s).replace(/[&<>"]/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;"}[c]})}
 function base(p){return p?p.split("/").pop():""}
@@ -761,7 +775,7 @@ function formExtras(){
   var bad=(DRAFT.replace_terms||"").split("\n").filter(function(l){return l.trim() && !/(=|->|\u2192)/.test(l)});
   $("replaceNote").innerHTML = DRAFT.replace_on && bad.length ? '<span class="warn">Ignored (no "="): '+esc(bad.join(", "))+'</span>' : "";
   $("customCap").hidden = DRAFT.caption_mode!=="custom";
-  $("layoutHelp").textContent = DRAFT.page_layout==="single" ? "Each photo gets its own page. You can still put photos together on 4-up or 3-up pages in Sequencing." :
+  $("layoutHelp").textContent = DRAFT.page_layout==="single" ? "Each photo gets its own page. You can still put photos together on 4-up or 3-up pages in Editing." :
     (DRAFT.page_layout==="4up" ? "New photos fill a 4-up page in the order they arrive, then start the next one." :
      "New photos fill a 3-up page in the order they arrive; a vertical photo goes in the tall box.")+
     " Photos fill their boxes (edges cropped). Each page gets one PDF, named like its caption plus a page number, e.g. 20251012_IAS Anniv_Horse Procession_p01.pdf.";

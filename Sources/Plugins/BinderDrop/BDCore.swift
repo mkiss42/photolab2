@@ -244,6 +244,73 @@ final class BDCore {
         return d
     }
 
+    // MARK: alpha.64 - noticing the binder was closed in InDesign (user: "auto-detect when the indesign file
+    // is closed again ... and Resume Building by itself")
+
+    /// InDesign's lock file for an open document: "~" + the document name (shortened if long) + "~" + a few
+    /// characters + ".idlk", beside the document. Does `lockName` belong to a document called `stem`?
+    static func lockMatches(_ lockName: String, inddStem stem: String) -> Bool {
+        let l = lockName.lowercased()
+        guard l.hasPrefix("~"), l.hasSuffix(".idlk") else { return false }
+        let inner = l.dropFirst()
+        guard let tilde = inner.firstIndex(of: "~") else { return false }
+        let part = String(inner[..<tilde])
+        return !part.isEmpty && stem.lowercased().hasPrefix(part)
+    }
+
+    private struct EditWatch { var lockSeen = false; var missingSince: Double? = nil; var nextAsk: Double = 0 }
+    private var editWatch: [String: EditWatch] = [:]
+    private let editWatchLock = NSLock()
+
+    func forgetEditWatch(_ id: String) { editWatchLock.lock(); editWatch[id] = nil; editWatchLock.unlock() }
+
+    /// Each watcher round: a binder open for editing whose lock file is gone (or, if no lock file was ever
+    /// seen, every 15 s) is checked with InDesign itself - only if InDesign is running, so it is never
+    /// started for this - and when it is closed there, building resumes by itself.
+    /// Returns the binders resumed (the self-test).
+    @discardableResult
+    func checkEditing(now: Double = Date().timeIntervalSince1970) -> [String] {
+        var resumed: [String] = []
+        for b in st.binders where b.s("status") == "editing" {
+            let id = b.s("id"), indd = b.s("indd")
+            editWatchLock.lock(); var w = editWatch[id] ?? EditWatch(); editWatchLock.unlock()
+            let dir = BD.dir(indd), stem = BD.splitext(BD.base(indd)).0
+            let locked = env.listNames(dir).contains { BDCore.lockMatches($0, inddStem: stem) }
+            var askNow = false
+            if locked {
+                w.lockSeen = true
+                w.missingSince = nil
+            } else {
+                let started = BDCore.num(b["edit_started"]) ?? 0
+                if w.lockSeen {
+                    if w.missingSince == nil { w.missingSince = now }
+                    askNow = now - (w.missingSince ?? now) >= 3 && now >= w.nextAsk     // gone for a moment: ask InDesign
+                } else {
+                    askNow = now - started >= 20 && now >= w.nextAsk                      // never seen one: ask now and then
+                }
+            }
+            if askNow {
+                var closed = false
+                if !env.indesignRunning() {
+                    closed = true
+                } else if let res = try? runIndesign(["action": "binder_status", "path": indd], timeout: 60) {
+                    closed = !BD.truthy(res["open"])
+                }
+                w.nextAsk = now + 15
+                if closed {
+                    log("\(b.s("name")) was closed in InDesign: building again")
+                    let r = binderAction("resume", ["binder": id])
+                    if BD.truthy(r["error"]) { log("Could not resume building \(b.s("name")): \(BD.str(r["error"]))", "warn") }
+                    else { resumed.append(id) }
+                    forgetEditWatch(id)
+                    continue
+                }
+            }
+            editWatchLock.lock(); editWatch[id] = w; editWatchLock.unlock()
+        }
+        return resumed
+    }
+
     private func watcher() {
         var obs: [String: ([Any], Double)] = [:]
         var waited = Set<String>()
@@ -251,6 +318,7 @@ final class BDCore {
             let interval = max(1, BD.int(st.settingsCopy()["poll_seconds"]) ?? 2)
             let settle = max(2.0, BDCore.num(st.settingsCopy()["settle_seconds"]) ?? 5)
             Thread.sleep(forTimeInterval: Double(interval))
+            checkEditing()
             if !st.watching { obs = [:]; continue }
             let folder = st.set("watch_folder")
             if !BD.isDir(folder) { continue }

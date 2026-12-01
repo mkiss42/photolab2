@@ -53,6 +53,15 @@ final class PluginStore {
 
     var folder: String { return Paths.join(App.files.supportDir, "Plugins") }
     private var running: [String: PluginProcess] = [:]     // by plugin id
+    private var themeObserver: NSObjectProtocol?
+
+    /// alpha.64: running plugins follow PhotoLab's theme as it changes (Settings > Appearance).
+    func watchTheme() {
+        if themeObserver != nil { return }
+        themeObserver = NotificationCenter.default.addObserver(forName: .findThemeChanged, object: nil, queue: .main) { [weak self] _ in
+            for p in (self?.running.values).map(Array.init) ?? [] where p.isRunning { p.notifyTheme() }
+        }
+    }
 
     /// The plugins added on this Mac (sorted by name).
     func list() -> [InstalledPlugin] {
@@ -72,6 +81,7 @@ final class PluginStore {
             alert("\u{201C}\(p.manifest.name)\u{201D} can\u{2019}t be opened", "PhotoLab can\u{2019}t run this plugin: \(why). Nothing was changed.")
             return
         }
+        watchTheme()
         let proc: PluginProcess
         if let r = running[p.manifest.id], r.isRunning { proc = r } else {
             proc = PluginProcess(p)
@@ -190,15 +200,15 @@ final class PluginProcess {
             if let p = launch() { done(p); return }
             described = false
         }
-        let tm = ThemeManager.shared
-        let appearance = tm.isNative ? "system" : (tm.theme.dark ? "dark" : "light")
+        let appearance = PluginProcess.appearanceName
+        let theme = PluginProcess.themeColors
         // alpha.57 (protocol 3): what the front window shows - its folder and the selected items.
         let inputs = PluginProcess.frontSelection()
         let run = { [weak self] in
-            self?.request("run", ["capability": "window", "appearance": appearance, "inputs": inputs], timeout: 10) { _, err in done(err) }
+            self?.request("run", ["capability": "window", "appearance": appearance, "theme": theme, "inputs": inputs], timeout: 10) { _, err in done(err) }
         }
         if described { run(); return }
-        request("describe", ["protocol": PluginProtocol.version, "hostVersion": App.version, "appearance": appearance], timeout: 10) { [weak self] res, err in
+        request("describe", ["protocol": PluginProtocol.version, "hostVersion": App.version, "appearance": appearance, "theme": theme], timeout: 10) { [weak self] res, err in
             if let e = err { done("It did not answer PhotoLab (\(e))."); self?.shutdown(); return }
             let proto = (res?["protocol"] as? NSNumber)?.intValue ?? 0
             if !PluginProtocol.supported.contains(proto) { done("It speaks plugin protocol \(proto), this PhotoLab \(PluginProtocol.version)."); self?.shutdown(); return }
@@ -279,6 +289,31 @@ final class PluginProcess {
     }
 
     // MARK: Messages
+
+    static var appearanceName: String {
+        let tm = ThemeManager.shared
+        return tm.isNative ? "system" : (tm.theme.dark ? "dark" : "light")
+    }
+
+    /// alpha.64: PhotoLab's theme colours as hex (the native theme's resolved too), so plugins can draw
+    /// in them (File Router's page, scroll bars).
+    static var themeColors: [String: Any] {
+        let tm = ThemeManager.shared
+        func h(_ c: NSColor) -> String { return ThemeManager.hex(of: c) }
+        var dark = tm.theme.dark
+        if tm.isNative, let c = tm.background.usingColorSpace(.sRGB) {
+            dark = 0.2126 * c.redComponent + 0.7152 * c.greenComponent + 0.0722 * c.blueComponent < 0.5
+        }
+        return ["dark": dark, "background": h(tm.background), "sidebar": h(tm.sidebar),
+                "alternateRow": h(tm.alternateRow), "text": h(tm.text), "secondaryText": h(tm.secondaryText), "accent": h(tm.accent),
+                "selection": h(tm.selection), "separator": h(tm.separator), "warning": h(tm.warning), "error": h(tm.error),
+                "fontFamily": tm.theme.fontFamily, "fontSize": tm.theme.fontSize]
+    }
+
+    /// alpha.64: the theme changed - a notice (no answer expected; older plugins ignore it).
+    func notifyTheme() {
+        send(["method": "appearance", "params": ["appearance": PluginProcess.appearanceName, "theme": PluginProcess.themeColors]])
+    }
 
     private func send(_ obj: [String: Any]) {
         guard let d = PluginProtocol.encode(obj), let h = input else { return }
@@ -489,8 +524,7 @@ final class PluginProcess {
                 o.multiple = (params["multiple"] as? NSNumber)?.boolValue ?? false
                 o.saveName = params["saveName"] as? String
             }
-            var chosen: [String] = []
-            DispatchQueue.main.sync { chosen = FolderChooser.run(o) }
+            let chosen = FolderChooser.runFromBackground(o)      // not main.sync: the chooser's listings need the main queue free
             if method == "host.choose" { reply(id, ["paths": chosen]) }
             else if let c = chosen.first { reply(id, ["path": c]) } else { reply(id, ["cancelled": true]) }
 

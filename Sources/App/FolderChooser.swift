@@ -102,7 +102,26 @@ final class FolderChooser: NSObject, NSTableViewDataSource, NSTableViewDelegate,
 
     /// For the places that used the panels as sheets: the answer comes back on the main thread.
     static func begin(_ o: Options, _ done: @escaping ([String]) -> Void) {
-        DispatchQueue.main.async { done(run(o)) }
+        onMain { done(run(o)) }
+    }
+
+    /// alpha.64 (user: "won't show subfolders when you try and navigate"): work handed back to the main
+    /// thread goes through the main run loop, in the modal mode too. The main DISPATCH queue is not
+    /// drained while the chooser runs inside a main-queue block (a plugin's request, a former sheet), so
+    /// folder listings sent with DispatchQueue.main.async never arrived until the window was closed.
+    static let modes: [RunLoop.Mode] = [.default, .modalPanel, .eventTracking]
+    static func onMain(_ block: @escaping () -> Void) {
+        RunLoop.main.perform(inModes: modes, block: block)
+        CFRunLoopWakeUp(CFRunLoopGetMain())
+    }
+
+    /// Runs `o` on the main thread from any other thread and waits for the answer (plugin requests).
+    static func runFromBackground(_ o: Options) -> [String] {
+        var out: [String] = []
+        let sem = DispatchSemaphore(value: 0)
+        onMain { out = run(o); sem.signal() }
+        sem.wait()
+        return out
     }
 
     // MARK: building
@@ -295,7 +314,7 @@ final class FolderChooser: NSObject, NSTableViewDataSource, NSTableViewDelegate,
                     else if me.wanted(n) { files.append(Node(p, folder: false)) }
                 }
             }
-            DispatchQueue.main.async {
+            FolderChooser.onMain {
                 guard let s = self else { return }
                 node.children = dirs + files
                 node.loading = false
@@ -445,7 +464,7 @@ final class FolderChooser: NSObject, NSTableViewDataSource, NSTableViewDelegate,
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             var made: String? = nil, problem: String? = nil
             do { made = try App.ops.createFolder(in: dir, name: name).0 } catch { problem = (error as? FileOpError)?.description ?? "\(error)" }
-            DispatchQueue.main.async {
+            FolderChooser.onMain {
                 guard let s = self else { return }
                 if let p = problem {
                     let e = ThemedAlert()

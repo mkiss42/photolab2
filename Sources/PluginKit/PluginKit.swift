@@ -39,6 +39,9 @@ final class PluginKit {
     var onRun: (([String: Any]) -> Void)?
     /// "dark" / "light", from PhotoLab.
     private(set) var appearance: String?
+    /// alpha.64: PhotoLab's theme colours (hex), from describe/run and the "appearance" notice.
+    private(set) var theme: [String: Any] = [:]
+    static let themeChanged = Notification.Name("PhotoLabPluginThemeChanged")
     /// PhotoLab's version (from describe).
     private(set) var hostVersion = "?"
     /// The protocol PhotoLab speaks.
@@ -86,16 +89,27 @@ final class PluginKit {
                 hostVersion = params["hostVersion"] as? String ?? "?"
                 hostProtocol = (params["protocol"] as? NSNumber)?.intValue ?? 0
                 appearance = params["appearance"] as? String
+                if let t = params["theme"] as? [String: Any] { theme = t }
                 reply(id, ["name": name, "version": version, "protocol": PluginProtocol.version,
                            "capabilities": [["id": "window", "title": name]]])
             case "run":
                 if let a = params["appearance"] as? String { appearance = a }
+                if let t = params["theme"] as? [String: Any] { theme = t }
                 let inputs = params["inputs"] as? [String: Any] ?? [:]
                 DispatchQueue.main.async { [weak self] in
                     NSApp.activate(ignoringOtherApps: true)
                     self?.onRun?(inputs)
                 }
                 reply(id, ["ok": true])
+            case "appearance":
+                // alpha.64: PhotoLab's theme changed (a notice; no answer).
+                if let a = params["appearance"] as? String { appearance = a }
+                if let t = params["theme"] as? [String: Any] { theme = t }
+                DispatchQueue.main.async {
+                    NotificationCenter.default.post(name: PluginKit.themeChanged, object: nil)
+                    for w in NSApp.windows { PluginKit.applyTheme(to: w) }
+                }
+                if let id = id { reply(id, ["ok": true]) }
             case "shutdown":
                 reply(id, ["ok": true])
                 DispatchQueue.main.async { NSApp.terminate(nil) }
@@ -247,6 +261,7 @@ enum PluginApp {
         kit.name = name
         kit.version = version
         kit.onRun = onRun
+        PluginKit.watchWindows()      // alpha.64: theme scroll bars and appearance on every window
         kit.start()
         app.run()
         exit(0)
@@ -271,5 +286,113 @@ enum PluginApp {
                      ("Paste", #selector(NSText.paste(_:)), "v"), ("Select All", #selector(NSText.selectAll(_:)), "a")])
         sub("Window", [("Close", #selector(NSWindow.performClose(_:)), "w"), ("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m")])
         return main
+    }
+}
+
+
+// MARK: alpha.64 - PhotoLab's theme in plugin windows
+
+extension PluginKit {
+    /// A theme colour from PhotoLab, or `fallback`.
+    func color(_ key: String, _ fallback: NSColor) -> NSColor {
+        guard let h = theme[key] as? String else { return fallback }
+        var s = h.trimmingCharacters(in: .whitespaces)
+        if s.hasPrefix("#") { s.removeFirst() }
+        guard s.count == 6, let v = UInt32(s, radix: 16) else { return fallback }
+        return NSColor(srgbRed: CGFloat((v >> 16) & 0xff) / 255, green: CGFloat((v >> 8) & 0xff) / 255, blue: CGFloat(v & 0xff) / 255, alpha: 1)
+    }
+
+    var isDark: Bool {
+        if let d = theme["dark"] as? Bool { return d }
+        if let d = theme["dark"] as? NSNumber { return d.boolValue }
+        return appearance == "dark"
+    }
+
+    /// The window appearance PhotoLab's theme asks for (nil = as macOS is set).
+    var nsAppearance: NSAppearance? {
+        switch appearance {
+        case "dark"?: return NSAppearance(named: .vibrantDark)
+        case "light"?: return NSAppearance(named: .aqua)
+        default: return nil
+        }
+    }
+
+    /// The theme's appearance and scroll bars on a window and everything in it. Called for every plugin
+    /// window as it becomes key or main, and again when PhotoLab's theme changes.
+    static func applyTheme(to window: NSWindow) {
+        if let a = PluginKit.shared.nsAppearance ?? (PluginKit.shared.appearance == "system" ? nil : window.appearance) {
+            if window.appearance?.name != a.name { window.appearance = a }
+        }
+        if let v = window.contentView { styleScrollers(in: v) }
+    }
+
+    /// The standard scroll bars draw as thick white lines in a dark window on High Sierra; these draw
+    /// in the theme's colours, like PhotoLab's own (ThemedScroller).
+    static func styleScrollers(in view: NSView) {
+        if let sv = view as? NSScrollView {
+            if sv.hasVerticalScroller, !(sv.verticalScroller is PluginScroller) { sv.verticalScroller = PluginScroller() }
+            if sv.hasHorizontalScroller, !(sv.horizontalScroller is PluginScroller) { sv.horizontalScroller = PluginScroller() }
+            sv.verticalScroller?.needsDisplay = true
+            sv.horizontalScroller?.needsDisplay = true
+        }
+        for s in view.subviews where !(s is NSTableView) && !(s is NSTextView) { styleScrollers(in: s) }
+    }
+
+    private static var observers: [NSObjectProtocol] = []
+
+    /// Started by PluginApp: every window of the plugin gets the theme when it becomes key or main.
+    static func watchWindows() {
+        if !observers.isEmpty { return }
+        for n in [NSWindow.didBecomeKeyNotification, NSWindow.didBecomeMainNotification, NSWindow.didUpdateNotification] {
+            observers.append(NotificationCenter.default.addObserver(forName: n, object: nil, queue: .main) { note in
+                guard let w = note.object as? NSWindow else { return }
+                if n == NSWindow.didUpdateNotification {
+                    // cheap: only when a scroll view without our scroller has appeared
+                    if let v = w.contentView, PluginKit.needsScrollers(v) { PluginKit.styleScrollers(in: v) }
+                    return
+                }
+                PluginKit.applyTheme(to: w)
+            })
+        }
+    }
+
+    private static func needsScrollers(_ view: NSView) -> Bool {
+        if let sv = view as? NSScrollView, (sv.hasVerticalScroller && !(sv.verticalScroller is PluginScroller)) { return true }
+        for s in view.subviews where !(s is NSTableView) && !(s is NSTextView) && needsScrollers(s) { return true }
+        return false
+    }
+}
+
+/// A scroll bar in PhotoLab's theme colours: the track in the scroll view's own background, a soft knob.
+final class PluginScroller: NSScroller {
+    override class var isCompatibleWithOverlayScrollers: Bool { return true }
+    private var isVertical: Bool { return bounds.height >= bounds.width }
+
+    private var trackColor: NSColor {
+        var v: NSView? = superview
+        while let s = v, !(s is NSScrollView) { v = s.superview }
+        if let sv = v as? NSScrollView {
+            if let t = sv.documentView as? NSTableView { return t.backgroundColor }
+            if let t = sv.documentView as? NSTextView, t.drawsBackground { return t.backgroundColor }
+            if sv.drawsBackground { return sv.backgroundColor }
+        }
+        return PluginKit.shared.color("background", PluginKit.shared.isDark ? NSColor(white: 0.12, alpha: 1) : NSColor(white: 0.97, alpha: 1))
+    }
+
+    override func drawKnobSlot(in slotRect: NSRect, highlight flag: Bool) {
+        trackColor.setFill()
+        bounds.fill()
+        PluginKit.shared.color("separator", NSColor(white: 0.5, alpha: 1)).withAlphaComponent(0.5).setFill()
+        if isVertical { NSRect(x: 0, y: 0, width: 1, height: bounds.height).fill() }
+        else { NSRect(x: 0, y: bounds.height - 1, width: bounds.width, height: 1).fill() }
+    }
+
+    override func drawKnob() {
+        var r = rect(for: .knob)
+        r = isVertical ? r.insetBy(dx: 3.5, dy: 2) : r.insetBy(dx: 2, dy: 3.5)
+        if r.width <= 0 || r.height <= 0 { return }
+        let k = PluginKit.shared.color("secondaryText", PluginKit.shared.isDark ? NSColor(white: 0.75, alpha: 1) : NSColor(white: 0.35, alpha: 1))
+        k.withAlphaComponent(0.6).setFill()
+        NSBezierPath(roundedRect: r, xRadius: min(r.width, r.height) / 2, yRadius: min(r.width, r.height) / 2).fill()
     }
 }

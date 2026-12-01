@@ -55,7 +55,17 @@ final class TransferToast: NSObject {
             x.translatesAutoresizingMaskIntoConstraints = false
             v.addSubview(x)
         }
+        // alpha.64 (user: long text pushed the panel half off the screen): the panel keeps its width and long
+        // names are shortened in the middle instead of widening it.
+        for l in [title, detail] {
+            l.setContentCompressionResistancePriority(NSLayoutConstraint.Priority(rawValue: 100), for: .horizontal)
+            l.setContentHuggingPriority(NSLayoutConstraint.Priority(rawValue: 100), for: .horizontal)
+            l.cell?.truncatesLastVisibleLine = true
+        }
+        let fixedWidth = v.widthAnchor.constraint(equalToConstant: 360)
+        fixedWidth.priority = .required
         NSLayoutConstraint.activate([
+            fixedWidth,
             title.topAnchor.constraint(equalTo: v.topAnchor, constant: 8),
             title.leadingAnchor.constraint(equalTo: v.leadingAnchor, constant: 12),
             title.trailingAnchor.constraint(equalTo: v.trailingAnchor, constant: -12),
@@ -79,8 +89,7 @@ final class TransferToast: NSObject {
         guard let p = panel else { return }
         hideAt = nil
         if !p.isVisible {
-            let screen = (NSApp.keyWindow?.screen ?? NSScreen.main)?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
-            p.setFrameOrigin(NSPoint(x: screen.maxX - p.frame.width - 16, y: screen.minY + 16))
+            placeOnScreen()
             p.orderFront(nil)
         }
         if timer == nil {
@@ -89,8 +98,21 @@ final class TransferToast: NSObject {
         update()
     }
 
+    /// Bottom right of the screen, wholly on it (also after its text changed).
+    private func placeOnScreen() {
+        guard let p = panel else { return }
+        let screen = (p.screen ?? NSApp.keyWindow?.screen ?? NSScreen.main)?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
+        let f = p.frame
+        let x = min(max(screen.minX + 16, screen.maxX - f.width - 16), screen.maxX - f.width)
+        let y = max(screen.minY + 16, min(f.minY, screen.maxY - f.height))
+        if !p.isVisible || f.maxX > screen.maxX || f.minX < screen.minX || f.minY < screen.minY {
+            p.setFrameOrigin(NSPoint(x: x, y: p.isVisible ? y : screen.minY + 16))
+        }
+    }
+
     private func update() {
         guard let p = panel else { return }
+        defer { if p.isVisible { placeOnScreen() } }
         let running = CopiesCenter.shared.tasks.filter { $0.state == "running" }
         if running.isEmpty {
             if hideAt == nil {

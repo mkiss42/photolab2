@@ -38,6 +38,8 @@ final class DLFormatsEditor: NSObject, NSTableViewDataSource, NSTableViewDelegat
     private let compatPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     private let previewPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     private let fastLoad = NSButton(checkboxWithTitle: "Embed fast load data", target: nil, action: nil)
+    private let flattenConvert = NSButton(checkboxWithTitle: "Flatten Image to Preserve Appearance", target: nil, action: nil)
+    private let replacesField = NSTextField(string: "")
     private let example = NSTextField(labelWithString: "")
     private var rows: [String: NSView] = [:]
     private var removeButton: NSButton!
@@ -107,7 +109,12 @@ final class DLFormatsEditor: NSObject, NSTableViewDataSource, NSTableViewDelegat
             p.target = self; p.action = #selector(changed(_:))
         }
         fastLoad.target = self; fastLoad.action = #selector(changed(_:))
-        for f in [nameField, suffixField, longField] {
+        flattenConvert.target = self; flattenConvert.action = #selector(changed(_:))
+        flattenConvert.toolTip = "Photoshop's Convert to Profile option: layers are merged so the colours look the same after the conversion"
+        replacesField.placeholderString = "none"
+        replacesField.toolTip = "If a picture's name ends with this, it is taken off before the name ending above is added (PSD_Flat: Shot_Layer.psd \u{2192} Shot_Flat.psd)"
+        replacesField.widthAnchor.constraint(equalToConstant: 140).isActive = true
+        for f in [nameField, suffixField, longField, replacesField] {
             f.delegate = self
             f.translatesAutoresizingMaskIntoConstraints = false
         }
@@ -133,7 +140,8 @@ final class DLFormatsEditor: NSObject, NSTableViewDataSource, NSTableViewDelegat
 
         let form = NSStackView(views: [
             pairRow("name", "Name:", nameField), pairRow("kind", "Kind:", kindPopup), pairRow("suffix", "Name ending:", suffixField),
-            pairRow("color", "Colour space:", colorPopup), pairRow("quality", "JPG quality:", qualityPopup), pairRow("bits", "Bit depth:", bitsPopup),
+            pairRow("replaces", "Replaces ending:", replacesField),
+            pairRow("color", "Colour space:", colorPopup), pairRow("flattenConvert", "", flattenConvert), pairRow("quality", "JPG quality:", qualityPopup), pairRow("bits", "Bit depth:", bitsPopup),
             pairRow("long", "Resize:", longRow), pairRow("layers", "Layers:", layersPopup), pairRow("action", "Action first:", actRow),
             pairRow("actionNote", "", actionNote),
             pairRow("compat", "Compatibility:", compatPopup), pairRow("preview", "JPEG preview:", previewPopup), pairRow("fast", "", fastLoad),
@@ -203,6 +211,8 @@ final class DLFormatsEditor: NSObject, NSTableViewDataSource, NSTableViewDelegat
         compatPopup.selectItem(at: DLFormat.compatibilities.firstIndex { $0.0 == f.compatibility } ?? 5)
         previewPopup.selectItem(at: f.preview == "full" ? 0 : (f.preview == "medium" ? 1 : 2))
         fastLoad.state = f.fastLoad ? .on : .off
+        flattenConvert.state = f.flattenOnConvert ? .on : .off
+        replacesField.stringValue = f.replaces
         loading = false
         showRows(f)
     }
@@ -234,6 +244,7 @@ final class DLFormatsEditor: NSObject, NSTableViewDataSource, NSTableViewDelegat
     private func showRows(_ f: DLFormat) {
         let dng = f.kind == .dng, jpg = f.kind == .jpg, psd = f.kind == .psd
         rows["color"]?.isHidden = dng
+        rows["flattenConvert"]?.isHidden = dng || f.colorSpace == "keep"
         rows["quality"]?.isHidden = !jpg
         rows["bits"]?.isHidden = !psd
         rows["long"]?.isHidden = dng
@@ -243,7 +254,8 @@ final class DLFormatsEditor: NSObject, NSTableViewDataSource, NSTableViewDelegat
         rows["compat"]?.isHidden = !dng
         rows["preview"]?.isHidden = !dng
         rows["fast"]?.isHidden = !dng
-        example.stringValue = "DSC_0001.NEF \u{2192} DSC_0001\(f.suffix).\(f.ext)" + (jpg ? " \u{00B7} always 8-bit" : "")
+        let sample = f.replaces.isEmpty ? "DSC_0001.NEF" : "DSC_0001\(f.replaces).psd"
+        example.stringValue = "\(sample) \u{2192} \(DLPlan.outBase(sample, f))\(f.suffix).\(f.ext)" + (jpg ? " \u{00B7} always 8-bit" : "")
         removeButton.isEnabled = list.count > 1
     }
 
@@ -264,6 +276,8 @@ final class DLFormatsEditor: NSObject, NSTableViewDataSource, NSTableViewDelegat
         f.compatibility = DLFormat.compatibilities[max(0, compatPopup.indexOfSelectedItem)].0
         f.preview = ["full", "medium", "none"][max(0, previewPopup.indexOfSelectedItem)]
         f.fastLoad = fastLoad.state == .on
+        f.flattenOnConvert = flattenConvert.state == .on
+        f.replaces = replacesField.stringValue.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
         if f.kind == .jpg { f.bits = 8; f.smartObject = false; f.flatten = true }
         list[i] = f
         table.reloadData(forRowIndexes: IndexSet(integer: i), columnIndexes: IndexSet(integer: 0))

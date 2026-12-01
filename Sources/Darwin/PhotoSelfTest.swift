@@ -486,7 +486,11 @@ final class PhotoSelfTest {
                   hashBefore != nil && tool.imageHashes([rate])[rate] == hashBefore, safety: true)
             // alpha.60 (user): a PSD's metadata is written; its picture and other resources are proven unchanged.
             let psd = p("layered.psd"), psb = p("large.psb")
-            let psdData = PSDImageCheck.sample(xmp: "<?xpacket begin='' id='W5M0MpCehiHzreSzNTczkc9d'?><x:xmpmeta xmlns:x='adobe:ns:meta/'></x:xmpmeta><?xpacket end='w'?>", pixel: 0x40)
+            // alpha.64: EXIF laid out as another program writes it (values before the IFD, padding after) -
+            // ExifTool re-serializes it when writing XMP/IPTC to a PSD, as with Photoshop's own files.
+            let psExif: [UInt8] = [0x4d, 0x4d, 0, 0x2a, 0, 0, 0, 16, 0x4e, 0x69, 0x6b, 0x6f, 0x6e, 0, 0, 0,
+                                   0, 1, 0x01, 0x0f, 0, 2, 0, 0, 0, 6, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+            let psdData = PSDImageCheck.sample(xmp: "<?xpacket begin='' id='W5M0MpCehiHzreSzNTczkc9d'?><x:xmpmeta xmlns:x='adobe:ns:meta/'></x:xmpmeta><?xpacket end='w'?>", pixel: 0x40, exif: psExif)
             files.writeData(psdData, to: psd)
             var psbData = psdData; psbData[5] = 2
             files.writeData(psbData, to: psb)
@@ -496,7 +500,7 @@ final class PhotoSelfTest {
             let pw = ops.writeMetadata([psd, psb], change: pc)
             let pback = tool.read(MetaPlan.readTags(for: MetaTarget(image: "", file: "", kind: .embedded(iptc: true))), files: [psd])[psd] ?? [:]
             let pnow = (try? Data(contentsOf: URL(fileURLWithPath: psd))) ?? Data()
-            check("T-PHOTO-91", "PSD: rating and headline written inside (XMP + IPTC), picture and colour profile unchanged; a PSB is left alone",
+            check("T-PHOTO-91", "PSD (with Photoshop-style EXIF): rating and headline written inside (XMP + IPTC), picture and colour profile unchanged; a PSB is left alone",
                   pw.done.count == 1 && MetaPlan.verify(pc, readBack: pback, target: MetaTarget(image: psd, file: psd, kind: .embedded(iptc: true))) == nil
                     && PSDImageCheck.samePicture(psdData, pnow) == true && pnow != psdData
                     && ((try? Data(contentsOf: URL(fileURLWithPath: psb))) ?? Data()) == psbData,

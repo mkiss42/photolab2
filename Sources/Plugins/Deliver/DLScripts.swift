@@ -20,12 +20,24 @@ enum DLScripts {
     }
     """
 
+    /// alpha.64 (user: "Stop needs to be able to stop even if mid processing a file"): one picture is three
+    /// short Photoshop steps - open, adjust, save - so Stop can end it between them (and the step running
+    /// is cut short); the half-done document is then closed without saving. The document is found again
+    /// by its id, never by "the front document".
     static let deliverJS = """
-    function dl(J) {
-      var R = {ok: false}, doc = null;
-      var oldDialogs = app.displayDialogs, oldUnits = app.preferences.rulerUnits;
+    function dlBegin() {
+      var S = {dialogs: app.displayDialogs, units: app.preferences.rulerUnits};
       app.displayDialogs = DialogModes.NO;
       app.preferences.rulerUnits = Units.PIXELS;
+      return S;
+    }
+    function dlEnd(S) { app.displayDialogs = S.dialogs; app.preferences.rulerUnits = S.units; }
+    function dlDoc(id) {
+      for (var i = 0; i < app.documents.length; i++) { if (app.documents[i].id == id) { app.activeDocument = app.documents[i]; return app.documents[i]; } }
+      throw new Error('The picture is no longer open in Photoshop.');
+    }
+    function dlOpen(J) {
+      var R = {ok: false}, S = dlBegin();
       try {
         var f = new File(J.src);
         if (!f.exists) throw new Error('The picture can\\'t be found.');
@@ -37,12 +49,38 @@ enum DLScripts {
         } else {
           app.open(f);
         }
-        doc = app.activeDocument;
+        var doc = app.activeDocument;
+        R.id = doc.id;
         if (J.actionName) {
           try { app.doAction(J.actionName, J.actionSet); }
           catch (e) { throw new Error('The action "' + J.actionName + '" (set "' + J.actionSet + '") could not be played: ' + e.message); }
-          doc = app.activeDocument;
         }
+        R.ok = true;
+      } catch (e) { R.error = e.message ? e.message : String(e); }
+      finally { dlEnd(S); }
+      return ser(R);
+    }
+    function dlConvert(J, doc) {
+      if (!J.color || doc.mode == DocumentMode.CMYK || doc.mode == DocumentMode.GRAYSCALE) return;
+      if (J.flattenConvert) {
+        // Edit > Convert to Profile with "Flatten Image to Preserve Appearance" ticked.
+        var d = new ActionDescriptor(), r = new ActionReference();
+        r.putEnumerated(cTID('Dcmn'), cTID('Ordn'), cTID('Trgt'));
+        d.putReference(cTID('null'), r);
+        d.putString(cTID('T   '), J.color);
+        d.putEnumerated(cTID('Inte'), cTID('Inte'), cTID('Clrm'));
+        d.putBoolean(cTID('MpBl'), true);
+        d.putBoolean(cTID('Dthr'), true);
+        d.putBoolean(cTID('Fltt'), true);
+        executeAction(sTID('convertToProfile'), d, DialogModes.NO);
+      } else {
+        doc.convertProfile(J.color, Intent.RELATIVECOLORIMETRIC, true, true);
+      }
+    }
+    function dlAdjust(J, id) {
+      var R = {ok: false}, S = dlBegin();
+      try {
+        var doc = dlDoc(id);
         if (J.bits == 16) doc.bitsPerChannel = BitsPerChannelType.SIXTEEN;
         if (J.longSide > 0) {
           var w = doc.width.as('px'), h = doc.height.as('px');
@@ -51,11 +89,19 @@ enum DLScripts {
             else doc.resizeImage(undefined, UnitValue(J.longSide, 'px'), undefined, ResampleMethod.BICUBICSHARPER);
           }
         }
-        if (J.color && doc.mode != DocumentMode.CMYK && doc.mode != DocumentMode.GRAYSCALE) {
-          doc.convertProfile(J.color, Intent.RELATIVECOLORIMETRIC, true, false);
-        }
+        dlConvert(J, doc);
+        doc = dlDoc(id);
         if (J.flatten) doc.flatten();
         if (J.bits == 8) doc.bitsPerChannel = BitsPerChannelType.EIGHT;
+        R.ok = true;
+      } catch (e) { R.error = e.message ? e.message : String(e); }
+      finally { dlEnd(S); }
+      return ser(R);
+    }
+    function dlSave(J, id) {
+      var R = {ok: false}, S = dlBegin(), doc = null;
+      try {
+        doc = dlDoc(id);
         var out = new File(J.out);
         if (out.exists) throw new Error('A file of that name appeared in the output folder; nothing was saved over it.');
         if (J.kind == 'jpg') {
@@ -69,14 +115,16 @@ enum DLScripts {
         }
         R.ok = true; R.width = doc.width.as('px'); R.height = doc.height.as('px'); R.bits = String(doc.bitsPerChannel);
         R.profile = (function () { try { return doc.colorProfileName; } catch (e) { return ''; } })();
-      } catch (e) {
-        R.error = e.message ? e.message : String(e);
-      } finally {
+      } catch (e) { R.error = e.message ? e.message : String(e); }
+      finally {
         try { if (doc) doc.close(SaveOptions.DONOTSAVECHANGES); } catch (e) {}
-        app.displayDialogs = oldDialogs;
-        app.preferences.rulerUnits = oldUnits;
+        dlEnd(S);
       }
       return ser(R);
+    }
+    function dlClose(id) {
+      try { for (var i = 0; i < app.documents.length; i++) { if (app.documents[i].id == id) { app.documents[i].close(SaveOptions.DONOTSAVECHANGES); break; } } } catch (e) {}
+      return ser({ok: true});
     }
     """
 
@@ -120,11 +168,20 @@ enum DLScripts {
         return ["src": source, "out": target, "kind": f.kind.rawValue, "smart": f.kind == .psd && f.smartObject,
                 "color": profileName(f.colorSpace), "bits": f.kind == .jpg ? 8 : f.bits, "longSide": f.longSide,
                 "quality": f.quality, "flatten": f.kind == .jpg || (f.flatten && !f.smartObject),
+                "flattenConvert": f.flattenOnConvert && f.colorSpace != "keep",
                 "actionSet": f.actionName.isEmpty ? "" : f.actionSet, "actionName": f.actionName]
     }
 
-    static func deliverScript(_ job: DJ) -> String {
-        return lib + "\n" + deliverJS + "\ndl(" + asciiJSON(job) + ");\n"
+    enum Step: String { case open = "dlOpen", adjust = "dlAdjust", save = "dlSave" }
+
+    /// One step of one picture (`id`: the document id dlOpen answered).
+    static func stepScript(_ step: Step, _ job: DJ, id: Int? = nil) -> String {
+        let args = asciiJSON(job) + (id.map { ", \($0)" } ?? "")
+        return lib + "\n" + deliverJS + "\n\(step.rawValue)(" + args + ");\n"
+    }
+
+    static func closeScript(id: Int) -> String {
+        return lib + "\n" + deliverJS + "\ndlClose(\(id));\n"
     }
 
     static func actionsScript() -> String { return lib + "\n" + actionsJS }

@@ -20,6 +20,10 @@ protocol BDEnv: AnyObject {
     /// Pages changed: thumbnails of these ids are out of date.
     func thumbsChanged(_ ids: [String])
     func indesignForward()
+    /// alpha.64: is InDesign running (asked without starting it)?
+    func indesignRunning() -> Bool
+    /// alpha.64: the names in a folder (to see InDesign's .idlk lock files).
+    func listNames(_ dir: String) -> [String]
     func open(_ path: String)
     func reveal(_ path: String)
     /// The page's Quit: stop watching and end the plugin.

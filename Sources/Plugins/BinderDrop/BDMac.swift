@@ -63,6 +63,12 @@ final class BDMacEnv: BDEnv {
         return res
     }
 
+    func indesignRunning() -> Bool {
+        return NSWorkspace.shared.runningApplications.contains { ($0.bundleIdentifier ?? "").hasPrefix("com.adobe.InDesign") }
+    }
+
+    func listNames(_ dir: String) -> [String] { return (try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? [] }
+
     func indesignForward() {
         let p = Process()
         p.launchPath = "/usr/bin/osascript"

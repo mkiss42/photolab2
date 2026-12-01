@@ -36,6 +36,11 @@ final class BDFakeEnv: BDEnv {
     func log(_ text: String, warn: Bool) {}
     func thumbsChanged(_ ids: [String]) { lock.lock(); thumbs += ids; lock.unlock() }
     func indesignForward() {}
+    var running = true
+    var names: [String: [String]] = [:]
+    var statusAsks = 0
+    func indesignRunning() -> Bool { return running }
+    func listNames(_ dir: String) -> [String] { lock.lock(); defer { lock.unlock() }; return names[dir] ?? [] }
     func open(_ path: String) {}
     func reveal(_ path: String) {}
     func quit() {}
@@ -77,6 +82,7 @@ final class BDFakeEnv: BDEnv {
         } else if a.hasPrefix("binder_") {
             let path = BD.str(job["path"])
             guard var ids = binders[path] else { throw BDError("Binder file not found") }
+            if a == "binder_status" { statusAsks += 1; return ["ok": true, "open": editing.contains(path)] }
             if a == "binder_edit" { editing.insert(path) }
             else if ["binder_sync", "binder_export", "binder_close", "binder_reorder"].contains(a) { editing.remove(path) }
             if a == "binder_reorder" {
@@ -172,6 +178,35 @@ enum BDSelfTest {
         core.drain()
         check("T-BD-8", pendingWhileEditing && b?.strings("pages").count == 3 && r3.s("binder_pending").isEmpty,
               "open for editing: a new photo waits, then goes in on Resume")
+        // T-BD-15 (alpha.64): the binder closed in InDesign is noticed and building resumes by itself
+        do {
+            _ = core.binderAction("edit", [:])
+            let bid = b!.s("id"), t0 = Date().timeIntervalSince1970
+            env.names[out] = ["~20261010_IAS Anni~k3j9xq.idlk", "notes.txt"]          // InDesign's lock (name shortened)
+            let a1 = core.checkEditing(now: t0 + 1)
+            env.names[out] = ["~20261010_IAS Anniv_Public Speaker_0LA0001~ab12cd.idlk"]   // another file's lock: not the binder's
+            let a2 = core.checkEditing(now: t0 + 2)
+            let a3 = core.checkEditing(now: t0 + 6)                                        // gone 4 s: InDesign is asked - still open there
+            let asked = env.statusAsks
+            env.lock.lock(); env.editing.removeAll(); env.lock.unlock()                     // the user closes it in InDesign
+            let a4 = core.checkEditing(now: t0 + 10)                                       // not asked again yet (every 15 s)
+            let a5 = core.checkEditing(now: t0 + 22)
+            let resumedOK = a1.isEmpty && a2.isEmpty && a3.isEmpty && asked == 1 && a4.isEmpty && a5 == [bid] && b?.s("status") == "open"
+            // InDesign quit while editing, no lock ever seen: resumed without asking InDesign
+            _ = core.binderAction("edit", [:])
+            env.names[out] = []
+            env.running = false
+            let before = env.statusAsks
+            let t1 = Date().timeIntervalSince1970
+            let q1 = core.checkEditing(now: t1 + 5)
+            let q2 = core.checkEditing(now: t1 + 25)
+            env.running = true
+            check("T-BD-15", resumedOK && q1.isEmpty && q2 == [bid] && env.statusAsks == before && b?.s("status") == "open"
+                  && BDCore.lockMatches("~Job_Binder~abc123.idlk", inddStem: "Job_Binder") && !BDCore.lockMatches("~Other~abc123.idlk", inddStem: "Job_Binder")
+                  && !BDCore.lockMatches("Job_Binder.indd", inddStem: "Job_Binder"),
+                  "closing the binder in InDesign is noticed (lock file gone + InDesign asked) and building resumes by itself",
+                  "\(a1) \(a2) \(a3) asked \(asked) \(a4) \(a5) \(q1) \(q2) \(b?.s("status") ?? "-")")
+        }
         add("20261010_IAS Anniv_Public Speaker_0LA0004.jpg")
         core.drain()
         let ids = core.st.records.map { $0.s("id") }

@@ -63,6 +63,8 @@ extension BDCore {
                 busy = "Opening \(b.s("name")) in InDesign"
                 try runIndesign(["action": "binder_edit", "path": b.s("indd")])
                 b["status"] = "editing"
+                b["edit_started"] = Date().timeIntervalSince1970
+                forgetEditWatch(b.s("id"))
                 save()
                 env.indesignForward()
                 log("\(b.s("name")) opened in InDesign for editing; new pages wait until you resume building")

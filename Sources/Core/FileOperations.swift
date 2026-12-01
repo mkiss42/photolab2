@@ -1689,11 +1689,15 @@ final class FileOperations {
                         same = native     // the original is still untouched, so it can be compared now
                     } else if PSDImageCheck.isPSD(j.t.file) {
                         // alpha.60: PSDs are only ever checked natively (ExifTool can't fingerprint them).
-                        guard let native = timed("PSD picture check", 1, { PSDImageCheck.samePicture(j.t.file, j.temp) }) else {
-                            fail("its picture data could not be checked, so nothing was written")
+                        guard let diff = timed("PSD picture check", 1, { PSDImageCheck.difference(j.t.file, j.temp) }) else {
+                            fail("its PSD structure could not be read, so its picture could not be checked (nothing was written)")
                             continue
                         }
-                        same = native
+                        if !diff.isEmpty {
+                            fail("the picture data would have changed (PSD: \(diff))")
+                            continue
+                        }
+                        same = true
                     } else if let h0 = hashBefore[j.t.file], let h1 = hashAfter[j.temp] {
                         same = h0 == h1
                     } else {

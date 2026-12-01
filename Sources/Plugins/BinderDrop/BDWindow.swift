@@ -160,7 +160,10 @@ final class BDWindow: NSObject, WKScriptMessageHandler, WKUIDelegate, WKNavigati
         config.setURLSchemeHandler(scheme, forURLScheme: "binderdrop")
         config.userContentController.addUserScript(WKUserScript(source: BDWindow.fetchBridge, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         config.userContentController.add(BDWeakHandler(self), name: "bd")
-        web = WKWebView(frame: window.contentView!.bounds, configuration: config)
+        let wv = BDWebView(frame: window.contentView!.bounds, configuration: config)
+        wv.owner = self
+        wv.registerForDraggedTypes([NSPasteboard.PasteboardType(rawValue: "NSFilenamesPboardType"), NSPasteboard.PasteboardType(rawValue: "public.file-url")])
+        web = wv
         web.autoresizingMask = [.width, .height]
         web.setValue(false, forKey: "drawsBackground")
         web.uiDelegate = self
@@ -168,6 +171,46 @@ final class BDWindow: NSObject, WKScriptMessageHandler, WKUIDelegate, WKNavigati
         window.contentView!.addSubview(web)
         web.load(URLRequest(url: URL(string: "binderdrop://app/")!))
         PluginKit.shared.log("BDROP-1 BinderDrop window opened")
+    }
+
+    // MARK: alpha.64 - the drop zone
+
+    func dragHighlight(_ on: Bool) { web.evaluateJavaScript("window.bdDrag&&bdDrag(\(on))", completionHandler: nil) }
+
+    private func tellPage(_ r: [String: Any]) {
+        guard let d = try? JSONSerialization.data(withJSONObject: r, options: []), let s = String(data: d, encoding: .utf8) else { return }
+        DispatchQueue.main.async { self.web.evaluateJavaScript("window.bdDropped&&bdDropped(\(s))", completionHandler: nil) }
+    }
+
+    /// Dropped files (and the files in dropped folders) are copied into the watch folder by PhotoLab; the
+    /// watcher then builds their pages as for any new photo. The originals are not touched.
+    func dropped(_ paths: [String]) {
+        let watch = core.st.set("watch_folder"), watching = core.st.watching
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            guard let s = self else { return }
+            guard BD.isDir(watch) else { s.tellPage(["error": "Choose a watch folder in Settings first."]); return }
+            let fm = FileManager.default
+            var files: [String] = []
+            for p in paths {
+                if BD.isDir(p) {
+                    for n in ((try? fm.contentsOfDirectory(atPath: p)) ?? []).sorted() where !n.hasPrefix(".") {
+                        let f = BD.join(p, n)
+                        if !BD.isDir(f) { files.append(f) }
+                    }
+                } else if !BD.base(p).hasPrefix(".") { files.append(p) }
+            }
+            // Already in the watch folder: nothing to copy.
+            let inWatch = files.filter { BD.dir($0) == watch }
+            files = files.filter { BD.dir($0) != watch }
+            if files.isEmpty { s.tellPage(["error": inWatch.isEmpty ? "Nothing to copy in what was dropped." : "Those are already in the watch folder."]); return }
+            s.tellPage(["busy": files.count])
+            let r = PluginKit.shared.callAndWait("host.files.copy", ["sources": files, "into": watch, "conflict": "keepBoth"], timeout: 3600)
+            guard let res = r.result else { s.tellPage(["error": "PhotoLab could not copy them: " + (r.message ?? "no answer")]); return }
+            let failed = (res["failed"] as? [Any])?.count ?? 0, done = (res["done"] as? [Any])?.count ?? 0
+            PluginKit.shared.log("I-BDROP-2 drop zone: \(done) file(s) copied into the watch folder, \(failed) failed")
+            if failed > 0 { s.tellPage(["error": "\(failed) of \(files.count) could not be copied into the watch folder (\(done) were); nothing else was changed."]); return }
+            s.tellPage(["copied": done, "skipped": inWatch.count, "watching": watching])
+        }
     }
 
     func reveal() {
@@ -246,4 +289,40 @@ final class BDWeakHandler: NSObject, WKScriptMessageHandler {
     weak var target: WKScriptMessageHandler?
     init(_ t: WKScriptMessageHandler) { target = t }
     func userContentController(_ c: WKUserContentController, didReceive m: WKScriptMessage) { target?.userContentController(c, didReceive: m) }
+}
+
+
+/// alpha.64: the window takes file drops (BinderDrop's drop zone) - a copy goes into the watch folder.
+final class BDWebView: WKWebView {
+    weak var owner: BDWindow?
+
+    private func paths(_ s: NSDraggingInfo) -> [String] {
+        let pb = s.draggingPasteboard
+        let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        if !urls.isEmpty { return urls.map { $0.path } }
+        return pb.propertyList(forType: NSPasteboard.PasteboardType(rawValue: "NSFilenamesPboardType")) as? [String] ?? []
+    }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        if paths(sender).isEmpty { return super.draggingEntered(sender) }
+        owner?.dragHighlight(true)
+        return .copy
+    }
+
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        if paths(sender).isEmpty { return super.draggingUpdated(sender) }
+        return .copy
+    }
+
+    override func draggingExited(_ sender: NSDraggingInfo?) {
+        owner?.dragHighlight(false)
+        if let s = sender, paths(s).isEmpty { super.draggingExited(sender) }
+    }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        let p = paths(sender)
+        if p.isEmpty { return super.performDragOperation(sender) }
+        owner?.dropped(p)
+        return true
+    }
 }

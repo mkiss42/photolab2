@@ -1,5 +1,39 @@
 # Changes
 
+## 1.0.0-alpha.65 — fixes from testing alpha.60: PSD metadata, choosers, Deliver, plugins
+
+- Metadata on PSDs works now. ExifTool rewrites a PSD's EXIF block whenever it writes XMP or IPTC
+  there, and EXIF written by Photoshop / Camera Raw comes back laid out differently - PhotoLab took
+  that for a change to the picture and refused (E-OP-VERIFY). EXIF is metadata, so it may change; the
+  header, colour profile, every other resource, the layers and the pixels must still be identical. A
+  refusal now says which part differed (no names).
+- PhotoLab's own choosers list subfolders again when opened from a plugin (Deliver's output folder,
+  Turnover QC, File Router, BinderDrop) or in place of an old sheet (Faces, Archives, FTP upload).
+- Deliver: a queue (green = done, white = still to do, amber = being made, red = failed) and the log
+  on a black background; Stop ends the picture being made (Photoshop finishes its current step, the
+  picture is closed without saving) and starts nothing more; JPG_Inet converts to sRGB with "Flatten
+  Image to Preserve Appearance" (a tick box in Edit Formats for every format); PSD_Flat turns
+  "Shot_Layer.psd" into "Shot_Flat.psd" (Edit Formats > "Replaces ending").
+- Plugins: scroll bars drawn in PhotoLab's colours (no more solid white bars); File Router uses
+  PhotoLab's theme colours and follows Settings > Appearance as it changes (layout unchanged).
+- Turnover QC Paperwork: Generate Paperwork and Add to Dashboard are in a bar fixed at the bottom of
+  the window (they were below the fold of a scrolling page).
+- The copy / move panel (bottom right) keeps its width; long names are shortened in the middle.
+- BinderDrop: a drop zone at the top of Pages - a copy of what is dropped goes into the watch folder;
+  a binder opened for editing resumes building by itself once it is closed in InDesign (its .idlk lock
+  file is gone and InDesign confirms the document is closed; InDesign is never started for this); the
+  "Sequencing" tab is now "Editing".
+
+Test checklist (5 minutes, on the iMac):
+[ ] 1  Metadata template on 2-3 PSDs from Photoshop: written, no E-OP-VERIFY; File Info shows it.
+[ ] 2  Deliver > Choose...: open folders and subfolders in the chooser. Drop 4 NEFs on JPG_Inet: the
+       queue turns green one by one. Drop 4 more, click Stop while one is being made: no file for it.
+[ ] 3  Edit Formats: PSD_Flat shows "Replaces ending: _Layer"; drop a "_Layer.psd": "_Flat.psd" made.
+[ ] 4  Turnover QC > Paperwork: the buttons are at the bottom. Scroll bars in the plugins look right.
+       Settings > Appearance: change the theme with File Router open - it follows.
+[ ] 5  BinderDrop: drop 2 photos on the drop zone (copied into the watch folder, pages built). Open
+       the binder for editing, close it in InDesign: within a few seconds it resumes by itself.
+
 ## 1.0.0-alpha.64 — server mode 1 (P21): the Mac that hosts the shares makes their thumbnails
 
 - Window > Lab Network > Server mode, on the Mac whose disks the lab's shares are (off by default).

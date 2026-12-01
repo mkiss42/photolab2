@@ -510,15 +510,18 @@ final class SafetySelfCheck {
         // 59 alpha.60: a PSD's metadata may change, nothing else (PSDImageCheck).
         do {
             let a = PSDImageCheck.sample(xmp: "<x>one</x>", pixel: 0x40)
-            let sameMeta = PSDImageCheck.samePicture(a, PSDImageCheck.sample(xmp: "<x>two, longer now</x>", iptc: true, pixel: 0x40))
+            let sameMeta = PSDImageCheck.samePicture(a, PSDImageCheck.sample(xmp: "<x>two, longer now</x>", iptc: true, pixel: 0x40,
+                                                                             exif: [0x4d, 0x4d, 0, 0x2a, 0, 0, 0, 8, 0, 0]))
             let pixel = PSDImageCheck.samePicture(a, PSDImageCheck.sample(xmp: "<x>one</x>", pixel: 0x41))
             let icc = PSDImageCheck.samePicture(a, PSDImageCheck.sample(xmp: "<x>one</x>", pixel: 0x40, icc: 0x02))
             var cut = a; cut.removeLast(40)
             let broken = PSDImageCheck.samePicture(a, cut)
             var psb = a; psb[5] = 2
-            check("T-SAFE-59", "PSD: a metadata-only change passes; a changed pixel, a changed colour profile or a cut file fails; a PSB is not read",
+            let why = PSDImageCheck.difference(a, PSDImageCheck.sample(xmp: "<x>one</x>", pixel: 0x40, icc: 0x02)) ?? "?"
+            check("T-SAFE-59", "PSD: a metadata-only change passes (XMP, IPTC, EXIF re-laid out); a changed pixel, a changed colour profile or a cut file fails; a PSB is not read",
                   sameMeta == true && pixel == false && icc == false && broken != true && PSDImageCheck.layout(psb) == nil
-                    && !NativePictureCheck.handles("/Volumes/Share/Job/a.psb") && NativePictureCheck.handles("/Volumes/Share/Job/a.PSD"),
+                    && !NativePictureCheck.handles("/Volumes/Share/Job/a.psb") && NativePictureCheck.handles("/Volumes/Share/Job/a.PSD")
+                    && why == "image resource 1039 (colour profile)",
                   "meta \(String(describing: sameMeta)) pixel \(String(describing: pixel)) icc \(String(describing: icc)) cut \(String(describing: broken))")
         }
 
