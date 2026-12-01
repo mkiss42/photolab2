@@ -6,17 +6,18 @@
   that folder; the window opens the folder with the new one selected. Undo removes it (to the Trash).
 - Space-bar preview: while the next picture is being read, the window shows nothing (or that picture's
   own thumbnail when PhotoLab already has one) - never the previous picture.
-- List view: dropping files into an expanded folder (from another pane or window) leaves it expanded.
-  The folder's own reload right after the drop re-opened its row, which was taken for "a folder that
-  opened while dragging" and closed again. A collapsed folder still stays collapsed.
+- List view: dropping files onto an expanded folder's row (from another pane or window) leaves it
+  expanded: the folders open when a drag starts are open again after the drop, and a reload right after
+  the drop is no longer taken for "a folder that opened while dragging". A collapsed folder still stays
+  collapsed.
 
 Test checklist (3 minutes):
 [ ] 1  Right-click a folder > New Folder Inside..., type a name, Create: PhotoLab opens that folder with
        the new folder selected. Edit > Undo puts it in the Trash.
 [ ] 2  Space-bar preview on a folder of big RAWs, arrow through quickly: the previous picture never
        stays up while the next one loads.
-[ ] 3  List view, a folder expanded: drag files from another pane onto it - it stays expanded. A
-       collapsed folder: it stays collapsed.
+[ ] 3  List view, a folder expanded: drag files from another pane onto the folder's own row - it stays
+       expanded (and into its open area too). A collapsed folder: it stays collapsed.
 
 ## 1.0.0-alpha.70 — BinderDrop: changed pages after editing, versions side by side, combined PDF without InDesign
 

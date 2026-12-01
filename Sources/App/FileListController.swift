@@ -822,8 +822,34 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
         }
     }
 
+    /// alpha.71 (user: dropping onto an expanded folder's own row collapsed it): the folders open when the
+    /// drag started are open again after it - whatever the list did to the row while it was hovered.
+    private var dragStartOpen = Set<String>()
+
+    private func openFolderPaths() -> Set<String> {
+        var out = Set<String>()
+        for p in expandedPaths { if let n = node(forPath: p), table.isItemExpanded(n) { out.insert(p) } }
+        return out
+    }
+
+    private func reopenDragStartFolders() {
+        for p in dragStartOpen.sorted(by: { $0.count < $1.count }) {
+            guard let n = node(forPath: p), !table.isItemExpanded(n), isExpandable(n) else { continue }
+            Log.shared?.info("DROP-T re-opening a folder that was open before the drag")
+            expandedPaths.insert(p)
+            if n.children == nil { loadChildren(n) } else { expandSafely(n) }
+        }
+    }
+
     private func closeDragOpened() {
-        let paths = dragOpened
+        reopenDragStartFolders()
+        // and once more after the drop's own reload of the folder
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+            guard let s = self else { return }
+            s.reopenDragStartFolders()
+            if Date().timeIntervalSince(s.lastDropHover) > 1.0 { s.dragStartOpen.removeAll() }
+        }
+        let paths = dragOpened.subtracting(dragStartOpen)
         dragOpened.removeAll()
         for p in paths.sorted(by: { $0.count > $1.count }) {
             if let n = node(forPath: p), table.isItemExpanded(n) {
@@ -1661,6 +1687,8 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
 
     func outlineView(_ outlineView: NSOutlineView, validateDrop info: NSDraggingInfo, proposedItem item: Any?,
                      proposedChildIndex index: Int) -> NSDragOperation {
+        // alpha.71: a new drag over this list - remember which folders are open now (they stay open).
+        if Date().timeIntervalSince(lastDropHover) > 1.5 { dragStartOpen = openFolderPaths() }
         lastDropHover = Date()
         guard let first = dropDestination(item: item, childIndex: index),
             let target = refined(first, item: item, info: info) else { return [] }
