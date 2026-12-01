@@ -773,6 +773,7 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
             let r = me.table.row(forItem: fn)
             if r >= 0 { me.table.scrollRowToVisible(r) }
         }
+        if Date() < me.dragReopenUntil { DispatchQueue.main.async { me.reopenDragStartFolders() } }   // alpha.71
         me.rememberMissing(keep)
         me.watch(p)
         me.queueFolderSizes(kids)
@@ -825,6 +826,9 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
     /// alpha.71 (user: dropping onto an expanded folder's own row collapsed it): the folders open when the
     /// drag started are open again after it - whatever the list did to the row while it was hovered.
     private var dragStartOpen = Set<String>()
+    /// After a drop, for a while (the copy and the folder's reload can take time - between panes and
+    /// windows it is the reload after the transfer), a folder from dragStartOpen that closes is opened again.
+    private var dragReopenUntil = Date.distantPast
 
     private func openFolderPaths() -> Set<String> {
         var out = Set<String>()
@@ -833,6 +837,7 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
     }
 
     private func reopenDragStartFolders() {
+        if Date() > dragReopenUntil && Date().timeIntervalSince(lastDropHover) > 2 { dragStartOpen.removeAll(); return }
         for p in dragStartOpen.sorted(by: { $0.count < $1.count }) {
             guard let n = node(forPath: p), !table.isItemExpanded(n), isExpandable(n) else { continue }
             Log.shared?.info("DROP-T re-opening a folder that was open before the drag")
@@ -842,12 +847,11 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
     }
 
     private func closeDragOpened() {
+        if !dragStartOpen.isEmpty { dragReopenUntil = Date().addingTimeInterval(30) }
         reopenDragStartFolders()
-        // and once more after the drop's own reload of the folder
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
-            guard let s = self else { return }
-            s.reopenDragStartFolders()
-            if Date().timeIntervalSince(s.lastDropHover) > 1.0 { s.dragStartOpen.removeAll() }
+        // and again after the drop's own reloads of the folder
+        for delay in [0.5, 1.2, 3.0] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in self?.reopenDragStartFolders() }
         }
         let paths = dragOpened.subtracting(dragStartOpen)
         dragOpened.removeAll()
@@ -1010,6 +1014,17 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
     func outlineViewItemDidCollapse(_ notification: Notification) {
         defer { onRowsChanged?() }
         guard let node = notification.userInfo?["NSObject"] as? FileNode else { return }
+        // alpha.71: closed after a drop - by the user (a click or key in this list, not during the drag
+        // itself): it stays closed; otherwise it is opened again (reopenDragStartFolders).
+        if dragStartOpen.contains(node.path) {
+            let ev = NSApp.currentEvent
+            let userAction = Date().timeIntervalSince(lastDropHover) > 2 && ev?.window === table.window
+                && [.leftMouseDown, .leftMouseUp, .keyDown].contains(ev?.type ?? .applicationDefined)
+            if userAction { dragStartOpen.remove(node.path) }
+            else if Date() < dragReopenUntil || Date().timeIntervalSince(lastDropHover) < 2 {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in self?.reopenDragStartFolders() }
+            }
+        }
         expandedPaths.remove(node.path)
         recursiveRoots = recursiveRoots.filter { !Paths.isInside($0, root: node.path) }
         // Forget the contents so the next expand reads the folder fresh; stop watching it and below.

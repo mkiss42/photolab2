@@ -6,10 +6,11 @@
   that folder; the window opens the folder with the new one selected. Undo removes it (to the Trash).
 - Space-bar preview: while the next picture is being read, the window shows nothing (or that picture's
   own thumbnail when PhotoLab already has one) - never the previous picture.
-- List view: dropping files onto an expanded folder's row (from another pane or window) leaves it
-  expanded: the folders open when a drag starts are open again after the drop, and a reload right after
-  the drop is no longer taken for "a folder that opened while dragging". A collapsed folder still stays
-  collapsed.
+- List view: dropping files onto an expanded folder's row from another pane or window leaves it
+  expanded. The folders open when a drag starts are kept open: for 30 seconds after the drop (the copy
+  and the reload after it), one that closes by itself is opened again - one you close yourself stays
+  closed. A reload right after the drop is no longer taken for "a folder that opened while dragging".
+  A collapsed folder still stays collapsed.
 
 Test checklist (3 minutes):
 [ ] 1  Right-click a folder > New Folder Inside..., type a name, Create: PhotoLab opens that folder with
