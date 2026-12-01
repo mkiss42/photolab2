@@ -41,7 +41,9 @@ final class InspectorController: NSObject {
     private var image: NSImage?
 
     /// Get Info windows count a folder's size; the side panel doesn't (it changes with every click).
-    var countsFolderSizes = false
+    /// alpha.72 (user): the side panel shows folder sizes too (counted in the background, stopped when the
+    /// selection changes; only the folder's own drive - never into other drives or shares).
+    var countsFolderSizes = true
     private let previewHeight: CGFloat
 
     init(previewHeight: CGFloat = 190) {
@@ -174,8 +176,8 @@ final class InspectorController: NSObject {
         let folders = entries.filter { $0.kind == .directory }.count
         let files = entries.count - folders
         s.add("Items", "\(entries.count) (\(files) file\(files == 1 ? "" : "s"), \(folders) folder\(folders == 1 ? "" : "s"))")
-        let bytes = entries.filter { $0.size > 0 }.reduce(Int64(0)) { $0 + $1.size }
-        s.add("Size", Listing.sizeText(bytes) + (folders > 0 ? " (folders not counted unless sizes are shown)" : ""))
+        let bytes = entries.filter { $0.size > 0 && $0.kind != .directory }.reduce(Int64(0)) { $0 + $1.size }
+        s.add("Size", Listing.sizeText(bytes) + (folders > 0 && countsFolderSizes ? " + folders: calculating\u{2026}" : (folders > 0 ? " (folders not counted)" : "")))
         var kinds: [String: Int] = [:]
         for e in entries { kinds[PhotoFormats.family(e.name) ?? KindCache.shared.kind(e), default: 0] += 1 }
         for (k, n) in kinds.sorted(by: { $0.value > $1.value }).prefix(8) { s.add(k, "\(n)") }
@@ -184,12 +186,33 @@ final class InspectorController: NSObject {
         sections = [s]
         image = IconCache.shared.largeIcon(forMany: entries)
         render()
+        // alpha.72: the folders in the selection are counted too (background, stopped on a new selection).
+        let dirs = entries.filter { $0.kind == .directory }.map { $0.path }
+        if dirs.isEmpty || !countsFolderSizes { return }
+        let gen = generation, flag = latest
+        work.async { [weak self] in
+            var total = bytes, nFiles = files, unread = 0
+            for d in dirs {
+                let r = FolderSize.compute(d, isCancelled: { flag.value != gen })
+                if r.cancelled { return }
+                total += r.bytes; nFiles += r.files; unread += r.unreadable
+            }
+            DispatchQueue.main.async {
+                guard let s = self, s.generation == gen, s.shownPath == nil, !s.sections.isEmpty,
+                    let i = s.sections[0].rows.firstIndex(where: { $0.0 == "Size" }) else { return }
+                s.sections[0].rows[i] = ("Size", "\(Listing.sizeText(total)) for \(nFiles) file\(nFiles == 1 ? "" : "s")" + (unread > 0 ? " (\(unread) could not be read)" : ""))
+                s.render()
+            }
+        }
     }
 
     private func showOne(_ e: FileEntry, gen: Int) {
         shownPath = e.path
         shownEntry = e
         sections = [InspectorController.generalSection(e)]
+        if countsFolderSizes && e.kind == .directory && !sections.isEmpty && !sections[0].rows.contains(where: { $0.0 == "Size" }) {
+            sections[0].rows.insert(("Size", "Calculating\u{2026}"), at: min(3, sections[0].rows.count))
+        }
         image = InspectorController.thumbCache.object(forKey: NSString(string: thumbKey(e))) ?? IconCache.shared.largeIcon(for: e)
         render()
 
@@ -212,7 +235,8 @@ final class InspectorController: NSObject {
                     guard let s = self, s.generation == gen, s.shownPath == path, !r.cancelled, !s.sections.isEmpty else { return }
                     var t = "\(Listing.sizeText(r.bytes)) for \(r.files) file\(r.files == 1 ? "" : "s") in \(r.folders) folder\(r.folders == 1 ? "" : "s")"
                     if r.unreadable > 0 { t += " (\(r.unreadable) could not be read)" }
-                    s.sections[0].rows.insert(("Size", t), at: min(3, s.sections[0].rows.count))
+                    if let i = s.sections[0].rows.firstIndex(where: { $0.0 == "Size" }) { s.sections[0].rows[i] = ("Size", t) }
+                    else { s.sections[0].rows.insert(("Size", t), at: min(3, s.sections[0].rows.count)) }
                     s.render()
                 }
             }
