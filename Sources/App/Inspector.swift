@@ -12,6 +12,17 @@ final class InspectorController: NSObject {
     private let imageView = NSImageView()
     private let scroll = NSScrollView()
     private let textView = NSTextView()
+    /// alpha.72 (user): a small spinner in the Size slot while a folder's size is worked out.
+    static let pending = "\u{2007}\u{2007}\u{2007}\u{2007}"
+    private let sizeSpinner: NSProgressIndicator = {
+        let p = NSProgressIndicator()
+        p.style = .spinning
+        p.controlSize = .small
+        p.isIndeterminate = true
+        p.isDisplayedWhenStopped = false
+        p.frame = NSRect(x: 0, y: 0, width: 14, height: 14)
+        return p
+    }()
     private var copyButton: ThemedButton!
     /// 0.16 Glass under the Info panel.
     private var glass: GlassBacking?
@@ -177,7 +188,7 @@ final class InspectorController: NSObject {
         let files = entries.count - folders
         s.add("Items", "\(entries.count) (\(files) file\(files == 1 ? "" : "s"), \(folders) folder\(folders == 1 ? "" : "s"))")
         let bytes = entries.filter { $0.size > 0 && $0.kind != .directory }.reduce(Int64(0)) { $0 + $1.size }
-        s.add("Size", Listing.sizeText(bytes) + (folders > 0 && countsFolderSizes ? " + folders: calculating\u{2026}" : (folders > 0 ? " (folders not counted)" : "")))
+        s.add("Size", Listing.sizeText(bytes) + (folders > 0 && countsFolderSizes ? " + folders " + InspectorController.pending : (folders > 0 ? " (folders not counted)" : "")))
         var kinds: [String: Int] = [:]
         for e in entries { kinds[PhotoFormats.family(e.name) ?? KindCache.shared.kind(e), default: 0] += 1 }
         for (k, n) in kinds.sorted(by: { $0.value > $1.value }).prefix(8) { s.add(k, "\(n)") }
@@ -211,7 +222,7 @@ final class InspectorController: NSObject {
         shownEntry = e
         sections = [InspectorController.generalSection(e)]
         if countsFolderSizes && e.kind == .directory && !sections.isEmpty && !sections[0].rows.contains(where: { $0.0 == "Size" }) {
-            sections[0].rows.insert(("Size", "Calculating\u{2026}"), at: min(3, sections[0].rows.count))
+            sections[0].rows.insert(("Size", InspectorController.pending), at: min(3, sections[0].rows.count))
         }
         image = InspectorController.thumbCache.object(forKey: NSString(string: thumbKey(e))) ?? IconCache.shared.largeIcon(for: e)
         render()
@@ -406,6 +417,25 @@ final class InspectorController: NSObject {
         }
         textView.textStorage?.setAttributedString(out)
         textView.scroll(NSPoint.zero)
+        placeSizeSpinner(out.string)
+    }
+
+    /// The spinner sits over the placeholder in the Size row; gone when there is none.
+    private func placeSizeSpinner(_ text: String) {
+        let r = (text as NSString).range(of: InspectorController.pending)
+        guard r.location != NSNotFound, let lm = textView.layoutManager, let tc = textView.textContainer else {
+            sizeSpinner.stopAnimation(nil)
+            sizeSpinner.removeFromSuperview()
+            return
+        }
+        lm.ensureLayout(for: tc)
+        let g = lm.glyphRange(forCharacterRange: r, actualCharacterRange: nil)
+        var rect = lm.boundingRect(forGlyphRange: g, in: tc)
+        rect.origin.x += textView.textContainerOrigin.x
+        rect.origin.y += textView.textContainerOrigin.y
+        if sizeSpinner.superview !== textView { textView.addSubview(sizeSpinner) }
+        sizeSpinner.setFrameOrigin(NSPoint(x: rect.minX + 1, y: rect.minY + max(0, (rect.height - 14) / 2)))
+        sizeSpinner.startAnimation(nil)
     }
 
     // MARK: Buttons

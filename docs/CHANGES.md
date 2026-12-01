@@ -2,12 +2,14 @@
 
 ## 1.0.0-alpha.72 — folder sizes in the info side panel
 
-- The info side panel shows a folder's size too ("Calculating..." first): the total of everything in it,
-  with the number of files and folders. Counted in the background - a new selection stops it at once -
-  and only on the folder's own drive. Several items selected: the folders among them are counted too.
+- The info side panel shows a folder's size too (a small spinner in the Size slot until it is known):
+  the total of everything in it, with the number of files and folders. Only the folder shown in the
+  panel is measured - not the list's other folders. Counted in the background - a new selection stops
+  it at once - and only on the folder's own drive. Several items selected: the folders among them are
+  counted too.
 
 Test checklist (1 minute):
-[ ] 1  Info side panel open, click a folder: Size shows "Calculating..." then e.g. "1.2 GB for 340 files
+[ ] 1  Info side panel open, click a folder: Size shows a spinner, then e.g. "1.2 GB for 340 files
        in 12 folders". Select two folders and a file: the Size line adds them all up.
 [ ] 2  A big folder on a share: click it, then quickly another item - PhotoLab stays responsive.
 
