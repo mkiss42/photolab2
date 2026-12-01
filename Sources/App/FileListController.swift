@@ -125,6 +125,9 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
     private(set) var resultsMode = false
     /// "Similar to" searches show how close each match is.
     var showMatchColumn = false
+    /// P25: results ranked by a score (matchDistance = (1 - score) x 10000): shown as the score, kept in
+    /// that order, replaced as the ranking improves.
+    var scoreResults = false
 
     /// 1.0.0-alpha.22 Archives: folders that are not on disk (Find Anything indexes). A path the source
     /// handles is listed by it (off the main thread) and shown like search results, without the Folder
@@ -523,6 +526,7 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
         }
         if resultsMode {
             resultsMode = false
+            scoreResults = false
             virtualFolder = false
             applyVisibleColumns()
         }
@@ -1221,6 +1225,7 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
         token += 1
         stopWatching()
         resultsMode = true
+        scoreResults = false
         virtualFolder = false
         loading = true
         retire(roots)
@@ -1253,6 +1258,17 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
             n.entry = fresh
             table.reloadItem(n)
         }
+    }
+
+    /// P25: the whole ranked list again (best first), the selection kept.
+    func replaceResults(_ entries: [FileEntry]) {
+        guard resultsMode else { return }
+        let keep = selectedPaths()
+        retire(roots)
+        roots = entries.map { FileNode($0, parent: nil) }
+        table.reloadData()
+        select(paths: keep, scroll: false)
+        onRootsChanged?()
     }
 
     func endResults() {
@@ -1469,7 +1485,11 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
             v.labelColors = TagCache.shared.colors(e.path)
         case "match":
             let d = e.matchDistance
-            v.textField?.stringValue = d < 0 ? "" : (d == 0 ? "exact" : "\(d) typo\(d == 1 ? "" : "s")")
+            if scoreResults {
+                v.textField?.stringValue = d < 0 ? "" : String(format: "%.0f%%", max(0, 1 - Double(d) / 10000) * 100)
+            } else {
+                v.textField?.stringValue = d < 0 ? "" : (d == 0 ? "exact" : "\(d) typo\(d == 1 ? "" : "s")")
+            }
         case "folder":
             let parent = FileListController.virtualSource?.displayPath(Paths.parent(e.path)) ?? Paths.parent(e.path)
             v.textField?.stringValue = parent

@@ -410,6 +410,34 @@ final class FaceSelfTest {
                 && (wrongFile["facts"] as? [Any])?.isEmpty == true,
               "\(String(describing: pf2)) \(notServed) \(wrongFile)")
 
+        // P25: CLIP's tokenizer (mechanics, on a tiny merge list) and the description store.
+        if let tk = ClipTokenizer(merges: ["#version: 0.2", "h e", "l l", "he ll", "hell o</w>"]) {
+            let enc = tk.encode("Hello,  World!")
+            let ids = tk.ids("hello")
+            check("T-FACE-37", "semantic search: CLIP's tokenizer merges as CLIP does (byte table, word ends, 77 ids padded with end-of-text)",
+                  enc == [515, 267, 86, 78, 81, 75, 323, 256] && ids.count == 77 && Array(ids.prefix(3)) == [49406, 515, 49407] && ids.last == 49407
+                    && ClipTokenizer.bytesToUnicode().count == 256 && Set(ClipTokenizer.bytesToUnicode()).count == 256
+                    && SemanticSearch.prompt("dog") == "a photo of dog" && SemanticSearch.prompt("\"a dog\"") == "a dog",
+                  "\(enc) \(Array(ids.prefix(4)))")
+        } else {
+            check("T-FACE-37", "semantic search: tokenizer made", false)
+        }
+        if let cs = ClipStore(path: Paths.join(dir, "clip/clip.sqlite"), files: files) {
+            var v1 = [Float](repeating: 0, count: 512); v1[0] = 1
+            var v2 = [Float](repeating: 0, count: 512); v2[1] = 1
+            cs.put("/Volumes/Share/Job/A.jpg", size: 10, modified: 1.5, vector: v1)
+            cs.put("/Volumes/Share/Job/B.jpg", size: 20, modified: 2.5, vector: v2)
+            cs.put("/Volumes/Share/Other/C.jpg", size: 30, modified: 3.5, vector: v1)
+            let got = cs.vectors(folder: "/Volumes/Share/Job", valid: ["/Volumes/Share/Job/A.jpg": (10, 1.5), "/Volumes/Share/Job/B.jpg": (20, 9.9)])
+            var q = [Float](repeating: 0, count: 512); q[0] = 0.8; q[1] = 0.6
+            let best = ClipStore.best(["a": 0.2, "b": 0.9, "c": 0.5, "d": 0.9], top: 3).map { $0.0 }
+            check("T-FACE-38", "semantic search: descriptions remembered per folder, only while the picture is unchanged; best first",
+                  got.count == 1 && got["/Volumes/Share/Job/A.jpg"] == v1 && abs(ClipStore.score(q, v1) - 0.8) < 1e-6 && best == ["b", "d", "c"],
+                  "\(got.keys.sorted()) \(best)")
+        } else {
+            check("T-FACE-38", "semantic search: description store opened", false)
+        }
+
         // ---- Export / Import PhotoLab Data.
         let local: [String: Any] = ["ingest.presets": ["A": 1], "photoSort": "name", "faces.origin": "MAC-ONE", "NSWindow Frame X": "1 2 3 4"]
         let imported: [String: Any] = ["ingest.presets": ["A": 2], "photoSort": "name", "goodbye.mark": 8, "faces.origin": "MAC-TWO",

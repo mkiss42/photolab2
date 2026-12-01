@@ -5,7 +5,7 @@ import AppKit
 import CoreServices
 
 enum App {
-    static let version = "1.0.0-alpha.67"   // must match VERSION (the build checks: E-BUILD-14)
+    static let version = "1.0.0-alpha.68"   // must match VERSION (the build checks: E-BUILD-14)
     static var files: AppFiles!
     static var log: Log!
     static var ops: FileOperations!
@@ -107,6 +107,8 @@ enum App {
              clear: { onMain { TagCache.shared.clear() } }),
             (name: "Network folder listings (memory)", describe: { "\(ListingCache.shared.count) of up to \(ListingCache.capacity) folders, kept \(Int(ListingCache.lifetime)) s" },
              clear: { ListingCache.shared.removeAll() }),
+            (name: "Picture descriptions for Find by Description (disk)", describe: { "made again from the thumbnails when needed" },
+             clear: { DispatchQueue.global(qos: .utility).async { SemanticSearch.shared.store?.clear() } }),
         ]
         ListingCache.lifetime = Double(Prefs.netListingSeconds)
         ShareListings.start()

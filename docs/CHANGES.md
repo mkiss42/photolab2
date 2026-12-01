@@ -1,5 +1,33 @@
 # Changes
 
+## 1.0.0-alpha.68 — Find by Description and Find Similar Pictures (P25)
+
+- File > Find by Description... (Cmd-Option-Shift-F): describe what is in the pictures, in English
+  ("bride and groom outdoors", "close-up of hands holding rings"). The pictures of the folder (and
+  its subfolders, a tick box) are shown best match first in the search results - list and contact
+  sheet - with the match in the Match column. Best 50 / 100 / 200 / 500 / 2000. Words in quotes are
+  used exactly as typed; otherwise PhotoLab asks CLIP for "a photo of ..." (better results).
+- Right-click one picture > Find Similar Pictures: the same, ranked by likeness to that picture.
+- What a picture looks like is worked out from its thumbnail - a cached one when there is one, else
+  the thumbnail is made as usual (from another Mac or the host when they have it). The original is
+  never read for this. It is remembered on this Mac, so a second search in the same folders is
+  instant; the results improve on screen while the rest are being described.
+- Needs two new files next to the CLIP model (clip-vit-b32-visual.onnx): clip-vit-b32-text.onnx and
+  clip-merges.txt, from the "clip-model" download of the clip workflow on GitHub. Without them
+  PhotoLab says so and does nothing else.
+- Settings > Storage & Maintenance lists the descriptions; Clear All Disposable Caches empties them.
+- CLIP's text side is checked in CI against Hugging Face's: the same word pieces (ids) for a set of
+  phrases and the same vectors, on Apple Silicon and Intel. Face Self-Test T-FACE-37, 38.
+- Fix (Justin's alpha.67): the Deliver plugin did not compile (its window title's version).
+
+Test checklist (5 minutes):
+[ ] 1  Copy clip-vit-b32-text.onnx and clip-merges.txt next to clip-vit-b32-visual.onnx.
+[ ] 2  A job folder: File > Find by Description, "people dancing". The best matches come first;
+       the status line counts the pictures being described, then "N best of M pictures".
+[ ] 3  Same search again: instant ("described before" in the log).
+[ ] 4  Right-click a picture > Find Similar Pictures: similar shots first.
+[ ] 5  A folder on a share: the log shows no reads of originals for this (only thumbnails, if any).
+
 ## 1.0.0-alpha.67 — plugins update with PhotoLab; Rename box; windows on top; PhotoLab-style plugin dialogs
 
 - Plugins update themselves: PhotoLab now carries its plugins inside the app and, when it starts,

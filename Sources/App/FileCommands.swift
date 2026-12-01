@@ -1216,6 +1216,7 @@ extension BrowserPane {
             m.addItem(menuItem("Review Unknown Faces", #selector(reviewUnknownFaces(_:))))
             m.addItem(menuItem("Goodbye Drill", #selector(goodbyeDrillSelection(_:))))
             m.addItem(menuItem("Teach Goodbye Drill (Bad Shots)", #selector(teachGoodbyeDrill(_:))))
+            if pics == 1 { m.addItem(menuItem("Find Similar Pictures", #selector(findSimilarPictures(_:)))) }      // P25
         }
         if !list.resultsMode {
             m.addItem(menuItem("New Folder with Selection (\(sel.count) Item\(sel.count == 1 ? "" : "s"))", #selector(newFolderWithSelection(_:))))

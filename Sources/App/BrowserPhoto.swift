@@ -229,7 +229,10 @@ extension BrowserPane {
             }
             grid.facts = photoFacts
             // alpha.35 (user): Photography mode's own order (Sort on the bar), not the list view's.
-            shown = PhotoSort.sorted(shown, by: Prefs.photoSort, descending: Prefs.photoSortDescending, facts: photoFacts)
+            // P25: description search results keep their order (best match first).
+            if !list.scoreResults {
+                shown = PhotoSort.sorted(shown, by: Prefs.photoSort, descending: Prefs.photoSortDescending, facts: photoFacts)
+            }
         } else {
             shown = all
             grid.facts = [:]

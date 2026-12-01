@@ -120,7 +120,7 @@ enum ImageMeta {
         return preview(path: path, maxPixels: maxPixels, allowSlow: false)?.image
     }
 
-    private static func decodeStored(_ d: Data) -> CGImage? {
+    static func decodeStored(_ d: Data) -> CGImage? {
         guard let src = CGImageSourceCreateWithData(d as CFData, nil) else { return nil }
         return CGImageSourceCreateImageAtIndex(src, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
     }

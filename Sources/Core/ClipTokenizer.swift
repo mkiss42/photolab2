@@ -30,8 +30,10 @@ final class ClipTokenizer {
             }
         guard !pairs.isEmpty else { return nil }
         byteToChar = ClipTokenizer.bytesToUnicode()
-        var vocab = byteToChar
-        vocab += byteToChar.map { $0 + "</w>" }
+        // The vocabulary lists the byte characters in CLIP's table order (printable ones first), not by byte value.
+        let ordered = ClipTokenizer.tableOrder().map { byteToChar[$0] }
+        var vocab = ordered
+        vocab += ordered.map { $0 + "</w>" }
         vocab += pairs.map { $0.0 + $0.1 }
         vocab += ["<|startoftext|>", "<|endoftext|>"]
         var enc: [String: Int] = [:]
@@ -51,16 +53,18 @@ final class ClipTokenizer {
         self.init(merges: t.components(separatedBy: "\n"))
     }
 
-    /// CLIP's byte <-> printable character table (bytes_to_unicode).
-    static func bytesToUnicode() -> [String] {
+    /// The bytes in the order of CLIP's table (bytes_to_unicode's keys).
+    static func tableOrder() -> [Int] {
         var bs = Array(33...126) + Array(161...172) + Array(174...255)
-        var cs = bs
-        var n = 0
-        for b in 0..<256 where !bs.contains(b) {
-            bs.append(b)
-            cs.append(256 + n)
-            n += 1
-        }
+        for b in 0..<256 where !bs.contains(b) { bs.append(b) }
+        return bs
+    }
+
+    /// CLIP's byte -> printable character table (bytes_to_unicode), indexed by byte value.
+    static func bytesToUnicode() -> [String] {
+        let bs = tableOrder()
+        var cs = Array(bs.prefix(188))
+        for n in 0..<(256 - 188) { cs.append(256 + n) }
         var out = [String](repeating: "", count: 256)
         for (i, b) in bs.enumerated() { out[b] = String(Character(Unicode.Scalar(UInt32(cs[i]))!)) }
         return out
