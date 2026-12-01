@@ -395,6 +395,21 @@ final class FaceSelfTest {
                 && (sg.first?[1] as? String).flatMap { Data(base64Encoded: $0) } == Data("made".utf8) && madeFor == ["X.jpg|512"],
               "\(parsed) / \(sh) / \(sg.count) / \(madeFor)")
 
+        // alpha.66 (P21): picture details from the host - what travels, and what the host refuses.
+        var pf = PhotoFacts()
+        pf.rating = 4; pf.colorClass = 3; pf.label = "Yellow"; pf.camera = "Cam"; pf.width = 6000; pf.height = 4000
+        pf.iso = 400; pf.fNumber = 2.8; pf.exposure = 0.004; pf.dateTaken = "2026:11:30 10:00:00"; pf.metadataDate = 1.5e9
+        let pfBack = (try? JSONSerialization.jsonObject(with: JSONSerialization.data(withJSONObject: pf.labDict))) as? [String: Any]
+        let pf2 = pfBack.flatMap { PhotoFacts(labDict: $0) }
+        let notServed = RemoteFacts.answer(["folder": LabSharePath(host: "h", share: "Other", rel: "").dict, "items": [["X.jpg", sx, sm]]], served: shares)
+        let wrongFile = RemoteFacts.answer(["folder": sfolder, "items": [["X.jpg", sx + 5, sm], ["../X.jpg", sx, sm]]], served: shares)
+        check("T-FACE-36", "picture details from the host: the same values arrive; a folder it does not serve or another file gets nothing",
+              pf2 == pf && pf2?.iso == 400 && pf2?.fNumber == 2.8 && pf2?.dateTaken == pf.dateTaken && pf2?.metadataDate == 1.5e9
+                && PhotoFacts(labDict: ["w": 1, "h": 1, "r": 9])?.rating == nil
+                && (notServed["serving"] as? Bool) == false && (wrongFile["serving"] as? Bool) == true
+                && (wrongFile["facts"] as? [Any])?.isEmpty == true,
+              "\(String(describing: pf2)) \(notServed) \(wrongFile)")
+
         // ---- Export / Import PhotoLab Data.
         let local: [String: Any] = ["ingest.presets": ["A": 1], "photoSort": "name", "faces.origin": "MAC-ONE", "NSWindow Frame X": "1 2 3 4"]
         let imported: [String: Any] = ["ingest.presets": ["A": 2], "photoSort": "name", "goodbye.mark": 8, "faces.origin": "MAC-TWO",

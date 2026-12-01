@@ -49,6 +49,7 @@ final class LabNetwork: NSObject, NetServiceDelegate, NetServiceBrowserDelegate 
         var state = "found"          // found / ok / wrong code / other version / unreachable
         var lastOK: Date?
         var typed = false            // typed in (other subnet)
+        var server = false           // in server mode (said in its Bonjour record)
     }
 
     /// By Bonjour name (main thread).
@@ -231,11 +232,14 @@ final class LabNetwork: NSObject, NetServiceDelegate, NetServiceBrowserDelegate 
             }
             server = s
             ImageMeta.beforeMakingThumbnail = { LabThumbs.shared.waitFor($0) }
+            PhotoFactsStore.remote = { RemoteFacts.start($0) }
         }
         server?.update(identity)          // with the port now known
         published?.stop()
         let ns = NetService(domain: "local.", type: LabWire.bonjourType, name: me.name, port: Int32(port))
-        ns.setTXTRecord(NetService.data(fromTXTRecord: ["id": Data(me.id.utf8), "v": Data(String(LabWire.protocolVersion).utf8)]))
+        var txt: [String: Data] = ["id": Data(me.id.utf8), "v": Data(String(LabWire.protocolVersion).utf8)]
+        if serverOn { txt["srv"] = Data("1".utf8) }
+        ns.setTXTRecord(NetService.data(fromTXTRecord: txt))
         ns.delegate = self
         ns.publish()
         published = ns
@@ -266,7 +270,18 @@ final class LabNetwork: NSObject, NetServiceDelegate, NetServiceBrowserDelegate 
         App.log.info("LAB network off")
     }
 
-    private func post() { NotificationCenter.default.post(name: .photoLabLabChanged, object: nil) }
+    private func post() {
+        // Host Macs (server mode) answering now, for any thread; typed-in Macs may be hosts too.
+        let hosts = usable().filter { $0.1.state == "ok" && ($0.1.server || $0.1.typed || $0.0.hasPrefix("learned:")) }
+            .map { (host: $0.1.host, port: $0.1.port) }
+        snapLock.lock(); hostSnap = hosts; snapLock.unlock()
+        NotificationCenter.default.post(name: .photoLabLabChanged, object: nil)
+    }
+
+    private let snapLock = NSLock()
+    private var hostSnap: [(host: String, port: Int)] = []
+    /// Macs that may host shares (any thread).
+    func serverPeers() -> [(host: String, port: Int)] { snapLock.lock(); defer { snapLock.unlock() }; return hostSnap }
 
     // MARK: Finding the others (Bonjour, main thread)
 
@@ -290,6 +305,7 @@ final class LabNetwork: NSObject, NetServiceDelegate, NetServiceBrowserDelegate 
         while host.hasSuffix(".") { host.removeLast() }
         var p = Peer(host: host, port: sender.port, id: id, name: sender.name)
         if txt["v"].flatMap({ String(data: $0, encoding: .utf8) }) != String(LabWire.protocolVersion) { p.state = "other version" }
+        p.server = txt["srv"].flatMap { String(data: $0, encoding: .utf8) } == "1"
         peers[sender.name] = p
         post()
         if p.state == "found" { pull(sender.name) }
@@ -507,6 +523,8 @@ final class LabNetwork: NSObject, NetServiceDelegate, NetServiceBrowserDelegate 
             return ["files": files.count, "folders": folders.count]
         case "ping":
             return [:]
+        case "facts.get":
+            return RemoteFacts.answer(params, served: servedShares)
         case "thumbs.have", "thumbs.get":
             return LabThumbs.shared.answer(method, params, store: App.thumbs, volumes: VolumeRegistry.shared.volumes,
                                            served: servedShares, workers: serverWorkers)

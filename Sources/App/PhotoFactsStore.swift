@@ -16,6 +16,10 @@ final class PhotoFactsStore {
         static func == (a: Stamp, b: Stamp) -> Bool { return a.size == b.size && a.modified == b.modified && a.sidecar == b.sidecar }
     }
     private var memo: [String: (Stamp, PhotoFacts)] = [:]
+
+    /// alpha.66 (P21): details from the Mac hosting the share, when it serves this folder. Called on the
+    /// loading thread with the pictures to load; nil = read them here as always.
+    static var remote: (([FileEntry]) -> RemoteFacts?)?
     private let lock = NSLock()
     private var running = AtomicInt()
 
@@ -23,14 +27,17 @@ final class PhotoFactsStore {
     /// Starting a new load cancels the previous one.
     /// separate: a small read of its own (the pictures just written) that neither stops nor is stopped by
     /// the folder's read.
-    func load(_ entries: [FileEntry], separate: Bool = false, onBatch: @escaping ([String: PhotoFacts], Int, Int) -> Void, onDone: @escaping () -> Void) {
+    func load(_ entries: [FileEntry], separate: Bool = false, qos: DispatchQoS.QoSClass = .userInitiated, useRemote: Bool = true,
+              onBatch: @escaping ([String: PhotoFacts], Int, Int) -> Void, onDone: @escaping () -> Void) {
         let flag = separate ? AtomicInt() : running
         if !separate { running.value += 1 }
         let token = flag.value
         let photos = entries.filter { $0.kind == .file && PhotoFormats.isImage($0.name) }
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+        DispatchQueue.global(qos: qos).async { [weak self] in
             guard let s = self else { return }
             let total = photos.count
+            let remote = useRemote ? PhotoFactsStore.remote?(photos) : nil
+            defer { remote?.cancel() }
             var done = 0
             var batch: [String: PhotoFacts] = [:]
             var forExifTool: [(FileEntry, Stamp, PhotoFacts)] = []
@@ -66,6 +73,14 @@ final class PhotoFactsStore {
                     waited = true
                     if flag.value != token { return }
                     usleep(200_000)
+                }
+                // The host Mac read it from its own disk: nothing read over the share for this one.
+                if let r = remote, let f = r.facts(for: e.path) {
+                    s.remember(e.path, Stamp(size: e.size, modified: e.modified, sidecar: -2), f)
+                    batch[e.path] = f
+                    done += 1
+                    if batch.count >= 4 { flush(force: false) }
+                    continue
                 }
                 let sc = Sidecars.find(for: e.path)
                 var scStamp = -1.0
@@ -125,6 +140,20 @@ final class PhotoFactsStore {
     }
 
     func cancel() { running.value += 1 }
+
+    /// The host Mac's side: details of pictures on its own disk, read (or remembered) here, waiting at
+    /// most `timeout`. Low priority; never asks another Mac.
+    func readHere(_ entries: [FileEntry], timeout: Double) -> [String: PhotoFacts] {
+        var out: [String: PhotoFacts] = [:]
+        let lock = NSLock()
+        let done = DispatchSemaphore(value: 0)
+        load(entries, separate: true, qos: .utility, useRemote: false, onBatch: { b, _, _ in
+            lock.lock(); for (k, v) in b { out[k] = v }; lock.unlock()
+        }, onDone: { done.signal() })
+        _ = done.wait(timeout: .now() + timeout)
+        lock.lock(); defer { lock.unlock() }
+        return out
+    }
 
     /// alpha.32: moved pictures keep the details already read (a move changes neither size nor date).
     func moved(_ pairs: [(from: String, to: String)]) {

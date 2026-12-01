@@ -1,5 +1,23 @@
 # Changes
 
+## 1.0.0-alpha.66 — server mode 2: picture details from the host Mac
+
+- A contact sheet on a share whose host Mac is in server mode gets its pictures' details - stars,
+  colour class, label, camera, lens, size, exposure, dates - from that Mac, read from its own disk,
+  200 pictures per request, instead of reading each picture and its sidecar over the network. The
+  host remembers them, so the next Mac (or the next launch) gets them at once.
+- A picture the host does not answer for within 3 s is read here as before; a changed file (size or
+  date differs) is never taken from the host.
+- The host answers one folder at a time for others, at low priority. A Mac in server mode says so
+  in its Bonjour record; typed-in Macs are asked too and simply say when they serve nothing.
+- The log says per folder how many details came from the host ("LAB facts: ..."). docs/PROTOCOL.md:
+  facts.get. Face Self-Test T-FACE-36.
+
+Test checklist (5 minutes; host Mac in server mode + another Mac):
+[ ] 1  Other Mac: quit and reopen PhotoLab, open a big folder of that share in a contact sheet.
+       Stars and colour classes fill in quickly; the log has "LAB facts: N of M ..." with N about M.
+[ ] 2  Give a picture a star on the other Mac: it shows at once and stays after reopening the folder.
+[ ] 3  Host Mac: turn server mode off; the other Mac opens another folder: details read as before.
 ## 1.0.0-alpha.65 — fixes from testing alpha.60: PSD metadata, choosers, Deliver, plugins
 
 - Metadata on PSDs works now. ExifTool rewrites a PSD's EXIF block whenever it writes XMP or IPTC

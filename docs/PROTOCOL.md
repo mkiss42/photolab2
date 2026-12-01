@@ -49,6 +49,11 @@ asked (or the next bigger), and makes the thumbnails for `thumbs.get` from its o
 "work for others" pictures at a time, at low priority, within 6 s per answer (the rest are left out
 and made by the asking Mac). Shares are matched by name without case.
 
+`facts.get` (alpha.66): folder, items [[name, size, mtime]] (<= 200) -> facts [[item, {w, h, r, c, l,
+cam, lens, iso, f, x, dt, md, rs}]] (keys only when known), serving (false: not a folder this Mac
+serves). Same-file check as for thumbnails; one folder at a time for others; at most 8 s.
+A Mac in server mode adds `srv=1` to its Bonjour TXT record.
+
 Since alpha.63 the client's hello also carries `port` (the port it listens on, 0 if none): a server
 that does not know that Mac (another subnet, typed in only on the other side) asks it back at the
 address the request came from. `ping` -> {} checks that a Mac answers (used when faces are not shared).
