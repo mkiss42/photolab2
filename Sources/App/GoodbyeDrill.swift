@@ -151,7 +151,7 @@ final class GoodbyeDrillWindow: NSWindowController, NSWindowDelegate, NSTableVie
         folderField.onChange = { [weak self] in self?.touched = true; self?.selection = []; self?.updateSource() }
         folderField.setContentHuggingPriority(.defaultLow, for: .horizontal)
         openButton.target = self; openButton.action = #selector(chooseFolder(_:)); openButton.bezelStyle = .rounded
-        watch.toolTip = "New pictures are picked up as they arrive (looked for every 5 seconds), until Stop."
+        watch.toolTip = "New pictures are picked up as they arrive (at once when PhotoLab copied them here, on this Mac or another of the lab network; otherwise looked for every 5 seconds, checking only which folders changed), until Stop."
         everyone.target = self; everyone.action = #selector(whoChanged(_:))
         onlyNames.target = self; onlyNames.action = #selector(whoChanged(_:))
         namesField.placeholderString = "Type part of a name (Ann, Bob...)"
@@ -428,6 +428,20 @@ final class GoodbyeDrillWindow: NSWindowController, NSWindowDelegate, NSTableVie
         var decided = Set<Int>()                     // pictures in the list (and marked)
         let known = { (n: String) in PhotoFormats.isImage(n) || PhotoFormats.isSidecar(n) }
         let useClip = ClipEngine.modelPath(faceModels: Faces.shared.modelsDir) != nil
+        let tree = FolderTreeWatch(root: root)
+        // Watching: a notice that a folder under the root changed (a copy or ingest here, or another
+        // PhotoLab of the lab network) wakes the next round at once instead of after 5 seconds.
+        let wake = DispatchSemaphore(value: 0)
+        var observers: [NSObjectProtocol] = []
+        if watch {
+            let under = { (f: String) in f == root || f.hasPrefix(root.hasSuffix("/") ? root : root + "/") }
+            for name in [Notification.Name.findFoldersChanged, .photoLabNewFiles] {
+                observers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { n in
+                    if (n.userInfo?["folders"] as? [String] ?? []).contains(where: under) { wake.signal() }
+                })
+            }
+        }
+        defer { observers.forEach { NotificationCenter.default.removeObserver($0) } }
 
         func groupsNow() -> [FaceGroup] {
             if !pictures.isEmpty {
@@ -440,8 +454,11 @@ final class GoodbyeDrillWindow: NSWindowController, NSWindowDelegate, NSTableVie
                     return FaceGroup(primary: p, members: members.isEmpty ? [p] : members)
                 }
             }
-            return FaceWalk.groups(root, isRaw: { PhotoFormats.isRaw($0) }, isImage: { PhotoFormats.isImage($0) },
-                                   isSidecar: { PhotoFormats.isSidecar($0) }, stop: stop)
+            // alpha.61: the tree is kept between rounds; a round re-lists only the folders that changed.
+            let listing = tree.scan(stop: stop)
+            if watch && tree.listed > 0 { App.log.info("GOODBYE watch round: \(tree.listed) of \(listing.count) folder(s) listed again") }
+            return FaceWalk.groups(listing: listing, isRaw: { PhotoFormats.isRaw($0) }, isImage: { PhotoFormats.isImage($0) },
+                                   isSidecar: { PhotoFormats.isSidecar($0) })
         }
 
         /// The judgement over everything so far; new goodbyes are marked and listed.
@@ -492,7 +509,8 @@ final class GoodbyeDrillWindow: NSWindowController, NSWindowDelegate, NSTableVie
             judge()
             if watch && !stop() {
                 say("Watching \(Paths.lastComponent(root)): \(done) pictures so far, \(decided.count) to say goodbye to")
-                for _ in 0..<10 where !stop() { usleep(500_000) }       // look again in 5 seconds
+                // Look again in 5 seconds, or at once on a notice (Stop is seen within half a second).
+                for _ in 0..<10 where !stop() { if wake.wait(timeout: .now() + 0.5) == .success { break } }
             }
         } while watch && !stop()
         App.log.info("GOODBYE \(done) pictures, \(decided.count) goodbyes, \(marked) marked, \(problems) problems, clip \(useClip), trained \(training != nil)")

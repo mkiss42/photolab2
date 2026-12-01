@@ -187,6 +187,25 @@ final class FaceSelfTest {
               FaceWalk.appendPersons(["Ann Example"], ["ann example", "Bob Example"]) == ["Ann Example", "Bob Example"] &&
               FaceWalk.names(" Ann Example,  Bob Example ,") == ["Ann Example", "Bob Example"], "\(gnames)")
 
+        // alpha.61: a tree looked at again lists only the folders that changed.
+        let walk2 = Paths.join(dir, "walk2")
+        _ = files.makeDir(Paths.join(walk2, "a"))
+        _ = files.makeDir(Paths.join(walk2, "b"))
+        for n in ["X.jpg", "a/Y.jpg", "b/Z.jpg"] { _ = files.writeText("x", to: Paths.join(walk2, n)) }
+        let tw = FolderTreeWatch(root: walk2)
+        _ = tw.scan()
+        let l1 = tw.listed
+        _ = tw.scan()
+        let l2 = tw.listed
+        usleep(20_000)
+        _ = files.writeText("x", to: Paths.join(walk2, "a/W.jpg"))
+        let s3 = tw.scan()
+        let l3 = tw.listed
+        let g3 = FaceWalk.groups(listing: s3, isRaw: { PhotoFormats.isRaw($0) }, isImage: { PhotoFormats.isImage($0) },
+                                 isSidecar: { PhotoFormats.isSidecar($0) }).map { Paths.lastComponent($0.primary) }
+        check("T-FACE-32", "watching a tree: a round lists only the folders that changed (3, then 0, then 1) and finds the new picture",
+              l1 == 3 && l2 == 0 && l3 == 1 && Set(g3) == ["X.jpg", "W.jpg", "Y.jpg", "Z.jpg"] && g3.count == 4, "\(l1) \(l2) \(l3) \(g3)")
+
         let people = ["Bob Bill Smith", "Bill Example", "Billie Jo Example", "Ann Billings", "Sybil Example", "Cy Example"]
         let s1 = NameMatch.suggest("bill", in: people), s2 = NameMatch.suggest("bi sm", in: people), s3 = NameMatch.suggest("byl", in: people)
         check("T-FACE-23", "name suggestions: \"bill\" finds Bob Bill Smith among the other Bills; words in any order; nothing for no match",

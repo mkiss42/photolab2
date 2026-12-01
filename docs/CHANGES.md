@@ -1,5 +1,34 @@
 # Changes
 
+## 1.0.0-alpha.61 — lab network on by default; Goodbye Drill watches cheaply
+
+- The lab network is on by default with the office's code "stills" (Window > Lab Network still turns
+  it off or changes the code on a Mac). The repository is public, so the code keeps other groups'
+  PhotoLabs apart but is no secret from anyone who reads the source.
+- Fix: the lab network's Bonjour type is now declared in the app (macOS 15 and later refuse
+  undeclared ones, so the Macs could not find each other there). The local-network permission text
+  names the lab network too.
+- Goodbye Drill, Keep watching: a round no longer lists the whole tree and checks every file. It
+  checks each folder's stamp (one small request per folder) and lists again only the folders that
+  changed (bulk listing; everything once a minute as a safety net). It looks at once when PhotoLab
+  copied pictures there - an ingest or a drop on this Mac or another Mac of the lab network - instead
+  of waiting up to 5 seconds. The log says how many folders each round listed.
+- Face tools that walk a folder (Auto Tag, Sort by Person, Review Unknown Faces, the drill) list each
+  folder in bulk instead of checking every entry one by one.
+- Ingest tells the drill and the lab network where copies landed (at most every 2 s); other Macs
+  re-list such a folder at most once every 3 s.
+- Archives sharing stays on its own HTTP transport (PLAN.md decision log, "Archives and the lab
+  network"). Face Self-Test T-FACE-32.
+
+Test checklist (5 minutes):
+[ ] 1  A Mac that never set a code: Window > Lab Network shows "On" and lists the other Macs as ok.
+       On a macOS 15+ Mac, allow Local Network when asked.
+[ ] 2  Goodbye Drill on a share folder with Keep watching. Copy a few pictures into it with PhotoLab
+       (drop or ingest): they are looked at within a second or two.
+[ ] 3  Same, but the copy made by another Mac running PhotoLab: same result.
+[ ] 4  Leave it watching an unchanged folder for a minute: the log shows rounds listing 0 folders
+       (and one full round per minute).
+
 ## 1.0.0-alpha.60 — Deliver plugin; PhotoLab's own chooser everywhere; PSD metadata; Save XMP
 
 - New plugin: Deliver. Pick a format, pick an output folder, drop pictures (from PhotoLab or the Finder,

@@ -233,7 +233,19 @@ final class IngestManager {
                     $0.detail = cur.isEmpty ? "Finishing\u{2026}" : "\(min(done + 1, total)) of \(total) shots: \(cur)"
                 }
             }
+            // alpha.61: "new files here" for the Goodbye Drill and the lab network, at most every 2 s.
+            var landedDirs = Set<String>()
+            var lastNotice = Date.distantPast
+            func notice(force: Bool) {
+                guard !landedDirs.isEmpty, force || Date().timeIntervalSince(lastNotice) >= 2 else { return }
+                let f = Array(landedDirs)
+                landedDirs = []
+                lastNotice = Date()
+                DispatchQueue.main.async { NotificationCenter.default.post(name: .photoLabNewFiles, object: nil, userInfo: ["folders": f]) }
+            }
+            e.onLanded = { dirs in landedDirs.formUnion(dirs); notice(force: false) }
             let r = e.run(shots: shots, cardID: card, records: recs, runSeq: runSeq, allocateShot: { m.nextShot() })
+            notice(force: true)
             var r2 = r
             // Eject last (after an erase), only when everything was copied.
             if s.eject {

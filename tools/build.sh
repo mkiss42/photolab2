@@ -150,8 +150,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   </dict></array>
   <key>NSCameraUsageDescription</key><string>PhotoLab's Faces > Identify from Camera takes one picture with the camera (a print or newspaper held up) and names the faces in it.</string>
   <key>NSAppleEventsUsageDescription</key><string>PhotoLab asks Finder to show Get Info windows.</string>
-  <key>NSLocalNetworkUsageDescription</key><string>PhotoLab finds the other Macs sharing their Archives (Find Anything indexes) on the office network, and shares this Mac's when you tick the box next to Archives.</string>
-  <key>NSBonjourServices</key><array><string>_photolab-arch._tcp</string></array>
+  <key>NSLocalNetworkUsageDescription</key><string>PhotoLab finds the other PhotoLabs of the lab on the office network: to keep one face database, to refresh pictures and folders another Mac changed, and to search Archives another Mac shares.</string>
+  <key>NSBonjourServices</key><array><string>_photolab-arch._tcp</string><string>_photolab._tcp</string></array>
   <key>NSPrincipalClass</key><string>NSApplication</string>
   <key>UTExportedTypeDeclarations</key>
   <array><dict>

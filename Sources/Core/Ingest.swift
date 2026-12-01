@@ -186,6 +186,8 @@ final class IngestEngine {
     let journal: IngestJournal
     var onProgress: ((_ done: Int, _ total: Int, _ bytesDone: Int64, _ bytesTotal: Int64, _ current: String) -> Void)?
     var onLog: ((String) -> Void)?
+    /// alpha.61: after each shot, the folders its copies landed in (for notices; no reads).
+    var onLanded: (([String]) -> Void)?
     private(set) var cancelled = false
     private let lock = NSLock()
 
@@ -355,6 +357,7 @@ final class IngestEngine {
                     }
                 }
             }
+            if !landed.isEmpty { onLanded?(Array(Set(landed.map { Paths.parent($0) })).sorted()) }
             if ok {
                 journal.mark(cardID, sh.files)
                 res.copied += 1

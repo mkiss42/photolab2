@@ -100,30 +100,75 @@ struct FaceGroup {
     let members: [String]
 }
 
-enum FaceWalk {
-    /// Pictures under `root` (sub-folders too, hidden ones and `skip` folders left out), one group per
-    /// base name and folder, sorted by path. Off the main thread (it lists folders).
-    static func groups(_ root: String, skip: (String) -> Bool = { _ in false }, isRaw: (String) -> Bool,
-                       isImage: (String) -> Bool, isSidecar: (String) -> Bool, stop: () -> Bool = { false }) -> [FaceGroup] {
-        var out: [FaceGroup] = []
+/// alpha.61: a folder tree looked at again and again (Goodbye Drill's Keep watching). A round costs
+/// one status check per folder; only folders whose stamp (modified + changed) moved are listed again,
+/// with the bulk listing. Every `fullEvery` rounds every folder is listed again anyway, in case a
+/// share reported a stale stamp. Hidden entries, `.app` packages and `skip` folders are left out.
+final class FolderTreeWatch {
+    let root: String
+    let skip: (String) -> Bool
+    var fullEvery = 12
+    private var folders: [String: (stamp: [Double], entries: [FileEntry])] = [:]
+    private var round = 0
+    /// Folders listed in the last round (the rest came from the stamps).
+    private(set) var listed = 0
+
+    init(root: String, skip: @escaping (String) -> Bool = { _ in false }) {
+        self.root = root
+        self.skip = skip
+    }
+
+    func scan(stop: () -> Bool = { false }) -> [String: [FileEntry]] {
+        round += 1
+        listed = 0
+        let full = round == 1 || round % fullEvery == 0
+        var out: [String: [FileEntry]] = [:]
         var dirs = [root]
         while let d = dirs.popLast() {
             if stop() { break }
-            guard let names = try? FileManager.default.contentsOfDirectory(atPath: d) else { continue }
+            var e: Int32 = 0
+            guard let st = Sys.lstatInfo(d, &e) else { continue }
+            let stamp = [st.modified, st.changed]
+            var entries: [FileEntry]
+            if !full, let old = folders[d], old.stamp == stamp {
+                entries = old.entries
+            } else {
+                let r = DirectoryReader.read(d, includeHidden: false, isCancelled: stop)
+                if r.folderError != nil || r.cancelled { continue }
+                entries = r.entries
+                folders[d] = (stamp, entries)
+                listed += 1
+            }
+            out[d] = entries
+            for en in entries where en.kind == .directory && !en.name.hasSuffix(".app") && !skip(en.path) { dirs.append(en.path) }
+        }
+        if !stop() { folders = folders.filter { out[$0.key] != nil } }
+        return out
+    }
+}
+
+enum FaceWalk {
+    /// Pictures under `root` (sub-folders too, hidden ones and `skip` folders left out), one group per
+    /// base name and folder, sorted by path. Off the main thread (it lists folders). alpha.61: one
+    /// bulk listing per folder (sizes and kinds included), no status check per file.
+    static func groups(_ root: String, skip: @escaping (String) -> Bool = { _ in false }, isRaw: (String) -> Bool,
+                       isImage: (String) -> Bool, isSidecar: (String) -> Bool, stop: () -> Bool = { false }) -> [FaceGroup] {
+        let tree = FolderTreeWatch(root: root, skip: skip)
+        return groups(listing: tree.scan(stop: stop), isRaw: isRaw, isImage: isImage, isSidecar: isSidecar)
+    }
+
+    /// The same from listings already made (folder -> its entries).
+    static func groups(listing: [String: [FileEntry]], isRaw: (String) -> Bool, isImage: (String) -> Bool,
+                       isSidecar: (String) -> Bool) -> [FaceGroup] {
+        var out: [FaceGroup] = []
+        for (_, entries) in listing {
             var byBase: [String: [String]] = [:]
-            for n in names.sorted() where !n.hasPrefix(".") {
-                let p = Paths.join(d, n)
-                var isDir: ObjCBool = false
-                guard FileManager.default.fileExists(atPath: p, isDirectory: &isDir) else { continue }
-                if isDir.boolValue {
-                    if !skip(p) && !n.hasSuffix(".app") { dirs.append(p) }
-                    continue
-                }
-                guard isImage(n) || isSidecar(n) else { continue }
-                byBase[baseName(n, known: { isImage($0) || isSidecar($0) }).lowercased(), default: []].append(p)
+            for e in entries where e.kind == .file && !e.name.hasPrefix(".") {
+                guard isImage(e.name) || isSidecar(e.name) else { continue }
+                byBase[baseName(e.name, known: { isImage($0) || isSidecar($0) }).lowercased(), default: []].append(e.path)
             }
             for (_, files) in byBase {
-                let pics = files.filter { isImage(Paths.lastComponent($0)) && !isSidecar(Paths.lastComponent($0)) }
+                let pics = files.sorted().filter { isImage(Paths.lastComponent($0)) && !isSidecar(Paths.lastComponent($0)) }
                 guard !pics.isEmpty else { continue }
                 let primary = pics.first { !isRaw(Paths.lastComponent($0)) } ?? pics[0]
                 out.append(FaceGroup(primary: primary, members: files.sorted()))

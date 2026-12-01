@@ -18,6 +18,10 @@ extension Notification.Name {
     static let photoLabFacesChanged = Notification.Name("PhotoLabFacesChanged")
     /// The list of Macs or their state changed (main thread).
     static let photoLabLabChanged = Notification.Name("PhotoLabLabChanged")
+    /// alpha.61: new files landed in these folders ("folders"; "fromLab" when another Mac said so) -
+    /// posted by ingest as copies land, at most every 2 s. Panes ignore it (their watchers see local
+    /// changes); the Goodbye Drill and the lab network use it.
+    static let photoLabNewFiles = Notification.Name("PhotoLabNewFiles")
 }
 
 final class LabNetwork: NSObject, NetServiceDelegate, NetServiceBrowserDelegate {
@@ -26,6 +30,15 @@ final class LabNetwork: NSObject, NetServiceDelegate, NetServiceBrowserDelegate 
     private let d = UserDefaults.standard
     private static let codeKey = "lab.code"
     private static let onKey = "lab.on"
+    /// alpha.61 (user): on by default with the office's code; a Mac can still turn it off or change
+    /// the code (Window > Lab Network). Note: the repository is public, so this code is no secret -
+    /// it keeps PhotoLabs of other groups apart, not someone who reads the source.
+    static let defaultCode = "stills"
+
+    override init() {
+        super.init()
+        UserDefaults.standard.register(defaults: [LabNetwork.onKey: true, LabNetwork.codeKey: LabNetwork.defaultCode])
+    }
     private let queue = DispatchQueue(label: "photolab.lab", qos: .utility)
 
     struct Peer {
@@ -71,9 +84,11 @@ final class LabNetwork: NSObject, NetServiceDelegate, NetServiceBrowserDelegate 
     func apply() {
         if !started {
             started = true
-            NotificationCenter.default.addObserver(forName: .findFoldersChanged, object: nil, queue: .main) { [weak self] n in
-                guard n.userInfo?["fromLab"] == nil, let f = n.userInfo?["folders"] as? [String] else { return }
-                self?.noteFolders(f)
+            for name in [Notification.Name.findFoldersChanged, .photoLabNewFiles] {
+                NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] n in
+                    guard n.userInfo?["fromLab"] == nil, let f = n.userInfo?["folders"] as? [String] else { return }
+                    self?.noteFolders(f)
+                }
             }
         }
         if isOn { switchOn() } else { switchOff() }
@@ -274,6 +289,27 @@ final class LabNetwork: NSObject, NetServiceDelegate, NetServiceBrowserDelegate 
         }
     }
 
+    // Folders another Mac changed, passed on to the panes at most once every 3 s (an ingest there
+    // sends a notice every 2 s; each one would re-list the folder here).
+    private var labFolders = Set<String>()
+    private var labFoldersDue = false
+    private var labFoldersLast = Date.distantPast
+
+    private func foldersFromLab(_ folders: [String]) {       // main thread
+        labFolders.formUnion(folders)
+        if labFoldersDue { return }
+        labFoldersDue = true
+        let wait = max(0, 3 - Date().timeIntervalSince(labFoldersLast))
+        DispatchQueue.main.asyncAfter(deadline: .now() + wait) {
+            let f = Array(self.labFolders)
+            self.labFolders = []
+            self.labFoldersDue = false
+            self.labFoldersLast = Date()
+            for x in f { ListingCache.shared.forget(x) }
+            NotificationCenter.default.post(name: .findFoldersChanged, object: nil, userInfo: ["folders": f, "fromLab": true])
+        }
+    }
+
     // MARK: Answering (worker thread)
 
     private func answer(_ method: String, _ params: [String: Any], peerID: String, peerName: String) -> [String: Any]? {
@@ -312,10 +348,7 @@ final class LabNetwork: NSObject, NetServiceDelegate, NetServiceBrowserDelegate 
                         PhotoFactsStore.shared.forget(files)
                         NotificationCenter.default.post(name: .photoLabFilesWritten, object: nil, userInfo: ["files": files, "fromLab": true])
                     }
-                    if !folders.isEmpty {
-                        for f in folders { ListingCache.shared.forget(f) }
-                        NotificationCenter.default.post(name: .findFoldersChanged, object: nil, userInfo: ["folders": folders, "fromLab": true])
-                    }
+                    if !folders.isEmpty { self.foldersFromLab(folders) }
                 }
             }
             return ["files": files.count, "folders": folders.count]
