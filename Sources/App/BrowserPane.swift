@@ -84,7 +84,7 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
     var recursiveToken = 0
     var searchStatus = ""
     var pendingSearchFolders: [String] = []
-    var lastFolderSizeOption = Prefs.calculateFolderSizes
+    var lastFolderSizeOption = Prefs.folderSizeSignature
     let mainPane = FillView()
     /// 0.17.4: Glass behind the list / thumbnails (its own setting), under the list area.
     private let contentGlassHost = FillView()
@@ -629,8 +629,8 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
             s.photoBar.refreshColorClassMenu()
             s.grid.needsDisplay = true
             s.list.spec.foldersFirst = Prefs.foldersFirst
-            if s.lastFolderSizeOption != Prefs.calculateFolderSizes {
-                s.lastFolderSizeOption = Prefs.calculateFolderSizes
+            if s.lastFolderSizeOption != Prefs.folderSizeSignature {
+                s.lastFolderSizeOption = Prefs.folderSizeSignature
                 s.list.folderSizeOptionChanged()
                 return
             }

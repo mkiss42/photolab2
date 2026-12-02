@@ -379,7 +379,7 @@ final class NetworkSettingsController: NSObject {
         Prefs.netListingSeconds = listingPopup.value
         ListingCache.lifetime = Double(listingPopup.value)
         if listingPopup.value == 0 { ListingCache.shared.removeAll() }
-        Prefs.netFolderSizes = sizesCheck.state == .on
+        Prefs.shareFolderSizes = sizesCheck.state == .on      // alpha.78: also shown in General; lists follow
         Prefs.netSearchReaders = readersPopup.value
         Prefs.netShowDisconnect = stayCheck.state == .on
         App.log.info("Network settings: listings kept \(Prefs.netListingSeconds) s, folder sizes on shares \(Prefs.netFolderSizes), search readers \(Prefs.netSearchReaders), stay on disconnect \(Prefs.netShowDisconnect)")

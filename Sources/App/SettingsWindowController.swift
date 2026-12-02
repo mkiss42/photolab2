@@ -37,8 +37,17 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     private let startPathLabel = NSTextField(labelWithString: "")
     private let hiddenCheck = NSButton(checkboxWithTitle: "Show hidden files", target: nil, action: nil)
     private let foldersCheck = NSButton(checkboxWithTitle: "Keep folders on top when sorting by name or kind", target: nil, action: nil)
-    private let sizesCheck = NSButton(checkboxWithTitle: "Calculate folder sizes (counted in the background after the list appears)", target: nil, action: nil)
+    // alpha.78 (user): folder sizes in lists, by kind of place (counted in the background after the list appears)
+    private let sizesCheck = NSButton(checkboxWithTitle: "Calculate sizes for local folders (this Mac's startup disk)", target: nil, action: nil)
+    private let sizesMountedCheck = NSButton(checkboxWithTitle: "Calculate folder sizes for locally mounted drives (external disks, card readers)", target: nil, action: nil)
+    private let sizesShareCheck = NSButton(checkboxWithTitle: "Calculate folder sizes for network shares (the same setting as in Network)", target: nil, action: nil)
     private let viewerCheck = NSButton(checkboxWithTitle: "Use PhotoLab instead of Finder: \u{201C}Show in Finder\u{201D} in other apps and opening folders (Dock, Spotlight, other apps) come to PhotoLab", target: nil, action: nil)
+    // alpha.78 (user): Global PhotoLab Mode
+    private let globalCheck = NSButton(checkboxWithTitle: "Global PhotoLab Mode: PhotoLab draws the Desktop and adds its own dock", target: nil, action: nil)
+    private let dockEdgePopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let dockHideCheck = NSButton(checkboxWithTitle: "Hide the dock until the pointer reaches that edge", target: nil, action: nil)
+    private let drivesCheck = NSButton(checkboxWithTitle: "Drives and shares on the Desktop", target: nil, action: nil)
+    private let iconSizePopup = NSPopUpButton(frame: .zero, pullsDown: false)
     private let qlCheck = NSButton(checkboxWithTitle: "Space on a file opens macOS Quick Look instead of PhotoLab's preview (a folder always opens in the contact sheet window)", target: nil, action: nil)
     private let pathBottomCheck = NSButton(checkboxWithTitle: "Path bar at the bottom of the window (above the status bar)", target: nil, action: nil)
     private let reopenCheck = NSButton(checkboxWithTitle: "Reopen windows where and how they were when PhotoLab was quit", target: nil, action: nil)
@@ -757,10 +766,27 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         foldersCheck.action = #selector(foldersChanged(_:))
         sizesCheck.target = self
         sizesCheck.action = #selector(sizesChanged(_:))
+        for c in [sizesMountedCheck, sizesShareCheck] { c.target = self; c.action = #selector(sizesChanged(_:)) }
         qlCheck.target = self
         qlCheck.action = #selector(qlChanged(_:))
         viewerCheck.target = self
         viewerCheck.action = #selector(viewerChanged(_:))
+        globalCheck.target = self
+        globalCheck.action = #selector(globalChanged(_:))
+        dockEdgePopup.addItems(withTitles: ["Left", "Bottom", "Right"])
+        dockEdgePopup.target = self
+        dockEdgePopup.action = #selector(globalOptionChanged(_:))
+        iconSizePopup.addItems(withTitles: ["48", "64", "80", "96", "128"])
+        iconSizePopup.target = self
+        iconSizePopup.action = #selector(globalOptionChanged(_:))
+        for c in [dockHideCheck, drivesCheck] { c.target = self; c.action = #selector(globalOptionChanged(_:)) }
+        let globalNote = NSTextField(wrappingLabelWithString: "PhotoLab shows the Desktop folder (and drives) with its thumbnails: drag to arrange or into any app, drop to copy or move in, double-click to open, right-click for more. The dock holds Home, the Desktop, your sidebar favourites, drives, recent folders and the Trash: click to open in PhotoLab, drop items on one to copy or move them there. Finder's own Desktop icons are hidden while PhotoLab runs and come back when it quits (Finder restarts briefly each time).")
+        globalNote.textColor = NSColor.secondaryLabelColor
+        globalNote.font = NSFont.systemFont(ofSize: 11)
+        globalNote.widthAnchor.constraint(equalToConstant: 520).isActive = true
+        let globalRow = row([NSTextField(labelWithString: "Dock:"), dockEdgePopup, dockHideCheck])
+        let globalRow2 = row([drivesCheck, NSTextField(labelWithString: "Icon size:"), iconSizePopup])
+        globalOptions = [globalRow, globalRow2]
         let viewerNote = NSTextField(wrappingLabelWithString: "Finder keeps running for the Desktop, the Trash and ejecting; a folder double-clicked inside a Finder window still opens there. Turning this off gives both back to Finder. Some apps (most Adobe apps among them) ask Finder by name and still go to Finder. Changes apply in other apps once they are quit and opened again.")
         viewerNote.textColor = NSColor.secondaryLabelColor
         viewerNote.font = NSFont.systemFont(ofSize: 11)
@@ -777,9 +803,15 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
             hiddenCheck,
             foldersCheck,
             sizesCheck,
+            sizesMountedCheck,
+            sizesShareCheck,
             qlCheck,
             viewerCheck,
             viewerNote,
+            globalCheck,
+            globalRow,
+            globalRow2,
+            globalNote,
             pathBottomCheck,
             reopenCheck,
             note,
@@ -807,8 +839,16 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         hiddenCheck.state = Prefs.showHidden ? .on : .off
         foldersCheck.state = Prefs.foldersFirst ? .on : .off
         sizesCheck.state = Prefs.calculateFolderSizes ? .on : .off
+        sizesMountedCheck.state = Prefs.mountedFolderSizes ? .on : .off
+        sizesShareCheck.state = Prefs.shareFolderSizes ? .on : .off
         qlCheck.state = Prefs.spaceOpensQuickLook ? .on : .off
         viewerCheck.state = DefaultViewer.isOn ? .on : .off
+        globalCheck.state = GlobalMode.enabled ? .on : .off
+        dockEdgePopup.selectItem(at: ["left": 0, "bottom": 1, "right": 2][GlobalMode.dockEdge] ?? 0)
+        dockHideCheck.state = GlobalMode.dockAutoHide ? .on : .off
+        drivesCheck.state = GlobalMode.showDrives ? .on : .off
+        iconSizePopup.selectItem(withTitle: "\(GlobalMode.iconSize)")
+        for v in globalOptions { for s in v.subviews { (s as? NSControl)?.isEnabled = GlobalMode.enabled } }
         pathBottomCheck.state = BrowserPane.pathBarAtBottom ? .on : .off
         reopenCheck.state = Prefs.reopenWindows ? .on : .off
     }
@@ -822,6 +862,33 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         BrowserPane.pathBarAtBottom = sender.state == .on
         App.log.info("Path bar at the bottom: \(BrowserPane.pathBarAtBottom ? "ON" : "OFF")")
         for w in (NSApp.delegate as? AppDelegate)?.windowControllers ?? [] { for p in w.panes { p.applyPathBarPosition() } }
+    }
+
+    private var globalOptions: [NSView] = []
+
+    @objc private func globalChanged(_ sender: NSButton) {
+        let on = sender.state == .on
+        let a = ThemedAlert()
+        a.messageText = on ? "Turn on Global PhotoLab Mode?" : "Turn off Global PhotoLab Mode?"
+        a.informativeText = on
+            ? "Finder restarts once to hide its own Desktop icons, and PhotoLab shows the Desktop and its dock. Let any copying in Finder finish first. When PhotoLab quits, Finder's Desktop comes back."
+            : "Finder restarts once to show its own Desktop icons again; PhotoLab's Desktop and dock go away. Let any copying in Finder finish first."
+        _ = a.addButton(withTitle: on ? "Turn On" : "Turn Off")
+        _ = a.addButton(withTitle: "Cancel")
+        guard a.runModal() == .alertFirstButtonReturn else { sender.state = on ? .off : .on; return }
+        GlobalMode.enabled = on
+        if on { GlobalMode.shared.start(restartFinder: true) } else { GlobalMode.shared.stop(restartFinder: true) }
+        refreshGeneral()
+    }
+
+    @objc private func globalOptionChanged(_ sender: Any?) {
+        let edges = ["left", "bottom", "right"]
+        let e = edges[max(0, min(2, dockEdgePopup.indexOfSelectedItem))]
+        if e != GlobalMode.dockEdge { GlobalMode.dockEdge = e }
+        if (dockHideCheck.state == .on) != GlobalMode.dockAutoHide { GlobalMode.dockAutoHide = dockHideCheck.state == .on }
+        if (drivesCheck.state == .on) != GlobalMode.showDrives { GlobalMode.showDrives = drivesCheck.state == .on }
+        if let t = iconSizePopup.titleOfSelectedItem, let n = Int(t), n != GlobalMode.iconSize { GlobalMode.slots = [:]; GlobalMode.iconSize = n }
+        App.log.info("Global PhotoLab Mode options: dock \(GlobalMode.dockEdge), hides \(GlobalMode.dockAutoHide), drives \(GlobalMode.showDrives), icons \(GlobalMode.iconSize)")
     }
 
     @objc private func viewerChanged(_ sender: NSButton) {
@@ -840,7 +907,11 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     }
 
     @objc private func sizesChanged(_ sender: NSButton) {
-        Prefs.calculateFolderSizes = sender.state == .on
+        let on = sender.state == .on
+        if sender === sizesMountedCheck { Prefs.mountedFolderSizes = on }
+        else if sender === sizesShareCheck { Prefs.shareFolderSizes = on; networkSettings.refresh() }
+        else { Prefs.calculateFolderSizes = on }
+        App.log.info("Folder sizes: local \(Prefs.calculateFolderSizes), mounted drives \(Prefs.mountedFolderSizes), shares \(Prefs.shareFolderSizes)")
     }
 
     // MARK: Sidebar

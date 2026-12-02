@@ -1,5 +1,46 @@
 # Changes
 
+## 1.0.0-alpha.78 — Global PhotoLab Mode (Desktop + dock); folder sizes by kind of place; search criteria wrap
+
+- Settings > General > Global PhotoLab Mode (asks first; Finder restarts once):
+  - PhotoLab draws the Desktop on every display and every desktop (Space): the Desktop folder's items,
+    plus drives and shares (optional), with PhotoLab thumbnails for pictures. Click / Shift / Cmd-click
+    or drag a box to select; drag to arrange - also onto another display - or into any app or PhotoLab
+    window; drop items in to copy or move them (same disk: move, another disk or a share: copy; Option /
+    Cmd change it); drop onto a folder or drive icon to put them inside; double-click opens (folders and
+    drives in PhotoLab). Return renames in place, Cmd-Delete moves to the Trash, Cmd-O opens, Cmd-I is Get
+    Info, Edit > Undo works. Right-click an item: Open, Open / Show in PhotoLab, Get Info, Rename, Copy,
+    Eject, Move to Trash. Right-click the Desktop: New Folder, Paste Items, Clean Up, Clean Up By, Icon
+    Size, Show Drives, Change Desktop Background.
+  - Each item keeps its display and place. New items go to the main display (where they were dropped,
+    if dropped). A display that is unplugged: its items show on the main display meanwhile and go back
+    when it returns.
+  - The PhotoLab dock (left, bottom or right of the main display; it can hide until the pointer reaches
+    that edge): Home, Desktop, the sidebar's favourites, drives and shares, recent folders, the Trash.
+    Click opens in PhotoLab; drop items on one to copy or move them there, onto the Trash to trash them.
+    Right-click: Eject, Remove from Favourites, Empty Trash (Finder asks), dock position, hiding.
+  - Finder's own Desktop icons are hidden while PhotoLab runs and come back when PhotoLab quits (Finder
+    restarts briefly each time). Turning the mode off brings them back at once.
+- Settings > General: folder sizes in lists are set apart: local folders (the startup disk), locally
+  mounted drives, and network shares (the same setting as in Settings > Network). View > Calculate Folder
+  Sizes switches the one for the kind of place the front window shows.
+- Search bar: with More criteria open, the criteria wrap onto the next line when the window is narrow
+  instead of being cut off; the bar grows to fit.
+
+Test checklist (8 minutes):
+[ ] 1  Settings > General: the three folder-size boxes. Tick only "network shares": Settings > Network
+       shows it ticked too. A list on a USB drive shows no folder sizes; on a share it does.
+[ ] 2  Search, More: make the window narrow - the criteria move to new lines, nothing is cut off.
+[ ] 3  Turn on Global PhotoLab Mode: Finder restarts once; the Desktop shows PhotoLab's icons (pictures as
+       thumbnails) and the dock appears at the left edge when the pointer goes there.
+[ ] 4  Drag an icon to a new spot, and one to the second display; switch desktops (Spaces): they stay.
+       Unplug the second display: its icons come to the main one; plug it back: they return.
+[ ] 5  Drag a file from a PhotoLab window to the Desktop (moves on the same disk), and a USB file (copies).
+       Return on an icon renames it; Cmd-Delete trashes it; Edit > Undo puts it back.
+[ ] 6  Dock: click Home - a PhotoLab window. Drop a file on the Trash tile. Right-click > Dock Position >
+       Bottom.
+[ ] 7  Quit PhotoLab: Finder's Desktop icons come back. Open PhotoLab: PhotoLab's come back.
+
 ## 1.0.0-alpha.77 — whole-folder thumbnails ask the lab first; Quick Look on a slow lane (P3)
 
 - Contact Sheet, the background pass that fills the rest of a folder's thumbnails (so scrolling later, or

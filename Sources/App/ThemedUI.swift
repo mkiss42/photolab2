@@ -260,6 +260,7 @@ extension ThemeStyler {
     static func shouldStyle(_ w: NSWindow) -> Bool {
         if w.windowController is BrowserWindowController || w.windowController is CompareWindowController { return false }
         if w is PreviewPanel || w is NSSavePanel || w is NSColorPanel || w is NSFontPanel { return false }
+        if w is GlobalDesktopWindow || w is GlobalDockPanel { return false }   // alpha.78: transparent by design
         return true
     }
 

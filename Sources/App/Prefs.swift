@@ -475,10 +475,45 @@ enum Prefs {
         set { d.set(newValue, forKey: Key.frequentCount); NotificationCenter.default.post(name: .findVolumesChanged, object: nil) }
     }
 
+    /// alpha.78 (user): folder sizes in lists, set apart for three kinds of place. This one: folders on the
+    /// startup disk (the setting's old key, so its earlier value carries over).
     static var calculateFolderSizes: Bool {
         get { return d.bool(forKey: Key.folderSizes) }
         set { d.set(newValue, forKey: Key.folderSizes); NotificationCenter.default.post(name: .findPrefsChanged, object: nil) }
     }
+    /// Folders on drives mounted on this Mac (external, card readers, other internal disks). Until set, it
+    /// follows the old single setting.
+    static var mountedFolderSizes: Bool {
+        get { return d.object(forKey: "calculateFolderSizesMounted") == nil ? d.bool(forKey: Key.folderSizes) : d.bool(forKey: "calculateFolderSizesMounted") }
+        set { d.set(newValue, forKey: "calculateFolderSizesMounted"); NotificationCenter.default.post(name: .findPrefsChanged, object: nil) }
+    }
+    /// Folders on network shares: the Network settings' "folder sizes on shares" (one setting, shown in both).
+    static var shareFolderSizes: Bool {
+        get { return netFolderSizes }
+        set { netFolderSizes = newValue; NotificationCenter.default.post(name: .findPrefsChanged, object: nil) }
+    }
+    enum SizePlace { case local, mounted, network }
+    static func sizePlace(_ path: String) -> SizePlace {
+        if VolumeRegistry.volumeRoot(path) == "/" { return .local }
+        return VolumeRegistry.shared.treatAsNetwork(path) ? .network : .mounted
+    }
+    /// Whether a list showing `path` counts its folders' sizes.
+    static func folderSizes(at path: String) -> Bool {
+        switch sizePlace(path) {
+        case .local: return calculateFolderSizes
+        case .mounted: return mountedFolderSizes
+        case .network: return shareFolderSizes
+        }
+    }
+    static func setFolderSizes(at path: String, _ on: Bool) {
+        switch sizePlace(path) {
+        case .local: calculateFolderSizes = on
+        case .mounted: mountedFolderSizes = on
+        case .network: shareFolderSizes = on
+        }
+    }
+    /// The three together (changes of any of them are noticed by the lists).
+    static var folderSizeSignature: String { return "\(calculateFolderSizes)\(mountedFolderSizes)\(shareFolderSizes)" }
 
     /// 0.17.2: the name a favourite is shown with in the sidebar (only there - nothing is renamed).
     static var favoriteNames: [String: String] {

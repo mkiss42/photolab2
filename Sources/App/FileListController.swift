@@ -1205,10 +1205,9 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
     }
 
     private func queueFolderSizes(_ nodes: [FileNode]) {
-        guard Prefs.calculateFolderSizes, !resultsMode else { return }
-        // On a network share, counting every folder's contents means many requests to the server:
-        // only when Settings > Network allows it.
-        if !Prefs.netFolderSizes && VolumeRegistry.shared.treatAsNetwork(path) { return }
+        // alpha.78: by the kind of place shown - startup disk, mounted drive or network share (on a share,
+        // counting every folder's contents means many requests to the server).
+        guard Prefs.folderSizes(at: path), !resultsMode else { return }
         let gen = sizeGeneration.value
         let flag = sizeGeneration
         for n in nodes where n.entry.kind == .directory && n.entry.size < 0 {
@@ -1243,7 +1242,7 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
 
     /// Called when the folder-size option is switched.
     func folderSizeOptionChanged() {
-        if Prefs.calculateFolderSizes {
+        if Prefs.folderSizes(at: path) {
             queueFolderSizes(roots)
         } else {
             clearFolderSizes()
@@ -1573,7 +1572,7 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
         case "added":
             v.textField?.stringValue = dateText(e.added, width: col.width)
         case "size":
-            if e.kind == .directory && e.size < 0 && Prefs.calculateFolderSizes && !resultsMode {
+            if e.kind == .directory && e.size < 0 && Prefs.folderSizes(at: path) && !resultsMode {
                 v.textField?.stringValue = "\u{2026}"
             } else {
                 v.textField?.stringValue = Listing.sizeText(e.size)

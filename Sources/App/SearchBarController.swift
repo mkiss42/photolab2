@@ -44,9 +44,9 @@ final class SearchBarController: NSResponder, NSSearchFieldDelegate {
     let insideMetaCheck = NSButton(checkboxWithTitle: "Picture metadata", target: nil, action: nil)
     let insideDocsCheck = NSButton(checkboxWithTitle: "Text in PDFs and documents", target: nil, action: nil)
     let excludeField = NSTextField(frame: NSRect(x: 0, y: 0, width: 140, height: 22))
-    private let advancedRow = NSStackView()
-    private let advancedRow2 = NSStackView()
-    private let advancedRow3 = NSStackView()
+    // alpha.78 (user): the criteria wrap onto the next line when the window is too narrow for a row
+    private let flow = FlowRowsView()
+    private var flowHeight: NSLayoutConstraint!
     private var labels: [NSTextField] = []
 
     var onSearch: (() -> Void)?
@@ -106,27 +106,11 @@ final class SearchBarController: NSResponder, NSSearchFieldDelegate {
         goButton = makeButton("Search", self, #selector(goClicked(_:)), tip: "Run the search again / Stop")
         goButton.isAccent = true
 
-        let row1 = NSStackView(views: [scopeLabel, scopePopup, modePopup, caseCheck, systemCheck, hiddenCheck, indexCheck, moreButton, goButton])
-        row1.orientation = .horizontal
-        row1.spacing = 10
         let kindL = makeLabel("Kind:"), extL = makeLabel("Extensions:"), sizeL = makeLabel("Size:"), toL = makeLabel("to")
         let inL = makeLabel("In folders named:")
         let insideL = makeLabel("Look inside:")
         let excludeL = makeLabel("but not files containing:")
         labels = [scopeLabel, kindL, extL, sizeL, toL, inL, insideL, excludeL]
-        for v in [advancedRow, advancedRow2, advancedRow3] {
-            v.orientation = .horizontal
-            v.spacing = 8
-        }
-        for v in [kindL, kindPopup, extL, extField, sizeL, minSizeField, toL, maxSizeField, inL, folderField] as [NSView] {
-            advancedRow.addArrangedSubview(v)
-        }
-        for v in [afterCheck, afterPicker, beforeCheck, beforePicker, packagesCheck, linksCheck, allAnyPopup] as [NSView] {
-            advancedRow2.addArrangedSubview(v)
-        }
-        for v in [insideL, insideMetaCheck, insideDocsCheck, excludeL, excludeField] as [NSView] {
-            advancedRow3.addArrangedSubview(v)
-        }
         excludeField.translatesAutoresizingMaskIntoConstraints = false
         excludeField.widthAnchor.constraint(equalToConstant: 140).isActive = true
         excludeField.target = self
@@ -137,21 +121,31 @@ final class SearchBarController: NSResponder, NSSearchFieldDelegate {
             f.target = self
             f.action = #selector(goClicked(_:))
         }
-        let all = NSStackView(views: [row1, advancedRow, advancedRow2, advancedRow3])
-        all.orientation = .vertical
-        all.alignment = .leading
-        all.spacing = 6
-        all.detachesHiddenViews = true
-        bar.addSubview(all)
-        all.translatesAutoresizingMaskIntoConstraints = false
+        // Each group stays together (a label with its control); a row's groups wrap when the bar is narrow.
+        func g(_ v: [NSView]) -> NSView {
+            if v.count == 1 { return v[0] }
+            let s = NSStackView(views: v)
+            s.orientation = .horizontal
+            s.spacing = 6
+            return s
+        }
+        flow.rows = [
+            [g([scopeLabel, scopePopup]), modePopup, caseCheck, systemCheck, hiddenCheck, indexCheck, g([moreButton, goButton])],
+            [g([kindL, kindPopup]), g([extL, extField]), g([sizeL, minSizeField, toL, maxSizeField]), g([inL, folderField])],
+            [g([afterCheck, afterPicker]), g([beforeCheck, beforePicker]), packagesCheck, linksCheck, allAnyPopup],
+            [g([insideL, insideMetaCheck, insideDocsCheck]), g([excludeL, excludeField])],
+        ]
+        flow.hiddenRows = [1, 2, 3]
+        flow.onHeight = { [weak self] _ in self?.fitHeight() }
+        bar.addSubview(flow)
+        flow.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
-            all.leadingAnchor.constraint(equalTo: bar.leadingAnchor, constant: 10),
-            all.topAnchor.constraint(equalTo: bar.topAnchor, constant: 5),
-            all.trailingAnchor.constraint(lessThanOrEqualTo: bar.trailingAnchor, constant: -10),
+            flow.leadingAnchor.constraint(equalTo: bar.leadingAnchor, constant: 10),
+            flow.topAnchor.constraint(equalTo: bar.topAnchor, constant: 5),
+            flow.trailingAnchor.constraint(equalTo: bar.trailingAnchor, constant: -10),
         ])
-        advancedRow.isHidden = true
-        advancedRow2.isHidden = true
-        advancedRow3.isHidden = true
+        flowHeight = flow.heightAnchor.constraint(equalToConstant: 24)
+        flowHeight.isActive = true
         heightConstraint = bar.heightAnchor.constraint(equalToConstant: 0)
         bar.isHidden = true
         applyTheme()
@@ -181,7 +175,14 @@ final class SearchBarController: NSResponder, NSSearchFieldDelegate {
         if !yes { searchedOnce = false }
         isShown = yes
         bar.isHidden = !yes
-        heightConstraint.constant = yes ? (expanded ? 126 : 34) : 0
+        fitHeight()
+    }
+
+    /// The bar is as tall as its rows need at its present width.
+    private func fitHeight() {
+        if abs(flowHeight.constant - flow.neededHeight) > 0.5 { flowHeight.constant = flow.neededHeight }
+        let h = isShown ? flow.neededHeight + 10 : 0
+        if abs(heightConstraint.constant - h) > 0.5 { heightConstraint.constant = h }
     }
 
     /// Looking inside reads files: say so where the user ticks it.
@@ -192,9 +193,7 @@ final class SearchBarController: NSResponder, NSSearchFieldDelegate {
 
     @objc private func toggleMore(_ sender: Any?) {
         expanded = !expanded
-        advancedRow.isHidden = !expanded
-        advancedRow2.isHidden = !expanded
-        advancedRow3.isHidden = !expanded
+        flow.hiddenRows = expanded ? [] : [1, 2, 3]
         applyTheme()
         show(isShown)
     }
@@ -280,3 +279,66 @@ final class SearchBarController: NSResponder, NSSearchFieldDelegate {
         return false
     }
 }
+
+/// alpha.78: rows of controls that wrap - each row starts on a new line, and its items move to the next
+/// line when the width runs out (an item never shrinks). Laid out by hand; `neededHeight` is the height at
+/// the present width, `onHeight` tells when it changes.
+final class FlowRowsView: NSView {
+    var rows: [[NSView]] = [] {
+        didSet {
+            for v in subviews { v.removeFromSuperview() }
+            for r in rows { for v in r { v.translatesAutoresizingMaskIntoConstraints = true; addSubview(v) } }
+            needsLayout = true
+        }
+    }
+    var hiddenRows: Set<Int> = [] { didSet { needsLayout = true; layoutSubtreeIfNeeded() } }
+    var onHeight: ((CGFloat) -> Void)?
+    var hGap: CGFloat = 10
+    var vGap: CGFloat = 6
+    private(set) var neededHeight: CGFloat = 24
+
+    override var isFlipped: Bool { return true }
+
+    override func layout() {
+        super.layout()
+        let w = max(bounds.width, 100)
+        var y: CGFloat = 0
+        var any = false
+        for (i, r) in rows.enumerated() {
+            let hide = hiddenRows.contains(i)
+            for v in r { v.isHidden = hide }
+            if hide { continue }
+            if any { y += vGap }
+            any = true
+            var x: CGFloat = 0, lineH: CGFloat = 0
+            var line: [NSView] = []
+            func endLine() {
+                // the items of a line centred on each other
+                for v in line { v.frame.origin.y = y + floor((lineH - v.frame.height) / 2) }
+                line.removeAll()
+            }
+            for v in r {
+                let s = v.fittingSize
+                if x > 0 && x + s.width > w {
+                    endLine()
+                    y += lineH + vGap
+                    x = 0
+                    lineH = 0
+                }
+                lineH = max(lineH, s.height)
+                v.frame = NSRect(x: x, y: y, width: s.width, height: s.height)
+                line.append(v)
+                x += s.width + hGap
+            }
+            endLine()
+            y += lineH
+        }
+        let h = max(22, ceil(y))
+        if abs(h - neededHeight) > 0.5 {
+            neededHeight = h
+            let cb = onHeight
+            DispatchQueue.main.async { cb?(h) }
+        }
+    }
+}
+

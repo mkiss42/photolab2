@@ -78,6 +78,22 @@ final class SafetySelfCheck {
                   "\(lines.count) lines, \(text.count) characters")
         }
 
+        // T-SAFE-91..93 (alpha.78): Global PhotoLab Mode's Desktop grid
+        do {
+            let L = DesktopLayout(width: 1000, height: 500, cellWidth: 100, cellHeight: 110)
+            check("T-SAFE-91", "Desktop grid: filled like Finder's - right column first, top to bottom",
+                  L.columns == 9 && L.rows == 4 && L.origin(L.slot(0)) == (890, 10) && L.slot(5).key == "1,1"
+                    && L.slot(atX: 950, y: 20).key == "0,0" && L.slot(atX: 720, y: 240).key == "2,2")
+            let p = L.place(["a", "b", "c", "d", "e"], saved: ["c": "2,1", "d": "2,1", "e": "99,0"])
+            check("T-SAFE-92", "Desktop: a saved spot is kept, a clash or an off-grid spot takes the next free slot, nothing shares a slot",
+                  p["c"]?.key == "2,1" && p["a"]?.key == "0,0" && p["b"]?.key == "0,1" && p["d"]?.key == "0,2" && p["e"]?.key == "0,3"
+                    && Set(p.values).count == 5, "\(p.mapValues { $0.key })")
+            let m = L.move([("a", DesktopSlot(col: 0, row: 0)), ("b", DesktopSlot(col: 0, row: 1))], grabbed: DesktopSlot(col: 0, row: 0),
+                           to: DesktopSlot(col: 3, row: 2), others: [DesktopSlot(col: 3, row: 3)])
+            check("T-SAFE-93", "Desktop: items dragged together keep their places relative to each other, around taken slots",
+                  m["a"]?.key == "3,2" && m["b"]?.key == "2,3", "\(m.mapValues { $0.key })")
+        }
+
         // 1-2 New folder, and a second one gets a unique name
         do {
             let (f1, _) = try ops.createFolder(in: root, name: "untitled folder")

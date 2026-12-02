@@ -26,6 +26,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         IngestManager.shared.startWatching() // PhotoLab: Auto-ingest when a card is inserted (if it is on)
         Faces.shared.registerHotKey()        // PhotoLab P22: Identify from Screen, Ctrl-Option-Cmd-F
         PluginStore.shared.updateFromApp()   // alpha.67: installed plugins brought to this PhotoLab's version
+        GlobalMode.shared.startAtLaunch()    // alpha.78: Global PhotoLab Mode (Desktop + dock), when on
         WindowLevels.start()                 // alpha.67: dialogs and tool windows above the browser windows
         LabNetwork.shared.apply()            // alpha.58 (P20): the lab network, if a lab code is set
         _ = App.launched
@@ -278,6 +279,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        GlobalMode.shared.appWillQuit()   // alpha.78: Finder's Desktop comes back
         PluginStore.shared.quitAll()     // alpha.53: plugin programs end with PhotoLab
         saveWindows("quit")
         ShareListings.saveIfChanged(wait: true)
@@ -318,7 +320,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func prefsChanged(_ n: Notification) {
         showHiddenItem?.state = Prefs.showHidden ? .on : .off
         foldersFirstItem?.state = Prefs.foldersFirst ? .on : .off
-        folderSizesItem?.state = Prefs.calculateFolderSizes ? .on : .off
+        refreshFolderSizesItem()
+    }
+
+    /// alpha.78: View > Calculate Folder Sizes is the setting for the kind of place the front window
+    /// shows (startup disk, mounted drive or network share).
+    func refreshFolderSizesItem() {
+        let p = focusedPanePath()
+        folderSizesItem?.state = Prefs.folderSizes(at: p) ? .on : .off
+        let kind: String
+        switch Prefs.sizePlace(p) {
+        case .local: kind = "Local Folders"
+        case .mounted: kind = "Mounted Drives"
+        case .network: kind = "Network Shares"
+        }
+        folderSizesItem?.title = "Calculate Folder Sizes (\(kind))"
+    }
+
+    private func focusedPanePath() -> String {
+        if let w = NSApp.mainWindow?.windowController as? BrowserWindowController { return w.focusedPane?.currentPath ?? "/" }
+        return controllers.first?.focusedPane?.currentPath ?? "/"
     }
 
     @objc func screensChanged(_ n: Notification) {
@@ -542,7 +563,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func toggleFolderSizes(_ sender: Any?) {
-        Prefs.calculateFolderSizes = !Prefs.calculateFolderSizes
+        let p = focusedPanePath()
+        Prefs.setFolderSizes(at: p, !Prefs.folderSizes(at: p))
+        refreshFolderSizesItem()
     }
 
     @objc func openSidebarSettings(_ sender: Any?) {
@@ -884,9 +907,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         foldersFirstItem = ff
         view.addItem(ff)
         let fs = item("Calculate Folder Sizes", #selector(toggleFolderSizes(_:)), "", [], target: self)
-        fs.state = Prefs.calculateFolderSizes ? .on : .off
+        fs.state = Prefs.calculateFolderSizes ? .on : .off   // refreshFolderSizesItem() keeps it right
         folderSizesItem = fs
         view.addItem(fs)
+        view.delegate = self       // alpha.78: the folder-size item follows the front window's place
         view.addItem(NSMenuItem.separator())
         let sortSub = NSMenu(title: "Sort By")
         for (t, k) in [("Name", "name"), ("Kind", "kind"), ("Date Modified", "modified"), ("Date Created", "created"), ("Date Added", "added"), ("Size", "size")] {
@@ -1029,6 +1053,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
 extension AppDelegate: NSMenuDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) {
+        if menu.title == "View" { refreshFolderSizesItem(); return }
         guard menu.title == "Open Workspace" || menu.title == "Delete Workspace" else { return }
         menu.removeAllItems()
         let names = WindowSessions.workspaceNames()
