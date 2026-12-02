@@ -239,13 +239,13 @@ final class GlobalMode: NSObject {
     }
 
     private func startWatching() {
-        let fd = open(GlobalMode.desktopFolder, O_EVTONLY)
+        let fd = Darwin.open(GlobalMode.desktopFolder, O_EVTONLY)
         guard fd >= 0 else { return }
         let src = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: [.write, .delete, .rename, .link], queue: .main)
         src.setEventHandler { [weak self] in
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { self?.reloadDesktop() }
         }
-        src.setCancelHandler { close(fd) }
+        src.setCancelHandler { _ = Darwin.close(fd) }
         src.resume()
         watchSource = src
     }
@@ -766,7 +766,7 @@ final class GlobalDesktopView: NSView, NSDraggingSource, NSTextFieldDelegate {
         for p in src { GlobalMode.shared.wantSlot[Paths.lastComponent(p)] = (k, at) }
         GlobalMode.shared.transfer(src, into: GlobalMode.desktopFolder, move: false) { _ in GlobalMode.shared.reloadDesktop() }
     }
-    @objc func selectAll(_ sender: Any?) {
+    @objc override func selectAll(_ sender: Any?) {
         selected = Set(items.map { $0.path })
         needsDisplay = true
     }
