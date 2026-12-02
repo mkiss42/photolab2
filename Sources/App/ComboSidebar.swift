@@ -1,14 +1,18 @@
-// ComboSidebar.swift  (PhotoLab P13, alpha.80: the combo window's left column)
+// ComboSidebar.swift  (PhotoLab P13: the combo window's left column; alpha.80, alpha.81)
 // Top (a quarter by default): the combo window's own favourites - folders dragged in from the tree,
-// a pane or Finder; right-click > Remove from Favorites. A favourite whose drive is not mounted (or
-// that is gone) is greyed out; whether its drive is mounted comes from the volume list in memory, and
-// only then is the folder itself checked, off the main thread.
-// Below: a tree of folders only (icon + name). Home and every mounted drive and share at the top; a
-// folder's subfolders are listed (bulk listing, off the main thread) when it is opened, and again each
-// time it is opened - nothing is read for folders that stay closed, and nothing is polled.
+// a pane or Finder; right-click > Remove from Favorites. alpha.81 (user): favourites open like the tree.
+// A favourite whose drive is not mounted (or that is gone) is greyed out and can't be opened; whether
+// its drive is mounted comes from the volume list in memory, and only then is the folder itself
+// checked, off the main thread.
+// Below: a tree of folders only (icon + name, alternating rows like the list). Home and every mounted
+// drive and share at the top; a folder's subfolders are listed (bulk listing, off the main thread) when
+// you open it - nothing is read for folders that stay closed, and nothing is polled.
+// alpha.81 (user: the tree flickered when opening): a folder is listed again only when you open it
+// yourself, and redrawn only when its subfolders changed. (Redrawing an open folder made AppKit report
+// it as opening again, which listed it again - an endless loop.)
 // Double-click opens a folder in the contact sheet (a new tab); right-click > Open in Contact Sheet with
-// All Subfolders opens it with everything below it. Dragging from the tree only adds favourites: the tree
-// never hands folders to Finder or the panes (no accidental moves).
+// All Subfolders opens it with everything below it. Dragging from these trees only adds favourites:
+// they never hand folders to Finder or the panes (no accidental moves).
 
 import AppKit
 
@@ -16,15 +20,14 @@ extension Notification.Name {
     static let photoLabComboFavoritesChanged = Notification.Name("PhotoLabComboFavoritesChanged")
 }
 
-final class ComboSidebar: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate, NSTableViewDataSource, NSTableViewDelegate,
-                          NSMenuDelegate, NSSplitViewDelegate {
+final class ComboSidebar: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate, NSMenuDelegate, NSSplitViewDelegate {
     /// A folder opened from here: path, with all subfolders.
     var onOpen: ((String, Bool) -> Void)?
 
     let split = ThemedSplitView()
     private let favBox = FillView()
     private let treeBox = FillView()
-    private let favTable = NSTableView()
+    private let favTree = NSOutlineView()
     private let favScroll = NSScrollView()
     private let favHint = NSTextField(labelWithString: "Drag folders here")
     private let tree = NSOutlineView()
@@ -39,12 +42,15 @@ final class ComboSidebar: NSObject, NSOutlineViewDataSource, NSOutlineViewDelega
         let name: String
         var children: [Node]?          // nil: not listed yet
         var listing = false
-        init(path: String, name: String) { self.path = path; self.name = name }
+        var dead = false               // favourites: drive not mounted / folder gone
+        let isFavorite: Bool           // a favourite itself (top row of the favourites)
+        init(path: String, name: String, isFavorite: Bool = false) { self.path = path; self.name = name; self.isFavorite = isFavorite }
     }
     private var roots: [Node] = []
-    private var favorites: [String] = []
-    private var dead = Set<String>()
+    private var favRoots: [Node] = []
     private var observers: [NSObjectProtocol] = []
+    /// While this code redraws a folder, AppKit's "will expand" notices are not the user's.
+    private var redrawing = false
     private let folderIcon: NSImage = NSWorkspace.shared.icon(forFileType: "public.folder")
 
     override init() {
@@ -58,15 +64,14 @@ final class ComboSidebar: NSObject, NSOutlineViewDataSource, NSOutlineViewDelega
         })
         observers.append(nc.addObserver(forName: .findVolumesChanged, object: nil, queue: .main) { [weak self] _ in
             self?.rebuildRoots()
-            self?.reloadFavorites()
+            self?.checkFavorites()
         })
     }
 
     func teardown() {
         for o in observers { NotificationCenter.default.removeObserver(o) }
         observers.removeAll()
-        tree.delegate = nil; tree.dataSource = nil
-        favTable.delegate = nil; favTable.dataSource = nil
+        for t in [tree, favTree] { t.delegate = nil; t.dataSource = nil }
         split.delegate = nil
     }
 
@@ -81,38 +86,33 @@ final class ComboSidebar: NSObject, NSOutlineViewDataSource, NSOutlineViewDelega
         split.addSubview(favBox)
         split.addSubview(treeBox)
 
-        func setUp(_ t: NSTableView, _ scroll: NSScrollView, _ id: String) {
+        for (t, scroll, id) in [(favTree, favScroll, "fav"), (tree, treeScroll, "tree")] {
             let col = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(id))
             col.resizingMask = .autoresizingMask
             t.addTableColumn(col)
+            t.outlineTableColumn = col
             t.headerView = nil
             t.rowHeight = 20
-            t.intercellSpacing = NSSize(width: 0, height: 2)
+            t.intercellSpacing = NSSize(width: 0, height: 0)
             t.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
             t.focusRingType = .none
             t.allowsMultipleSelection = false
+            t.indentationPerLevel = 12
             t.target = self
+            t.dataSource = self
+            t.delegate = self
+            t.doubleAction = #selector(doubleClicked(_:))
+            t.setDraggingSourceOperationMask(.copy, forLocal: true)
+            t.setDraggingSourceOperationMask([], forLocal: false)
+            let m = NSMenu()
+            m.delegate = self
+            t.menu = m
             scroll.documentView = t
             scroll.hasVerticalScroller = true
             scroll.autohidesScrollers = true
             scroll.borderType = .noBorder
-            let m = NSMenu()
-            m.delegate = self
-            t.menu = m
         }
-        setUp(favTable, favScroll, "fav")
-        favTable.dataSource = self
-        favTable.delegate = self
-        favTable.doubleAction = #selector(favoriteDoubleClicked(_:))
-        favTable.registerForDraggedTypes([ComboSidebar.folderType, .fileURL])
-        setUp(tree, treeScroll, "tree")
-        tree.outlineTableColumn = tree.tableColumns.first
-        tree.indentationPerLevel = 12
-        tree.dataSource = self
-        tree.delegate = self
-        tree.doubleAction = #selector(treeDoubleClicked(_:))
-        tree.setDraggingSourceOperationMask(.copy, forLocal: true)
-        tree.setDraggingSourceOperationMask([], forLocal: false)
+        favTree.registerForDraggedTypes([ComboSidebar.folderType, .fileURL])
 
         for (box, title, scroll) in [(favBox, favTitle, favScroll), (treeBox, treeTitle, treeScroll)] {
             title.translatesAutoresizingMaskIntoConstraints = false
@@ -148,9 +148,9 @@ final class ComboSidebar: NSObject, NSOutlineViewDataSource, NSOutlineViewDelega
     func applyTheme() {
         let tm = ThemeManager.shared
         for b in [favBox, treeBox] { b.fillColor = tm.sidebar }
-        for t in [favTable, tree] as [NSTableView] { t.backgroundColor = tm.sidebar }
+        for t in [favTree, tree] { t.backgroundColor = tm.background }
         for s in [favScroll, treeScroll] {
-            s.backgroundColor = tm.sidebar
+            s.backgroundColor = tm.background
             s.drawsBackground = true
             s.scrollerKnobStyle = tm.theme.dark ? .light : .dark
         }
@@ -161,7 +161,7 @@ final class ComboSidebar: NSObject, NSOutlineViewDataSource, NSOutlineViewDelega
         favHint.font = tm.smallFont
         favHint.textColor = tm.secondaryText
         split.dividerTint = tm.separator
-        favTable.reloadData()
+        favTree.reloadData()
         tree.reloadData()
     }
 
@@ -184,9 +184,13 @@ final class ComboSidebar: NSObject, NSOutlineViewDataSource, NSOutlineViewDelega
     // MARK: Favourites
 
     private func reloadFavorites() {
-        favorites = Prefs.comboFavorites
-        favHint.isHidden = !favorites.isEmpty
-        favTable.reloadData()
+        var old: [String: Node] = [:]
+        for n in favRoots { old[n.path] = n }
+        favRoots = Prefs.comboFavorites.map { p in
+            old[p] ?? Node(path: p, name: p == "/" ? "Computer" : Paths.lastComponent(p), isFavorite: true)
+        }
+        favHint.isHidden = !favRoots.isEmpty
+        favTree.reloadData()
         checkFavorites()
     }
 
@@ -194,23 +198,27 @@ final class ComboSidebar: NSObject, NSOutlineViewDataSource, NSOutlineViewDelega
     /// folder is not there any more (checked off the main thread, only on mounted drives).
     private func checkFavorites() {
         let mounts = VolumeRegistry.shared.volumes.map { $0.path }
-        let list = favorites
-        var gone = Set(list.filter { !ComboPlaces.onMountedVolume($0, mounts: mounts) })
-        let toCheck = list.filter { !gone.contains($0) }
-        dead = gone
-        favTable.reloadData()
+        var toCheck: [Node] = []
+        for n in favRoots {
+            if ComboPlaces.onMountedVolume(n.path, mounts: mounts) { toCheck.append(n) } else { setDead(n, true) }
+        }
+        favTree.reloadData()
         if toCheck.isEmpty { return }
+        let paths = toCheck.map { $0.path }
         DispatchQueue.global(qos: .utility).async { [weak self] in
-            for p in toCheck {
-                var err: Int32 = 0
-                if Sys.lstatInfo(p, &err)?.isDirectory != true { gone.insert(p) }
-            }
+            let alive = paths.map { p -> Bool in var err: Int32 = 0; return Sys.lstatInfo(p, &err)?.isDirectory == true }
             DispatchQueue.main.async {
-                guard let s = self, s.favorites == list else { return }
-                s.dead = gone
-                s.favTable.reloadData()
+                guard let s = self else { return }
+                for (n, ok) in zip(toCheck, alive) { s.setDead(n, !ok) }
+                s.favTree.reloadData()
             }
         }
+    }
+
+    private func setDead(_ n: Node, _ dead: Bool) {
+        if n.dead == dead { return }
+        n.dead = dead
+        if dead { n.children = nil }        // read again once it is back
     }
 
     private func addFavorites(_ paths: [String]) {
@@ -219,15 +227,7 @@ final class ComboSidebar: NSObject, NSOutlineViewDataSource, NSOutlineViewDelega
         App.log.info("Combo window: \(paths.count) favourite(s) added")
     }
 
-    @objc private func favoriteDoubleClicked(_ sender: Any?) {
-        let r = favTable.clickedRow
-        guard r >= 0, r < favorites.count else { return }
-        let p = favorites[r]
-        if dead.contains(p) { NSSound.beep(); return }
-        onOpen?(p, false)
-    }
-
-    // MARK: Tree
+    // MARK: Listing
 
     private func rebuildRoots() {
         var old: [String: Node] = [:]
@@ -241,10 +241,10 @@ final class ComboSidebar: NSObject, NSOutlineViewDataSource, NSOutlineViewDelega
         tree.reloadData()
     }
 
-    /// Subfolders of `node`, listed off the main thread; nodes already known are kept (their own
-    /// open subfolders stay open).
-    private func list(_ node: Node) {
-        if node.listing { return }
+    /// Subfolders of `node`, listed off the main thread. Redrawn only when they changed; nodes already
+    /// known are kept (their own open subfolders stay open).
+    private func list(_ node: Node, in outline: NSOutlineView, openAfter: Bool) {
+        if node.listing || node.dead { return }
         node.listing = true
         let path = node.path
         let hidden = Prefs.showHidden
@@ -254,101 +254,103 @@ final class ComboSidebar: NSObject, NSOutlineViewDataSource, NSOutlineViewDelega
                 .sorted { NaturalSort.compare(NaturalSort.key($0), NaturalSort.key($1)) < 0 }
             DispatchQueue.main.async {
                 guard let s = self else { return }
+                node.listing = false
+                let before = node.children?.map { $0.name }
+                if before == names { return }                  // nothing changed: nothing redrawn
                 var old: [String: Node] = [:]
                 for c in node.children ?? [] { old[c.name] = c }
+                let wasOpen = Set((node.children ?? []).filter { outline.isItemExpanded($0) }.map { $0.name })
+                let open = openAfter || outline.isItemExpanded(node)
                 node.children = names.map { n in old[n] ?? Node(path: Paths.join(path, n), name: n) }
-                node.listing = false
-                s.tree.reloadItem(node, reloadChildren: true)
+                s.redrawing = true
+                outline.reloadItem(node, reloadChildren: true)
+                if open && !names.isEmpty {
+                    outline.expandItem(node)
+                    for c in node.children ?? [] where wasOpen.contains(c.name) { outline.expandItem(c) }
+                }
+                s.redrawing = false
             }
         }
     }
 
-    @objc private func treeDoubleClicked(_ sender: Any?) {
-        guard let n = tree.item(atRow: tree.clickedRow) as? Node else { return }
+    // MARK: Opening
+
+    @objc private func doubleClicked(_ sender: Any?) {
+        guard let t = sender as? NSOutlineView, let n = t.item(atRow: t.clickedRow) as? Node else { return }
+        if n.dead { NSSound.beep(); return }
         onOpen?(n.path, false)
     }
 
+    // MARK: Outline data (both trees)
+
+    private func rootsOf(_ outlineView: NSOutlineView) -> [Node] {
+        return outlineView === favTree ? favRoots : roots
+    }
+
     func outlineView(_ outlineView: NSOutlineView, numberOfChildrenOfItem item: Any?) -> Int {
-        guard let n = item as? Node else { return roots.count }
-        if n.children == nil { list(n); return 0 }
+        guard let n = item as? Node else { return rootsOf(outlineView).count }
+        if n.children == nil {
+            // Opened for the first time: listed, then opened when the answer is there.
+            if !redrawing { list(n, in: outlineView, openAfter: true) }
+            return 0
+        }
         return n.children?.count ?? 0
     }
 
     func outlineView(_ outlineView: NSOutlineView, child index: Int, ofItem item: Any?) -> Any {
-        guard let n = item as? Node else { return roots[index] }
+        guard let n = item as? Node else { return rootsOf(outlineView)[index] }
         return n.children![index]
     }
 
     func outlineView(_ outlineView: NSOutlineView, isItemExpandable item: Any) -> Bool {
-        guard let n = item as? Node else { return false }
+        guard let n = item as? Node, !n.dead else { return false }
         return n.children == nil || !(n.children!.isEmpty)
     }
 
-    /// Opened again: listed again (folders may have come or gone meanwhile).
+    /// Opened again by the user: listed again (folders may have come or gone meanwhile).
     func outlineViewItemWillExpand(_ notification: Notification) {
-        if let n = notification.userInfo?["NSObject"] as? Node, n.children != nil { list(n) }
+        if redrawing { return }
+        guard let o = notification.object as? NSOutlineView, let n = notification.userInfo?["NSObject"] as? Node,
+            n.children != nil else { return }
+        list(n, in: o, openAfter: false)
     }
 
     func outlineView(_ outlineView: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? {
-        return SidebarRowView()
+        return ThemedRowView()
     }
 
     func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
         guard let n = item as? Node else { return nil }
-        let id = NSUserInterfaceItemIdentifier("comboTree")
+        let id = NSUserInterfaceItemIdentifier("comboFolder")
         let v = (outlineView.makeView(withIdentifier: id, owner: nil) as? ThemedCellView) ?? ThemedCellView.make(identifier: id, withIcon: true)
-        v.secondary = false
+        v.secondary = n.dead
         v.applyTheme()
         v.textField?.stringValue = n.name
+        if n.dead { v.textField?.textColor = ThemeManager.shared.secondaryText }
         v.imageView?.image = folderIcon
-        v.imageView?.alphaValue = 1
-        v.toolTip = n.path
+        v.imageView?.alphaValue = n.dead ? 0.4 : 1
+        v.toolTip = n.dead ? n.path + " (not available: its drive is not connected, or the folder is gone)" : n.path
         return v
     }
 
     func outlineView(_ outlineView: NSOutlineView, pasteboardWriterForItem item: Any) -> NSPasteboardWriting? {
-        guard let n = item as? Node else { return nil }
+        guard let n = item as? Node, !n.isFavorite, !n.dead else { return nil }
         let pi = NSPasteboardItem()
         pi.setString(n.path, forType: ComboSidebar.folderType)
         return pi
     }
 
-    // MARK: Favourites table
+    // MARK: Dropping folders on the favourites
 
-    func numberOfRows(in tableView: NSTableView) -> Int {
-        return tableView === favTable ? favorites.count : 0
-    }
-
-    func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
-        return SidebarRowView()
-    }
-
-    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
-        guard tableView === favTable, row < favorites.count else { return nil }
-        let p = favorites[row]
-        let id = NSUserInterfaceItemIdentifier("comboFav")
-        let v = (tableView.makeView(withIdentifier: id, owner: nil) as? ThemedCellView) ?? ThemedCellView.make(identifier: id, withIcon: true)
-        let off = dead.contains(p)
-        v.secondary = off
-        v.applyTheme()
-        v.textField?.stringValue = p == "/" ? "Computer" : Paths.lastComponent(p)
-        if off { v.textField?.textColor = ThemeManager.shared.secondaryText }
-        v.imageView?.image = folderIcon
-        v.imageView?.alphaValue = off ? 0.4 : 1
-        v.toolTip = off ? p + " (not available: its drive is not connected, or the folder is gone)" : p
-        return v
-    }
-
-    func tableView(_ tableView: NSTableView, validateDrop info: NSDraggingInfo, proposedRow row: Int,
-                   proposedDropOperation dropOperation: NSTableView.DropOperation) -> NSDragOperation {
-        guard tableView === favTable else { return [] }
-        tableView.setDropRow(-1, dropOperation: .on)
+    func outlineView(_ outlineView: NSOutlineView, validateDrop info: NSDraggingInfo, proposedItem item: Any?,
+                     proposedChildIndex index: Int) -> NSDragOperation {
+        guard outlineView === favTree else { return [] }
+        outlineView.setDropItem(nil, dropChildIndex: NSOutlineViewDropOnItemIndex)
         return .copy
     }
 
-    func tableView(_ tableView: NSTableView, acceptDrop info: NSDraggingInfo, row: Int,
-                   dropOperation: NSTableView.DropOperation) -> Bool {
-        guard tableView === favTable else { return false }
+    func outlineView(_ outlineView: NSOutlineView, acceptDrop info: NSDraggingInfo, item: Any?, childIndex index: Int) -> Bool {
+        guard outlineView === favTree else { return false }
         let pb = info.draggingPasteboard
         let fromTree = (pb.pasteboardItems ?? []).compactMap { $0.string(forType: ComboSidebar.folderType) }
         if !fromTree.isEmpty { addFavorites(fromTree); return true }
@@ -376,21 +378,16 @@ final class ComboSidebar: NSObject, NSOutlineViewDataSource, NSOutlineViewDelega
             i.representedObject = path
             menu.addItem(i)
         }
-        if menu === favTable.menu {
-            let r = favTable.clickedRow
-            guard r >= 0, r < favorites.count else { return }
-            let p = favorites[r]
-            if !dead.contains(p) {
-                add("Open in Contact Sheet", #selector(openItem(_:)), p)
-                add("Open in Contact Sheet with All Subfolders", #selector(openRecursiveItem(_:)), p)
-                menu.addItem(NSMenuItem.separator())
-            }
-            add("Remove from Favorites", #selector(removeFavoriteItem(_:)), p)
-        } else if menu === tree.menu {
-            guard let n = tree.item(atRow: tree.clickedRow) as? Node else { return }
+        let t: NSOutlineView = menu === favTree.menu ? favTree : tree
+        guard let n = t.item(atRow: t.clickedRow) as? Node else { return }
+        if !n.dead {
             add("Open in Contact Sheet", #selector(openItem(_:)), n.path)
             add("Open in Contact Sheet with All Subfolders", #selector(openRecursiveItem(_:)), n.path)
             menu.addItem(NSMenuItem.separator())
+        }
+        if n.isFavorite {
+            add("Remove from Favorites", #selector(removeFavoriteItem(_:)), n.path)
+        } else {
             add("Add to Favorites", #selector(addFavoriteItem(_:)), n.path)
         }
     }

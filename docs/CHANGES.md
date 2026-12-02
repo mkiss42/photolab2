@@ -1,5 +1,43 @@
 # Changes
 
+## 1.0.0-alpha.81 — tabs come back without reading; folder sizes on request; combo window fixes and reopening
+
+- Contact Sheet tabs (every window): coming back to a tab shows what it showed when you left it, at once,
+  without reading the folder or the pictures' details again. Then only the folder's own date is checked
+  (one request): files added, removed or renamed in it change that date, and only then is the folder read
+  again. A Subfolders tab is not checked at all. Cmd-R always reads the folder again.
+  - "Auto rescan" in the Contact Sheet bar (off by default): on, coming back to a tab reads its whole
+    folder again in the background, as before.
+  - Stars, colour classes and metadata written meanwhile (here or by another PhotoLab), and files moved
+    or dropped: tabs that kept those folders forget what they kept and read normally.
+  - If something is gone anyway (you star a picture someone else deleted): "This folder changed since it
+    was shown - N items are no longer where PhotoLab shows them. Nothing was changed for them." with a
+    Refresh button. The same for Trash, moves, renames and metadata.
+- Folder sizes (combo inspector, the Info side panel, Get Info): nothing is counted until you click
+  "Calculate" in the Size row - counting goes through every file below the folder, which is a lot of
+  traffic on a share. A count is remembered for the session, with its time and "Count again".
+  (The list view's Size column keeps its own settings.)
+- Combo window:
+  - the tree no longer flickers when a folder is opened (it was listed again and again); it has
+    alternating rows like the list. A folder is listed again only when you open it yourself.
+  - favourites open like the tree (subfolders, double-click to open one in a tab); greyed-out ones can't.
+  - reopens at the next launch with its tabs (each with its Subfolders) and its size; an empty one comes
+    back empty. Contact sheet windows still don't reopen.
+- Photo Self-Test T-PHOTO-96.
+
+Test checklist (5 minutes):
+[ ] 1  Combo window: open a share in the tree, then folders inside it: no flicker; alternating rows.
+[ ] 2  Drag a folder to Favorites: it opens with a triangle; double-click a subfolder: a new tab.
+[ ] 3  Select a folder: Size says "Not counted  Calculate". Click Calculate: it counts; select another
+       folder and come back: the count is still there with its time.
+[ ] 4  Two tabs on two big share folders: switch back and forth - no "reading" and the activity light
+       stays calm; the log says "Listed ... from the tab's memory". From Finder, add a file to the
+       other tab's folder, switch to it: the new file appears. Tick Auto rescan: switching reads again.
+[ ] 5  Tab A on a folder; in Finder (or another Mac) delete a picture of it; star it in tab A: "This
+       folder changed since it was shown" - Refresh shows the folder without it.
+[ ] 6  Quit with a combo window open (two tabs, one with Subfolders): reopen PhotoLab - the combo window
+       comes back with both tabs; a contact sheet window does not.
+
 ## 1.0.0-alpha.80 — the combo window (P13)
 
 - File > New Combo Window (Cmd-Option-N): one window with

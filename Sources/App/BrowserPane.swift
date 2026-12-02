@@ -13,6 +13,15 @@ final class BrowserTab {
     var selection: [String] = []
     /// alpha.80: a contact sheet tab shows its folder with all subfolders (kept per tab).
     var recursive = false
+    /// alpha.81: what the tab showed when it was left (Contact Sheet), shown again without reading.
+    var kept: KeptListing?
+    /// ... and, for a Subfolders tab, the pictures of the whole tree with its status line.
+    var keptRecursive: (entries: [FileEntry], status: String)?
+    /// ... and the stars and details known then.
+    var facts: [String: PhotoFacts]?
+    var factsSig = ""
+
+    func forgetKept() { kept = nil; keptRecursive = nil; facts = nil }
 
     init(path: String) {
         self.path = path
@@ -612,18 +621,24 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
 
     private func observe() {
         let nc = NotificationCenter.default
+        // alpha.81: metadata written by any pane: other tabs' kept stars and details for those files go.
+        observers.append(nc.addObserver(forName: .photoLabKeptStale, object: nil, queue: .main) { [weak self] n in
+            if let files = n.userInfo?["files"] as? [String] { self?.forgetKept(files: files) }
+        })
         list.onDrop = { [weak self] paths, dest, move in self?.dropFiles(paths, into: dest, move: move) }
         list.onMovedAway = { [weak self] in guard let s = self else { return }; s.refreshList(select: []) }
         // Files were dropped somewhere: panes showing a folder that changed reload it (the watcher would
         // too, but it is paused on some network shares).
         // alpha.57: pictures written by a plugin or a face tool - if they are here, just their details are read again.
         observers.append(nc.addObserver(forName: .photoLabFilesWritten, object: nil, queue: .main) { [weak self] n in
+            if let files = n.userInfo?["files"] as? [String] { self?.forgetKept(files: files) }
             guard let s = self, !s.list.resultsMode, let files = n.userInfo?["files"] as? [String] else { return }
             let here = s.currentPath
             let mine = files.filter { Paths.parent($0) == here || (s.recursiveRoot != nil && Paths.isInside($0, root: here)) }
             if !mine.isEmpty { s.refreshFacts(files: mine) }
         })
         observers.append(nc.addObserver(forName: .findFoldersChanged, object: nil, queue: .main) { [weak self] n in
+            self?.forgetKept(folders: (n.userInfo?["folders"] as? [String] ?? []) + [n.userInfo?["into"] as? String].compactMap { $0 })
             guard let s = self, (n.object as? BrowserPane) !== s else { return }
             // alpha.41: Photography mode with Subfolders on - items moved into its tree: read the tree again
             // (moved-out items already left the view at once).
@@ -640,6 +655,7 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
         })
         // alpha.31: moved items leave the pane that shows them at once (its reload follows).
         observers.append(nc.addObserver(forName: .findItemsMoved, object: nil, queue: .main) { [weak self] n in
+            if let paths = n.userInfo?["paths"] as? [String] { self?.forgetKept(files: paths) }
             guard let s = self, let paths = n.userInfo?["paths"] as? [String] else { return }
             // The stars and labels already read stay (they are kept per picture) - not read again.
             let before = s.keepFactsOnReload
@@ -712,7 +728,37 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
 
     func saveTabState() {
         guard active < tabs.count else { return }
-        tabs[active].selection = list.resultsMode ? [] : list.selectedPaths()
+        let t = tabs[active]
+        t.selection = list.resultsMode ? [] : list.selectedPaths()
+        // alpha.81: the Contact Sheet keeps what it shows, so coming back reads nothing.
+        t.forgetKept()
+        guard viewMode == "photo", ftpBrowser == nil, !isEmptySheet else { return }
+        if let root = recursiveRoot {
+            if isContactSheet && t.recursive && root == t.path && list.resultsMode && !list.loading {
+                t.keptRecursive = (list.rootEntries, searchStatus)
+                t.kept = KeptListing(path: t.path, result: FolderReadResult(), stamp: nil)
+            }
+        } else if let k = list.keptListing, k.path == t.path {
+            t.kept = k
+        }
+        if t.kept != nil {
+            t.facts = photoFacts
+            t.factsSig = photoFactsFolder
+        }
+    }
+
+    /// alpha.81: a Subfolders tab coming back - its tree's pictures shown again (set by showTab).
+    var pendingRecursiveRestore: (entries: [FileEntry], status: String, facts: [String: PhotoFacts], sig: String)?
+
+    /// alpha.81: files or folders changed (here, by another pane or Mac): tabs not shown now that kept them
+    /// forget what they kept (read normally when they come back).
+    func forgetKept(files: [String] = [], folders: [String] = []) {
+        let places = Set(files.map { Paths.parent($0) } + folders)
+        if places.isEmpty { return }
+        for (i, t) in tabs.enumerated() where i != active && t.kept != nil {
+            let deep = t.keptRecursive != nil
+            if places.contains(where: { $0 == t.path || (deep && Paths.isInside($0, root: t.path)) }) { t.forgetKept() }
+        }
     }
 
     private func showTab(_ i: Int, select: [String]) {
@@ -722,7 +768,29 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
         endSearchUI(reload: false)
         // alpha.80: contact sheet tabs keep their own "with all subfolders".
         if isContactSheet { setContactSheetRecursive(t.recursive, folderShown: false) }
-        list.load(t.path, selectPaths: select.isEmpty ? t.selection : select.map { Paths.join(t.path, $0) }, showHidden: Prefs.showHidden)
+        let sel = select.isEmpty ? t.selection : select.map { Paths.join(t.path, $0) }
+        // alpha.81: what the tab kept is shown again without reading; then only the folder's date is checked
+        // (Auto rescan: the whole folder). A Subfolders tab is not checked (Cmd-R reads its tree again).
+        var kept: KeptListing? = nil
+        var check = KeptCheck.full
+        if viewMode == "photo", ftpBrowser == nil, let k = t.kept, k.path == t.path {
+            if let r = t.keptRecursive {
+                if isContactSheet && t.recursive && !Prefs.autoRescan {
+                    kept = k
+                    check = .none
+                    pendingRecursiveRestore = (r.entries, r.status, t.facts ?? [:], t.factsSig)
+                }
+            } else if !(isContactSheet && t.recursive) {
+                kept = k
+                check = Prefs.autoRescan ? .full : .stamp
+            }
+        }
+        if kept != nil {
+            photoFacts = t.facts ?? [:]
+            photoFactsFolder = t.factsSig
+        }
+        t.forgetKept()
+        list.load(t.path, selectPaths: sel, showHidden: Prefs.showHidden, kept: kept, check: check)
         showLoadingSoon()
         pathBar.setPath(t.path)
         csPathField.stringValue = t.path == BrowserPane.emptySheet ? "" : t.path
@@ -755,7 +823,8 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
 
     /// This pane as saved for the next start of Find.
     func savedState(size: Double) -> SavedPane {
-        return SavedPane(tabs: tabs.map { SavedTab(path: $0.path) }, active: active, viewMode: viewMode, size: size)
+        return SavedPane(tabs: tabs.map { SavedTab(path: $0.path, recursive: isContactSheet && $0.recursive ? true : nil) },
+                         active: active, viewMode: viewMode, size: size)
     }
 
     /// Put back saved tabs. The pane was made showing the active tab's folder, so nothing is read twice.
@@ -765,6 +834,15 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
         tabs = paths.enumerated().map { i, p in (i == a && current?.path == p) ? current! : BrowserTab(path: p) }
         active = a
         if tabs[a].path != current?.path { showTab(a, select: []) } else { updateTabBar(); updateNavButtons() }
+    }
+
+    /// alpha.81: a reopened combo window's tabs get their Subfolders back (the active one applied now).
+    func restoreRecursive(_ flags: [Bool]) {
+        guard isContactSheet, flags.count == tabs.count else { return }
+        for (t, f) in zip(tabs, flags) { t.recursive = f }
+        if active < tabs.count && tabs[active].recursive && !isEmptySheet {
+            showContactSheet(currentPath, select: [], newTab: false, recursive: true)
+        }
     }
 
     /// Put back a saved view mode without changing the default for new windows.

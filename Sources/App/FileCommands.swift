@@ -83,6 +83,27 @@ extension BrowserPane {
     func showReport(_ title: String, _ r: BatchReport) {
         for l in r.summaryLines { App.log.info("\(title): \(l)") }
         if r.failed.isEmpty && r.notes.isEmpty && !r.cancelled { return }
+        // alpha.81 (user): items that are gone mean the folder changed since it was shown (the tab kept its
+        // listing, or someone else moved them): say so, and offer to read it again.
+        let gone = r.failed.filter { f in
+            switch f.error {
+            case .notFound: return true
+            case .system(_, let code, _): return code == ENOENT
+            default: return false
+            }
+        }
+        if !gone.isEmpty {
+            App.log.warn("W-STALE-1 \(gone.count) item(s) gone since the folder was shown (\(title))")
+            let a = ThemedAlert()
+            a.messageText = "This folder changed since it was shown"
+            var info = "\(gone.count == 1 ? "1 item is" : "\(gone.count) items are") no longer where PhotoLab shows \(gone.count == 1 ? "it" : "them") (moved, renamed or removed elsewhere). Nothing was changed for \(gone.count == 1 ? "it" : "them")."
+            if gone.count < r.failed.count || !r.notes.isEmpty { info += "\n\n" + r.dialogSummary }
+            a.informativeText = info
+            a.addButton(withTitle: "Refresh")
+            a.addButton(withTitle: "OK")
+            if a.runModal() == .alertFirstButtonReturn { refresh(nil) }
+            return
+        }
         // alpha.40 (user): a summary, not the whole list (the dialog grew past the screen; the full list is in the log).
         showMessage(title, r.dialogSummary, style: r.failed.isEmpty ? .informational : .warning)
     }

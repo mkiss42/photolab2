@@ -93,6 +93,13 @@ final class PhotoSelfTest {
                 && ComboPlaces.isPackage("Catalog.lrdata") && ComboPlaces.isPackage("PhotoLab.app") && !ComboPlaces.isPackage("Job 2026.12")
                 && ComboPlaces.defaultFractions == [0.15, 0.70, 0.15],
               "\(favs)")
+        // alpha.81: combo windows are saved for next time with each tab's Subfolders; older files still read.
+        let oldTab = try? JSONDecoder().decode(SavedTab.self, from: Data("{\"path\":\"/Volumes/Share/Job\"}".utf8))
+        let newTab = SavedTab(path: "/Volumes/Share/Job", recursive: true)
+        let back = (try? JSONEncoder().encode(newTab)).flatMap { try? JSONDecoder().decode(SavedTab.self, from: $0) }
+        check("T-PHOTO-96", "saved windows: a tab's Subfolders and a combo window survive saving; files without them still read",
+              oldTab?.path == "/Volumes/Share/Job" && oldTab?.recursive == nil && back == newTab && back?.recursive == true,
+              "\(String(describing: oldTab)) \(String(describing: back))")
         let ownJPEG = ImageMeta.preview(path: jpg, maxPixels: 64, way: .own) != nil
         let ownText = ImageMeta.preview(path: txt, maxPixels: 64, way: .own)
         check("T-PHOTO-93", "thumbnail lanes: pictures/PDF fast, Quick Look types slow, no Quick Look for big Photoshop files or on the fast lane; background order from the screen; failures remembered",

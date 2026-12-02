@@ -548,7 +548,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSSpl
     /// Everything about this window that is put back at the next start (not the display or desktop:
     /// the app delegate adds those).
     func savedState() -> SavedWindow? {
-        guard let w = window, !isContactSheet else { return nil }   // contact sheets keep only their size
+        // Contact sheet windows keep only their size; alpha.81 (user): combo windows are reopened.
+        guard let w = window, !isContactSheet || isCombo else { return nil }
         let vertical = paneSplit.isVertical
         let ps = panes.map { $0.savedState(size: Double(vertical ? $0.view.frame.width : $0.view.frame.height)) }
         let f = w.frame
@@ -556,7 +557,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSSpl
                            display: nil, displayFrame: nil, space: nil,
                            sidebarCollapsed: sidebarCollapsed, sidebarWidth: Double(sidebarCollapsed ? lastSidebarWidth : sidebarPane.frame.width),
                            inspector: inspectorShown, stacked: preferStacked, panes: ps,
-                           focused: panes.index(where: { $0 === focusedPane }) ?? 0, minimized: w.isMiniaturized, shares: nil)
+                           focused: panes.index(where: { $0 === focusedPane }) ?? 0, minimized: w.isMiniaturized, shares: nil,
+                           combo: isCombo ? true : nil)
     }
 
     /// Show or hide the Info panel without changing the window size (used when reopening: the saved
@@ -572,6 +574,15 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSSpl
     /// Put back panes, tabs, view modes, sidebar, Info panel and pane sizes. The window already has its
     /// frame and its first pane (showing `paths(0)`'s active folder). `paths(i)` gives pane i's usable folders.
     func restore(_ s: SavedWindow, paths: (Int) -> [String]) {
+        // alpha.81: a combo window - its tabs (with Subfolders); its columns keep their own remembered sizes.
+        if isCombo {
+            guard let sp = s.panes.first else { return }
+            let ps = paths(0)
+            guard !ps.isEmpty else { return }
+            pane.restoreTabs(ps, active: max(0, min(sp.active, ps.count - 1)))
+            if sp.tabs.count == ps.count { pane.restoreRecursive(sp.tabs.map { $0.recursive == true }) }
+            return
+        }
         setInspectorShown(s.inspector)
         // Sidebar
         if s.sidebarCollapsed {

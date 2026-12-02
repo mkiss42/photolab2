@@ -8,6 +8,13 @@
 
 import AppKit
 
+extension Notification.Name {
+    /// alpha.81: pictures written - tabs that kept them (not shown now) forget what they kept.
+    static let photoLabKeptStale = Notification.Name("PhotoLabKeptStale")
+    /// alpha.81: Auto rescan switched (every Contact Sheet bar shows it).
+    static let photoLabAutoRescanChanged = Notification.Name("PhotoLabAutoRescanChanged")
+}
+
 final class BackgroundMetaWriter {
     static let shared = BackgroundMetaWriter()
     /// The one queue for all metadata writes (background and with a progress sheet).
@@ -52,6 +59,8 @@ final class BackgroundMetaWriter {
                 for j in jobs { j.pane?.metadataWriting(-j.items.count) }
                 let written = jobs.flatMap { $0.items.map { $0.image } }
                 PhotoFactsStore.shared.forget(written + r.done.flatMap { [$0.from, $0.to] })
+                // alpha.81: tabs not shown now forget what they kept of these pictures.
+                NotificationCenter.default.post(name: .photoLabKeptStale, object: nil, userInfo: ["files": written + r.done.map { $0.to }])
                 MetaPending.shared.remove(written)
                 // Undo and the report on the pane the last change came from; the others just read again.
                 var seen = Set<ObjectIdentifier>()

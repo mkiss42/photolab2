@@ -522,7 +522,11 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
     /// The selection a load in progress will make (a reload started meanwhile keeps it).
     private var pendingSelect: [String] = []
 
-    func load(_ newPath: String, selectPaths: [String], showHidden: Bool) {
+    /// alpha.81 (user: coming back to a tab read the folder again): `kept` is what the tab showed when it
+    /// was left - shown at once, nothing read; then `check` says how it is checked: .stamp = only the
+    /// folder's own date (one request; files added, removed or renamed change it), .full = the whole folder
+    /// read again in the background (Auto rescan), .none = not at all (Cmd-R does it).
+    func load(_ newPath: String, selectPaths: [String], showHidden: Bool, kept: KeptListing? = nil, check: KeptCheck = .full) {
         if newPath != path { wantSelected = []; pendingSelect = [] }
         // alpha.80 (P13): the combo window's empty contact sheet - nothing to read or watch.
         if newPath == BrowserPane.emptySheet {
@@ -579,14 +583,31 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
         let useCache = !samePath && ListingCache.lifetime > 0 && VolumeRegistry.shared.treatAsNetwork(newPath)
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             guard let me = self else { return }
-            let folderInfo: StatInfo? = nil
+            if let k = kept {
+                let nodes = me.sortedNodes(k.result.entries, parent: nil, sort: sort)
+                DispatchQueue.main.async {
+                    guard me.token == myToken else { return }
+                    me.finishLoad(newPath, r: k.result, nodes: nodes, ms: 0, samePath: samePath, keepSelection: keepSelection,
+                                  selectPaths: selectPaths, stamp: k.stamp)
+                    Log.shared?.info("Listed \(newPath) from the tab's memory (\(nodes.count) items); check: \(check)")
+                    switch check {
+                    case .none: break
+                    case .full: me.revalidate(newPath, cached: k.result, token: myToken, includeHidden: showHidden, sort: sort, wantAdded: wantAdded)
+                    case .stamp: me.checkStamp(newPath, kept: k, token: myToken, includeHidden: showHidden, sort: sort, wantAdded: wantAdded)
+                    }
+                }
+                return
+            }
+            // alpha.81: the folder's own date, taken before reading (a change during the read is seen next time).
+            var se: Int32 = 0
+            let folderInfo: StatInfo? = Sys.statInfo(newPath, &se)
             if useCache, let cached = ListingCache.shared.peek(newPath, includeHidden: showHidden) {
                 // Shown at once from memory (no request to the server); then read again in the background.
                 let nodes = me.sortedNodes(cached.entries, parent: nil, sort: sort)
                 Log.shared?.debug("Listing of \(newPath) shown from memory (\(nodes.count) items); checking the server in the background")
                 DispatchQueue.main.async {
                     guard me.token == myToken else { return }
-                    me.finishLoad(newPath, r: cached, nodes: nodes, ms: 0, samePath: samePath, keepSelection: keepSelection, selectPaths: selectPaths)
+                    me.finishLoad(newPath, r: cached, nodes: nodes, ms: 0, samePath: samePath, keepSelection: keepSelection, selectPaths: selectPaths, stamp: nil)
                     me.revalidate(newPath, cached: cached, token: myToken, includeHidden: showHidden, sort: sort, wantAdded: wantAdded)
                 }
                 return
@@ -617,14 +638,45 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
             }
             DispatchQueue.main.async {
                 guard me.token == myToken else { return }
-                me.finishLoad(newPath, r: r, nodes: nodes, ms: ms, samePath: samePath, keepSelection: keepSelection, selectPaths: selectPaths)
+                me.finishLoad(newPath, r: r, nodes: nodes, ms: ms, samePath: samePath, keepSelection: keepSelection, selectPaths: selectPaths, stamp: folderInfo)
+            }
+        }
+    }
+
+    /// alpha.81: the folder's date (+ inode) when its listing shown now was read; nil when not known.
+    private(set) var folderStamp: StatInfo?
+
+    /// What a tab keeps when it is left (Contact Sheet): the listing shown, nothing for search results.
+    var keptListing: KeptListing? {
+        guard !resultsMode, !loading, !path.isEmpty, result.folderError == nil, !result.cancelled else { return nil }
+        var r = result
+        r.entries = rootEntries          // as shown now (items moved away already left)
+        return KeptListing(path: path, result: r, stamp: folderStamp)
+    }
+
+    /// alpha.81: a tab came back - one request for the folder's own date; the folder is read again only
+    /// when it changed (or its date was not known).
+    private func checkStamp(_ p: String, kept: KeptListing, token myToken: Int, includeHidden: Bool, sort: SortSpec, wantAdded: Bool) {
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            guard let me = self, me.currentToken.value == myToken else { return }
+            var e: Int32 = 0
+            let now = Sys.statInfo(p, &e)
+            if let old = kept.stamp, let n = now, n.modified == old.modified, n.inode == old.inode {
+                Log.shared?.debug("Tab check of \(p): folder date unchanged - not read again")
+                return
+            }
+            Log.shared?.info("Tab check of \(p): the folder changed - read again")
+            DispatchQueue.main.async {
+                guard me.token == myToken else { return }
+                me.revalidate(p, cached: kept.result, token: myToken, includeHidden: includeHidden, sort: sort, wantAdded: wantAdded)
             }
         }
     }
 
     private func finishLoad(_ newPath: String, r: FolderReadResult, nodes: [FileNode], ms: Int, samePath: Bool,
-                            keepSelection: [String], selectPaths: [String]) {
+                            keepSelection: [String], selectPaths: [String], stamp: StatInfo?) {
         let me = self
+        me.folderStamp = stamp
         let firstVisible = samePath ? me.table.rows(in: me.table.visibleRect).location : 0
         me.result = r
         me.retire(me.roots)
@@ -668,11 +720,13 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
             defer { DispatchQueue.main.async { [weak self] in self?.onBackgroundCheck?(false) } }
             guard let me = self, me.currentToken.value == myToken else { return }
             let started = Date()
-            let fresh = DirectoryReader.read(p, includeHidden: includeHidden, addedDate: wantAdded ? { x in DateAdded.get(x) } : nil)
             var e: Int32 = 0
-            if let fi = Sys.statInfo(p, &e) { ListingCache.shared.put(p, includeHidden: includeHidden, folderInfo: fi, result: fresh) }
+            let fi = Sys.statInfo(p, &e)          // alpha.81: before reading (see load)
+            let fresh = DirectoryReader.read(p, includeHidden: includeHidden, addedDate: wantAdded ? { x in DateAdded.get(x) } : nil)
+            if let fi = fi, VolumeRegistry.shared.treatAsNetwork(p) { ListingCache.shared.put(p, includeHidden: includeHidden, folderInfo: fi, result: fresh) }
             if ListingCache.sameListing(fresh, cached) {
                 Log.shared?.debug("Background check of \(p): unchanged")
+                DispatchQueue.main.async { if me.token == myToken && me.path == p { me.folderStamp = fi } }
                 return
             }
             let nodes = me.sortedNodes(fresh.entries, parent: nil, sort: sort)
@@ -680,7 +734,7 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
             DispatchQueue.main.async {
                 guard me.token == myToken, me.path == p else { return }
                 Log.shared?.info("Background check of \(p): changed on the server, list updated")
-                me.finishLoad(p, r: fresh, nodes: nodes, ms: ms, samePath: true, keepSelection: me.selectedPaths(), selectPaths: [])
+                me.finishLoad(p, r: fresh, nodes: nodes, ms: ms, samePath: true, keepSelection: me.selectedPaths(), selectPaths: [], stamp: fi)
             }
         }
     }
@@ -1778,6 +1832,19 @@ final class AtomicInt {
             lock.unlock()
         }
     }
+}
+
+/// alpha.81: what a tab keeps of its listing when it is left (FileListController.keptListing).
+struct KeptListing {
+    let path: String
+    let result: FolderReadResult
+    let stamp: StatInfo?
+}
+
+/// How a kept listing is checked when its tab comes back.
+enum KeptCheck: CustomStringConvertible {
+    case none, stamp, full
+    var description: String { switch self { case .none: return "none"; case .stamp: return "folder date"; case .full: return "full read" } }
 }
 
 /// alpha.80: the empty contact sheet of a combo window (BrowserPane.emptySheet): lists nothing.

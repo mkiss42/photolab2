@@ -5,7 +5,7 @@
 
 import AppKit
 
-final class InspectorController: NSObject {
+final class InspectorController: NSObject, NSTextViewDelegate {
     static let width: CGFloat = 300
 
     let view = InspectorPane()
@@ -54,8 +54,17 @@ final class InspectorController: NSObject {
     /// Get Info windows count a folder's size; the side panel doesn't (it changes with every click).
     /// alpha.72 (user): the side panel shows folder sizes too (counted in the background, stopped when the
     /// selection changes; only the folder's own drive - never into other drives or shares).
+    /// alpha.81 (user: counting took long and read the whole tree over the network): folders are counted
+    /// only when the Size row's "Calculate" is clicked - in the side panels and Get Info alike. A result is
+    /// remembered for the session (per folder) with "Count again".
     var countsFolderSizes = true
     private let previewHeight: CGFloat
+    /// The link shown after the Size value ("Calculate" / "Count again"), nil for none.
+    private var sizeLink: String?
+    /// What "Calculate" counts now: the folder shown, or the folders of a selection with the files' total.
+    private var sizeJob: (dirs: [String], bytes: Int64, files: Int, single: Bool)?
+    private static var sizeMemo: [String: String] = [:]
+    private static let sizeURL = "photolab-size:count"
 
     init(previewHeight: CGFloat = 190) {
         self.previewHeight = previewHeight
@@ -76,6 +85,7 @@ final class InspectorController: NSObject {
         textView.isHorizontallyResizable = false
         textView.autoresizingMask = [.width]
         textView.textContainer?.widthTracksTextView = true
+        textView.delegate = self
         scroll.documentView = textView
         scroll.hasVerticalScroller = true
         scroll.drawsBackground = false
@@ -129,6 +139,8 @@ final class InspectorController: NSObject {
         view.leftLine = tm.separator
         if glass == nil { glass = GlassBacking(in: view) }
         glass?.apply(base: tm.sidebar, leftLine: tm.separator)
+        textView.linkTextAttributes = [.foregroundColor: tm.accent, .underlineStyle: NSUnderlineStyle.single.rawValue,
+                                       .cursor: NSCursor.pointingHand]
         copyButton.applyTheme("Copy Info")
         exifButton.applyTheme("All Metadata (ExifTool)")
         render()
@@ -152,6 +164,8 @@ final class InspectorController: NSObject {
     func clear() {
         pending?.cancel()
         generation += 1
+        sizeLink = nil
+        sizeJob = nil
         sections = []
         image = nil
         shownPath = nil
@@ -188,7 +202,7 @@ final class InspectorController: NSObject {
         let files = entries.count - folders
         s.add("Items", "\(entries.count) (\(files) file\(files == 1 ? "" : "s"), \(folders) folder\(folders == 1 ? "" : "s"))")
         let bytes = entries.filter { $0.size > 0 && $0.kind != .directory }.reduce(Int64(0)) { $0 + $1.size }
-        s.add("Size", Listing.sizeText(bytes) + (folders > 0 && countsFolderSizes ? " + folders " + InspectorController.pending : (folders > 0 ? " (folders not counted)" : "")))
+        s.add("Size", Listing.sizeText(bytes) + (folders > 0 ? " + folders (not counted)" : ""))
         var kinds: [String: Int] = [:]
         for e in entries { kinds[PhotoFormats.family(e.name) ?? KindCache.shared.kind(e), default: 0] += 1 }
         for (k, n) in kinds.sorted(by: { $0.value > $1.value }).prefix(8) { s.add(k, "\(n)") }
@@ -196,22 +210,51 @@ final class InspectorController: NSObject {
         if photos > 0 { s.add("Photos", "\(photos) (Space shows them in Quick Look)") }
         sections = [s]
         image = IconCache.shared.largeIcon(forMany: entries)
-        render()
-        // alpha.72: the folders in the selection are counted too (background, stopped on a new selection).
+        // alpha.72 / alpha.81: the folders in the selection are counted on "Calculate" only.
         let dirs = entries.filter { $0.kind == .directory }.map { $0.path }
-        if dirs.isEmpty || !countsFolderSizes { return }
+        sizeJob = dirs.isEmpty || !countsFolderSizes ? nil : (dirs, bytes, files, false)
+        sizeLink = sizeJob == nil ? nil : "Calculate"
+        render()
+    }
+
+    /// alpha.81: "Calculate" / "Count again" clicked in the Size row.
+    func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
+        guard (link as? String) == InspectorController.sizeURL || (link as? URL)?.absoluteString == InspectorController.sizeURL,
+            let job = sizeJob else { return false }
+        countSizes(job)
+        return true
+    }
+
+    /// Counts the folders (background, stopped by a new selection), only on their own drive (FolderSize).
+    private func countSizes(_ job: (dirs: [String], bytes: Int64, files: Int, single: Bool)) {
+        guard !sections.isEmpty, let i = sections[0].rows.firstIndex(where: { $0.0 == "Size" }) else { return }
+        sizeLink = nil
+        sections[0].rows[i] = ("Size", InspectorController.pending)
+        render()
         let gen = generation, flag = latest
+        let started = Date()
         work.async { [weak self] in
-            var total = bytes, nFiles = files, unread = 0
-            for d in dirs {
+            var total = job.bytes, nFiles = job.files, nFolders = 0, unread = 0
+            for d in job.dirs {
                 let r = FolderSize.compute(d, isCancelled: { flag.value != gen })
                 if r.cancelled { return }
-                total += r.bytes; nFiles += r.files; unread += r.unreadable
+                total += r.bytes; nFiles += r.files; nFolders += r.folders; unread += r.unreadable
             }
             DispatchQueue.main.async {
-                guard let s = self, s.generation == gen, s.shownPath == nil, !s.sections.isEmpty,
+                guard let s = self, s.generation == gen, !s.sections.isEmpty,
                     let i = s.sections[0].rows.firstIndex(where: { $0.0 == "Size" }) else { return }
-                s.sections[0].rows[i] = ("Size", "\(Listing.sizeText(total)) for \(nFiles) file\(nFiles == 1 ? "" : "s")" + (unread > 0 ? " (\(unread) could not be read)" : ""))
+                var t = "\(Listing.sizeText(total)) for \(nFiles) file\(nFiles == 1 ? "" : "s")"
+                if job.single { t += " in \(nFolders) folder\(nFolders == 1 ? "" : "s")" }
+                if unread > 0 { t += " (\(unread) could not be read)" }
+                if job.single, let p = job.dirs.first {
+                    let f = DateFormatter()
+                    f.timeStyle = .short
+                    f.dateStyle = .none
+                    t += " - counted \(f.string(from: started))"
+                    InspectorController.sizeMemo[p] = t
+                }
+                s.sections[0].rows[i] = ("Size", t)
+                s.sizeLink = "Count again"
                 s.render()
             }
         }
@@ -221,8 +264,16 @@ final class InspectorController: NSObject {
         shownPath = e.path
         shownEntry = e
         sections = [InspectorController.generalSection(e)]
-        if countsFolderSizes && e.kind == .directory && !sections.isEmpty && !sections[0].rows.contains(where: { $0.0 == "Size" }) {
-            sections[0].rows.insert(("Size", InspectorController.pending), at: min(3, sections[0].rows.count))
+        sizeLink = nil
+        sizeJob = nil
+        if countsFolderSizes && e.kind == .directory && !sections.isEmpty {
+            // alpha.81: counted on "Calculate" only; a count made earlier this session is shown with its time.
+            let memo = InspectorController.sizeMemo[e.path]
+            let row = ("Size", memo ?? "Not counted")
+            if let i = sections[0].rows.firstIndex(where: { $0.0 == "Size" }) { sections[0].rows[i] = row }
+            else { sections[0].rows.insert(row, at: min(3, sections[0].rows.count)) }
+            sizeJob = ([e.path], 0, 0, true)
+            sizeLink = memo == nil ? "Calculate" : "Count again"
         }
         image = InspectorController.thumbCache.object(forKey: NSString(string: thumbKey(e))) ?? IconCache.shared.largeIcon(for: e)
         render()
@@ -230,7 +281,6 @@ final class InspectorController: NSObject {
         let wantsThumb = e.kind == .file && InspectorController.thumbCache.object(forKey: NSString(string: thumbKey(e))) == nil
         let path = e.path
         let flag = latest
-        let countFolder = countsFolderSizes && e.kind == .directory
         work.async { [weak self] in
             if flag.value != gen { return }
             let d = InspectorController.details(for: e, stillWanted: { flag.value == gen })
@@ -239,17 +289,6 @@ final class InspectorController: NSObject {
                 if !s.sections.isEmpty { s.sections[0].rows += d.general }
                 s.sections += d.sections
                 s.render()
-            }
-            if countFolder && flag.value == gen {
-                let r = FolderSize.compute(path, isCancelled: { flag.value != gen })
-                DispatchQueue.main.async {
-                    guard let s = self, s.generation == gen, s.shownPath == path, !r.cancelled, !s.sections.isEmpty else { return }
-                    var t = "\(Listing.sizeText(r.bytes)) for \(r.files) file\(r.files == 1 ? "" : "s") in \(r.folders) folder\(r.folders == 1 ? "" : "s")"
-                    if r.unreadable > 0 { t += " (\(r.unreadable) could not be read)" }
-                    if let i = s.sections[0].rows.firstIndex(where: { $0.0 == "Size" }) { s.sections[0].rows[i] = ("Size", t) }
-                    else { s.sections[0].rows.insert(("Size", t), at: min(3, s.sections[0].rows.count)) }
-                    s.render()
-                }
             }
             if wantsThumb && flag.value == gen {
                 let img = ImageMeta.thumbnail(path: path, maxPixels: 512)
@@ -412,6 +451,13 @@ final class InspectorController: NSObject {
                                           attributes: [AttrKey.font: tm.font, AttrKey.foregroundColor: tm.text, AttrKey.paragraphStyle: titlePara]))
             for (k, v) in sec.rows {
                 out.append(NSAttributedString(string: k + "\t", attributes: [AttrKey.font: tm.smallFont, AttrKey.foregroundColor: tm.secondaryText, AttrKey.paragraphStyle: para]))
+                if k == "Size", let link = sizeLink, sec.title == sections.first?.title {
+                    out.append(NSAttributedString(string: v + "  ", attributes: [AttrKey.font: tm.smallFont, AttrKey.foregroundColor: tm.text, AttrKey.paragraphStyle: para]))
+                    out.append(NSAttributedString(string: link, attributes: [AttrKey.font: tm.smallFont, AttrKey.paragraphStyle: para,
+                                                                             AttrKey.link: InspectorController.sizeURL]))
+                    out.append(NSAttributedString(string: "\n", attributes: [AttrKey.font: tm.smallFont, AttrKey.paragraphStyle: para]))
+                    continue
+                }
                 out.append(NSAttributedString(string: v + "\n", attributes: [AttrKey.font: tm.smallFont, AttrKey.foregroundColor: tm.text, AttrKey.paragraphStyle: para]))
             }
         }

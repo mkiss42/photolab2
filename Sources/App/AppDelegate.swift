@@ -473,12 +473,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         for sw in saved.reversed() {
             let paths: (Int) -> [String] = { i in
                 guard i < sw.panes.count else { return [] }
-                return sw.panes[i].tabs.map { SessionFit.usablePath($0.path, exists: exists, isNetwork: isNetwork, home: home) }
+                // alpha.81: a combo window's empty contact sheet stays empty.
+                return sw.panes[i].tabs.map { $0.path == BrowserPane.emptySheet ? $0.path
+                    : SessionFit.usablePath($0.path, exists: exists, isNetwork: isNetwork, home: home) }
             }
             let first = paths(0)
             guard !first.isEmpty else { continue }
             let a0 = max(0, min(sw.panes[0].active, first.count - 1))
-            let c = BrowserWindowController(path: first[a0])
+            let c = BrowserWindowController(path: first[a0], combo: sw.combo == true)
             c.onClose = { [weak self] ctrl in
                 guard let s = self else { return }
                 if let w = ctrl.window { WindowPlacementManager.shared.forget(w) }

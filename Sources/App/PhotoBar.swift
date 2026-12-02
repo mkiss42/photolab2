@@ -37,6 +37,9 @@ final class PhotoBar: FillView, NSTextFieldDelegate {
     /// Include subfolders on/off (0.16).
     var onSubfolders: ((Bool) -> Void)?
     private let subfoldersButton = NSButton(checkboxWithTitle: "Subfolders", target: nil, action: nil)
+    /// alpha.81 (user): read the whole folder again when coming back to a tab (off: only its date is checked).
+    private let rescanButton = NSButton(checkboxWithTitle: "Auto rescan", target: nil, action: nil)
+    private var rescanObserver: NSObjectProtocol?
     private let rateMenu = NSPopUpButton(frame: .zero, pullsDown: true)
     /// alpha.35 (user): sort order of Photography mode (its own, as in Photo Mechanic).
     private let sortMenu = NSPopUpButton(frame: .zero, pullsDown: true)
@@ -126,12 +129,21 @@ final class PhotoBar: FillView, NSTextFieldDelegate {
         subfoldersButton.controlSize = .small
         subfoldersButton.font = NSFont.systemFont(ofSize: 11)
         subfoldersButton.toolTip = "Show the pictures of all folders inside this one too, in one grid (each caption names its folder)"
+        rescanButton.target = self
+        rescanButton.action = #selector(rescanClicked(_:))
+        rescanButton.controlSize = .small
+        rescanButton.font = NSFont.systemFont(ofSize: 11)
+        rescanButton.state = Prefs.autoRescan ? .on : .off
+        rescanButton.toolTip = "On: coming back to a tab reads its whole folder again in the background. Off (less network traffic): only the folder's date is checked - files added, removed or renamed still show; a Subfolders tab is not checked. Cmd-R always reads the folder again."
+        rescanObserver = NotificationCenter.default.addObserver(forName: .photoLabAutoRescanChanged, object: nil, queue: .main) { [weak self] _ in
+            self?.rescanButton.state = Prefs.autoRescan ? .on : .off
+        }
         sortMenu.bezelStyle = .texturedRounded
         sortMenu.controlSize = .small
         sortMenu.font = NSFont.systemFont(ofSize: 11)
         sortMenu.toolTip = "Sort the pictures (Contact Sheet has its own order; the list view keeps its own)"
         refreshSortMenu()
-        filterViews = [sortMenu, subfoldersButton, formatPopup, stars, dots, textField, rateMenu, template, meta, sheet, compare]
+        filterViews = [sortMenu, subfoldersButton, rescanButton, formatPopup, stars, dots, textField, rateMenu, template, meta, sheet, compare]
         status.lineBreakMode = .byTruncatingTail
         items = [sizeSlider] + filterViews + [status]
         for v in items {
@@ -303,6 +315,9 @@ final class PhotoBar: FillView, NSTextFieldDelegate {
     @objc private func rate(_ sender: NSMenuItem) { onRate?(sender.tag) }
     @objc private func colorClass(_ sender: NSMenuItem) { onColorClass?(sender.tag - 100) }
     @objc private func subfoldersClicked(_ sender: NSButton) { onSubfolders?(sender.state == .on) }
+    @objc private func rescanClicked(_ sender: NSButton) { Prefs.autoRescan = sender.state == .on }
+
+    deinit { if let o = rescanObserver { NotificationCenter.default.removeObserver(o) } }
     func setSubfolders(_ on: Bool) { subfoldersButton.state = on ? .on : .off }
 
     /// Colour-class names and colours changed in Settings: update the menu.

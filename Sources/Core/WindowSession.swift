@@ -8,6 +8,8 @@ import Foundation
 
 struct SavedTab: Codable, Equatable {
     var path: String
+    /// alpha.81: a combo window's tab showing all subfolders (nil = no; older files have none).
+    var recursive: Bool? = nil
 }
 
 struct SavedPane: Codable, Equatable {
@@ -35,6 +37,8 @@ struct SavedWindow: Codable, Equatable {
     var minimized: Bool
     /// Network shares its tabs were on: share folder -> address to reconnect it (0.13).
     var shares: [String: String]? = nil
+    /// alpha.81 (user): a combo window - reopened as one (its columns keep their own sizes); nil = ordinary.
+    var combo: Bool? = nil
 }
 
 struct WindowSessionFile: Codable {

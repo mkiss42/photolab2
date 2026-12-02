@@ -796,6 +796,26 @@ extension BrowserPane {
 
     /// After a folder has loaded (or the view mode changed): show its whole tree if asked for.
     func recursiveAfterLoad() {
+        // alpha.81: a Subfolders tab came back: its tree's pictures as they were, nothing read.
+        if let r = pendingRecursiveRestore {
+            pendingRecursiveRestore = nil
+            if subfoldersOn && viewMode == "photo" && recursiveRoot == nil && !list.loading {
+                recursiveToken += 1
+                recursiveRoot = currentPath
+                lastSummary = nil
+                list.beginResults()
+                list.appendResults(r.entries)
+                list.endResults()
+                searchStatus = r.status
+                overlay.isHidden = true        // the root's own (empty) listing said "empty"
+                photoFacts = r.facts
+                photoFactsFolder = r.sig
+                refreshGrid()
+                updateStatus()
+                App.log.info("Include subfolders: \(r.entries.count) pictures shown from the tab's memory (Cmd-R reads the folders again)")
+                return
+            }
+        }
         if subfoldersOn && viewMode == "photo" && !list.resultsMode && recursiveRoot == nil && !list.loading {
             startRecursive()
         }

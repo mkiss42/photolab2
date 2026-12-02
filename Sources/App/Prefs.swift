@@ -526,6 +526,13 @@ enum Prefs {
         set { d.set(newValue, forKey: Key.favorites); NotificationCenter.default.post(name: .findVolumesChanged, object: nil) }
     }
 
+    /// alpha.81 (user): coming back to a Contact Sheet tab reads the whole folder again (in the background).
+    /// Off by default: only the folder's date is checked; Cmd-R reads it again.
+    static var autoRescan: Bool {
+        get { return d.bool(forKey: "autoRescan") }
+        set { d.set(newValue, forKey: "autoRescan"); NotificationCenter.default.post(name: .photoLabAutoRescanChanged, object: nil) }
+    }
+
     /// alpha.80 (P13): the combo window's own favourites - separate from the sidebar's (user).
     static var comboFavorites: [String] {
         get { return d.stringArray(forKey: "combo.favorites") ?? [] }
