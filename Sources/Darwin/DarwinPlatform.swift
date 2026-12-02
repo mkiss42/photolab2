@@ -763,7 +763,20 @@ enum CrashCapture {
             for (i, f) in e.callStackSymbols.prefix(40).enumerated() { CrashCapture.put("Frame \(i): \(f)\n") }
             CrashCapture.writeCrumb()
         }
-        for s in [SIGSEGV, SIGBUS, SIGILL, SIGTRAP, SIGABRT, SIGFPE] { signal(s, crashSignalHandler) }
+        // alpha.70: the handler runs on a spare stack of its own (main thread), so a crash because the
+        // stack ran out (endless recursion) is written down too - on the crashed stack it could not start.
+        let altSize = 256 * 1024
+        if let mem = malloc(altSize) {
+            var ss = stack_t(ss_sp: mem, ss_size: altSize, ss_flags: 0)
+            if sigaltstack(&ss, nil) != 0 { free(mem) }
+        }
+        for s in [SIGSEGV, SIGBUS, SIGILL, SIGTRAP, SIGABRT, SIGFPE] {
+            var act = sigaction()
+            act.__sigaction_u.__sa_handler = crashSignalHandler
+            act.sa_flags = SA_ONSTACK
+            sigemptyset(&act.sa_mask)
+            if sigaction(s, &act, nil) != 0 { signal(s, crashSignalHandler) }
+        }
     }
 
     /// Remember what Find is doing now (kept to 1000 bytes).

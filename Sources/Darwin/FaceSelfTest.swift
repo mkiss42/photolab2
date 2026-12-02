@@ -3,6 +3,7 @@
 // CI (or anyone) gives the buffalo_l folder and InsightFace's group test picture (6 faces).
 
 import Foundation
+import AppKit
 
 final class FaceSelfTest {
     let files: AppFiles
@@ -452,6 +453,13 @@ final class FaceSelfTest {
               sorted.models.map { Paths.lastComponent($0) }.sorted() == ["clip-merges.txt", "det_10g.onnx", "w600k_r50.onnx"]
                 && sorted.unknown == ["notes.txt"] && AIModels.knownNames.count == 7,
               "\(sorted.models.map { Paths.lastComponent($0) }) \(sorted.unknown)")
+
+        // alpha.70: the FTP console's split view is never its own delegate (AppKit's sidebar
+        // respondsToSelector: asks the delegate; a self-delegate recursed until the stack ran out).
+        let ftpSplit = FTPSplit(frame: NSRect(x: 0, y: 0, width: 200, height: 200))
+        let unknownAnswer = ftpSplit.responds(to: NSSelectorFromString("photoLabNoSuchMessage:"))
+        check("T-FACE-40", "FTP console split: its delegate is a separate object; asking about an unknown message answers no (no endless recursion)",
+              ftpSplit.delegate != nil && (ftpSplit.delegate as AnyObject?) !== ftpSplit && !unknownAnswer)
 
         // ---- Export / Import PhotoLab Data.
         let local: [String: Any] = ["ingest.presets": ["A": 1], "photoSort": "name", "faces.origin": "MAC-ONE", "NSWindow Frame X": "1 2 3 4"]

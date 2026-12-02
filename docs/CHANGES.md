@@ -1,5 +1,22 @@
 # Changes
 
+## 1.0.0-alpha.74 — crash fix: endless loop in the FTP console's split view
+
+- Fix: PhotoLab could crash now and then (macOS crash report: SIGSEGV, hundreds of lines of
+  "-[NSSplitView(NSSplitViewSidebar) respondsToSelector:]", FTPSplit). The split view holding the
+  FTP console was its own delegate; when AppKit asked it about a message neither it nor its
+  delegate handles, it asked itself again, until the stack ran out (seen on macOS 12). Its delegate
+  is now a separate object. Since alpha.16; nothing was lost by the crash itself.
+- The crash note in the logs (crash-pending.txt) now gets written for this kind of crash too: the
+  crash catcher runs on a spare stack of its own, so a crash because the stack ran out no longer
+  leaves the file empty.
+- Face Self-Test T-FACE-40 (the old code fails it).
+
+Test checklist (2 minutes, best on the macOS 12 Mac):
+[ ] 1  Open an FTP server in a pane, drag the console divider, switch tabs and windows for a while:
+       no crash.
+[ ] 2  Settings > Storage & Maintenance or the logs folder: crash-pending.txt stays empty (no crash).
+
 ## 1.0.0-alpha.73 — Rotate in the Contact Sheet; New Folder Inside named in place; Cmd-I is Get Info again; BinderDrop: new photo versions relinked
 
 - Contact Sheet: Rotate Left / Right (Cmd-[ / Cmd-], or right-click a picture). As in Photo Mechanic, the

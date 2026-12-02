@@ -1260,20 +1260,29 @@ final class FTPConsole: NSObject {
 
 
 /// PhotoLab: listing above, console below; the console's height is remembered (at least 40 px).
-final class FTPSplit: NSSplitView, NSSplitViewDelegate {
+final class FTPSplit: NSSplitView {
     static var consoleHeight: CGFloat {
         get { let v = UserDefaults.standard.double(forKey: "ftpConsoleHeight"); return v >= 40 ? CGFloat(v) : 130 }
         set { UserDefaults.standard.set(Double(newValue), forKey: "ftpConsoleHeight") }
     }
-    override init(frame: NSRect) { super.init(frame: frame); delegate = self }
+    /// alpha.70: the split's delegate is a separate object, never the split itself. AppKit's
+    /// NSSplitView(NSSplitViewSidebar) -respondsToSelector: asks the delegate, so a split view that
+    /// is its own delegate recursed until the stack ran out (crash seen on macOS 12, SIGSEGV with
+    /// hundreds of respondsToSelector: frames). `delegate` is weak, so the split keeps this one.
+    private let keeper = FTPSplitDelegate()
+    override init(frame: NSRect) { super.init(frame: frame); delegate = keeper }
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
     override var dividerColor: NSColor { return ThemeManager.shared.separator }
+}
+
+private final class FTPSplitDelegate: NSObject, NSSplitViewDelegate {
     func splitView(_ s: NSSplitView, constrainMinCoordinate p: CGFloat, ofSubviewAt i: Int) -> CGFloat { return 80 }
     func splitView(_ s: NSSplitView, constrainMaxCoordinate p: CGFloat, ofSubviewAt i: Int) -> CGFloat { return s.bounds.height - 40 }
     func splitView(_ s: NSSplitView, shouldAdjustSizeOfSubview v: NSView) -> Bool { return v === s.subviews.first }
     func splitViewDidResizeSubviews(_ n: Notification) {
-        if subviews.count == 2, subviews[1].frame.height >= 40, window != nil, inLiveResize == false {
-            FTPSplit.consoleHeight = subviews[1].frame.height
+        guard let s = n.object as? NSSplitView else { return }
+        if s.subviews.count == 2, s.subviews[1].frame.height >= 40, s.window != nil, s.inLiveResize == false {
+            FTPSplit.consoleHeight = s.subviews[1].frame.height
         }
     }
 }
