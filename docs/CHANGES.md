@@ -1,5 +1,27 @@
 # Changes
 
+## 1.0.0-alpha.83 — Photoshop files' details without reading their pictures; combo tree on its own lane; open folders jump to their tab
+
+- Photoshop files (PSD, PSB): their details - size, stars, colour class, label, camera, IPTC, colour
+  profile - are read from the start of the file only (the header and the image resources, usually a few
+  KB). Before, macOS was handed the whole file and could read far into the layers and the picture -
+  on a share, for every PSD shown in a contact sheet and every PSD selected for the inspector. This is
+  what kept the share busy after you moved on from half-loaded PSD contact sheets. Previews (Space,
+  Decode) still read the picture, as they must.
+- Combo window tree: lists on a lane of its own (it no longer waits behind picture work), and shares the
+  listing memory with the panes - a share folder shown in a pane in the last minutes opens at once in
+  the tree, and the other way round.
+- Opening a folder that is already open in a tab of that contact sheet (with the same Subfolders setting)
+  goes to that tab instead of opening another one. Combo window and contact sheet window alike.
+- Photo Self-Test T-PHOTO-97 (a 9 MB PSD: its details read with less than 512 KB).
+
+Test checklist (4 minutes):
+[ ] 1  The PSD folder from before: open it (Subfolders) in the combo window, then, without waiting, two
+       more tabs and a few tree folders - it stays responsive; the PSD stars/details show as before.
+[ ] 2  Select a large PSD: the inspector shows its size, profile, metadata quickly.
+[ ] 3  Double-click a folder already open in a tab: that tab comes to the front (no new tab).
+[ ] 4  Help > Short Report after browsing PSDs: READS per file is low (tell me the line if not).
+
 ## 1.0.0-alpha.82 — combo window stays fast on a busy share; tabs re-read only when their folder changed
 
 - Combo window getting slower and slower (user): its inspector, always shown there, looked up the folder

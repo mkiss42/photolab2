@@ -795,6 +795,29 @@ final class PhotoSelfTest {
             check("T-PHOTO-43", "PSD thumbnail from Photoshop's resource, composite not read",
                   img?.width == 160 && r.bytes < 512 << 10, "\(img.map { "\($0.width)" } ?? "none") \(r.bytes / 1024) KB")
         }
+        // alpha.83: a Photoshop file's details (size, stars, label) from its header and image resources only -
+        // the 9 MB picture after them is never read (PSDStandIn).
+        var big = Data(Array("8BPS".utf8))
+        big.append(contentsOf: [0, 1, 0, 0, 0, 0, 0, 0, 0, 3] as [UInt8])
+        big.append(contentsOf: be32(1500)); big.append(contentsOf: be32(2000))
+        big.append(contentsOf: [0, 8, 0, 3] as [UInt8]); big.append(contentsOf: be32(0))
+        let xmp = "<?xpacket begin=\"\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?><x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"><rdf:Description rdf:about=\"\" xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\" xmp:Rating=\"3\" xmp:Label=\"Red\"/></rdf:RDF></x:xmpmeta><?xpacket end=\"w\"?>"
+        let bigRes = block(1005, [0, 0x48, 0, 0, 0, 1, 0, 1, 0, 0x48, 0, 0, 0, 1, 0, 1]) + block(1060, Array(xmp.utf8))
+        big.append(contentsOf: be32(bigRes.count)); big.append(contentsOf: bigRes)
+        big.append(contentsOf: be32(0))                       // no layers
+        big.append(contentsOf: [0, 0] as [UInt8])             // raw
+        big.append(Data(count: 2000 * 1500 * 3))
+        let bigPath = p("big.psd")
+        _ = files.writeData(big, to: bigPath)
+        FileReads.forget([bigPath])
+        let nat = PhotoFactsReader.readNative(path: bigPath)
+        let sec = ImageMeta.read(path: bigPath).flatMap { $0.rows }
+        let bigRead = FileReads.reader(bigPath)?.bytes ?? -1
+        check("T-PHOTO-97", "PSD details (size, stars, label) from its header and resources only - the picture is not read",
+              nat.readable && nat.facts.width == 2000 && nat.facts.height == 1500 && nat.facts.rating == 3 && nat.facts.label == "Red"
+                && sec.contains { $0.0 == "Dimensions" && $0.1 == "2000 x 1500 pixels" } && bigRead >= 0 && bigRead < 512 << 10
+                && PSDStandIn.header(big) == PSDStandIn.Header(version: 1, channels: 3, height: 1500, width: 2000, depth: 8, mode: 3),
+              "readable \(nat.readable) \(nat.facts.width)x\(nat.facts.height) rating \(nat.facts.rating ?? -9) label \(nat.facts.label ?? "-") read \(bigRead / 1024) KB")
         // The file changes: a new reader (its old bytes are never shown).
         nef.append(Data(count: 10))
         FileReads.forget([nefPath])

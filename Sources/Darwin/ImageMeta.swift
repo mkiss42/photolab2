@@ -28,7 +28,8 @@ enum ImageMeta {
         let iptc = props["{IPTC}"] as? [String: Any] ?? [:]
 
         var image = MetaSection("Image")
-        let w = int(props["PixelWidth"]), h = int(props["PixelHeight"])
+        let real = photoshopSize(path)          // alpha.83: the stand-in is 1 x 1
+        let w = real?.width ?? int(props["PixelWidth"]), h = real?.height ?? int(props["PixelHeight"])
         if let w = w, let h = h {
             image.add("Dimensions", "\(w) x \(h) pixels")
             image.add("Megapixels", MetaFormat.megapixels(w, h))
@@ -140,12 +141,44 @@ enum ImageMeta {
     /// crosses the network once, whoever asks - thumbnail, facts, inspector, preview).
     /// Not for RAWs: macOS's RAW support reads the WHOLE file through a reader (alpha.3 measured 34 MB per
     /// file); given the file itself it reads only what it needs. RAW previews come from CameraPreviews.
-    static func source(_ path: String, size: Int64? = nil, modified: Double? = nil) -> CGImageSource? {
+    static func source(_ path: String, size: Int64? = nil, modified: Double? = nil, forPixels: Bool = false) -> CGImageSource? {
+        // alpha.83: Photoshop files' details from a stand-in made of their header and image resources -
+        // never the layers or the picture (PSDStandIn). Only real pixels read the file itself.
+        if !forPixels, isPhotoshop(path), let r = FileReads.reader(path, size: size, modified: modified),
+            let ps = photoshopSource(r) { return ps.source }
         if !PhotoFormats.isRaw(path), let r = FileReads.reader(path, size: size, modified: modified),
             let s = r.imageSource(hint: typeHint(path)) { return s }
         let opts = [kCGImageSourceShouldCache as String: false] as CFDictionary
         IOLog.smallRead(path, bytes: -1)   // macOS reads the file itself (I/O logs; size not known)
         return CGImageSourceCreateWithURL(NSURL(fileURLWithPath: path) as CFURL, opts)
+    }
+
+    static func isPhotoshop(_ path: String) -> Bool {
+        return PhotoFormats.photoshop.contains(Paths.fileExtension(path).lowercased())
+    }
+
+    /// alpha.83: a Photoshop file's details for ImageIO - header, colour data and image resources only
+    /// (typically a few KB), handed over as a 1 x 1 stand-in; with the real size from the header.
+    static func photoshopSource(_ r: BlockReader) -> (source: CGImageSource, width: Int, height: Int)? {
+        guard let hb = r.read(0, 26), hb.count == 26, let h = PSDStandIn.header(hb),
+            let cl = r.read(26, 4), cl.count == 4 else { return nil }
+        let cmLen = PSDStandIn.be32([UInt8](cl), 0)
+        guard cmLen <= PSDStandIn.maxColorMode else { return nil }
+        let cm = cmLen == 0 ? Data() : (r.read(30, cmLen) ?? Data())
+        guard cm.count == cmLen, let rl = r.read(Int64(30 + cmLen), 4), rl.count == 4 else { return nil }
+        let resLen = PSDStandIn.be32([UInt8](rl), 0)
+        guard resLen <= PSDStandIn.maxResources else { return nil }
+        let res = resLen == 0 ? Data() : (r.read(Int64(34 + cmLen), resLen) ?? Data())
+        guard res.count == resLen else { return nil }
+        let standIn = PSDStandIn.make(h, headerBytes: hb, colorMode: cm, resources: res)
+        guard let src = CGImageSourceCreateWithData(standIn as CFData, [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
+        return (src, h.width, h.height)
+    }
+
+    /// A Photoshop file's real size from its header (the shared reader already holds those bytes).
+    static func photoshopSize(_ path: String) -> (width: Int, height: Int)? {
+        guard isPhotoshop(path), let r = FileReads.reader(path), let hb = r.read(0, 26), let h = PSDStandIn.header(hb) else { return nil }
+        return (h.width, h.height)
     }
 
     /// Same as `thumbnail`, plus a word on where the picture came from ("embedded camera preview").
@@ -211,7 +244,7 @@ enum ImageMeta {
                 }
             }
         }
-        if PhotoFormats.isImage(path), let src = source(path, size: info?.size, modified: info?.modified) {
+        if PhotoFormats.isImage(path), let src = source(path, size: info?.size, modified: info?.modified, forPixels: true) {
             if PhotoFormats.isRaw(path) {
                 // A RAW without a usable embedded JPEG: ImageIO's own thumbnail before developing.
                 var o = thumbOpts
@@ -256,6 +289,7 @@ enum ImageMeta {
         guard let r = FileReads.reader(path, size: size, modified: modified) else { return nil }
         if PhotoFormats.isRaw(path), let s = CameraPreviews.largestSize(r) { return CGSize(width: s.width, height: s.height) }
         if PhotoFormats.isRaw(path) { return nil }
+        if let ps = photoshopSize(path) { return CGSize(width: ps.width, height: ps.height) }   // alpha.83: the header only
         guard let src = r.imageSource(hint: typeHint(path)),
             let props = CGImageSourceCopyPropertiesAtIndex(src, 0, [kCGImageSourceShouldCache: false] as CFDictionary) as? [String: Any],
             let w = (props["PixelWidth"] as? NSNumber)?.intValue, let h = (props["PixelHeight"] as? NSNumber)?.intValue, w > 0, h > 0 else { return nil }
@@ -347,6 +381,7 @@ enum PhotoFactsReader {
         let iptc = props["{IPTC}"] as? [String: Any] ?? [:]
         f.width = (props["PixelWidth"] as? NSNumber)?.intValue ?? 0
         f.height = (props["PixelHeight"] as? NSNumber)?.intValue ?? 0
+        if let real = ImageMeta.photoshopSize(path) { f.width = real.width; f.height = real.height }   // alpha.83: stand-in is 1 x 1
         f.camera = ExifSummary.cameraName(make: tiff["Make"] as? String, model: tiff["Model"] as? String)
         f.lens = (exif["LensModel"] as? String) ?? (aux["LensModel"] as? String)
         f.iso = (exif["ISOSpeedRatings"] as? [NSNumber])?.first?.intValue

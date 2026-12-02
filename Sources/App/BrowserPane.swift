@@ -271,6 +271,12 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
 
     /// PhotoLab contact sheet: show `folder` (in this tab, or a new one) with `select` selected.
     func showContactSheet(_ folder: String, select: [String], newTab: Bool, recursive: Bool = false) {
+        // alpha.83 (user): a folder already open in a tab (the same way, with or without Subfolders): that tab.
+        if newTab, let i = tabs.firstIndex(where: { $0.path == folder && $0.recursive == recursive }) {
+            if i != active { saveTabState(); showTab(i, select: select) }
+            else if !select.isEmpty { list.select(paths: select.map { Paths.join(folder, $0) }, scroll: true); grid.setSelection(paths: select.map { Paths.join(folder, $0) }) }
+            return
+        }
         if newTab {
             saveTabState()
             let t = BrowserTab(path: folder)

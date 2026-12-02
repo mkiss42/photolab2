@@ -81,7 +81,7 @@ final class ComboSidebar: NSObject, NSOutlineViewDataSource, NSOutlineViewDelega
         for t in [tree, favTree] {
             for row in 0..<t.numberOfRows {
                 guard let n = t.item(atRow: row) as? Node, n.children != nil, t.isItemExpanded(n), folders.contains(n.path) else { continue }
-                list(n, in: t, openAfter: false)
+                list(n, in: t, openAfter: false, fresh: true)
             }
         }
     }
@@ -259,15 +259,34 @@ final class ComboSidebar: NSObject, NSOutlineViewDataSource, NSOutlineViewDelega
         tree.reloadData()
     }
 
+    /// alpha.83 (user: the combo tree felt slower than the list's): the tree lists on a queue of its own (it
+    /// never waits behind picture work for a thread), and shares the listing memory with the panes: a share
+    /// folder a pane read in the last minutes opens at once, and what the tree reads serves the panes.
+    private static let listQueue: OperationQueue = {
+        let q = OperationQueue()
+        q.maxConcurrentOperationCount = 3
+        q.qualityOfService = .userInitiated
+        return q
+    }()
+
     /// Subfolders of `node`, listed off the main thread. Redrawn only when they changed; nodes already
-    /// known are kept (their own open subfolders stay open).
-    private func list(_ node: Node, in outline: NSOutlineView, openAfter: Bool) {
+    /// known are kept (their own open subfolders stay open). `fresh`: never from the listing memory.
+    private func list(_ node: Node, in outline: NSOutlineView, openAfter: Bool, fresh: Bool = false) {
         if node.listing || node.dead { return }
         node.listing = true
         let path = node.path
         let hidden = Prefs.showHidden
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let r = DirectoryReader.read(path, includeHidden: hidden)
+        ComboSidebar.listQueue.addOperation { [weak self] in
+            let net = VolumeRegistry.shared.treatAsNetwork(path)
+            let r: FolderReadResult
+            if net, !fresh, let cached = ListingCache.shared.peek(path, includeHidden: hidden) {
+                r = cached
+            } else {
+                var e: Int32 = 0
+                let before = net ? Sys.statInfo(path, &e) : nil
+                r = DirectoryReader.read(path, includeHidden: hidden)
+                if let fi = before, ListingCache.lifetime > 0 { ListingCache.shared.put(path, includeHidden: hidden, folderInfo: fi, result: r) }
+            }
             let names = r.entries.filter { $0.isFolderLike && !ComboPlaces.isPackage($0.name) }.map { $0.name }
                 .sorted { NaturalSort.compare(NaturalSort.key($0), NaturalSort.key($1)) < 0 }
             DispatchQueue.main.async {
@@ -330,7 +349,7 @@ final class ComboSidebar: NSObject, NSOutlineViewDataSource, NSOutlineViewDelega
         if redrawing || !Prefs.autoRescan { return }
         guard let o = notification.object as? NSOutlineView, let n = notification.userInfo?["NSObject"] as? Node,
             n.children != nil else { return }
-        list(n, in: o, openAfter: false)
+        list(n, in: o, openAfter: false, fresh: true)
     }
 
     func outlineView(_ outlineView: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? {
@@ -419,7 +438,7 @@ final class ComboSidebar: NSObject, NSOutlineViewDataSource, NSOutlineViewDelega
         guard let p = sender.representedObject as? String else { return }
         for t in [tree, favTree] {
             for row in 0..<t.numberOfRows {
-                if let n = t.item(atRow: row) as? Node, n.path == p, n.children != nil { list(n, in: t, openAfter: t.isItemExpanded(n)) }
+                if let n = t.item(atRow: row) as? Node, n.path == p, n.children != nil { list(n, in: t, openAfter: t.isItemExpanded(n), fresh: true) }
             }
         }
     }
