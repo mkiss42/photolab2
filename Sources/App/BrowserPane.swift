@@ -15,19 +15,20 @@ final class BrowserTab {
     var recursive = false
     /// alpha.81: what the tab showed when it was left (Contact Sheet), shown again without reading.
     var kept: KeptListing?
-    /// ... and, for a Subfolders tab, the pictures of the whole tree with its status line.
-    var keptRecursive: (entries: [FileEntry], status: String)?
+    /// ... and, for a Subfolders tab, the pictures of the whole tree with its status line and its folders.
+    var keptRecursive: (entries: [FileEntry], status: String, folders: [String])?
     /// ... and the stars and details known then.
     var facts: [String: PhotoFacts]?
     var factsSig = ""
     /// alpha.82: while the tab is not shown, its folder is watched (kqueue; on a share the server pushes change
-    /// notices - SMB2 CHANGE_NOTIFY - nothing is polled). `changed`: it reported a change (or could not be
-    /// watched): the folder is read again when the tab comes back; otherwise nothing is read.
-    var watch: DispatchSourceFileSystemObject?
+    /// notices - SMB2 CHANGE_NOTIFY - nothing is polled). alpha.88: a Subfolders tab watches every folder of
+    /// its tree. `changed`: a notice came (or a folder could not be watched): the tab is read again when it
+    /// comes back; otherwise nothing is read.
+    var watchSet: FolderWatchSet?
     var changed = false
     var watchToken = 0
 
-    func stopWatch() { watchToken += 1; watch?.cancel(); watch = nil }
+    func stopWatch() { watchToken += 1; watchSet?.cancelAll(); watchSet = nil }
     func forgetKept() { kept = nil; keptRecursive = nil; facts = nil; changed = false; stopWatch() }
 
     init(path: String) {
@@ -296,14 +297,14 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
 
     /// alpha.80 (P13): a folder from the combo window's tree or favourites: a new tab - or the empty tab,
     /// when nothing is open.
-    func comboOpen(_ folder: String, recursive: Bool) {
+    func comboOpen(_ folder: String, recursive: Bool, select: [String] = []) {
         if tabs.count == 1 && isEmptySheet {
             let t = BrowserTab(path: folder)
             t.recursive = recursive
             tabs = [t]
-            showTab(0, select: [])
+            showTab(0, select: select)
         } else {
-            showContactSheet(folder, select: [], newTab: true, recursive: recursive)
+            showContactSheet(folder, select: select, newTab: true, recursive: recursive)
         }
     }
 
@@ -752,8 +753,8 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
         t.forgetKept()
         guard viewMode == "photo", ftpBrowser == nil, !isEmptySheet else { return }
         if let root = recursiveRoot {
-            if isContactSheet && t.recursive && root == t.path && list.resultsMode && !list.loading {
-                t.keptRecursive = (list.rootEntries, searchStatus)
+            if isContactSheet && t.recursive && root == t.path && list.resultsMode && !list.loading && !recursiveFolders.isEmpty {
+                t.keptRecursive = (list.rootEntries, searchStatus, recursiveFolders)
                 t.kept = KeptListing(path: t.path, result: FolderReadResult(), stamp: nil)
             }
         } else if let k = list.keptListing, k.path == t.path {
@@ -762,44 +763,48 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
         if t.kept != nil {
             t.facts = photoFacts
             t.factsSig = photoFactsFolder
-            if t.keptRecursive == nil { startTabWatch(t) }
+            startTabWatch(t, folders: t.keptRecursive?.folders ?? [t.path])
         }
     }
 
-    /// Tabs watched while not shown, per pane (each is an open folder handle - on a share, one waiting
-    /// request at the server). Beyond this a tab keeps nothing and is read normally when it comes back.
+    /// Tabs watched while not shown, per pane, and folders per tab (each folder is an open handle - on a
+    /// share, one waiting request at the server). Beyond these a tab keeps nothing and is read normally
+    /// when it comes back.
     static let maxTabWatches = 12
-    private static let tabWatchQueue = DispatchQueue(label: "photolab.tabwatch", qos: .utility)
+    static let maxTabFolders = 400
 
-    private func startTabWatch(_ t: BrowserTab) {
-        if tabs.filter({ $0.watch != nil }).count >= BrowserPane.maxTabWatches { t.forgetKept(); return }
+    private func startTabWatch(_ t: BrowserTab, folders: [String]) {
+        if tabs.filter({ $0.watchSet != nil }).count >= BrowserPane.maxTabWatches || folders.count > BrowserPane.maxTabFolders {
+            t.forgetKept()
+            return
+        }
         t.changed = false
         let token = t.watchToken
-        let p = t.path
-        BrowserPane.tabWatchQueue.async { [weak t] in
-            let fd = Darwin.open(p, O_EVTONLY)
-            if fd < 0 { DispatchQueue.main.async { if let t = t, t.watchToken == token { t.changed = true } }; return }
-            let src = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: [.write, .delete, .rename, .link],
-                                                                queue: BrowserPane.tabWatchQueue)
-            src.setEventHandler { [weak t] in
-                DispatchQueue.main.async {
-                    guard let t = t, t.watchToken == token else { return }
-                    t.changed = true
-                    t.stopWatch()                  // one notice is enough: read when the tab comes back
-                    Log.shared?.debug("Tab watch: \(p) changed while not shown")
-                }
-            }
-            src.setCancelHandler { Darwin.close(fd) }
-            src.resume()
+        let label = Paths.lastComponent(t.path)
+        let ws = FolderWatchSet(limit: folders.count) { [weak t] _ in
             DispatchQueue.main.async {
-                guard let t = t, t.watchToken == token else { src.cancel(); return }
-                t.watch = src
+                guard let t = t, t.watchToken == token else { return }
+                t.changed = true
+                t.stopWatch()                  // one notice is enough: read when the tab comes back
+                Log.shared?.debug("Tab watch: \(label) changed while not shown")
+            }
+        }
+        t.watchSet = ws
+        ws.addLater(folders) { [weak t] failed in
+            if failed.isEmpty { return }
+            DispatchQueue.main.async {
+                guard let t = t, t.watchToken == token else { return }
+                t.changed = true               // can't be watched: read when it comes back
+                t.stopWatch()
             }
         }
     }
 
+    /// alpha.88: the folders the current Subfolders view read (PhotoTreeSummary.folderPaths).
+    var recursiveFolders: [String] = []
+
     /// alpha.81: a Subfolders tab coming back - its tree's pictures shown again (set by showTab).
-    var pendingRecursiveRestore: (entries: [FileEntry], status: String, facts: [String: PhotoFacts], sig: String)?
+    var pendingRecursiveRestore: (entries: [FileEntry], status: String, folders: [String], facts: [String: PhotoFacts], sig: String)?
 
     /// alpha.81: files or folders changed (here, by another pane or Mac): tabs not shown now that kept them
     /// forget what they kept (read normally when they come back).
@@ -826,10 +831,11 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
         var check = KeptCheck.full
         if viewMode == "photo", ftpBrowser == nil, let k = t.kept, k.path == t.path {
             if let r = t.keptRecursive {
-                if isContactSheet && t.recursive && !Prefs.autoRescan {
+                // alpha.88: its tree's folders were watched - shown again unless one reported a change.
+                if isContactSheet && t.recursive && !Prefs.autoRescan && !t.changed {
                     kept = k
                     check = .none
-                    pendingRecursiveRestore = (r.entries, r.status, t.facts ?? [:], t.factsSig)
+                    pendingRecursiveRestore = (r.entries, r.status, r.folders, t.facts ?? [:], t.factsSig)
                 }
             } else if !(isContactSheet && t.recursive) {
                 kept = k

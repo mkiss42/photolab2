@@ -207,6 +207,22 @@ final class FaceSelfTest {
         check("T-FACE-32", "watching a tree: a round lists only the folders that changed (3, then 0, then 1) and finds the new picture",
               l1 == 3 && l2 == 0 && l3 == 1 && Set(g3) == ["X.jpg", "W.jpg", "Y.jpg", "Z.jpg"] && g3.count == 4, "\(l1) \(l2) \(l3) \(g3)")
 
+        // alpha.88: watched folders: a quiet watched folder is reused without a request; a reported one is
+        // listed again; folders are announced before they are listed (the watch starts first).
+        var announced: [String] = []
+        let tw2 = FolderTreeWatch(root: walk2)
+        _ = tw2.scan(willList: { announced.append($0) })
+        _ = files.writeText("x", to: Paths.join(walk2, "b/V.jpg"))
+        let all = Set([walk2, Paths.join(walk2, "a"), Paths.join(walk2, "b")])
+        let quiet = tw2.scan(trusted: all)
+        let quietListed = tw2.listed
+        let told = tw2.scan(trusted: all, relist: [Paths.join(walk2, "b")])
+        let toldListed = tw2.listed
+        let bNames = (told[Paths.join(walk2, "b")] ?? []).map { $0.name }.sorted()
+        check("T-FACE-41", "watched tree: quiet watched folders reused with no request, a reported folder listed again, every folder announced before it is listed",
+              Set(announced) == all && quietListed == 0 && (quiet[Paths.join(walk2, "b")] ?? []).count == 1 && toldListed == 1 && bNames == ["V.jpg", "Z.jpg"],
+              "\(announced.count) \(quietListed) \(toldListed) \(bNames)")
+
         let people = ["Bob Bill Smith", "Bill Example", "Billie Jo Example", "Ann Billings", "Sybil Example", "Cy Example"]
         let s1 = NameMatch.suggest("bill", in: people), s2 = NameMatch.suggest("bi sm", in: people), s3 = NameMatch.suggest("byl", in: people)
         check("T-FACE-23", "name suggestions: \"bill\" finds Bob Bill Smith among the other Bills; words in any order; nothing for no match",

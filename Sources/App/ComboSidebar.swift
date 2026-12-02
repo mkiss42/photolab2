@@ -55,9 +55,19 @@ final class ComboSidebar: NSObject, NSOutlineViewDataSource, NSOutlineViewDelega
     /// While this code redraws a folder, AppKit's "will expand" notices are not the user's.
     private var redrawing = false
     private var folderIcon: NSImage { return CustomIcons.shared.folderIcon }   // alpha.84: custom icon if set
+    /// alpha.88: folders the tree has listed are watched (on a share the file server sends change notices;
+    /// nothing is polled) and listed again when one comes. Folders that could not be watched (limit) are
+    /// listed again when opened.
+    private var watches: FolderWatchSet!
+    private var unwatched = Set<String>()
+    private var toRelist = Set<String>()
+    static let watchLimit = 300
 
     override init() {
         super.init()
+        watches = FolderWatchSet(limit: ComboSidebar.watchLimit) { [weak self] f in
+            DispatchQueue.main.async { self?.watchSaid(f) }
+        }
         build()
         rebuildRoots()
         reloadFavorites()
@@ -86,7 +96,45 @@ final class ComboSidebar: NSObject, NSOutlineViewDataSource, NSOutlineViewDelega
         }
     }
 
+    /// A watched folder changed: listed again (changes come in bursts: collected for a moment).
+    private func watchSaid(_ folder: String) {
+        let first = toRelist.isEmpty
+        toRelist.insert(folder)
+        if !first { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+            guard let s = self else { return }
+            let folders = s.toRelist
+            s.toRelist.removeAll()
+            for (t, rs) in [(s.tree, s.roots), (s.favTree, s.favRoots)] {
+                for n in ComboSidebar.listed(rs) where folders.contains(n.path) { s.list(n, in: t, openAfter: false, fresh: true) }
+            }
+        }
+    }
+
+    /// Nodes whose subfolders have been listed.
+    private static func listed(_ nodes: [Node]) -> [Node] {
+        var out: [Node] = []
+        var todo = nodes
+        while let n = todo.popLast() {
+            guard let c = n.children else { continue }
+            out.append(n)
+            todo.append(contentsOf: c)
+        }
+        return out
+    }
+
+    /// Watches kept only for folders still in either tree (closing goes through the watch queue: on a
+    /// share, never on the main thread).
+    private func pruneWatches() {
+        let keep = Set((ComboSidebar.listed(roots) + ComboSidebar.listed(favRoots)).map { $0.path })
+        unwatched = unwatched.intersection(keep)
+        let w = watches!
+        w.queue.async { w.keepOnly(keep) }
+    }
+
     func teardown() {
+        let w = watches!
+        w.queue.async { w.cancelAll() }
         for o in observers { NotificationCenter.default.removeObserver(o) }
         observers.removeAll()
         for t in [tree, favTree] { t.delegate = nil; t.dataSource = nil }
@@ -210,6 +258,7 @@ final class ComboSidebar: NSObject, NSOutlineViewDataSource, NSOutlineViewDelega
         favHint.isHidden = !favRoots.isEmpty
         favTree.reloadData()
         checkFavorites()
+        pruneWatches()
     }
 
     /// Greyed out: the drive is not mounted (from memory - an unmounted share is never asked), or the
@@ -236,7 +285,7 @@ final class ComboSidebar: NSObject, NSOutlineViewDataSource, NSOutlineViewDelega
     private func setDead(_ n: Node, _ dead: Bool) {
         if n.dead == dead { return }
         n.dead = dead
-        if dead { n.children = nil }        // read again once it is back
+        if dead { n.children = nil; pruneWatches() }        // read again once it is back
     }
 
     private func addFavorites(_ paths: [String]) {
@@ -257,6 +306,7 @@ final class ComboSidebar: NSObject, NSOutlineViewDataSource, NSOutlineViewDelega
         }
         roots = list
         tree.reloadData()
+        pruneWatches()
     }
 
     /// alpha.83 (user: the combo tree felt slower than the list's): the tree lists on a queue of its own (it
@@ -276,7 +326,10 @@ final class ComboSidebar: NSObject, NSOutlineViewDataSource, NSOutlineViewDelega
         node.listing = true
         let path = node.path
         let hidden = Prefs.showHidden
+        let w = watches!
         ComboSidebar.listQueue.addOperation { [weak self] in
+            // alpha.88: the watch starts before the folder is read, so no change falls in between.
+            let watched = w.add(path)
             let net = VolumeRegistry.shared.treatAsNetwork(path)
             let r: FolderReadResult
             if net, !fresh, let cached = ListingCache.shared.peek(path, includeHidden: hidden) {
@@ -292,10 +345,12 @@ final class ComboSidebar: NSObject, NSOutlineViewDataSource, NSOutlineViewDelega
             DispatchQueue.main.async {
                 guard let s = self else { return }
                 node.listing = false
+                if watched { s.unwatched.remove(path) } else { s.unwatched.insert(path) }
                 let before = node.children?.map { $0.name }
                 if before == names { return }                  // nothing changed: nothing redrawn
                 var old: [String: Node] = [:]
                 for c in node.children ?? [] { old[c.name] = c }
+                let gone = Set(old.keys).subtracting(names)
                 let wasOpen = Set((node.children ?? []).filter { outline.isItemExpanded($0) }.map { $0.name })
                 let open = openAfter || outline.isItemExpanded(node)
                 node.children = names.map { n in old[n] ?? Node(path: Paths.join(path, n), name: n) }
@@ -306,6 +361,7 @@ final class ComboSidebar: NSObject, NSOutlineViewDataSource, NSOutlineViewDelega
                     for c in node.children ?? [] where wasOpen.contains(c.name) { outline.expandItem(c) }
                 }
                 s.redrawing = false
+                if !gone.isEmpty { s.pruneWatches() }
             }
         }
     }
@@ -344,11 +400,12 @@ final class ComboSidebar: NSObject, NSOutlineViewDataSource, NSOutlineViewDelega
         return n.children == nil || !(n.children!.isEmpty)
     }
 
-    /// Opened again by the user: listed again only with Auto rescan (else what was read is shown).
+    /// Opened again by the user: listed again only with Auto rescan, or when the folder is not watched
+    /// (alpha.88); else what was read is shown - its watch keeps it current.
     func outlineViewItemWillExpand(_ notification: Notification) {
-        if redrawing || !Prefs.autoRescan { return }
+        if redrawing { return }
         guard let o = notification.object as? NSOutlineView, let n = notification.userInfo?["NSObject"] as? Node,
-            n.children != nil else { return }
+            n.children != nil, Prefs.autoRescan || unwatched.contains(n.path) else { return }
         list(n, in: o, openAfter: false, fresh: true)
     }
 

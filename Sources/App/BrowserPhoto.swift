@@ -65,10 +65,14 @@ extension BrowserPane {
         list.table.onTab = grid.onTab
         grid.onGoUp = { [weak self] in self?.tableGoUp() }
         grid.contextMenu = { [weak self] in return self?.tableContextMenu() }
-        grid.registerForDraggedTypes(FileDrag.types)
         grid.dropFolder = { [weak self] in return self?.dropFolder }
         grid.onDrop = { [weak self] paths, dest, move in self?.dropFiles(paths, into: dest, move: move) }
         grid.onGoTo = { [weak self] path, isDir in self?.goToShared(path, isDir: isDir) }
+        // alpha.88: contact sheet and combo windows: dropped items can be opened instead of copied.
+        grid.registerForDraggedTypes(FileDrag.types + [ComboSidebar.folderType])
+        grid.offersOpen = { [weak self] in return self.map { $0.isContactSheet && $0.viewMode == "photo" && $0.ftpBrowser == nil } ?? false }
+        grid.openOnly = { [weak self] in return self?.isEmptySheet ?? false }
+        grid.onOpenDrop = { [weak self] paths in self?.openDropped(paths) }
         photoBar.onSizeChanged = { [weak self] v in
             Prefs.thumbSize = Double(v)
             self?.grid.thumbSize = v
@@ -795,6 +799,36 @@ extension BrowserPane {
         }
     }
 
+    /// alpha.88: items dropped on "Open in Contact Sheet": each folder in a tab; files: their folder, the
+    /// files selected (looked at off the main thread - they may be on a share).
+    func openDropped(_ paths: [String]) {
+        let list = Array(paths.prefix(20))
+        if list.isEmpty { return }
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            var folders: [String] = []
+            var files: [String: [String]] = [:]
+            var order: [String] = []
+            for p in list {
+                var e: Int32 = 0
+                guard let st = Sys.statInfo(p, &e) else { continue }
+                if st.isDirectory && !ComboPlaces.isPackage(Paths.lastComponent(p)) {
+                    folders.append(p)
+                } else {
+                    let parent = Paths.parent(p)
+                    if files[parent] == nil { order.append(parent) }
+                    files[parent, default: []].append(Paths.lastComponent(p))
+                }
+            }
+            DispatchQueue.main.async {
+                guard let s = self else { return }
+                for f in folders { s.comboOpen(f, recursive: false) }
+                for parent in order { s.comboOpen(parent, recursive: false, select: files[parent] ?? []) }
+                s.window?.makeFirstResponder(s.grid)
+                App.log.info("Dropped: \(folders.count) folder(s), \(order.count) folder(s) of files opened in the contact sheet")
+            }
+        }
+    }
+
     /// After a folder has loaded (or the view mode changed): show its whole tree if asked for.
     func recursiveAfterLoad() {
         // alpha.81: a Subfolders tab came back: its tree's pictures as they were, nothing read.
@@ -808,6 +842,7 @@ extension BrowserPane {
                 list.appendResults(r.entries)
                 list.endResults()
                 searchStatus = r.status
+                recursiveFolders = r.folders
                 overlay.isHidden = true        // the root's own (empty) listing said "empty"
                 photoFacts = r.facts
                 photoFactsFolder = r.sig
@@ -834,6 +869,7 @@ extension BrowserPane {
         searchStatus = "Including subfolders: reading\u{2026}"
         updateStatus()
         refreshGrid()
+        recursiveFolders = []
         let hidden = Prefs.showHidden
         App.log.info("Include subfolders: \(root)")
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
@@ -850,6 +886,7 @@ extension BrowserPane {
             DispatchQueue.main.async {
                 guard let s = self, s.recursiveToken == token else { return }
                 s.list.endResults()
+                s.recursiveFolders = sum.cancelled ? [] : sum.folderPaths
                 var t = "\(sum.pictures) picture\(sum.pictures == 1 ? "" : "s") in \(sum.folders) folder\(sum.folders == 1 ? "" : "s") (subfolders included)"
                 if sum.limited { t += " - first \(PhotoTree.maxPictures) only" }
                 if !sum.problems.isEmpty { t += " - \(sum.problems.count) folder\(sum.problems.count == 1 ? "" : "s") could not be read" }

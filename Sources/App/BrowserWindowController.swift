@@ -172,8 +172,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSSpl
     }
 
     /// alpha.80: a folder from the combo window's left column, in a new tab of its contact sheet.
-    func comboOpen(_ path: String, recursive: Bool) {
-        pane.comboOpen(path, recursive: recursive)
+    func comboOpen(_ path: String, recursive: Bool, select: [String] = []) {
+        pane.comboOpen(path, recursive: recursive, select: select)
         window?.makeFirstResponder(pane.grid)
         App.log.info("Combo window: folder opened" + (recursive ? " with all subfolders" : ""))
     }

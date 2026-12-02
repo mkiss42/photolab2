@@ -1,5 +1,43 @@
 # Changes
 
+## 1.0.0-alpha.88 — no more polling for changes; Open in Combo Window; drop to open or to copy
+
+- Changes are now pushed, not looked for, in three more places (alpha.82's way, which you confirmed on the
+  lab's server: macOS asks the file server to report changes in a watched folder - SMB2 CHANGE_NOTIFY):
+  - Goodbye Drill, Keep watching: every folder under the one watched is watched; a round lists again only
+    the folders that reported a change, and with nothing to wait for the drill sleeps until a notice
+    instead of looking every 5 seconds. The 5-second look remains only while a picture is still being
+    written (its size is still changing) or for a folder that could not be watched.
+  - Contact Sheet tabs with Subfolders on: when you switch away, every folder of the tree is watched (up
+    to 400); coming back shows the tree as it was, with nothing read, unless one of them reported a
+    change - then the tree is read again. (Before, these tabs were never checked: Cmd-R.)
+  - Combo window tree: every folder it has listed is watched (up to 300) and listed again when it
+    changes - new and removed folders appear on their own. Folders beyond the limit are read again when
+    opened, as before.
+  - PhotoLab raises its open-file limit at launch (each watch keeps a folder open).
+- Right-click a folder or file > Open in Combo Window: a new tab in the front combo window (a new combo
+  window if none is open). A file: its folder, with the file selected.
+- Contact sheet and combo windows: dragging files or folders in WITHOUT a modifier key shows two drop
+  areas: "Copy / Move here" (what dropping did before) and "Open in Contact Sheet" (folders each in a new
+  tab - or the tab where they are already open; files: their folder, the files selected). With Option,
+  Command or Control held it is the file operation straight away, as before. Drags that start in the same
+  sheet (a picture onto a folder in it) are file operations as before. Folders dragged from the combo
+  window's own tree just open. The empty combo sheet offers only Open.
+
+Test checklist (5 minutes):
+[ ] 1  Goodbye Drill with Keep watching on a share folder with subfolders; copy a picture into a subfolder
+       from another Mac: it is picked up within a few seconds. Leave it idle: the log shows no rounds.
+[ ] 2  Contact Sheet tab with Subfolders on a share tree; switch to another tab, add a file to a subfolder
+       from another Mac, come back: the tree is read again and the file is there. Switch away and back
+       with no change: shown at once, nothing read.
+[ ] 3  Combo window: open a share folder in the tree; from another Mac add and remove a subfolder: the tree
+       follows within seconds.
+[ ] 4  Right-click a folder in any window > Open in Combo Window, then a file: two tabs, the file selected.
+       Close all combo windows and do it again: a combo window opens.
+[ ] 5  Drag a folder from Finder onto a contact sheet: two areas. Drop on Open: a new tab. Drag again and
+       drop on Copy / Move: copied (or moved) as before. Drag with Option held: no areas, copied at once.
+[ ] 6  Drag a folder from the combo tree onto its contact sheet: opens in a tab, no areas.
+
 ## 1.0.0-alpha.87 — Comm: theme colours, steady layout
 
 - Comm follows PhotoLab's theme like the other windows (appearance and colours), and again when the theme

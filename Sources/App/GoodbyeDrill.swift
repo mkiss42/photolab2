@@ -151,7 +151,7 @@ final class GoodbyeDrillWindow: NSWindowController, NSWindowDelegate, NSTableVie
         folderField.onChange = { [weak self] in self?.touched = true; self?.selection = []; self?.updateSource() }
         folderField.setContentHuggingPriority(.defaultLow, for: .horizontal)
         openButton.target = self; openButton.action = #selector(chooseFolder(_:)); openButton.bezelStyle = .rounded
-        watch.toolTip = "New pictures are picked up as they arrive (at once when PhotoLab copied them here, on this Mac or another of the lab network; otherwise looked for every 5 seconds, checking only which folders changed), until Stop."
+        watch.toolTip = "New pictures are picked up as they arrive (at once when PhotoLab copied them here, on this Mac or another of the lab network; otherwise as soon as a watched folder reports a change - on a share the file server sends the notice; a folder that can't be watched is looked at every 5 seconds), until Stop."
         everyone.target = self; everyone.action = #selector(whoChanged(_:))
         onlyNames.target = self; onlyNames.action = #selector(whoChanged(_:))
         namesField.placeholderString = "Type part of a name (Ann, Bob...)"
@@ -432,12 +432,31 @@ final class GoodbyeDrillWindow: NSWindowController, NSWindowDelegate, NSTableVie
         // Watching: a notice that a folder under the root changed (a copy or ingest here, or another
         // PhotoLab of the lab network) wakes the next round at once instead of after 5 seconds.
         let wake = DispatchSemaphore(value: 0)
+        // alpha.88 (user: no polling where notices work): every folder of the tree is watched - the watch
+        // starts just before the folder is listed - and a round lists again only the folders that reported
+        // a change (on a share the file server sends the notices). With nothing else to wait for, the drill
+        // sleeps until a notice; the 5-second rounds remain only while a picture is still being written or
+        // some folder could not be watched.
+        let dirtyLock = NSLock()
+        var dirty = Set<String>()
+        func noteChanged(_ f: [String]) { dirtyLock.lock(); dirty.formUnion(f); dirtyLock.unlock(); wake.signal() }
+        var watches: FolderWatchSet? = nil
+        var willList: ((String) -> Void)? = nil
+        if watch && pictures.isEmpty {
+            let w = FolderWatchSet(limit: 800, onChange: { f in noteChanged([f]) })
+            watches = w
+            willList = { f in _ = w.add(f) }
+        }
+        defer { watches?.cancelAll() }
+        var unwatched = 0
+        var stillWriting = 0
         var observers: [NSObjectProtocol] = []
         if watch {
             let under = { (f: String) in f == root || f.hasPrefix(root.hasSuffix("/") ? root : root + "/") }
             for name in [Notification.Name.findFoldersChanged, .photoLabNewFiles] {
                 observers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { n in
-                    if (n.userInfo?["folders"] as? [String] ?? []).contains(where: under) { wake.signal() }
+                    let named = (n.userInfo?["folders"] as? [String] ?? []).filter(under)
+                    if !named.isEmpty { noteChanged(named) }
                 })
             }
         }
@@ -455,7 +474,14 @@ final class GoodbyeDrillWindow: NSWindowController, NSWindowDelegate, NSTableVie
                 }
             }
             // alpha.61: the tree is kept between rounds; a round re-lists only the folders that changed.
-            let listing = tree.scan(stop: stop)
+            dirtyLock.lock(); let changed = dirty; dirty.removeAll(); dirtyLock.unlock()
+            let trusted = watches?.watched.subtracting(changed) ?? []
+            let listing = tree.scan(stop: stop, trusted: trusted, relist: changed,
+                                    willList: willList)
+            if let w = watches {
+                w.keepOnly(Set(listing.keys))
+                unwatched = listing.count - w.watched.intersection(listing.keys).count
+            }
             if watch && tree.listed > 0 { App.log.info("GOODBYE watch round: \(tree.listed) of \(listing.count) folder(s) listed again") }
             return FaceWalk.groups(listing: listing, isRaw: { PhotoFormats.isRaw($0) }, isImage: { PhotoFormats.isImage($0) },
                                    isSidecar: { PhotoFormats.isSidecar($0) })
@@ -482,11 +508,12 @@ final class GoodbyeDrillWindow: NSWindowController, NSWindowDelegate, NSTableVie
         repeat {
             let all = groupsNow().filter { !seen.contains($0.primary) }
             var ready: [FaceGroup] = []
+            stillWriting = 0
             for g in all {
                 // Watching: a picture still being written (its size changed since the last look) waits.
                 var e: Int32 = 0
                 let size = Sys.lstatInfo(g.primary, &e)?.size ?? -1
-                if watch && sizes[g.primary] != size { sizes[g.primary] = size; continue }
+                if watch && sizes[g.primary] != size { sizes[g.primary] = size; stillWriting += 1; continue }
                 ready.append(g)
             }
             if !ready.isEmpty { DispatchQueue.main.async { self.progress.maxValue = Double(done + ready.count) } }
@@ -510,7 +537,13 @@ final class GoodbyeDrillWindow: NSWindowController, NSWindowDelegate, NSTableVie
             if watch && !stop() {
                 say("Watching \(Paths.lastComponent(root)): \(done) pictures so far, \(decided.count) to say goodbye to")
                 // Look again in 5 seconds, or at once on a notice (Stop is seen within half a second).
-                for _ in 0..<10 where !stop() { if wake.wait(timeout: .now() + 0.5) == .success { break } }
+                // alpha.88: with every folder watched and nothing being written, only a notice (or Stop).
+                let timed = watches == nil || unwatched > 0 || stillWriting > 0
+                var waited = 0
+                while !stop() && (!timed || waited < 10) {
+                    if wake.wait(timeout: .now() + 0.5) == .success { break }
+                    waited += 1
+                }
             }
         } while watch && !stop()
         App.log.info("GOODBYE \(done) pictures, \(decided.count) goodbyes, \(marked) marked, \(problems) problems, clip \(useClip), trained \(training != nil)")

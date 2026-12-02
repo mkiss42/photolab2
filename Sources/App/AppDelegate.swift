@@ -19,6 +19,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // alpha.88: folder watches (FolderWatchSet) and the shared readers each keep a file open; macOS
+        // starts apps at 256 open files. Up to 10240 (or the hard limit, if lower).
+        var rl = rlimit()
+        if getrlimit(RLIMIT_NOFILE, &rl) == 0 {
+            let want = min(rlim_t(10240), rl.rlim_max)
+            if rl.rlim_cur < want {
+                rl.rlim_cur = want
+                if setrlimit(RLIMIT_NOFILE, &rl) != 0 { NSLog("W-FILES-1 open-file limit could not be raised") }
+            }
+        }
         Prefs.registerDefaults()
         App.start()
         StatusMenu.shared = StatusMenu()   // PhotoLab: the menu bar icon
@@ -582,6 +592,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         App.log.info("Combo window opened")
         return c
+    }
+
+    /// alpha.88 (user): right-click > Open in Combo Window: a new tab in the front combo window (a new
+    /// combo window when there is none). A file: its folder, the file selected.
+    func openInCombo(_ folder: String, select: [String] = [], recursive: Bool = false) {
+        let front = NSApp.orderedWindows.lazy.compactMap { w in self.controllers.first { $0.isCombo && $0.window === w } }.first
+        let c = front ?? newComboWindow()
+        c.comboOpen(folder, recursive: recursive, select: select)
+        c.window?.makeKeyAndOrderFront(nil)
     }
 
     @objc func openSettings(_ sender: Any?) {

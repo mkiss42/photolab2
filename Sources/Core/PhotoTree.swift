@@ -9,6 +9,8 @@ import Foundation
 
 struct PhotoTreeSummary {
     var folders = 0
+    /// alpha.88: the folders read (a Subfolders tab watches them while it is not shown).
+    var folderPaths: [String] = []
     var pictures = 0
     var sidecars = 0
     var problems: [ReadProblem] = []
@@ -37,6 +39,7 @@ enum PhotoTree {
             if let e = r.folderError { s.problems.append(e); continue }
             s.problems += r.problems
             s.folders += 1
+            s.folderPaths.append(dir)
             var subdirs: [String] = []
             for e in r.entries {
                 if e.kind == .directory {

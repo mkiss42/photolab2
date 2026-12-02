@@ -74,6 +74,17 @@ final class ThumbnailGrid: NSView {
     // Drop highlight
     private var dropIndex: Int?
     private var dropOnAll = false
+    /// alpha.88 (user, contact sheet and combo windows): files dragged in from elsewhere with no modifier key
+    /// get two drop areas over the sheet - "Copy / Move here" (as before) and "Open in Contact Sheet"
+    /// (`onOpenDrop`: a new tab). With Option, Command or Control held it is the file operation at once, as
+    /// before; a drag from this sheet itself (onto a folder in it) too. Folders dragged from the combo
+    /// window's tree just open. `openOnly`: the sheet shows nothing to copy into (the empty combo sheet).
+    var onOpenDrop: (([String]) -> Void)?
+    var offersOpen: (() -> Bool)?
+    var openOnly: (() -> Bool)?
+    private var chooser = false
+    private var chooserZone: Int?             // 0 Copy / Move, 1 Open
+    private var chooserCopyOp: NSDragOperation = []
     var contextMenu: (() -> NSMenu?)?
 
     // MARK: Thumbnails
@@ -951,6 +962,40 @@ final class ThumbnailGrid: NSView {
             b.lineWidth = 3
             b.stroke()
         }
+        if chooser { drawChooser(tm) }
+    }
+
+    /// alpha.88: the two drop areas.
+    private func drawChooser(_ tm: ThemeManager) {
+        tm.background.withAlphaComponent(0.6).setFill()
+        visibleRect.fill()
+        let rects = chooserRects()
+        let titles = rects.count == 1 ? ["Open in Contact Sheet"] : ["Copy / Move here", "Open in Contact Sheet"]
+        let hints = rects.count == 1 ? ["in a new tab"]
+            : [chooserCopyOp.isEmpty ? "can't be dropped into this folder" : chooserCopyOp == .move ? "moves the items into this folder" : "copies the items into this folder",
+               "folders in a new tab; a file: its folder, the file selected"]
+        let zones = rects.count == 1 ? [1] : [0, 1]
+        let para = NSMutableParagraphStyle()
+        para.alignment = .center
+        for (k, r) in rects.enumerated() {
+            let hot = chooserZone == zones[k]
+            let b = NSBezierPath(roundedRect: r, xRadius: 12, yRadius: 12)
+            tm.accent.withAlphaComponent(hot ? 0.35 : 0.1).setFill()
+            b.fill()
+            tm.accent.withAlphaComponent(hot ? 1 : 0.6).setStroke()
+            b.lineWidth = hot ? 3 : 2
+            if !hot { b.setLineDash([8, 6], count: 2, phase: 0) }
+            b.stroke()
+            let title = NSAttributedString(string: titles[k], attributes: [.font: NSFont.systemFont(ofSize: 20, weight: .semibold),
+                                                                            .foregroundColor: tm.text, .paragraphStyle: para])
+            let hint = NSAttributedString(string: hints[k], attributes: [.font: NSFont.systemFont(ofSize: 12),
+                                                                         .foregroundColor: tm.secondaryText, .paragraphStyle: para])
+            let th = title.boundingRect(with: NSSize(width: r.width - 24, height: 200), options: [.usesLineFragmentOrigin]).height
+            let hh = hint.boundingRect(with: NSSize(width: r.width - 24, height: 200), options: [.usesLineFragmentOrigin]).height
+            let top = r.midY - (th + 6 + hh) / 2
+            title.draw(with: NSRect(x: r.minX + 12, y: top, width: r.width - 24, height: th), options: [.usesLineFragmentOrigin])
+            hint.draw(with: NSRect(x: r.minX + 12, y: top + th + 6, width: r.width - 24, height: hh), options: [.usesLineFragmentOrigin])
+        }
     }
 
     private func nameRect(cell r: NSRect, box: NSRect) -> NSRect {
@@ -1230,10 +1275,69 @@ final class ThumbnailGrid: NSView {
         needsDisplay = true
     }
 
+    private func dragSource(_ info: NSDraggingInfo) -> Any? {
+        #if swift(>=4.2)
+        return info.draggingSource
+        #else
+        return info.draggingSource()
+        #endif
+    }
+
+    /// Folders from the combo window's tree (its own drag type).
+    private func comboFolders(_ info: NSDraggingInfo) -> [String] {
+        let pb = FileDrag.pasteboard(info)
+        guard let items = pb.pasteboardItems else { return [] }
+        return items.compactMap { $0.string(forType: ComboSidebar.folderType) }
+    }
+
+    private func setChooser(_ on: Bool, zone: Int?) {
+        if on == chooser && zone == chooserZone { return }
+        chooser = on
+        chooserZone = on ? zone : nil
+        needsDisplay = true
+    }
+
+    /// The two drop areas (one when only Open is offered), in the visible part of the sheet.
+    private func chooserRects() -> [NSRect] {
+        let v = visibleRect.insetBy(dx: 16, dy: 16)
+        if openOnly?() == true { return [v] }
+        let gap: CGFloat = 16
+        let w = (v.width - gap) / 2
+        return [NSRect(x: v.minX, y: v.minY, width: w, height: v.height),
+                NSRect(x: v.minX + w + gap, y: v.minY, width: w, height: v.height)]
+    }
+
+    private func chooserZone(at p: NSPoint) -> Int? {
+        let r = chooserRects()
+        if r.count == 1 { return r[0].contains(p) ? 1 : nil }
+        return r[0].contains(p) ? 0 : r[1].contains(p) ? 1 : nil
+    }
+
     private func updateDrop(_ info: NSDraggingInfo) -> NSDragOperation {
         if CommDrag.item(info) != nil {           // alpha.84: Comm path - the whole pane, to go there
+            setChooser(false, zone: nil)
             setDrop(nil, all: onGoTo != nil)
             return onGoTo != nil ? .generic : []
+        }
+        if onOpenDrop != nil && offersOpen?() == true {
+            if !comboFolders(info).isEmpty {     // from the combo tree: opened, nothing else
+                setChooser(false, zone: nil)
+                setDrop(nil, all: true)
+                return .generic
+            }
+            let mods = NSEvent.modifierFlags.intersection([.option, .command, .control])
+            let fromHere = (dragSource(info) as? ThumbnailGrid) === self
+            if mods.isEmpty && !fromHere && !FileDrag.paths(info).isEmpty {
+                setDrop(nil, all: false)
+                let p = convert(FileDrag.location(info), from: nil)
+                let zone = chooserZone(at: p)
+                let op: NSDragOperation = openOnly?() == true ? [] : dropFolder?().map { FileDrag.operation(info, sources: FileDrag.paths(info), dest: $0) } ?? []
+                if op != chooserCopyOp { chooserCopyOp = op; needsDisplay = true }
+                setChooser(true, zone: zone)
+                if zone == 1 { return .generic }
+                return zone == 0 ? op : []
+            }
+            setChooser(false, zone: nil)
         }
         let p = convert(FileDrag.location(info), from: nil)
         let sources = FileDrag.paths(info)
@@ -1264,6 +1368,7 @@ final class ThumbnailGrid: NSView {
 
     override func draggingExited(_ sender: NSDraggingInfo?) {
         setDrop(nil, all: false)
+        setChooser(false, zone: nil)
     }
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
@@ -1272,6 +1377,27 @@ final class ThumbnailGrid: NSView {
             guard let go = onGoTo else { return false }
             DispatchQueue.main.async { go(c.path, c.isDir) }
             return true
+        }
+        if let open = onOpenDrop, offersOpen?() == true {
+            let tree = comboFolders(sender)
+            if !tree.isEmpty {
+                setDrop(nil, all: false)
+                DispatchQueue.main.async { open(tree) }
+                return true
+            }
+            let op = updateDrop(sender)
+            if chooser {
+                let zone = chooserZone
+                setChooser(false, zone: nil)
+                let paths = FileDrag.paths(sender)
+                if zone == 1 {
+                    DispatchQueue.main.async { open(paths) }
+                    return true
+                }
+                guard zone == 0, let d = dropFolder?(), !op.isEmpty else { return false }
+                onDrop?(paths, d, op == .move)
+                return true
+            }
         }
         let op = updateDrop(sender)
         let dest: String?
@@ -1284,6 +1410,7 @@ final class ThumbnailGrid: NSView {
 
     override func concludeDragOperation(_ sender: NSDraggingInfo?) {
         setDrop(nil, all: false)
+        setChooser(false, zone: nil)
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {

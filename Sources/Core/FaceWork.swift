@@ -118,7 +118,13 @@ final class FolderTreeWatch {
         self.skip = skip
     }
 
-    func scan(stop: () -> Bool = { false }) -> [String: [FileEntry]] {
+    /// alpha.88: `trusted` - folders whose watch (kqueue; on a share the server's change notices) has been
+    /// running since before they were listed and has reported nothing: their listing is reused with no
+    /// request at all. `relist` - folders a watch reported: listed again whatever their date says (a share's
+    /// folder date is not to be trusted). `willList` is called just before a folder is listed (to start its
+    /// watch first, so no change can fall between the listing and the watch). Other folders: as before.
+    func scan(stop: () -> Bool = { false }, trusted: Set<String> = [], relist: Set<String> = [],
+              willList: ((String) -> Void)? = nil) -> [String: [FileEntry]] {
         round += 1
         listed = 0
         let full = round == 1 || round % fullEvery == 0
@@ -126,13 +132,21 @@ final class FolderTreeWatch {
         var dirs = [root]
         while let d = dirs.popLast() {
             if stop() { break }
+            var entries: [FileEntry]
+            let must = relist.contains(d)
+            if !must, trusted.contains(d), let old = folders[d] {
+                entries = old.entries
+                out[d] = entries
+                for en in entries where en.kind == .directory && !en.name.hasSuffix(".app") && !skip(en.path) { dirs.append(en.path) }
+                continue
+            }
             var e: Int32 = 0
             guard let st = Sys.lstatInfo(d, &e) else { continue }
             let stamp = [st.modified, st.changed]
-            var entries: [FileEntry]
-            if !full, let old = folders[d], old.stamp == stamp {
+            if !must, !full, let old = folders[d], old.stamp == stamp {
                 entries = old.entries
             } else {
+                willList?(d)
                 let r = DirectoryReader.read(d, includeHidden: false, isCancelled: stop)
                 if r.folderError != nil || r.cancelled { continue }
                 entries = r.entries

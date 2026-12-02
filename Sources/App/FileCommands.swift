@@ -279,6 +279,18 @@ extension BrowserPane {
         for (i, f) in folders.enumerated() { d.openContactSheet(f.path, newTab: i > 0, recursive: true) }
     }
 
+    /// alpha.88: folders in the front combo window (each in a tab); a file: its folder, file selected.
+    @objc func openInComboWindow(_ sender: Any?) {
+        guard let d = NSApp.delegate as? AppDelegate else { return }
+        let rows = isFTP ? [] : list.selectedRowEntries()
+        let folders = rows.filter { isPlainFolder($0) }
+        if !folders.isEmpty {
+            for f in folders { d.openInCombo(f.path) }
+            return
+        }
+        if let f = rows.first { d.openInCombo(Paths.parent(f.path), select: [f.name]) }
+    }
+
     /// PhotoLab: folders in the contact sheet window (each in a tab); a file: its folder, file selected.
     @objc func openInContactSheet(_ sender: Any?) {
         guard let d = NSApp.delegate as? AppDelegate else { return }
@@ -1243,8 +1255,10 @@ extension BrowserPane {
         if hasFolders {
             m.addItem(menuItem("Open in Contact Sheet", #selector(openInContactSheet(_:))))
             m.addItem(menuItem("Open in Contact Sheet with All Subfolders", #selector(openInContactSheetRecursive(_:))))
+            if ftpBrowser == nil { m.addItem(menuItem("Open in Combo Window", #selector(openInComboWindow(_:)))) }
         } else if let f = one, f.kind == .file {
             m.addItem(menuItem("Open Enclosing Folder in Contact Sheet", #selector(openInContactSheet(_:))))
+            if ftpBrowser == nil { m.addItem(menuItem("Open in Combo Window", #selector(openInComboWindow(_:)))) }
         }
         if hasFolders {
             m.addItem(menuItem("Open in New Tab", #selector(openSelectedInNewTab(_:))))
