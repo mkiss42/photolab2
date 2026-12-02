@@ -199,8 +199,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSSpl
 
     func splitView(_ splitView: NSSplitView, constrainMinCoordinate proposedMinimumPosition: CGFloat, ofSubviewAt dividerIndex: Int) -> CGFloat {
         if splitView === outer { return 120 }
-        // Stacked panes keep equal heights: panes are only resized side to side.
-        if !paneSplit.isVertical { return paneSplit.subviews[dividerIndex].frame.maxY }
+        // alpha.76 (user): stacked panes are resized by their dividers too, like side-by-side ones.
         // Pane dividers: keep the pane before the divider at its minimum size.
         let before = paneSplit.subviews[dividerIndex]
         let start = paneSplit.isVertical ? before.frame.minX : before.frame.minY
@@ -218,7 +217,6 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSSpl
             if splitView.bounds.width < 600 { return max(120, proposedMaximumPosition) }
             return min(420, splitView.bounds.width - 300)
         }
-        if !paneSplit.isVertical { return paneSplit.subviews[dividerIndex].frame.maxY }
         let after = paneSplit.subviews[dividerIndex + 1]
         let end = paneSplit.isVertical ? after.frame.maxX : after.frame.maxY
         return end - minimumExtent(of: dividerIndex + 1)
@@ -358,7 +356,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSSpl
         let changed = paneSplit.isVertical != vertical
         paneSplit.isVertical = vertical
         paneSplit.adjustSubviews()
-        if equalize || changed || !vertical {
+        // alpha.76: a new pane gets an equal share (half of a window with two); a window resize keeps the
+        // sizes the user gave stacked panes, as it does side by side.
+        if equalize || changed {
             let total = (vertical ? avail.width : avail.height) - divider * (n - 1)
             let each = total / n
             for i in 0..<(panes.count - 1) {
@@ -510,12 +510,14 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSSpl
         }
         arrangePanes(growIfNeeded: false, equalize: true)
         // Side by side: the saved widths, if they still fit.
-        if paneSplit.isVertical && panes.count > 1 && s.panes.count >= panes.count {
+        // alpha.76: stacked, the saved heights too.
+        if panes.count > 1 && s.panes.count >= panes.count {
             let sizes = s.panes.prefix(panes.count).map { CGFloat($0.size) }
             let divider = paneSplit.dividerThickness
-            let total = paneSplit.frame.width - divider * CGFloat(panes.count - 1)
+            let vert = paneSplit.isVertical
+            let total = (vert ? paneSplit.frame.width : paneSplit.frame.height) - divider * CGFloat(panes.count - 1)
             var fits = sizes.reduce(0, +) <= total + 2
-            for (i, p) in panes.enumerated() where sizes[i] < p.minimumWidth - 1 { fits = false }
+            for (i, p) in panes.enumerated() where sizes[i] < (vert ? p.minimumWidth : BrowserWindowController.minPaneHeight) - 1 { fits = false }
             if fits {
                 var pos: CGFloat = 0
                 for k in 0..<(panes.count - 1) {

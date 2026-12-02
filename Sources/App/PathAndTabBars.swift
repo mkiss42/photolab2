@@ -381,7 +381,7 @@ final class PathCrumbButton: ThemedButton, NSDraggingSource {
     }
 
     func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
-        return context == .withinApplication ? .copy : [.copy, .link, .generic]
+        return context == .withinApplication ? .copy : FileDrag.toOtherApps
     }
 }
 

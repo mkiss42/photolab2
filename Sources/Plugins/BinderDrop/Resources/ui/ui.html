@@ -76,6 +76,9 @@ h2{font-size:15px;font-weight:600;margin:0}
 .erow .n small{color:var(--muted);margin-left:8px}
 
 /* page list */
+.dropwait{display:flex;align-items:center;gap:10px;padding:9px 14px;margin:0 0 6px;border:1px solid var(--line);border-radius:10px;background:var(--panel);font-size:12.5px}
+.dropwait[hidden]{display:none}
+.dropwait .spin{border-color:rgba(47,194,180,.25);border-top-color:var(--teal,#2fc2b4)}
 .list{border:1px solid var(--line);border-radius:10px;overflow:hidden;overflow-y:auto;background:var(--panel);overscroll-behavior:contain}
 .rec{display:grid;grid-template-columns:28px 74px 1fr auto;grid-gap:14px;align-items:center;padding:10px 14px;border-top:1px solid var(--line)}
 .list.nosel .rec{grid-template-columns:74px 1fr auto}
@@ -301,6 +304,7 @@ input.bad{border-color:var(--red)}
     <button class="btn small" id="existingBtn">Process photos already in the folder</button>
     <button class="btn small ghost" id="clearBtn" title="Removes finished and failed pages from this list. Your files are not touched.">Clear list</button>
   </div>
+  <div class="dropwait" id="dropWait" hidden><span class="spin"></span><span id="dropWaitText">Working on what was dropped…</span></div>
   <div class="list" id="list"></div>
 
   <div class="combine" id="combineBox" hidden>
@@ -501,7 +505,7 @@ input.bad{border-color:var(--red)}
 <div class="quit-screen" id="quitScreen"><div><h1 style="font-weight:600">BinderDrop has quit</h1><p style="color:var(--muted)">You can close this window. Open the app again to resume watching.</p></div></div>
 
 <script>
-var UI_VERSION="1.4.5";      // must match the service; a mismatch means an old copy is still running
+var UI_VERSION="1.4.6";      // must match the service; a mismatch means an old copy is still running
 var S = null, selected = {}, lastRender = "", TAB = "pages", opBusy = false;
 function $(id){return document.getElementById(id)}
 // Inside BinderDrop's own window the page can ask the window for native pickers and tell it to quit.
@@ -520,10 +524,25 @@ function api(path, body, readOnly){
 }
 // alpha.64: drops on the window (the native side copies them into the watch folder through PhotoLab)
 window.bdDrag=function(on){var z=$("dropZone");if(z)z.classList.toggle("over",!!on)};
+// alpha.75 (user): from the drop until the dropped photos show in the list, a spinner sits on the list box
+var DW=null;
+function dropWait(text){ if(text===null){DW=null;$("dropWait").hidden=true;return} $("dropWaitText").textContent=text; $("dropWait").hidden=false; }
+function checkDropWait(){
+  if(!DW) return;
+  if(Date.now()-DW.t>120000){ dropWait(null); return; }
+  if(DW.expect==null||!S) return;
+  var n=S.records.filter(function(r){return !DW.had[r.id]}).length;
+  if(n>=DW.expect) dropWait(null);
+  else if(n>0) dropWait("Adding "+DW.expect+" photo"+(DW.expect===1?"":"s")+" to the list\u2026 ("+n+" so far)");
+}
 window.bdDropped=function(r){var z=$("dropZone");if(z){z.classList.remove("over");z.classList.remove("busy")}
-  if(r.busy){if(z)z.classList.add("busy");$("dropHint").textContent="Copying "+r.busy+" into the watch folder\u2026";return}
+  if(r.dropping){ var had={}; (S?S.records:[]).forEach(function(x){had[x.id]=true}); DW={had:had,expect:null,t:Date.now()};
+    if(z)z.classList.add("busy"); dropWait("Reading what was dropped\u2026"); return; }
+  if(r.busy){ if(DW){DW.t=Date.now();} dropWait("Copying "+plural(r.busy,"photo")+" into the watch folder\u2026");if(z)z.classList.add("busy");$("dropHint").textContent="Copying "+r.busy+" into the watch folder\u2026";return}
   $("dropHint").textContent="A copy goes into the watch folder (Settings); the originals stay where they are.";
-  if(r.error){toast(r.error,true);return}
+  if(r.error){dropWait(null);toast(r.error,true);return}
+  if(DW && r.watching && r.copied>0){ DW.expect=r.copied; DW.t=Date.now(); dropWait("Adding "+plural(r.copied,"photo")+" to the list\u2026"); checkDropWait(); }
+  else dropWait(null);
   toast(r.copied+" photo"+(r.copied===1?"":"s")+" copied into the watch folder"+(r.skipped?" ("+r.skipped+" already there)":"")+(r.watching?"":". Click Start watching to build their pages."))};
 function toast(msg, err){var t=$("toast");t.textContent=msg;t.className="toast"+(err?" err":"");t.style.display="block";clearTimeout(t._h);t._h=setTimeout(function(){t.style.display="none"},err?6000:3400)}
 function esc(s){return String(s==null?"":s).replace(/[&<>"]/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;"}[c]})}
@@ -1253,7 +1272,7 @@ function poll(once){
   var gen=GEN;
   return fetch("/api/state").then(function(r){return r.json()}).then(function(s){
     if(gen!==GEN && S) return;     // started before a change was sent: stale, the next poll has it
-    S=s; render();
+    S=s; render(); checkDropWait();
     if(TAB==="seq"){renderSeqBar(); if(!SEQ.dirty&&SEQ.drag===null&&Date.now()-lastSeqPoll>2500){lastSeqPoll=Date.now();loadSeq(false)} else if(SEQ.dirty) setDirty()}
   }).catch(function(){}).then(function(){if(!once)setTimeout(poll,1500)});
 }

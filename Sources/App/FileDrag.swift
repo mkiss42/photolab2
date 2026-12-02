@@ -18,6 +18,10 @@ extension Notification.Name {
 }
 
 enum FileDrag {
+    /// alpha.76 (user): what a drag out of PhotoLab offers other apps - Finder then copies to another volume
+    /// or a share and moves on the same volume (as its own drags do); never an alias by default.
+    static let toOtherApps: NSDragOperation = [.copy, .move, .generic]
+
     /// The older "list of file paths" form some apps still read (VLC and other long-lived apps; Finder
     /// puts it on every drag too). 0.17.3: added next to the file URLs. `paths` nil: taken from the URLs.
     static let filenamesType = NSPasteboard.PasteboardType("NSFilenamesPboardType")

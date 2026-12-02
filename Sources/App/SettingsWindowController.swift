@@ -38,6 +38,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     private let hiddenCheck = NSButton(checkboxWithTitle: "Show hidden files", target: nil, action: nil)
     private let foldersCheck = NSButton(checkboxWithTitle: "Keep folders on top when sorting by name or kind", target: nil, action: nil)
     private let sizesCheck = NSButton(checkboxWithTitle: "Calculate folder sizes (counted in the background after the list appears)", target: nil, action: nil)
+    private let viewerCheck = NSButton(checkboxWithTitle: "Use PhotoLab instead of Finder: \u{201C}Show in Finder\u{201D} in other apps and opening folders (Dock, Spotlight, other apps) come to PhotoLab", target: nil, action: nil)
     private let qlCheck = NSButton(checkboxWithTitle: "Space on a file opens macOS Quick Look instead of PhotoLab's preview (a folder always opens in the contact sheet window)", target: nil, action: nil)
     private let pathBottomCheck = NSButton(checkboxWithTitle: "Path bar at the bottom of the window (above the status bar)", target: nil, action: nil)
     private let reopenCheck = NSButton(checkboxWithTitle: "Reopen windows where and how they were when PhotoLab was quit", target: nil, action: nil)
@@ -758,6 +759,12 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         sizesCheck.action = #selector(sizesChanged(_:))
         qlCheck.target = self
         qlCheck.action = #selector(qlChanged(_:))
+        viewerCheck.target = self
+        viewerCheck.action = #selector(viewerChanged(_:))
+        let viewerNote = NSTextField(wrappingLabelWithString: "Finder keeps running for the Desktop, the Trash and ejecting; a folder double-clicked inside a Finder window still opens there. Turning this off gives both back to Finder. Some apps (most Adobe apps among them) ask Finder by name and still go to Finder. Changes apply in other apps once they are quit and opened again.")
+        viewerNote.textColor = NSColor.secondaryLabelColor
+        viewerNote.font = NSFont.systemFont(ofSize: 11)
+        viewerNote.widthAnchor.constraint(equalToConstant: 520).isActive = true
         reopenCheck.target = self
         reopenCheck.action = #selector(reopenChanged(_:))
         pathBottomCheck.target = self
@@ -771,6 +778,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
             foldersCheck,
             sizesCheck,
             qlCheck,
+            viewerCheck,
+            viewerNote,
             pathBottomCheck,
             reopenCheck,
             note,
@@ -799,6 +808,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         foldersCheck.state = Prefs.foldersFirst ? .on : .off
         sizesCheck.state = Prefs.calculateFolderSizes ? .on : .off
         qlCheck.state = Prefs.spaceOpensQuickLook ? .on : .off
+        viewerCheck.state = DefaultViewer.isOn ? .on : .off
         pathBottomCheck.state = BrowserPane.pathBarAtBottom ? .on : .off
         reopenCheck.state = Prefs.reopenWindows ? .on : .off
     }
@@ -812,6 +822,17 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         BrowserPane.pathBarAtBottom = sender.state == .on
         App.log.info("Path bar at the bottom: \(BrowserPane.pathBarAtBottom ? "ON" : "OFF")")
         for w in (NSApp.delegate as? AppDelegate)?.windowControllers ?? [] { for p in w.panes { p.applyPathBarPosition() } }
+    }
+
+    @objc private func viewerChanged(_ sender: NSButton) {
+        let failed = DefaultViewer.set(sender.state == .on)
+        if !failed.isEmpty {
+            let a = ThemedAlert()
+            a.messageText = "macOS did not take every part of that"
+            a.informativeText = "Not changed: " + failed.joined(separator: ", ") + ". Nothing else was changed."
+            a.runModal()
+        }
+        sender.state = DefaultViewer.isOn ? .on : .off
     }
 
     @objc private func qlChanged(_ sender: NSButton) {

@@ -196,6 +196,7 @@ final class BDWindow: NSObject, WKScriptMessageHandler, WKUIDelegate, WKNavigati
     /// watcher then builds their pages as for any new photo. The originals are not touched.
     func dropped(_ paths: [String]) {
         let watch = core.st.set("watch_folder"), watching = core.st.watching
+        tellPage(["dropping": paths.count])      // alpha.75: the page shows a spinner at once
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             guard let s = self else { return }
             guard BD.isDir(watch) else { s.tellPage(["error": "Choose a watch folder in Settings first."]); return }

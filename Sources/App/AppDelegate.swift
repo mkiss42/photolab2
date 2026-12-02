@@ -12,6 +12,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Checks every 10 minutes whether the scheduled clean-up is due (no disk or network activity otherwise).
     private var maintenanceTimer: Timer?
 
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        // alpha.76: "Show in Finder" from other apps when PhotoLab is the file viewer
+        NSAppleEventManager.shared().setEventHandler(self, andSelector: #selector(handleReveal(_:withReply:)),
+                                                     forEventClass: AEEventClass(kAEMiscStandards), andEventID: AEEventID(kAEMakeObjectsVisible))
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         Prefs.registerDefaults()
         App.start()
@@ -200,8 +206,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// PhotoLab: items dropped on the Dock icon or opened with PhotoLab. A folder opens in a new
     /// window; a file opens its folder with the file selected. List or contact sheet: the menu bar
     /// icon's setting. Which is which is asked off the main thread (the item may be on a share).
+    /// alpha.76: the reveal Apple event ('misc'/'mvis', what Finder gets for "Show in Finder") - the same as
+    /// opening: the folder with the items selected. Used when PhotoLab is the file viewer (DefaultViewer).
+    @objc func handleReveal(_ event: NSAppleEventDescriptor, withReply reply: NSAppleEventDescriptor) {
+        guard let d = event.paramDescriptor(forKeyword: keyDirectObject) else { return }
+        var paths: [String] = []
+        let n = d.numberOfItems
+        if n == 0 { if let u = d.fileURLValue { paths.append(u.path) } }
+        else { for i in 1...n { if let u = d.atIndex(i)?.fileURLValue { paths.append(u.path) } } }
+        if !paths.isEmpty {
+            App.log.info("Reveal asked by another app: \(paths.count) item(s)")
+            NSApp.activate(ignoringOtherApps: true)
+            openPaths(paths)
+        }
+    }
+
     func application(_ sender: NSApplication, openFiles filenames: [String]) {
         sender.reply(toOpenOrPrint: .success)
+        openPaths(filenames)
+    }
+
+    func openPaths(_ filenames: [String]) {
         DispatchQueue.global(qos: .userInitiated).async {
             var e: Int32 = 0
             let kinds = filenames.map { ($0, Sys.statInfo($0, &e)?.isDirectory ?? false) }

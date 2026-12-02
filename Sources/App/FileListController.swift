@@ -186,6 +186,8 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
     }
     /// Files dropped: (paths, destination folder, move). Set by the pane.
     var onDrop: (([String], String, Bool) -> Void)?
+    /// alpha.76: items dragged out were moved by another app (Finder, same volume): the list is read again.
+    var onMovedAway: (() -> Void)?
 
     /// Set before loading a folder to restore its earlier scroll position.
     var pendingScrollY: CGFloat?
@@ -347,9 +349,10 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
         }
         table.target = self
         table.doubleAction = #selector(doubleClicked(_:))
-        // 0.17.3: to other apps like Finder offers it - copy, link or "generic" (VLC, older apps accept only
-        // that) - but never move (another app can't take files away from Find's folders by a drag).
-        table.setDraggingSourceOperationMask([.copy, .link, .generic], forLocal: false)
+        // To other apps: copy, move or "generic" (VLC, older apps accept only that). alpha.76 (user): no
+        // alias any more - with copy and move offered, Finder copies onto another volume or a share and
+        // moves within the same volume (Option / Cmd change it there, as for Finder's own drags).
+        table.setDraggingSourceOperationMask(FileDrag.toOtherApps, forLocal: false)
         // Inside Find: copy or move (onto folders, other panes, the sidebar).
         table.setDraggingSourceOperationMask([.copy, .move, .generic], forLocal: true)
         table.registerForDraggedTypes(FileDrag.types)
@@ -1675,6 +1678,12 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
     }
 
     /// Dragging files (to folders in Find, to other panes, the sidebar, or other apps).
+    func outlineView(_ outlineView: NSOutlineView, draggingSession session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+        if operation.contains(.move) || operation.contains(.delete) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in self?.onMovedAway?() }
+        }
+    }
+
     func outlineView(_ outlineView: NSOutlineView, pasteboardWriterForItem item: Any) -> NSPasteboardWriting? {
         guard let n = item as? FileNode else { return nil }
         if ArchiveCatalog.isArchive(n.path) { return nil }   // 1.0.0-alpha.22: Archives entries are not files

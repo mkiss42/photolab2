@@ -1348,7 +1348,7 @@ final class ThumbnailGrid: NSView {
 extension ThumbnailGrid: NSDraggingSource {
     /// Inside Find: copy or move. To other apps (Finder, Photoshop...): copy only.
     func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
-        return context == .withinApplication ? [.copy, .move, .generic] : [.copy, .link, .generic]
+        return context == .withinApplication ? [.copy, .move, .generic] : FileDrag.toOtherApps
     }
 }
 

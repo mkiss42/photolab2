@@ -1,5 +1,34 @@
 # Changes
 
+## 1.0.0-alpha.76 — drags out copy or move (no alias); stacked panes resize; PhotoLab instead of Finder; BinderDrop drop spinner
+
+- Dragging items from PhotoLab to Finder (a Finder window, the Desktop, a mounted volume or a share) no
+  longer makes an alias: onto another volume or a share it copies, within the same volume it moves - as
+  Finder's own drags do (Option / Cmd change it the same way). The list is read again after a move.
+- Stacked (top/bottom) panes: drag the divider between them to resize them, as with side-by-side panes.
+  A new stacked pane takes an equal share (half of a window with two). Resizing the window keeps the
+  heights you set; reopened windows get their stacked heights back.
+- Settings > General: "Use PhotoLab instead of Finder". On: "Show in Finder" / Reveal in other apps
+  opens PhotoLab at that item, and folders opened from the Dock, Spotlight, other apps or `open` in
+  Terminal open in PhotoLab. Off gives both back to Finder. Finder keeps running (Desktop, Trash,
+  ejecting); a folder double-clicked in a Finder window still opens in Finder; apps that ask Finder by
+  name (most Adobe apps) still go to Finder. Other apps pick the change up once quit and reopened.
+- BinderDrop 1.4.6: from the moment files are dropped on the drop zone until they show in the Pages
+  list, a spinner bar sits on top of the list ("Copying 12 photos into the watch folder", then "Adding
+  12 photos to the list (5 so far)").
+
+Test checklist (5 minutes):
+[ ] 1  Drag a file from PhotoLab to a Finder window on the same disk: it moves (no alias), and
+       PhotoLab's list updates. Drag one to a USB drive or a share: it copies.
+[ ] 2  Window > stacked panes (or a new pane below): the two panes are half and half. Drag the divider
+       up and down: they resize. Resize the window: your split stays.
+[ ] 3  Settings > General, tick "Use PhotoLab instead of Finder". Quit and reopen Safari/Chrome/Mail,
+       then use Show in Finder on a download or attachment: PhotoLab opens with it selected. Click a
+       folder in the Dock (Open) or a folder found by Spotlight: it opens in PhotoLab. Untick: Finder
+       again.
+[ ] 4  BinderDrop: drop 10+ photos on the drop zone: the spinner bar appears at once and goes away
+       when they are all in the list.
+
 ## 1.0.0-alpha.75 — window resizes from its left edge with the sidebar hidden; BinderDrop: delete pages
 
 - Browser windows with the sidebar collapsed: the window's left edge resizes the window again. The
