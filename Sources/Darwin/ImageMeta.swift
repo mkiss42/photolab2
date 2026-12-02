@@ -75,7 +75,7 @@ enum ImageMeta {
         var desc = MetaSection("Description (embedded IPTC / XMP)")
         var rating: Int? = int(iptc["StarRating"])
         var label: String? = nil
-        if let meta = CGImageSourceCopyMetadataAtIndex(src, 0, nil) {
+        if let meta = metadata(src, path) {
             if let r = CGImageMetadataCopyStringValueWithPath(meta, nil, "xmp:Rating" as CFString) { rating = Int(r as String) ?? rating }
             if let l = CGImageMetadataCopyStringValueWithPath(meta, nil, "xmp:Label" as CFString) { label = l as String }
         }
@@ -178,6 +178,25 @@ enum ImageMeta {
             return nil
         }
         return (src, h.width, h.height)
+    }
+
+    /// The picture's XMP. alpha.83: for a Photoshop file, its XMP resource (1060) read by PhotoLab - macOS
+    /// does not report a PSD's XMP (stars, label, colour class); otherwise what macOS reports.
+    static func metadata(_ src: CGImageSource, _ path: String) -> CGImageMetadata? {
+        if isPhotoshop(path), let x = photoshopXMP(path) { return x }
+        return CGImageSourceCopyMetadataAtIndex(src, 0, nil)
+    }
+
+    /// Resource 1060 of a Photoshop file, from the bytes the shared reader already holds.
+    static func photoshopXMP(_ path: String) -> CGImageMetadata? {
+        guard let r = FileReads.reader(path), let hb = r.read(0, 26), PSDStandIn.header(hb) != nil,
+            let cl = r.read(26, 4), cl.count == 4 else { return nil }
+        let cmLen = PSDStandIn.be32([UInt8](cl), 0)
+        guard cmLen <= PSDStandIn.maxColorMode, let rl = r.read(Int64(30 + cmLen), 4), rl.count == 4 else { return nil }
+        let resLen = PSDStandIn.be32([UInt8](rl), 0)
+        guard resLen > 0, resLen <= PSDStandIn.maxResources, let res = r.read(Int64(34 + cmLen), resLen), res.count == resLen,
+            let xmp = PSDStandIn.resource(1060, in: res), !xmp.isEmpty else { return nil }
+        return CGImageMetadataCreateFromXMPData(xmp as CFData)
     }
 
     /// A Photoshop file's real size from its header (the shared reader already holds those bytes).
@@ -283,7 +302,7 @@ enum ImageMeta {
 
     /// PhotoLab S6: the picture's own xmp:MetadataDate (embedded XMP), nil if it has none.
     static func metadataDate(_ path: String) -> Double? {
-        guard let src = source(path), let meta = CGImageSourceCopyMetadataAtIndex(src, 0, nil),
+        guard let src = source(path), let meta = metadata(src, path),
             let d = CGImageMetadataCopyStringValueWithPath(meta, nil, "xmp:MetadataDate" as CFString) else { return nil }
         return MetaPlan.xmpDate(d as String)
     }
@@ -394,7 +413,7 @@ enum PhotoFactsReader {
         f.exposure = (exif["ExposureTime"] as? NSNumber)?.doubleValue
         f.dateTaken = exif["DateTimeOriginal"] as? String
         if let r = (iptc["StarRating"] as? NSNumber)?.intValue { f.rating = r; f.ratingSource = "embedded" }
-        if let meta = CGImageSourceCopyMetadataAtIndex(src, 0, nil) {
+        if let meta = ImageMeta.metadata(src, path) {
             if let r = CGImageMetadataCopyStringValueWithPath(meta, nil, "xmp:Rating" as CFString), let v = Int(r as String) {
                 f.rating = v
                 f.ratingSource = "embedded"

@@ -89,6 +89,10 @@ Test checklist (5 minutes, two Macs A and B with the lab network on):
   on a share, for every PSD shown in a contact sheet and every PSD selected for the inspector. This is
   what kept the share busy after you moved on from half-loaded PSD contact sheets. Previews (Space,
   Decode) still read the picture, as they must.
+- Stars, colour class and label written INSIDE a PSD (its own XMP) now show in the Contact Sheet and the
+  inspector: macOS does not report a PSD's XMP, so PhotoLab reads it from the file's metadata itself.
+- Build: the build log now names failing self-tests (tools/build.sh looked for "FAIL" at the start of a
+  line, but the reports number their lines).
 - Combo window tree: lists on a lane of its own (it no longer waits behind picture work), and shares the
   listing memory with the panes - a share folder shown in a pane in the last minutes opens at once in
   the tree, and the other way round.
@@ -99,7 +103,8 @@ Test checklist (5 minutes, two Macs A and B with the lab network on):
 Test checklist (4 minutes):
 [ ] 1  The PSD folder from before: open it (Subfolders) in the combo window, then, without waiting, two
        more tabs and a few tree folders - it stays responsive; the PSD stars/details show as before.
-[ ] 2  Select a large PSD: the inspector shows its size, profile, metadata quickly.
+[ ] 2  Select a large PSD: the inspector shows its size, profile, metadata quickly. A PSD starred in
+       Photoshop or Bridge (stars saved inside it) shows its stars.
 [ ] 3  Double-click a folder already open in a tab: that tab comes to the front (no new tab).
 [ ] 4  Help > Short Report after browsing PSDs: READS per file is low (tell me the line if not).
 

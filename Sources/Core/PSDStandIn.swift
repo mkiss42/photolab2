@@ -34,6 +34,25 @@ enum PSDStandIn {
         return Int(b[at]) << 24 | Int(b[at + 1]) << 16 | Int(b[at + 2]) << 8 | Int(b[at + 3])
     }
 
+    /// The data of image resource `id` ("8BIM" blocks: id, padded Pascal name, size, data padded to even).
+    static func resource(_ id: Int, in res: Data) -> Data? {
+        let b = [UInt8](res)
+        var pos = 0
+        while pos + 12 <= b.count {
+            guard b[pos] == 0x38, b[pos + 1] == 0x42, b[pos + 2] == 0x49, b[pos + 3] == 0x4D else { return nil }   // "8BIM"
+            let rid = be16(b, pos + 4)
+            let nameField = (1 + Int(b[pos + 6]) + 1) & ~1
+            let sizeAt = pos + 6 + nameField
+            guard sizeAt + 4 <= b.count else { return nil }
+            let size = be32(b, sizeAt)
+            let start = sizeAt + 4
+            guard size >= 0, start + size <= b.count else { return nil }
+            if rid == id { return Data(b[start..<(start + size)]) }
+            pos = start + ((size + 1) & ~1)
+        }
+        return nil
+    }
+
     /// The 26-byte file header, or nil if this is not a Photoshop file.
     static func header(_ d: Data) -> Header? {
         let b = [UInt8](d.prefix(26))
