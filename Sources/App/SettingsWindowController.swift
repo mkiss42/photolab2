@@ -45,9 +45,11 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     // alpha.78 (user): Global PhotoLab Mode
     private let globalCheck = NSButton(checkboxWithTitle: "Global PhotoLab Mode: PhotoLab draws the Desktop and adds its own dock", target: nil, action: nil)
     private let dockEdgePopup = NSPopUpButton(frame: .zero, pullsDown: false)
-    private let dockHideCheck = NSButton(checkboxWithTitle: "Hide the dock until the pointer reaches that edge", target: nil, action: nil)
+    private let dockHideCheck = NSButton(checkboxWithTitle: "Hide it until the pointer reaches that edge", target: nil, action: nil)
     private let drivesCheck = NSButton(checkboxWithTitle: "Drives and shares on the Desktop", target: nil, action: nil)
     private let iconSizePopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let labelPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let dockShownCheck = NSButton(checkboxWithTitle: "Show the PhotoLab dock at the", target: nil, action: nil)
     /// alpha.80 (P13): what Cmd-N opens.
     private let cmdNPopup = NSPopUpButton()
     private let qlCheck = NSButton(checkboxWithTitle: "Space on a file opens macOS Quick Look instead of PhotoLab's preview (a folder always opens in the contact sheet window)", target: nil, action: nil)
@@ -782,7 +784,12 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         dockEdgePopup.addItems(withTitles: ["Left", "Bottom", "Right"])
         dockEdgePopup.target = self
         dockEdgePopup.action = #selector(globalOptionChanged(_:))
-        iconSizePopup.addItems(withTitles: ["48", "64", "80", "96", "128"])
+        iconSizePopup.addItems(withTitles: GlobalMode.iconSizes.map { "\($0)" })
+        labelPopup.addItems(withTitles: ["Below the icons", "Left of the icons", "Right of the icons"])
+        labelPopup.target = self
+        labelPopup.action = #selector(globalOptionChanged(_:))
+        dockShownCheck.target = self
+        dockShownCheck.action = #selector(globalOptionChanged(_:))
         iconSizePopup.target = self
         iconSizePopup.action = #selector(globalOptionChanged(_:))
         for c in [dockHideCheck, drivesCheck] { c.target = self; c.action = #selector(globalOptionChanged(_:)) }
@@ -790,8 +797,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         globalNote.textColor = NSColor.secondaryLabelColor
         globalNote.font = NSFont.systemFont(ofSize: 11)
         globalNote.widthAnchor.constraint(equalToConstant: 520).isActive = true
-        let globalRow = row([NSTextField(labelWithString: "Dock:"), dockEdgePopup, dockHideCheck])
-        let globalRow2 = row([drivesCheck, NSTextField(labelWithString: "Icon size:"), iconSizePopup])
+        let globalRow = row([dockShownCheck, dockEdgePopup, NSTextField(labelWithString: "edge"), dockHideCheck])
+        let globalRow2 = row([NSTextField(labelWithString: "Icon size:"), iconSizePopup, NSTextField(labelWithString: "Names:"), labelPopup, drivesCheck])
         globalOptions = [globalRow, globalRow2]
         let viewerNote = NSTextField(wrappingLabelWithString: "Finder keeps running for the Desktop, the Trash and ejecting; a folder double-clicked inside a Finder window still opens there. Turning this off gives both back to Finder. Some apps (most Adobe apps among them) ask Finder by name and still go to Finder. Changes apply in other apps once they are quit and opened again.")
         viewerNote.textColor = NSColor.secondaryLabelColor
@@ -854,6 +861,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         globalCheck.state = GlobalMode.enabled ? .on : .off
         dockEdgePopup.selectItem(at: ["left": 0, "bottom": 1, "right": 2][GlobalMode.dockEdge] ?? 0)
         dockHideCheck.state = GlobalMode.dockAutoHide ? .on : .off
+        dockShownCheck.state = GlobalMode.dockShown ? .on : .off
+        labelPopup.selectItem(at: ["below": 0, "left": 1, "right": 2][GlobalMode.labelPosition] ?? 0)
         drivesCheck.state = GlobalMode.showDrives ? .on : .off
         iconSizePopup.selectItem(withTitle: "\(GlobalMode.iconSize)")
         for v in globalOptions { for s in v.subviews { (s as? NSControl)?.isEnabled = GlobalMode.enabled } }
@@ -895,7 +904,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         if e != GlobalMode.dockEdge { GlobalMode.dockEdge = e }
         if (dockHideCheck.state == .on) != GlobalMode.dockAutoHide { GlobalMode.dockAutoHide = dockHideCheck.state == .on }
         if (drivesCheck.state == .on) != GlobalMode.showDrives { GlobalMode.showDrives = drivesCheck.state == .on }
-        if let t = iconSizePopup.titleOfSelectedItem, let n = Int(t), n != GlobalMode.iconSize { GlobalMode.slots = [:]; GlobalMode.iconSize = n }
+        if let t = iconSizePopup.titleOfSelectedItem, let n = Int(t), n != GlobalMode.iconSize { GlobalMode.iconSize = n }
+        let lp = ["below", "left", "right"][max(0, min(2, labelPopup.indexOfSelectedItem))]
+        if lp != GlobalMode.labelPosition { GlobalMode.labelPosition = lp }
+        if (dockShownCheck.state == .on) != GlobalMode.dockShown { GlobalMode.dockShown = dockShownCheck.state == .on }
         App.log.info("Global PhotoLab Mode options: dock \(GlobalMode.dockEdge), hides \(GlobalMode.dockAutoHide), drives \(GlobalMode.showDrives), icons \(GlobalMode.iconSize)")
     }
 
@@ -1160,6 +1172,50 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         finish.alignment = .leading
         finish.spacing = 6
 
+        // alpha.84 (user): your own icons for folders, drives and other places
+        let iconsTitle = NSTextField(labelWithString: "Icons")
+        iconsTitle.font = NSFont.boldSystemFont(ofSize: NSFont.systemFontSize)
+        let iconsBlurb = NSTextField(wrappingLabelWithString: "Drop a picture on an icon to use it instead, everywhere in PhotoLab (lists, Contact Sheet, sidebar, path bar, Info, the PhotoLab Desktop and dock). The picture must be at least \(CustomIcons.minimumPixels) x \(CustomIcons.minimumPixels) pixels (a square PNG with a transparent background works best; other shapes are fitted in the middle). PhotoLab makes an icon file with every size macOS uses, Retina ones included. Right-click an icon to go back to the standard one. Finder keeps its own icons.")
+        iconsBlurb.textColor = NSColor.secondaryLabelColor
+        iconsBlurb.font = NSFont.systemFont(ofSize: 11)
+        iconsBlurb.translatesAutoresizingMaskIntoConstraints = false
+        iconsBlurb.widthAnchor.constraint(equalToConstant: 520).isActive = true
+        var iconCells: [NSView] = []
+        for k in IconKind.all {
+            let w = IconWell(kind: k)
+            w.onDrop = { [weak self] url in self?.customIconDropped(k, url) }
+            let m = NSMenu()
+            let ri = NSMenuItem(title: "Use the Standard Icon", action: #selector(customIconReset(_:)), keyEquivalent: "")
+            ri.target = self
+            ri.representedObject = k.rawValue
+            m.addItem(ri)
+            w.menu = m
+            iconWells.append(w)
+            let l = NSTextField(labelWithString: k.title)
+            l.font = NSFont.systemFont(ofSize: 10)
+            l.alignment = .center
+            let cellStack = NSStackView(views: [w, l])
+            cellStack.orientation = .vertical
+            cellStack.spacing = 3
+            cellStack.translatesAutoresizingMaskIntoConstraints = false
+            cellStack.widthAnchor.constraint(equalToConstant: 84).isActive = true
+            iconCells.append(cellStack)
+        }
+        var iconRows: [NSView] = []
+        var i0 = 0
+        while i0 < iconCells.count {
+            let r = NSStackView(views: Array(iconCells[i0..<min(i0 + 6, iconCells.count)]))
+            r.orientation = .horizontal
+            r.alignment = .top
+            r.spacing = 4
+            iconRows.append(r)
+            i0 += 6
+        }
+        let icons = NSStackView(views: [iconsTitle, iconsBlurb] + iconRows)
+        icons.orientation = .vertical
+        icons.alignment = .leading
+        icons.spacing = 8
+
         let stack = NSStackView(views: [
             row([NSTextField(labelWithString: "Theme:"), themePopup, saveAs, deleteButton, reset]),
             colors,
@@ -1168,6 +1224,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
             row([NSTextField(labelWithString: "Row spacing:"), densityPopup]),
             darkCheck,
             finish,
+            icons,
             hint,
         ])
         stack.orientation = .vertical
@@ -1182,6 +1239,24 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
             hint.widthAnchor.constraint(equalToConstant: 520),
         ])
         return v
+    }
+
+    private var iconWells: [IconWell] = []
+
+    private func customIconDropped(_ k: IconKind, _ url: URL) {
+        if let why = CustomIcons.shared.set(k, from: url) {
+            let a = ThemedAlert()
+            a.messageText = "That picture can't be used for \(k.title.lowercased())"
+            a.informativeText = why
+            a.runModal()
+        }
+        for w in iconWells { w.needsDisplay = true }
+    }
+
+    @objc private func customIconReset(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String, let k = IconKind(rawValue: raw) else { return }
+        CustomIcons.shared.reset(k)
+        for w in iconWells { w.needsDisplay = true }
     }
 
     private func refreshThemePopup() {

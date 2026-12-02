@@ -94,6 +94,21 @@ final class SafetySelfCheck {
                   m["a"]?.key == "3,2" && m["b"]?.key == "2,3", "\(m.mapValues { $0.key })")
         }
 
+        // T-SAFE-94 / 95 (alpha.84): custom icon files; Finder's Desktop arrangement
+        do {
+            let i = ICNSWriter.make([16: Data([1, 2, 3]), 32: Data([4]), 1024: Data([9, 9])])
+            let el = ICNSWriter.elements(i) ?? []
+            check("T-SAFE-94", "Custom icons: the icns file holds every size given, Retina ones under their own codes",
+                  el.map { $0.type } == ["icp4", "icp5", "ic11", "ic10"] && el.map { $0.length } == [11, 9, 9, 10]
+                    && ICNSWriter.pixelSizes == [16, 32, 64, 128, 256, 512, 1024], "\(el)")
+            let ds = DSStore.build([("Jobs", 1200, 80), ("Caf\u{E9} name.jpg", -300, 500)])
+            let pos = DSStore.iconPositions(ds)
+            check("T-SAFE-95", "Finder's Desktop arrangement is read from .DS_Store (names, negative positions on a display to the left)",
+                  pos.count == 2 && pos["Jobs"].map { $0.x == 1200 && $0.y == 80 } == true
+                    && pos["Caf\u{E9} name.jpg"].map { $0.x == -300 && $0.y == 500 } == true
+                    && DSStore.iconPositions(Data([0, 0, 0, 1, 66, 117, 100])).isEmpty, "\(pos.mapValues { "\($0.x),\($0.y)" })")
+        }
+
         // 1-2 New folder, and a second one gets a unique name
         do {
             let (f1, _) = try ops.createFolder(in: root, name: "untitled folder")

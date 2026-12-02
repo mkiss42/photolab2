@@ -5,7 +5,7 @@ import AppKit
 import CoreServices
 
 enum App {
-    static let version = "1.0.0-alpha.84"   // must match VERSION (the build checks: E-BUILD-14)
+    static let version = "1.0.0-alpha.85"   // must match VERSION (the build checks: E-BUILD-14)
     static var files: AppFiles!
     static var log: Log!
     static var ops: FileOperations!
@@ -249,6 +249,16 @@ final class IconCache {
         // On a network share, never ask macOS for a per-item icon on the main thread: it reads the item
         // from the server, and a server that stopped answering would freeze the window.
         let remote = VolumeRegistry.shared.treatAsNetwork(e.path)
+        // alpha.84: the user's own icon for this kind of place (Settings > Appearance)
+        let isDir = e.kind == .directory || e.linkToDirectory
+        if isDir && e.ext != "app", let k = CustomIcons.kind(forPath: e.path, isDirectory: true), let ci = CustomIcons.shared.image(k),
+            e.kind == .symlink || remote || !KindCache.shared.isPackage(e) {
+            let ck = "custom:" + k.rawValue
+            if let c = cache[ck] { return c }
+            let img = sized(ci)
+            cache[ck] = img
+            return img
+        }
         switch e.kind {
         case .directory:
             if e.ext == "app" && remote {
@@ -279,6 +289,11 @@ final class IconCache {
     /// asking macOS for that item's own icon reads it from the server on the main thread (this was a
     /// beachball each time a folder on a share was selected, e.g. coming back out of it).
     func largeIcon(for e: FileEntry) -> NSImage {
+        if (e.kind == .directory || e.linkToDirectory) && e.ext != "app",
+            let ci = CustomIcons.shared.icon(forPath: e.path, isDirectory: true),
+            VolumeRegistry.shared.treatAsNetwork(e.path) || e.kind == .symlink || !KindCache.shared.isPackage(e) {
+            return (ci.copy() as? NSImage) ?? ci
+        }
         if VolumeRegistry.shared.treatAsNetwork(e.path) {
             let type: String
             if e.kind == .directory || e.linkToDirectory {
@@ -306,7 +321,10 @@ final class IconCache {
         if let c = cache[key] { return c }
         let remote = VolumeRegistry.shared.treatAsNetwork(path)
         let img: NSImage
-        if remote && VolumeRegistry.volumeRoot(path) == path {
+        // sidebar places: a custom icon by kind (a place that is a file has none)
+        if let k = CustomIcons.kind(forPath: path, isDirectory: false), let ci = CustomIcons.shared.image(k) {
+            img = sized(ci)
+        } else if remote && VolumeRegistry.volumeRoot(path) == path {
             img = sized(namedImage("NSNetwork") ?? NSWorkspace.shared.icon(forFileType: "public.folder"))
         } else if remote {
             img = sized(NSWorkspace.shared.icon(forFileType: "public.folder"))

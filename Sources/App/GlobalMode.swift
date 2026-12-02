@@ -42,8 +42,35 @@ final class GlobalMode: NSObject {
         set { d.set(newValue, forKey: "globalShowDrives"); shared.reloadDesktop() }
     }
     static var iconSize: Int {
-        get { let v = d.integer(forKey: "globalIconSize"); return v >= 32 && v <= 128 ? v : 64 }
+        get { let v = d.integer(forKey: "globalIconSize"); return v >= 24 && v <= 128 ? v : 64 }
         set { d.set(newValue, forKey: "globalIconSize"); shared.reloadDesktop() }
+    }
+    /// alpha.84 (user): more small steps
+    static let iconSizes = [24, 32, 40, 48, 56, 64, 80, 96, 128]
+    /// "below", "left" or "right" of the icon (alpha.84)
+    static var labelPosition: String {
+        get { return d.string(forKey: "globalLabelPosition") ?? "below" }
+        set { d.set(newValue, forKey: "globalLabelPosition"); for v in shared.desktops { v.view.needsDisplay = true }; shared.arrange() }
+    }
+    /// alpha.84 (user): the dock is optional
+    static var dockShown: Bool {
+        get { return d.object(forKey: "globalDockShown") == nil ? true : d.bool(forKey: "globalDockShown") }
+        set { d.set(newValue, forKey: "globalDockShown"); shared.rebuildDock() }
+    }
+    /// Finder's "Sort By": "" = none (items stay where they are put), or name / kind / modified /
+    /// created / size - then the Desktop keeps itself in that order.
+    static var sortBy: String {
+        get { return d.string(forKey: "globalSortBy") ?? "" }
+        set { d.set(newValue, forKey: "globalSortBy"); shared.reloadDesktop() }
+    }
+    /// The dock's own items (alpha.84: movable; drag folders in to add, drag one out to remove).
+    static var dockItems: [String] {
+        get {
+            if let a = d.array(forKey: "globalDockItems") as? [String] { return a }
+            let home = NSHomeDirectory()
+            return [home, desktopFolder] + Prefs.favorites.filter { $0 != home && $0 != desktopFolder }
+        }
+        set { d.set(newValue, forKey: "globalDockItems") }
     }
     /// Desktop item -> "display|column,row" (DesktopLayout; "column,row" alone = the main display); volumes
     /// as "vol:" + name.
@@ -108,6 +135,7 @@ final class GlobalMode: NSObject {
         for d in desktops { d.orderOut(nil) }
         desktops = []
         dock?.view.stopTimer()
+        dock?.labels.orderOut(nil)
         dock?.orderOut(nil)
         dock = nil
         if restartFinder { GlobalMode.setFinderDesktop(true) }
@@ -197,6 +225,11 @@ final class GlobalMode: NSObject {
     /// for when it returns).
     func arrange() {
         guard !desktops.isEmpty else { return }
+        if !GlobalMode.d.bool(forKey: "globalImportedFinder") {
+            GlobalMode.d.set(true, forKey: "globalImportedFinder")
+            importFinderArrangement(silently: true)
+        }
+        if !GlobalMode.sortBy.isEmpty { arrangeSorted(GlobalMode.sortBy); return }
         var saved = GlobalMode.slots
         let present = Set(desktops.map { $0.view.screenKey })
         let main = mainScreenKey
@@ -238,6 +271,79 @@ final class GlobalMode: NSObject {
         GlobalMode.slots = keep
     }
 
+    /// Sort By (not None): every item in that order, filling the main display (drives first, as Finder).
+    private func arrangeSorted(_ key: String) {
+        guard let main = desktops.first else { return }
+        let order = allItems.filter { $0.isVolume } + GlobalMode.sorted(allItems.filter { !$0.isVolume }, by: key)
+        let placed = main.view.layout.place(order.map { $0.key }, saved: [:])
+        let k = main.view.screenKey
+        var keep = GlobalMode.slots
+        for (n, sl) in placed { keep[n] = k + "|" + sl.key }
+        GlobalMode.slots = keep
+        for d in desktops { d.view.show(d === main ? order : [], d === main ? placed : [:]) }
+    }
+
+    static func sorted(_ its: [DeskItem], by key: String) -> [DeskItem] {
+        let fm = FileManager.default
+        var attrs: [String: [FileAttributeKey: Any]] = [:]
+        func a(_ p: String) -> [FileAttributeKey: Any] {
+            if let x = attrs[p] { return x }
+            let x = (try? fm.attributesOfItem(atPath: p)) ?? [:]
+            attrs[p] = x
+            return x
+        }
+        func date(_ p: String, _ k: FileAttributeKey) -> Date { return (a(p)[k] as? Date) ?? .distantPast }
+        func size(_ p: String) -> Int64 { return (a(p)[.size] as? NSNumber)?.int64Value ?? 0 }
+        let byName: (DeskItem, DeskItem) -> Bool = { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        switch key {
+        case "kind": return its.sorted { x, y in
+            let kx = x.isFolder ? "" : Paths.fileExtension(x.name), ky = y.isFolder ? "" : Paths.fileExtension(y.name)
+            return kx != ky ? kx < ky : byName(x, y)
+        }
+        case "modified": return its.sorted { date($0.path, .modificationDate) > date($1.path, .modificationDate) }
+        case "created": return its.sorted { date($0.path, .creationDate) > date($1.path, .creationDate) }
+        case "size": return its.sorted { size($0.path) > size($1.path) }
+        default: return its.sorted(by: byName)
+        }
+    }
+
+    /// alpha.84 (user): start from Finder's own arrangement - the icon positions Finder keeps in the
+    /// Desktop folder's .DS_Store (read only) are turned into PhotoLab's places, on the display each was on.
+    /// Drives have no saved position there; they keep theirs.
+    @discardableResult
+    func importFinderArrangement(silently: Bool) -> Int {
+        guard let main = NSScreen.screens.first,
+            let data = FileManager.default.contents(atPath: Paths.join(GlobalMode.desktopFolder, ".DS_Store")) else {
+            if !silently { GlobalMode.message("Finder's arrangement could not be read", "The Desktop folder has no Finder arrangement saved. Nothing was changed.") }
+            return 0
+        }
+        let pos = DSStore.iconPositions(data)
+        var saved = GlobalMode.slots
+        var taken: [String: Set<DesktopSlot>] = [:]
+        var n = 0
+        // Finder's positions: icon centres in points from the main display's top-left corner
+        for it in allItems where !it.isVolume {
+            guard let p = pos[it.name] else { continue }
+            let gx = main.frame.minX + CGFloat(p.x), gy = main.frame.maxY - CGFloat(p.y)
+            guard let d = desktops.first(where: { NSPointInRect(NSPoint(x: gx, y: gy), $0.view.screenFrame) }) ?? desktops.first else { continue }
+            let local = NSPoint(x: gx - d.view.screenFrame.minX, y: d.view.screenFrame.maxY - gy)
+            let want = d.view.slotAt(local)
+            let k = d.view.screenKey
+            guard let sl = d.view.layout.nearestFree(to: want, taken: taken[k] ?? []) else { continue }
+            taken[k, default: []].insert(sl)
+            saved[it.key] = k + "|" + sl.key
+            n += 1
+        }
+        if n > 0 {
+            // items Finder had no place for go after the others
+            for it in allItems where !it.isVolume && pos[it.name] == nil { saved[it.key] = nil }
+            GlobalMode.slots = saved
+        }
+        App.log.info("Finder's Desktop arrangement taken over: \(n) of \(allItems.count) item(s)")
+        if !silently && n == 0 { GlobalMode.message("Finder's arrangement could not be used", "No item on the Desktop has a place saved by Finder. Nothing was changed.") }
+        return n
+    }
+
     private func startWatching() {
         let fd = Darwin.open(GlobalMode.desktopFolder, O_EVTONLY)
         guard fd >= 0 else { return }
@@ -256,7 +362,13 @@ final class GlobalMode: NSObject {
     }
 
     func rebuildDock() {
-        guard running else { return }
+        guard running, GlobalMode.dockShown else {
+            dock?.view.stopTimer()
+            dock?.labels.orderOut(nil)
+            dock?.orderOut(nil)
+            dock = nil
+            return
+        }
         if dock == nil { dock = GlobalDockPanel() }
         dock?.view.reload()
     }
@@ -418,6 +530,7 @@ final class GlobalDesktopWindow: NSWindow, NSWindowDelegate {
         collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
         isExcludedFromWindowsMenu = true
         isReleasedWhenClosed = false
+        ignoresMouseEvents = false      // alpha.84: every click on the Desktop is PhotoLab's (with the drawn tint)
         delegate = self
         contentView = view
         fit(screen)
@@ -470,7 +583,43 @@ final class GlobalDesktopView: NSView, NSDraggingSource, NSTextFieldDelegate {
     // MARK: Geometry
 
     private var iconSize: CGFloat { return CGFloat(GlobalMode.iconSize) }
-    private var cell: NSSize { return NSSize(width: iconSize + 44, height: iconSize + 46) }
+    /// alpha.84 (user): names in full, under the icon or to its left or right.
+    private var side: Bool { return GlobalMode.labelPosition != "below" }
+    private var font: NSFont { return NSFont.systemFont(ofSize: iconSize >= 56 ? 12 : 11, weight: .medium) }
+    private var labelWidth: CGFloat { return side ? 160 : max(iconSize + 40, 100) }
+    private var nameSizes: [String: NSSize] = [:]
+    private var nameSizesFor = ""
+
+    private func nameAttrs(_ color: NSColor = .white) -> [NSAttributedString.Key: Any] {
+        let para = NSMutableParagraphStyle()
+        para.alignment = GlobalMode.labelPosition == "left" ? .right : (side ? .left : .center)
+        para.lineBreakMode = .byWordWrapping
+        return [.font: font, .paragraphStyle: para, .foregroundColor: color]
+    }
+
+    /// A name's size written out in full at the label width.
+    private func nameSize(_ name: String) -> NSSize {
+        let sig = "\(labelWidth)|\(font.pointSize)|\(GlobalMode.labelPosition)"
+        if sig != nameSizesFor { nameSizes.removeAll(); nameSizesFor = sig }
+        if let z = nameSizes[name] { return z }
+        let r = (name as NSString).boundingRect(with: NSSize(width: labelWidth, height: 10_000), options: [.usesLineFragmentOrigin], attributes: nameAttrs())
+        let z = NSSize(width: min(labelWidth, ceil(r.width)), height: ceil(r.height))
+        nameSizes[name] = z
+        return z
+    }
+
+    /// The tallest name on the Desktop (every display uses the same grid).
+    private var tallestName: CGFloat {
+        var h: CGFloat = 16
+        for it in GlobalMode.shared.allItems { h = max(h, nameSize(it.name).height) }
+        return min(h, max(60, area.height / 3))
+    }
+
+    private var cell: NSSize {
+        let t = tallestName
+        return side ? NSSize(width: iconSize + labelWidth + 22, height: max(iconSize + 10, t + 10))
+                    : NSSize(width: labelWidth + 10, height: iconSize + 14 + t + 6)
+    }
     /// The usable area (below the menu bar, clear of the system Dock), in this view's coordinates.
     private var area: NSRect {
         let x = visibleFrame.minX - screenFrame.minX
@@ -478,24 +627,35 @@ final class GlobalDesktopView: NSView, NSDraggingSource, NSTextFieldDelegate {
         return NSRect(x: x, y: y, width: visibleFrame.width, height: visibleFrame.height)
     }
     var layout: DesktopLayout {
+        let c = cell
         return DesktopLayout(width: Double(max(area.width, 100)), height: Double(max(area.height, 100)),
-                             cellWidth: Double(cell.width), cellHeight: Double(cell.height), margin: 12)
+                             cellWidth: Double(c.width), cellHeight: Double(c.height), margin: 12)
     }
     private func cellRect(_ s: DesktopSlot) -> NSRect {
-        let o = layout.origin(s)
-        return NSRect(x: area.minX + CGFloat(o.x), y: area.minY + CGFloat(o.y), width: cell.width, height: cell.height)
+        let o = layout.origin(s), c = cell
+        return NSRect(x: area.minX + CGFloat(o.x), y: area.minY + CGFloat(o.y), width: c.width, height: c.height)
     }
     private func iconRect(_ c: NSRect) -> NSRect {
-        return NSRect(x: c.midX - iconSize / 2, y: c.minY + 4, width: iconSize, height: iconSize)
+        switch GlobalMode.labelPosition {
+        case "left": return NSRect(x: c.maxX - 6 - iconSize, y: c.midY - iconSize / 2, width: iconSize, height: iconSize)
+        case "right": return NSRect(x: c.minX + 6, y: c.midY - iconSize / 2, width: iconSize, height: iconSize)
+        default: return NSRect(x: c.midX - iconSize / 2, y: c.minY + 4, width: iconSize, height: iconSize)
+        }
     }
-    private func labelRect(_ c: NSRect) -> NSRect {
-        return NSRect(x: c.minX + 2, y: c.minY + iconSize + 7, width: c.width - 4, height: 34)
+    /// Where an item's whole name is written.
+    private func textRect(_ it: Item, _ c: NSRect) -> NSRect {
+        let z = nameSize(it.name), ir = iconRect(c)
+        switch GlobalMode.labelPosition {
+        case "left": return NSRect(x: ir.minX - 8 - z.width, y: c.midY - z.height / 2, width: z.width, height: z.height)
+        case "right": return NSRect(x: ir.maxX + 8, y: c.midY - z.height / 2, width: z.width, height: z.height)
+        default: return NSRect(x: c.midX - z.width / 2, y: ir.maxY + 5, width: z.width, height: z.height)
+        }
     }
     private func item(at p: NSPoint) -> Item? {
         for it in items {
             guard let s = slotOf[it.key] else { continue }
             let c = cellRect(s)
-            if iconRect(c).insetBy(dx: -4, dy: -4).contains(p) || labelRect(c).contains(p) { return it }
+            if iconRect(c).insetBy(dx: -4, dy: -4).contains(p) || textRect(it, c).insetBy(dx: -4, dy: -2).contains(p) { return it }
         }
         return nil
     }
@@ -529,7 +689,7 @@ final class GlobalDesktopView: NSView, NSDraggingSource, NSTextFieldDelegate {
 
     private func icon(_ it: Item) -> NSImage {
         if let i = icons[it.path] { return i }
-        let i = NSWorkspace.shared.icon(forFile: it.path)
+        let i = CustomIcons.shared.icon(forPath: it.path, isDirectory: it.isFolder) ?? NSWorkspace.shared.icon(forFile: it.path)
         icons[it.path] = i
         if !it.isFolder && PhotoFormats.isImage(it.name) && !thumbsAsked.contains(it.path) {
             thumbsAsked.insert(it.path)
@@ -546,10 +706,11 @@ final class GlobalDesktopView: NSView, NSDraggingSource, NSTextFieldDelegate {
     func forgetIcons() { icons.removeAll(); thumbsAsked.removeAll() }
 
     override func draw(_ dirtyRect: NSRect) {
-        NSColor.clear.set()
+        // alpha.84: not quite clear - a window's fully clear parts let clicks through to whatever is
+        // behind, and the Desktop must take every click (deselecting, drag-selecting, its menu).
+        NSColor(white: 0, alpha: 0.004).set()
         dirtyRect.fill(using: .copy)
         let tm = ThemeManager.shared
-        let font = NSFont.systemFont(ofSize: iconSize >= 64 ? 12 : 11, weight: .medium)
         let shadow = NSShadow()
         shadow.shadowColor = NSColor(white: 0, alpha: 0.85)
         shadow.shadowOffset = NSSize(width: 0, height: -1)
@@ -557,7 +718,8 @@ final class GlobalDesktopView: NSView, NSDraggingSource, NSTextFieldDelegate {
         for it in items {
             guard let s = slotOf[it.key] else { continue }
             let c = cellRect(s)
-            if !c.intersects(dirtyRect) { continue }
+            let tr = textRect(it, c)
+            if !c.union(tr).intersects(dirtyRect) { continue }
             let sel = selected.contains(it.path), hot = dropHighlight == it.path
             let ir = iconRect(c)
             if sel || hot {
@@ -574,24 +736,15 @@ final class GlobalDesktopView: NSView, NSDraggingSource, NSTextFieldDelegate {
             }
             img.draw(in: r, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: [.interpolation: NSNumber(value: NSImageInterpolation.high.rawValue)])
             if editing?.path == it.path { continue }
-            // the name: two lines, centred, white with a shadow (or on the selection colour)
-            let para = NSMutableParagraphStyle()
-            para.alignment = .center
-            para.lineBreakMode = .byTruncatingMiddle
-            let lr = labelRect(c)
-            let name = it.name as NSString
-            var attrs: [NSAttributedString.Key: Any] = [.font: font, .paragraphStyle: para, .foregroundColor: NSColor.white]
-            let fit = name.boundingRect(with: NSSize(width: lr.width, height: 40), options: [.usesLineFragmentOrigin], attributes: attrs)
-            let h = min(lr.height, ceil(fit.height))
-            let w = min(lr.width, ceil(fit.width) + 8)
-            let tr = NSRect(x: lr.midX - w / 2, y: lr.minY, width: w, height: h + 2)
+            // the whole name, white with a shadow (or on the selection colour)
+            var attrs = nameAttrs()
             if sel {
                 NSColor.selectedContentBackgroundColorCompat.setFill()
-                NSBezierPath(roundedRect: tr, xRadius: 4, yRadius: 4).fill()
+                NSBezierPath(roundedRect: tr.insetBy(dx: -4, dy: -1), xRadius: 4, yRadius: 4).fill()
             } else {
                 attrs[.shadow] = shadow
             }
-            name.draw(with: tr.insetBy(dx: 2, dy: 1), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: attrs)
+            (it.name as NSString).draw(with: tr, options: [.usesLineFragmentOrigin], attributes: attrs)
         }
         if let b = band {
             NSColor(white: 1, alpha: 0.12).setFill()
@@ -653,7 +806,7 @@ final class GlobalDesktopView: NSView, NSDraggingSource, NSTextFieldDelegate {
             for it in items {
                 guard let sl = slotOf[it.key] else { continue }
                 let c = cellRect(sl)
-                if r.intersects(iconRect(c)) || r.intersects(labelRect(c)) { s.insert(it.path) }
+                if r.intersects(iconRect(c)) || r.intersects(textRect(it, c)) { s.insert(it.path) }
             }
             selected = s
             needsDisplay = true
@@ -703,39 +856,86 @@ final class GlobalDesktopView: NSView, NSDraggingSource, NSTextFieldDelegate {
     }
 
     private var menuPoint = NSPoint.zero
+    /// alpha.84 (user): the Desktop's right-click menu follows Finder's.
     private func desktopMenu(at p: NSPoint) -> NSMenu {
         menuPoint = p
         let m = NSMenu()
         m.addItem(mi("New Folder", #selector(newFolder(_:))))
-        if NSPasteboard.general.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) {
-            m.addItem(mi("Paste Items", #selector(paste(_:))))
-        }
         m.addItem(NSMenuItem.separator())
-        m.addItem(mi("Open the Desktop in PhotoLab", #selector(openDesktop(_:))))
+        m.addItem(mi("Get Info", #selector(desktopInfo(_:))))
+        m.addItem(NSMenuItem.separator())
+        let paste = mi("Paste Item", #selector(paste(_:)))
+        paste.isEnabled = NSPasteboard.general.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])
+        m.autoenablesItems = false
+        m.addItem(paste)
+        m.addItem(NSMenuItem.separator())
+        m.addItem(mi("Change Desktop Background", #selector(background(_:))))
+        m.addItem(NSMenuItem.separator())
         m.addItem(mi("Clean Up", #selector(cleanUp(_:))))
-        let sort = NSMenuItem(title: "Clean Up By", action: nil, keyEquivalent: "")
+        let byItem = NSMenuItem(title: "Clean Up By", action: nil, keyEquivalent: "")
+        let bm = NSMenu()
+        for (t, k) in [("Name", "name"), ("Kind", "kind"), ("Date Modified", "modified"), ("Date Created", "created"), ("Size", "size")] {
+            bm.addItem(mi(t, #selector(cleanUpBy(_:)), k))
+        }
+        byItem.submenu = bm
+        m.addItem(byItem)
+        let sortItem = NSMenuItem(title: "Sort By", action: nil, keyEquivalent: "")
         let sm = NSMenu()
-        for (t, k) in [("Name", "name"), ("Kind", "kind"), ("Date Modified", "modified"), ("Size", "size")] { sm.addItem(mi(t, #selector(cleanUpBy(_:)), k)) }
-        sort.submenu = sm
-        m.addItem(sort)
+        for (t, k) in [("None", ""), ("Name", "name"), ("Kind", "kind"), ("Date Modified", "modified"), ("Date Created", "created"), ("Size", "size")] {
+            let x = mi(t, #selector(sortChosen(_:)), k)
+            x.state = GlobalMode.sortBy == k ? .on : .off
+            sm.addItem(x)
+            if k.isEmpty { sm.addItem(NSMenuItem.separator()) }
+        }
+        sortItem.submenu = sm
+        m.addItem(sortItem)
+        m.addItem(mi("Use Finder\u{2019}s Arrangement", #selector(useFinderArrangement(_:))))
+        m.addItem(NSMenuItem.separator())
+        // Show View Options: Finder's panel holds icon size, label position and what shows
+        let vo = NSMenuItem(title: "Show View Options", action: nil, keyEquivalent: "")
+        let om = NSMenu()
         let size = NSMenuItem(title: "Icon Size", action: nil, keyEquivalent: "")
         let zm = NSMenu()
-        for s in [48, 64, 80, 96, 128] {
+        for s in GlobalMode.iconSizes {
             let x = mi("\(s) points", #selector(iconSizeChosen(_:)), s)
             x.state = s == GlobalMode.iconSize ? .on : .off
             zm.addItem(x)
         }
         size.submenu = zm
-        m.addItem(size)
-        let drives = mi("Show Drives on the Desktop", #selector(toggleDrives(_:)))
+        om.addItem(size)
+        let lp = NSMenuItem(title: "Names", action: nil, keyEquivalent: "")
+        let lm = NSMenu()
+        for (t, k) in [("Below the Icons", "below"), ("Left of the Icons", "left"), ("Right of the Icons", "right")] {
+            let x = mi(t, #selector(labelChosen(_:)), k)
+            x.state = GlobalMode.labelPosition == k ? .on : .off
+            lm.addItem(x)
+        }
+        lp.submenu = lm
+        om.addItem(lp)
+        let drives = mi("Show Drives and Shares", #selector(toggleDrives(_:)))
         drives.state = GlobalMode.showDrives ? .on : .off
-        m.addItem(drives)
+        om.addItem(drives)
+        let dockI = mi("Show the PhotoLab Dock", #selector(toggleDock(_:)))
+        dockI.state = GlobalMode.dockShown ? .on : .off
+        om.addItem(dockI)
+        om.addItem(NSMenuItem.separator())
+        om.addItem(mi("Global PhotoLab Mode Settings", #selector(settings(_:))))
+        vo.submenu = om
+        m.addItem(vo)
         m.addItem(NSMenuItem.separator())
-        m.addItem(mi("Change Desktop Background", #selector(background(_:))))
-        m.addItem(mi("Global PhotoLab Mode Settings", #selector(settings(_:))))
+        m.addItem(mi("Open the Desktop in PhotoLab", #selector(openDesktop(_:))))
         return m
     }
 
+    @objc private func desktopInfo(_ s: Any?) { GlobalMode.getInfo([GlobalMode.desktopFolder]) }
+    @objc private func sortChosen(_ s: NSMenuItem) { GlobalMode.sortBy = s.representedObject as? String ?? "" }
+    @objc private func labelChosen(_ s: NSMenuItem) { if let k = s.representedObject as? String { GlobalMode.labelPosition = k } }
+    @objc private func toggleDock(_ s: Any?) { GlobalMode.dockShown = !GlobalMode.dockShown }
+    @objc private func useFinderArrangement(_ s: Any?) {
+        GlobalMode.sortBy = ""
+        if GlobalMode.shared.importFinderArrangement(silently: false) > 0 { GlobalMode.shared.arrange() }
+    }
+    fileprivate func slotAt(_ p: NSPoint) -> DesktopSlot { return slot(at: p) }
 
     @objc private func openSel(_ s: Any?) { for it in selectedItems() { GlobalMode.open(it.path) } }
     @objc private func showSel(_ s: Any?) {
@@ -799,6 +999,7 @@ final class GlobalDesktopView: NSView, NSDraggingSource, NSTextFieldDelegate {
     }
 
     private func repack(_ order: [Item]) {
+        if !GlobalMode.sortBy.isEmpty { UserDefaults.standard.set("", forKey: "globalSortBy") }   // Clean Up ends Sort By
         slotOf = layout.place(order.map { $0.key }, saved: [:])
         var keep = GlobalMode.slots
         for (k, s) in slotOf { keep[k] = screenKey + "|" + s.key }
@@ -808,22 +1009,13 @@ final class GlobalDesktopView: NSView, NSDraggingSource, NSTextFieldDelegate {
     @objc private func cleanUpBy(_ s: NSMenuItem) {
         let k = s.representedObject as? String ?? "name"
         let attrs: (String) -> [FileAttributeKey: Any] = { (try? FileManager.default.attributesOfItem(atPath: $0)) ?? [:] }
-        var sorted = items.filter { !$0.isVolume }
-        switch k {
-        case "kind": sorted.sort { (Paths.fileExtension($0.name), $0.name.lowercased()) < (Paths.fileExtension($1.name), $1.name.lowercased()) }
-        case "modified":
-            sorted.sort { ((attrs($0.path)[.modificationDate] as? Date) ?? .distantPast) > ((attrs($1.path)[.modificationDate] as? Date) ?? .distantPast) }
-        case "size":
-            sorted.sort { ((attrs($0.path)[.size] as? NSNumber)?.int64Value ?? 0) > ((attrs($1.path)[.size] as? NSNumber)?.int64Value ?? 0) }
-        default: sorted.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-        }
-        repack(items.filter { $0.isVolume } + sorted)
+        _ = attrs
+        repack(items.filter { $0.isVolume } + GlobalMode.sorted(items.filter { !$0.isVolume }, by: k))
     }
     @objc private func iconSizeChosen(_ s: NSMenuItem) {
         if let n = s.representedObject as? Int {
             for d in GlobalMode.shared.desktops { d.view.forgetIcons() }
-            GlobalMode.slots = [:]
-            GlobalMode.iconSize = n
+            GlobalMode.iconSize = n          // alpha.84: places are kept (column, row)
         }
     }
     @objc private func toggleDrives(_ s: Any?) { GlobalMode.showDrives = !GlobalMode.showDrives }
@@ -858,19 +1050,25 @@ final class GlobalDesktopView: NSView, NSDraggingSource, NSTextFieldDelegate {
 
     // MARK: Rename in place
 
+    /// alpha.84 (user): the box shows the whole name, on as many lines as it needs, and grows as you type.
     private func beginRename(_ it: Item) {
         guard let s = slotOf[it.key] else { return }
         endRename(commit: true)
-        let lr = labelRect(cellRect(s)).insetBy(dx: -8, dy: 0)
-        let f = NSTextField(frame: NSRect(x: lr.minX, y: lr.minY, width: lr.width, height: 22))
+        let f = NSTextField(frame: .zero)
         f.stringValue = it.name
-        f.alignment = .center
-        f.font = NSFont.systemFont(ofSize: 12)
+        f.alignment = GlobalMode.labelPosition == "left" ? .right : (side ? .left : .center)
+        f.font = font
+        f.usesSingleLineMode = false
+        f.cell?.wraps = true
+        f.cell?.isScrollable = false
+        f.lineBreakMode = .byWordWrapping
         f.delegate = self
         f.focusRingType = .none
         addSubview(f)
         editor = f
         editing = it
+        editCell = cellRect(s)
+        fitEditor()
         window?.makeKey()
         window?.makeFirstResponder(f)
         // the name without its extension selected, as Finder does
@@ -879,6 +1077,29 @@ final class GlobalDesktopView: NSView, NSDraggingSource, NSTextFieldDelegate {
         f.currentEditor()?.selectedRange = NSRange(location: 0, length: max(0, len))
         needsDisplay = true
     }
+
+    private var editCell = NSRect.zero
+
+    /// The rename box: the label's width (wider for a long word), as tall as the text.
+    private func fitEditor() {
+        guard let f = editor, let it = editing else { return }
+        let text = f.stringValue.isEmpty ? " " : f.stringValue
+        let w = labelWidth + 12
+        let r = (text as NSString).boundingRect(with: NSSize(width: w - 8, height: 10_000), options: [.usesLineFragmentOrigin], attributes: nameAttrs())
+        let h = ceil(r.height) + 6
+        let ir = iconRect(editCell)
+        let x: CGFloat
+        let y: CGFloat
+        switch GlobalMode.labelPosition {
+        case "left": x = ir.minX - 6 - w; y = editCell.midY - h / 2
+        case "right": x = ir.maxX + 6; y = editCell.midY - h / 2
+        default: x = editCell.midX - w / 2; y = ir.maxY + 3
+        }
+        _ = it
+        f.frame = NSRect(x: x, y: y, width: w, height: h)
+    }
+
+    func controlTextDidChange(_ obj: Notification) { fitEditor() }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy sel: Selector) -> Bool {
         if sel == #selector(NSResponder.insertNewline(_:)) { endRename(commit: true); return true }
@@ -1021,8 +1242,14 @@ extension NSColor {
 
 // MARK: - The dock
 
+/// alpha.84 (user): the dock is optional (Settings, or the Desktop's View Options); its own items can be
+/// moved (drag a tile along the dock), added (drop folders between tiles or at the end of them) and
+/// removed (drag a tile off the dock). It is its own list, not a mirror of the sidebar (started from it).
+/// Drives, recent folders and the Trash follow by themselves. Pointing at a tile shows its name large,
+/// with the four neighbours on each side fading out in size and strength, following the pointer.
 final class GlobalDockPanel: NSPanel {
     let view = GlobalDockView(frame: .zero)
+    let labels = GlobalDockLabels()
 
     init() {
         super.init(contentRect: NSRect(x: 0, y: 0, width: 80, height: 80), styleMask: [.borderless, .nonactivatingPanel],
@@ -1043,23 +1270,102 @@ final class GlobalDockPanel: NSPanel {
     override var canBecomeMain: Bool { return false }
 }
 
+/// The names beside the dock (never takes the mouse).
+final class GlobalDockLabels: NSPanel {
+    let view = GlobalDockLabelView(frame: .zero)
+    init() {
+        super.init(contentRect: NSRect(x: 0, y: 0, width: 10, height: 10), styleMask: [.borderless, .nonactivatingPanel],
+                   backing: .buffered, defer: false)
+        isOpaque = false
+        backgroundColor = .clear
+        hasShadow = false
+        ignoresMouseEvents = true
+        level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.dockWindow)) + 1)
+        collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
+        isExcludedFromWindowsMenu = true
+        hidesOnDeactivate = false
+        isReleasedWhenClosed = false
+        contentView = view
+        alphaValue = 0
+    }
+    override var canBecomeKey: Bool { return false }
+}
+
+final class GlobalDockLabelView: NSView {
+    /// Tile centres along the dock (in this view's coordinates) and names.
+    var entries: [(center: CGFloat, name: String)] = []
+    /// The pointer along the dock (same coordinates); nil = none.
+    var pointer: CGFloat?
+    var spacing: CGFloat = 50
+    var edge = "left"
+    override var isFlipped: Bool { return true }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ptr = pointer else { return }
+        let tm = ThemeManager.shared
+        let vertical = edge != "bottom"
+        // nearest first, so the clearest name is drawn on top
+        let order = entries.indices.sorted { abs(entries[$0].center - ptr) > abs(entries[$1].center - ptr) }
+        for i in order {
+            let e = entries[i]
+            let d = abs(e.center - ptr) / spacing           // 0 = pointed at; 4.5+ = gone
+            if d > 4.6 { continue }
+            let near = d < 0.5
+            let size = max(8, 17 - 2.0 * d)
+            let alpha = max(0, 1 - d / 4.6)
+            let f = near ? NSFont.systemFont(ofSize: size, weight: .semibold) : NSFont.systemFont(ofSize: size, weight: .regular)
+            let attrs: [NSAttributedString.Key: Any] = [.font: f, .foregroundColor: tm.text.withAlphaComponent(alpha)]
+            let str = e.name as NSString
+            var sz = str.size(withAttributes: attrs)
+            sz.width = min(sz.width, vertical ? bounds.width - 24 : max(spacing * 2.2, 80))
+            let pad: CGFloat = near ? 8 : 4
+            var r: NSRect
+            if vertical {
+                let x = edge == "right" ? bounds.maxX - sz.width - pad * 2 - 4 : 4
+                r = NSRect(x: x, y: e.center - sz.height / 2 - 2, width: sz.width + pad * 2, height: sz.height + 4)
+            } else {
+                r = NSRect(x: e.center - sz.width / 2 - pad, y: bounds.maxY - sz.height - 10, width: sz.width + pad * 2, height: sz.height + 4)
+            }
+            tm.sidebar.withAlphaComponent(0.88 * alpha).setFill()
+            NSBezierPath(roundedRect: r, xRadius: r.height / 2, yRadius: r.height / 2).fill()
+            if near {
+                tm.accent.withAlphaComponent(0.8).setStroke()
+                let b = NSBezierPath(roundedRect: r.insetBy(dx: 0.5, dy: 0.5), xRadius: r.height / 2, yRadius: r.height / 2)
+                b.lineWidth = 1
+                b.stroke()
+            }
+            let para = NSMutableParagraphStyle()
+            para.lineBreakMode = .byTruncatingMiddle
+            var a2 = attrs
+            a2[.paragraphStyle] = para
+            str.draw(with: NSRect(x: r.minX + pad, y: r.minY + 2, width: sz.width, height: sz.height), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: a2)
+        }
+    }
+}
+
 final class GlobalDockView: NSView {
     struct Tile {
         let path: String         // "" = separator
         let title: String
-        let kind: String         // "folder", "volume", "favorite", "recent", "trash", "sep"
+        let kind: String         // "pinned", "volume", "recent", "trash", "sep"
     }
 
     weak var panel: GlobalDockPanel?
     private var tiles: [Tile] = []
     private var hover: Int?
     private var dropOn: Int?
+    private var dropInsert: Int?          // a drop that adds items to the dock: before this pinned index
     private var timer: Timer?
     private var shown = true
     private var hideAt: Date?
     private var trackingArea: NSTrackingArea?
     private let tileSize: CGFloat = 46
     private let pad: CGFloat = 8
+    // moving a tile
+    private var downIndex: Int?
+    private var downPoint = NSPoint.zero
+    private var movingIndex: Int?
+    private var movePoint = NSPoint.zero
 
     override var isFlipped: Bool { return true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { return true }
@@ -1072,17 +1378,16 @@ final class GlobalDockView: NSView {
 
     private var vertical: Bool { return GlobalMode.dockEdge != "bottom" }
     static var trashPath: String { return Paths.join(NSHomeDirectory(), ".Trash") }
+    private var pinnedCount: Int { return tiles.filter { $0.kind == "pinned" }.count }
 
     func reload() {
         var t: [Tile] = []
-        let home = NSHomeDirectory()
-        t.append(Tile(path: home, title: "Home", kind: "folder"))
-        t.append(Tile(path: GlobalMode.desktopFolder, title: "Desktop", kind: "folder"))
         let names = Prefs.favoriteNames
-        for f in Prefs.favorites where f != home && f != GlobalMode.desktopFolder {
-            t.append(Tile(path: f, title: names[f] ?? Paths.lastComponent(f), kind: "favorite"))
+        for p in GlobalMode.dockItems {
+            let title = p == NSHomeDirectory() ? "Home" : (names[p] ?? Paths.lastComponent(p))
+            t.append(Tile(path: p, title: title, kind: "pinned"))
         }
-        let vols = GlobalMode.volumes()
+        let vols = GlobalMode.volumes().filter { v in !t.contains { $0.path == v } }
         if !vols.isEmpty {
             t.append(Tile(path: "", title: "", kind: "sep"))
             for v in vols { t.append(Tile(path: v, title: Paths.lastComponent(v), kind: "volume")) }
@@ -1131,15 +1436,55 @@ final class GlobalDockView: NSView {
         p.setFrame(shown ? f.shown : f.hidden, display: true)
         p.alphaValue = shown ? 1 : 0
         p.orderFront(nil)
+        placeLabels()
         if let t = trackingArea { removeTrackingArea(t) }
         let ta = NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self, userInfo: nil)
         addTrackingArea(ta)
         trackingArea = ta
     }
 
+    /// The names' panel: beside a side dock, above a bottom one.
+    private func placeLabels() {
+        guard let p = panel, let f = frames() else { return }
+        let L = p.labels
+        let lf: NSRect
+        switch GlobalMode.dockEdge {
+        case "bottom": lf = NSRect(x: f.shown.minX - 200, y: f.shown.maxY + 2, width: f.shown.width + 400, height: 44)
+        case "right": lf = NSRect(x: f.shown.minX - 330, y: f.shown.minY, width: 326, height: f.shown.height)
+        default: lf = NSRect(x: f.shown.maxX + 4, y: f.shown.minY, width: 326, height: f.shown.height)
+        }
+        L.setFrame(lf, display: false)
+        L.view.edge = GlobalMode.dockEdge
+        L.view.spacing = tileSize + 4
+        var e: [(CGFloat, String)] = []
+        for i in 0..<tiles.count where tiles[i].kind != "sep" {
+            let r = rect(i)
+            e.append(vertical ? (r.midY, tiles[i].title) : (r.midX + (f.shown.minX - lf.minX), tiles[i].title))
+        }
+        L.view.entries = e
+        L.orderFront(nil)
+    }
+
+    /// The names follow the pointer (its position along the dock); nil hides them.
+    private func pointNames(_ p: NSPoint?) {
+        guard let L = panel?.labels, let f = frames() else { return }
+        let target: CGFloat = p == nil ? 0 : 1
+        if let p = p {
+            L.view.pointer = vertical ? p.y : p.x + (f.shown.minX - L.frame.minX)
+            L.view.needsDisplay = true
+        }
+        if L.alphaValue != target {
+            NSAnimationContext.runAnimationGroup({ ctx in
+                ctx.duration = p == nil ? 0.25 : 0.12
+                L.animator().alphaValue = target
+            }, completionHandler: nil)
+        }
+    }
+
     private func show(_ on: Bool) {
         guard on != shown, let p = panel, let f = frames() else { return }
         shown = on
+        if !on { pointNames(nil) }
         NSAnimationContext.runAnimationGroup({ ctx in
             ctx.duration = 0.18
             p.animator().setFrame(on ? f.shown : f.hidden, display: true)
@@ -1170,7 +1515,7 @@ final class GlobalDockView: NSView {
         }
         if atEdge { hideAt = nil; show(true); return }
         if shown {
-            if f.shown.insetBy(dx: -24, dy: -24).contains(m) || dropOn != nil { hideAt = nil; return }
+            if f.shown.insetBy(dx: -24, dy: -24).contains(m) || dropOn != nil || dropInsert != nil || movingIndex != nil { hideAt = nil; return }
             if hideAt == nil { hideAt = Date().addingTimeInterval(0.6) }
             if let h = hideAt, Date() >= h { hideAt = nil; show(false) }
         }
@@ -1190,12 +1535,27 @@ final class GlobalDockView: NSView {
         return nil
     }
 
+    private func along(_ p: NSPoint) -> CGFloat { return vertical ? p.y : p.x }
+
+    /// Where among the pinned tiles a point falls: the index to insert before (0...pinnedCount).
+    private func insertionIndex(_ p: NSPoint) -> Int {
+        let a = along(p)
+        var n = 0
+        for i in 0..<tiles.count where tiles[i].kind == "pinned" {
+            let r = rect(i)
+            let mid = vertical ? r.midY : r.midX
+            if a > mid { n += 1 }
+        }
+        return n
+    }
+
     private func icon(_ t: Tile) -> NSImage {
         if t.kind == "trash" {
+            if let ci = CustomIcons.shared.image(.trash) { return ci }
             let full = ((try? FileManager.default.contentsOfDirectory(atPath: t.path))?.contains { !$0.hasPrefix(".") }) ?? false
             if let i = NSImage(named: full ? NSImage.trashFullName : NSImage.trashEmptyName) { return i }
         }
-        return NSWorkspace.shared.icon(forFile: t.path)
+        return CustomIcons.shared.icon(forPath: t.path, isDirectory: true) ?? NSWorkspace.shared.icon(forFile: t.path)
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -1206,40 +1566,111 @@ final class GlobalDockView: NSView {
         tm.separator.setStroke()
         bg.lineWidth = 1
         bg.stroke()
+        // while a tile is moved, the others make room where it would go
+        var moveShift: [Int: CGFloat] = [:]
+        if let mi = movingIndex {
+            let to = insertionIndex(movePoint)
+            var pinnedIdx = 0
+            let from = tiles[0..<mi].filter { $0.kind == "pinned" }.count
+            for i in 0..<tiles.count where tiles[i].kind == "pinned" {
+                if i != mi {
+                    if pinnedIdx >= to && pinnedIdx < from { moveShift[i] = tileSize + 4 }
+                    if pinnedIdx < to && pinnedIdx > from { moveShift[i] = -(tileSize + 4) }
+                }
+                pinnedIdx += 1
+            }
+        }
         for i in 0..<tiles.count {
-            let r = rect(i)
+            var r = rect(i)
             if tiles[i].kind == "sep" {
                 tm.separator.setFill()
                 (vertical ? NSRect(x: r.minX + 6, y: r.midY - 0.5, width: r.width - 12, height: 1)
                           : NSRect(x: r.midX - 0.5, y: r.minY + 6, width: 1, height: r.height - 12)).fill()
                 continue
             }
+            if i == movingIndex { continue }
+            if let d = moveShift[i] { r = vertical ? r.offsetBy(dx: 0, dy: d) : r.offsetBy(dx: d, dy: 0) }
             if hover == i || dropOn == i {
                 (dropOn == i ? tm.accent.withAlphaComponent(0.4) : NSColor(white: 1, alpha: 0.12)).setFill()
                 NSBezierPath(roundedRect: r.insetBy(dx: -2, dy: -2), xRadius: 8, yRadius: 8).fill()
             }
             icon(tiles[i]).draw(in: r.insetBy(dx: 3, dy: 3), from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
         }
+        // where dropped folders would be added
+        if let ins = dropInsert {
+            let pinned = tiles.indices.filter { tiles[$0].kind == "pinned" }
+            let pos: CGFloat
+            if ins < pinned.count { let r = rect(pinned[ins]); pos = (vertical ? r.minY : r.minX) - 2 }
+            else if let last = pinned.last { let r = rect(last); pos = (vertical ? r.maxY : r.maxX) + 2 }
+            else { pos = pad }
+            tm.accent.setFill()
+            (vertical ? NSRect(x: pad, y: pos - 1.5, width: tileSize, height: 3) : NSRect(x: pos - 1.5, y: pad, width: 3, height: tileSize)).fill()
+        }
+        // the tile being moved, under the pointer (faded when it would be taken off the dock)
+        if let mi = movingIndex {
+            let off = !bounds.insetBy(dx: -40, dy: -40).contains(movePoint)
+            let r = NSRect(x: movePoint.x - tileSize / 2, y: movePoint.y - tileSize / 2, width: tileSize, height: tileSize)
+            icon(tiles[mi]).draw(in: r, from: .zero, operation: .sourceOver, fraction: off ? 0.35 : 0.9, respectFlipped: true, hints: nil)
+        }
     }
 
     // MARK: Mouse
 
     override func mouseMoved(with event: NSEvent) {
-        let i = index(at: convert(event.locationInWindow, from: nil))
-        if i != hover {
-            hover = i
-            toolTip = i.map { tiles[$0].title }
-            needsDisplay = true
-        }
+        let p = convert(event.locationInWindow, from: nil)
+        let i = index(at: p)
+        if i != hover { hover = i; needsDisplay = true }
+        pointNames(p)
     }
+
+    override func mouseEntered(with event: NSEvent) { pointNames(convert(event.locationInWindow, from: nil)) }
 
     override func mouseExited(with event: NSEvent) {
         hover = nil
         needsDisplay = true
+        if movingIndex == nil { pointNames(nil) }
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        let p = convert(event.locationInWindow, from: nil)
+        downPoint = p
+        downIndex = index(at: p)
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        let p = convert(event.locationInWindow, from: nil)
+        if movingIndex == nil, let d = downIndex, tiles[d].kind == "pinned", hypot(p.x - downPoint.x, p.y - downPoint.y) > 5 {
+            movingIndex = d
+            pointNames(nil)
+        }
+        if movingIndex != nil {
+            movePoint = p
+            needsDisplay = true
+        }
     }
 
     override func mouseUp(with event: NSEvent) {
-        guard let i = index(at: convert(event.locationInWindow, from: nil)) else { return }
+        let p = convert(event.locationInWindow, from: nil)
+        if let mi = movingIndex {
+            movingIndex = nil
+            var items = GlobalMode.dockItems
+            let path = tiles[mi].path
+            if !bounds.insetBy(dx: -40, dy: -40).contains(p) {
+                // dragged off the dock: taken off it (the folder itself is not touched)
+                items.removeAll { $0 == path }
+                App.log.info("GLOBAL dock: an item taken off")
+            } else {
+                let to = insertionIndex(p)
+                if let from = items.firstIndex(of: path) {
+                    items.remove(at: from)
+                    items.insert(path, at: min(to > from ? to - 1 : to, items.count))
+                }
+            }
+            GlobalMode.dockItems = items
+            reload()
+            return
+        }
+        guard let i = index(at: p), i == downIndex else { return }
         GlobalMode.open(tiles[i].path)
     }
 
@@ -1251,9 +1682,10 @@ final class GlobalDockView: NSView {
         let m = NSMenu()
         func add(_ title: String, _ a: Selector) { let x = NSMenuItem(title: title, action: a, keyEquivalent: ""); x.target = self; m.addItem(x) }
         add("Open \u{201C}\(t.title)\u{201D} in PhotoLab", #selector(openTile(_:)))
-        if t.kind == "trash" { add("Empty Trash in Finder", #selector(emptyTrash(_:))) }
+        if t.kind == "trash" { add("Empty Trash", #selector(emptyTrash(_:))) }
         if t.kind == "volume" { add("Eject \u{201C}\(t.title)\u{201D}", #selector(ejectTile(_:))) }
-        if t.kind == "favorite" { add("Remove from the Sidebar\u{2019}s Favourites", #selector(removeFavorite(_:))) }
+        if t.kind == "pinned" { add("Remove from the Dock", #selector(removeTile(_:))) }
+        if t.kind == "volume" || t.kind == "recent" { add("Keep in the Dock", #selector(keepTile(_:))) }
         m.addItem(NSMenuItem.separator())
         let e = NSMenuItem(title: "Dock Position", action: nil, keyEquivalent: "")
         let em = NSMenu()
@@ -1270,14 +1702,25 @@ final class GlobalDockView: NSView {
         ah.target = self
         ah.state = GlobalMode.dockAutoHide ? .on : .off
         m.addItem(ah)
+        add("Turn Off the PhotoLab Dock", #selector(turnOff(_:)))
         return m
     }
 
     @objc private func openTile(_ s: Any?) { if let t = menuTile { GlobalMode.open(t.path) } }
     @objc private func ejectTile(_ s: Any?) { if let t = menuTile { (NSApp.delegate as? AppDelegate)?.ejectVolume(t.path) } }
+    @objc private func removeTile(_ s: Any?) {
+        guard let t = menuTile else { return }
+        GlobalMode.dockItems = GlobalMode.dockItems.filter { $0 != t.path }
+        reload()
+    }
+    @objc private func keepTile(_ s: Any?) {
+        guard let t = menuTile else { return }
+        GlobalMode.dockItems = GlobalMode.dockItems.filter { $0 != t.path } + [t.path]
+        reload()
+    }
+    @objc private func turnOff(_ s: Any?) { GlobalMode.dockShown = false }
     @objc private func emptyTrash(_ s: Any?) {
-        // Emptying erases for good: left to Finder, which asks first.
-        let script = NSAppleScript(source: "tell application \"Finder\" to empty trash")
+        // Emptying erases for good: left to Finder, after asking here.
         NSApp.activate(ignoringOtherApps: true)
         let a = ThemedAlert()
         a.messageText = "Empty the Trash?"
@@ -1286,40 +1729,64 @@ final class GlobalDockView: NSView {
         _ = a.addButton(withTitle: "Cancel")
         if a.runModal() == .alertFirstButtonReturn {
             var err: NSDictionary?
-            script?.executeAndReturnError(&err)
+            NSAppleScript(source: "tell application \"Finder\" to empty trash")?.executeAndReturnError(&err)
             App.log.info("GLOBAL Empty Trash asked of Finder\(err == nil ? "" : " - Finder refused")")
             needsDisplay = true
         }
-    }
-    @objc private func removeFavorite(_ s: Any?) {
-        guard let t = menuTile else { return }
-        Prefs.favorites = Prefs.favorites.filter { $0 != t.path }
-        reload()
     }
     @objc private func edgeChosen(_ s: NSMenuItem) { if let k = s.representedObject as? String { GlobalMode.dockEdge = k } }
     @objc private func toggleAutoHide(_ s: Any?) { GlobalMode.dockAutoHide = !GlobalMode.dockAutoHide }
 
     // MARK: Drops
 
+    /// Over the middle of a tile: into it. Between pinned tiles or past the last one: added to the dock.
     private func dropOperation(_ info: NSDraggingInfo) -> NSDragOperation {
-        let i = index(at: convert(FileDrag.location(info), from: nil))
-        if i != dropOn { dropOn = i; needsDisplay = true }
-        guard let k = i else { return [] }
+        let p = convert(FileDrag.location(info), from: nil)
         let sources = FileDrag.paths(info)
+        var into: Int? = nil
+        var insert: Int? = nil
+        if let k = index(at: p) {
+            let r = rect(k)
+            let a = along(p), lo = vertical ? r.minY : r.minX, len = vertical ? r.height : r.width
+            let edgeZone = tiles[k].kind == "pinned" && (a < lo + len * 0.22 || a > lo + len * 0.78)
+            if edgeZone { insert = insertionIndex(p) } else { into = k }
+        } else {
+            // in the gap after the pinned tiles (before the first separator)
+            let pinned = tiles.indices.filter { tiles[$0].kind == "pinned" }
+            if let last = pinned.last, along(p) > (vertical ? rect(last).maxY : rect(last).maxX),
+                let sep = tiles.indices.first(where: { $0 > last }), along(p) < (vertical ? rect(sep).maxY : rect(sep).maxX) + 6 {
+                insert = pinned.count
+            } else if pinned.isEmpty { insert = 0 }
+        }
+        if into != dropOn || insert != dropInsert { dropOn = into; dropInsert = insert; needsDisplay = true }
         if sources.isEmpty { return [] }
+        if insert != nil { return .link }
+        guard let k = into else { return [] }
         if tiles[k].kind == "trash" { return sources.contains { GlobalMode.isVolume($0) } ? [] : .move }
         return FileDrag.operation(info, sources: sources, dest: tiles[k].path)
     }
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { show(true); return dropOperation(sender) }
     override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { return dropOperation(sender) }
-    override func draggingExited(_ sender: NSDraggingInfo?) { dropOn = nil; needsDisplay = true }
+    override func draggingExited(_ sender: NSDraggingInfo?) { dropOn = nil; dropInsert = nil; needsDisplay = true }
 
     override func performDragOperation(_ info: NSDraggingInfo) -> Bool {
         let op = dropOperation(info)
-        defer { dropOn = nil; needsDisplay = true }
-        guard let k = dropOn ?? index(at: convert(FileDrag.location(info), from: nil)), !op.isEmpty else { return false }
+        let into = dropOn, insert = dropInsert
+        dropOn = nil
+        dropInsert = nil
+        needsDisplay = true
         let sources = FileDrag.paths(info)
+        guard !op.isEmpty, !sources.isEmpty else { return false }
+        if let ins = insert {
+            var items = GlobalMode.dockItems.filter { !sources.contains($0) }
+            items.insert(contentsOf: sources, at: min(ins, items.count))
+            GlobalMode.dockItems = items
+            App.log.info("GLOBAL dock: \(sources.count) item(s) added")
+            reload()
+            return true
+        }
+        guard let k = into else { return false }
         if tiles[k].kind == "trash" {
             GlobalMode.shared.trash(sources)
         } else {

@@ -367,7 +367,7 @@ final class FTPBrowser: NSObject, NSTableViewDataSource, NSTableViewDelegate {
         case "name":
             cell.textField?.stringValue = e.name
             let ext = Paths.fileExtension(e.name)
-            cell.imageView?.image = NSWorkspace.shared.icon(forFileType: e.isDir ? "public.folder" : (ext.isEmpty ? "public.data" : ext))
+            cell.imageView?.image = e.isDir ? CustomIcons.shared.folderIcon : NSWorkspace.shared.icon(forFileType: ext.isEmpty ? "public.data" : ext)
             cell.secondary = false
         case "date":
             cell.textField?.stringValue = e.modified.map { dateFormatter.string(from: $0) } ?? "--"

@@ -1,5 +1,49 @@
 # Changes
 
+## 1.0.0-alpha.85 — PhotoLab Desktop: Finder's arrangement, full names, Finder's menu; custom icons; dock names and moving
+
+- PhotoLab Desktop:
+  - Starts from Finder's own arrangement (read from the Desktop folder's .DS_Store, never changed), on
+    the display each icon was on. Right-click the Desktop > Use Finder's Arrangement does it again any
+    time. (Finder keeps no place for drives; they keep PhotoLab's.)
+  - Clicking anywhere on the Desktop now deselects, and dragging on an empty part draws a selection box
+    (the Desktop's clear parts used to let clicks through).
+  - Names are shown in full (as many lines as they need), below the icons or to their left or right
+    (View Options > Names, or Settings); the grid follows. The rename box shows the whole name and
+    grows as you type.
+  - Icon sizes: 24, 32, 40, 48, 56, 64, 80, 96, 128 points. Changing the size keeps the arrangement.
+  - Right-click the Desktop: Finder's menu - New Folder, Get Info, Paste Item, Change Desktop
+    Background, Clean Up, Clean Up By, Sort By (None / Name / Kind / Date Modified / Date Created /
+    Size: the Desktop then keeps itself in that order), Show View Options (icon size, names, drives,
+    the dock) - plus Use Finder's Arrangement and Open the Desktop in PhotoLab.
+- PhotoLab dock:
+  - Optional (Settings > General, or right-click it > Turn Off the PhotoLab Dock).
+  - Pointing at a tile shows its name at once, large; the four tiles on each side show theirs smaller
+    and fainter the farther they are, following the pointer as it moves.
+  - Its own items: drag a tile along the dock to move it; drag it off the dock to take it off (the folder
+    is not touched); drop folders (or files) between tiles or after the last one to add them (onto the
+    middle of a tile still copies or moves into it). Right-click a drive or recent folder > Keep in the
+    Dock. It started from the sidebar's favourites but no longer follows them.
+- Settings > Appearance > Icons: drop a picture (at least 1024 x 1024 pixels) on Folders, Home,
+  Desktop, Documents, Downloads, Pictures, Applications, Startup disk, Drives, Network shares or Trash.
+  PhotoLab makes an icon file with every size (16 to 1024 pixels, Retina included) and uses it
+  everywhere in PhotoLab: lists, Contact Sheet, sidebar, path bar, Info, folder chooser, PhotoLab
+  Desktop and dock. Right-click a well to go back to the standard icon. Finder keeps its icons.
+
+Test checklist (8 minutes):
+[ ] 1  Open PhotoLab with Global Mode on: your Desktop items are where Finder had them.
+[ ] 2  Click an empty part of the Desktop: the selection goes. Drag on an empty part: a selection box.
+[ ] 3  View Options > Names > Right of the Icons, then Left, then Below: full names, nothing cut off.
+       Rename a long name (Return): the box shows it all.
+[ ] 4  View Options > Icon Size > 32: smaller, same arrangement.
+[ ] 5  Right-click the Desktop: Finder's items. Sort By > Name: icons line up by name; Clean Up: back to
+       None and packed.
+[ ] 6  Dock: point at a tile - its name large, neighbours fading; move the pointer along. Drag a tile
+       to a new place; drag one off; drop a folder between two tiles: added.
+[ ] 7  Settings > Appearance > Icons: drop a 1024 x 1024 PNG on Folders: every folder in lists,
+       sidebar, Desktop and dock uses it. A smaller picture is refused with the size named. Right-click
+       > Use the Standard Icon.
+
 ## 1.0.0-alpha.84 — Comm: send paths to the other PhotoLabs
 
 - Window > Comm (Cmd-Option-K). Left: All, then every PhotoLab of the lab network (green = answering).

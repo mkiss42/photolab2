@@ -54,7 +54,7 @@ final class ComboSidebar: NSObject, NSOutlineViewDataSource, NSOutlineViewDelega
     private var observers: [NSObjectProtocol] = []
     /// While this code redraws a folder, AppKit's "will expand" notices are not the user's.
     private var redrawing = false
-    private let folderIcon: NSImage = NSWorkspace.shared.icon(forFileType: "public.folder")
+    private var folderIcon: NSImage { return CustomIcons.shared.folderIcon }   // alpha.84: custom icon if set
 
     override init() {
         super.init()

@@ -371,7 +371,7 @@ final class PathCrumbButton: ThemedButton, NSDraggingSource {
 
     private func beginDrag(_ path: String, event: NSEvent) {
         let item = NSDraggingItem(pasteboardWriter: NSURL(fileURLWithPath: path))
-        let icon = NSWorkspace.shared.icon(forFileType: "public.folder")
+        let icon = CustomIcons.shared.folderIcon
         let p = convert(event.locationInWindow, from: nil)
         item.setDraggingFrame(NSRect(x: p.x - 16, y: p.y - 16, width: 32, height: 32), contents: icon)
         App.log.info("DRAG 1 folder from the path bar")

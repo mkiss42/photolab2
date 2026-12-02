@@ -417,7 +417,7 @@ final class FolderChooser: NSObject, NSTableViewDataSource, NSTableViewDelegate,
         guard let n = item as? Node else { return nil }
         let t = NSTextField(labelWithString: n.loading ? n.name + "  \u{2026}" : n.name)
         t.lineBreakMode = .byTruncatingMiddle
-        let img: NSImage = n.isFolder ? (NSImage(named: NSImage.folderName) ?? NSImage()) : NSWorkspace.shared.icon(forFileType: Paths.fileExtension(n.name))
+        let img: NSImage = n.isFolder ? (CustomIcons.shared.image(.folder) ?? NSImage(named: NSImage.folderName) ?? NSImage()) : NSWorkspace.shared.icon(forFileType: Paths.fileExtension(n.name))
         let icon = NSImageView(image: img)
         icon.imageScaling = .scaleProportionallyUpOrDown
         let s = NSStackView(views: [icon, t])

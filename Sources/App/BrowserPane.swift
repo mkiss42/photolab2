@@ -681,6 +681,10 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
         observers.append(nc.addObserver(forName: .findThemeChanged, object: nil, queue: .main) { [weak self] _ in
             self?.applyTheme()
         })
+        observers.append(nc.addObserver(forName: CustomIcons.changed, object: nil, queue: .main) { [weak self] _ in
+            self?.list.table.reloadData()      // alpha.84: custom icons
+            self?.grid.needsDisplay = true
+        })
         observers.append(nc.addObserver(forName: .findPrefsChanged, object: nil, queue: .main) { [weak self] _ in
             guard let s = self else { return }
             s.photoBar.refreshColorClassMenu()
