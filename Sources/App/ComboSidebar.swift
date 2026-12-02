@@ -55,20 +55,35 @@ final class ComboSidebar: NSObject, NSOutlineViewDataSource, NSOutlineViewDelega
     /// While this code redraws a folder, AppKit's "will expand" notices are not the user's.
     private var redrawing = false
     private var folderIcon: NSImage { return CustomIcons.shared.folderIcon }   // alpha.84: custom icon if set
-    /// alpha.88: folders the tree has listed are watched (on a share the file server sends change notices;
-    /// nothing is polled) and listed again when one comes. Folders that could not be watched (limit) are
-    /// listed again when opened.
-    private var watches: FolderWatchSet!
-    private var unwatched = Set<String>()
-    private var toRelist = Set<String>()
-    static let watchLimit = 300
+    /// alpha.88: watched folders are listed again when they report a change (on a share the file server
+    /// sends the notices; nothing is polled). alpha.89 (user): only open folders whose contents are on
+    /// screen are watched (TreeViewport: 0.3 s settle, 10 s grace) - one watch set per tree.
+    private var treeWatches: FolderWatchSet!
+    private var favWatches: FolderWatchSet!
+    private var treeViewport: TreeViewport?
+    private var favViewport: TreeViewport?
+    private var toRelist: [ObjectIdentifier: Set<String>] = [:]
+    /// Folders whose watch was refused (a limit) and when: not listed again each time the screen moves.
+    private var refusedAt: [String: Date] = [:]
+    static let watchLimit = 64
 
     override init() {
         super.init()
-        watches = FolderWatchSet(limit: ComboSidebar.watchLimit) { [weak self] f in
-            DispatchQueue.main.async { self?.watchSaid(f) }
-        }
         build()
+        treeWatches = FolderWatchSet(limit: ComboSidebar.watchLimit) { [weak self] f in
+            DispatchQueue.main.async { guard let s = self else { return }; s.watchSaid(f, in: s.tree) }
+        }
+        favWatches = FolderWatchSet(limit: ComboSidebar.watchLimit) { [weak self] f in
+            DispatchQueue.main.async { guard let s = self else { return }; s.watchSaid(f, in: s.favTree) }
+        }
+        for t in [tree, favTree] {
+            let w = watchSet(t)
+            let vp = TreeViewport(outline: t, pathOf: { item in
+                guard let n = item as? Node, !n.dead else { return nil }
+                return n.path
+            }, watched: { w.watched }, apply: { [weak self] start, stop in self?.viewportApply(t, start: start, stop: stop) })
+            if t === tree { treeViewport = vp } else { favViewport = vp }
+        }
         rebuildRoots()
         reloadFavorites()
         let nc = NotificationCenter.default
@@ -96,19 +111,46 @@ final class ComboSidebar: NSObject, NSOutlineViewDataSource, NSOutlineViewDelega
         }
     }
 
+    private func watchSet(_ t: NSOutlineView) -> FolderWatchSet { return t === favTree ? favWatches : treeWatches }
+    private func viewportOf(_ t: NSOutlineView) -> TreeViewport? { return t === favTree ? favViewport : treeViewport }
+
     /// A watched folder changed: listed again (changes come in bursts: collected for a moment).
-    private func watchSaid(_ folder: String) {
-        let first = toRelist.isEmpty
-        toRelist.insert(folder)
+    private func watchSaid(_ folder: String, in t: NSOutlineView) {
+        let key = ObjectIdentifier(t)
+        let first = (toRelist[key] ?? []).isEmpty
+        toRelist[key, default: []].insert(folder)
         if !first { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
             guard let s = self else { return }
-            let folders = s.toRelist
-            s.toRelist.removeAll()
-            for (t, rs) in [(s.tree, s.roots), (s.favTree, s.favRoots)] {
-                for n in ComboSidebar.listed(rs) where folders.contains(n.path) { s.list(n, in: t, openAfter: false, fresh: true) }
+            let folders = s.toRelist[key] ?? []
+            s.toRelist[key] = nil
+            for n in ComboSidebar.listed(s.rootsOf(t)) where folders.contains(n.path) { s.list(n, in: t, openAfter: false, fresh: true) }
+        }
+    }
+
+    /// alpha.89: the viewport rule's decision for one tree. Stopped: closed on the watch queue (a request
+    /// on a share). Started: a folder back on screen is listed again, its watch first (list()).
+    private func viewportApply(_ t: NSOutlineView, start: Set<String>, stop: Set<String>) {
+        let w = watchSet(t)
+        if !stop.isEmpty { w.queue.async { for p in stop { w.remove(p) } } }
+        if start.isEmpty { return }
+        let now = Date()
+        for n in ComboSidebar.listed(rootsOf(t)) where start.contains(n.path) && t.isItemExpanded(n) {
+            if let at = refusedAt[n.path], now.timeIntervalSince(at) < 10 {
+                continue                            // could not be watched a moment ago: left as listed
+            } else {
+                list(n, in: t, openAfter: false, fresh: true)
             }
         }
+    }
+
+    /// A folder closed: its watch and those below it end now (no grace).
+    func outlineViewItemDidCollapse(_ notification: Notification) {
+        guard let o = notification.object as? NSOutlineView, let n = notification.userInfo?["NSObject"] as? Node else { return }
+        let gone = Set(ComboSidebar.listed([n]).map { $0.path })
+        viewportOf(o)?.forget(gone)
+        let w = watchSet(o)
+        w.queue.async { for p in gone { w.remove(p) } }
     }
 
     /// Nodes whose subfolders have been listed.
@@ -126,15 +168,17 @@ final class ComboSidebar: NSObject, NSOutlineViewDataSource, NSOutlineViewDelega
     /// Watches kept only for folders still in either tree (closing goes through the watch queue: on a
     /// share, never on the main thread).
     private func pruneWatches() {
-        let keep = Set((ComboSidebar.listed(roots) + ComboSidebar.listed(favRoots)).map { $0.path })
-        unwatched = unwatched.intersection(keep)
-        let w = watches!
-        w.queue.async { w.keepOnly(keep) }
+        for (t, rs) in [(tree, roots), (favTree, favRoots)] {
+            let keep = Set(ComboSidebar.listed(rs).map { $0.path })
+            let w = watchSet(t)
+            w.queue.async { w.keepOnly(keep) }
+        }
     }
 
     func teardown() {
-        let w = watches!
-        w.queue.async { w.cancelAll() }
+        treeViewport?.invalidate()
+        favViewport?.invalidate()
+        for w in [treeWatches!, favWatches!] { w.queue.async { w.cancelAll() } }
         for o in observers { NotificationCenter.default.removeObserver(o) }
         observers.removeAll()
         for t in [tree, favTree] { t.delegate = nil; t.dataSource = nil }
@@ -326,7 +370,7 @@ final class ComboSidebar: NSObject, NSOutlineViewDataSource, NSOutlineViewDelega
         node.listing = true
         let path = node.path
         let hidden = Prefs.showHidden
-        let w = watches!
+        let w = watchSet(outline)
         ComboSidebar.listQueue.addOperation { [weak self] in
             // alpha.88: the watch starts before the folder is read, so no change falls in between.
             let watched = w.add(path)
@@ -345,7 +389,8 @@ final class ComboSidebar: NSObject, NSOutlineViewDataSource, NSOutlineViewDelega
             DispatchQueue.main.async {
                 guard let s = self else { return }
                 node.listing = false
-                if watched { s.unwatched.remove(path) } else { s.unwatched.insert(path) }
+                if watched { s.refusedAt[path] = nil } else { s.refusedAt[path] = Date() }
+                s.viewportOf(outline)?.setNeedsUpdate()
                 let before = node.children?.map { $0.name }
                 if before == names { return }                  // nothing changed: nothing redrawn
                 var old: [String: Node] = [:]
@@ -400,12 +445,12 @@ final class ComboSidebar: NSObject, NSOutlineViewDataSource, NSOutlineViewDelega
         return n.children == nil || !(n.children!.isEmpty)
     }
 
-    /// Opened again by the user: listed again only with Auto rescan, or when the folder is not watched
-    /// (alpha.88); else what was read is shown - its watch keeps it current.
+    /// Opened again by the user: listed again with Auto rescan; otherwise the viewport rule lists it again
+    /// once it is on screen without a watch (alpha.89).
     func outlineViewItemWillExpand(_ notification: Notification) {
         if redrawing { return }
         guard let o = notification.object as? NSOutlineView, let n = notification.userInfo?["NSObject"] as? Node,
-            n.children != nil, Prefs.autoRescan || unwatched.contains(n.path) else { return }
+            n.children != nil, Prefs.autoRescan else { return }
         list(n, in: o, openAfter: false, fresh: true)
     }
 

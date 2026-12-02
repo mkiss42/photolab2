@@ -678,6 +678,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             FileReads.reportLine,
             StallWatch.reportLine,
             "THUMBS on disk \(thumbs)",
+            WatchBudget.shared.reportLine,      // alpha.89
         ]
         let text = lines.joined(separator: "\n")
         App.log.info("Short report: " + lines.joined(separator: " / "))

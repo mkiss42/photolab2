@@ -746,6 +746,7 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
     // MARK: Tabs
 
     func saveTabState() {
+        stopRecursiveWatch()                  // alpha.89: the tab's own watch takes over (startTabWatch)
         guard active < tabs.count else { return }
         let t = tabs[active]
         t.selection = list.resultsMode ? [] : list.selectedPaths()
@@ -802,6 +803,12 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
 
     /// alpha.88: the folders the current Subfolders view read (PhotoTreeSummary.folderPaths).
     var recursiveFolders: [String] = []
+    /// alpha.89: while a Subfolders view is shown, every folder of its tree is watched; a folder that reports
+    /// is listed again and only its pictures change in the view (BrowserPhoto.startRecursiveWatch).
+    var recursiveWatch: FolderWatchSet?
+    var recursiveChanged = Set<String>()
+    /// Shown after the status when the tree could not be watched ("Refresh to update").
+    var recursiveWatchNote = ""
 
     /// alpha.81: a Subfolders tab coming back - its tree's pictures shown again (set by showTab).
     var pendingRecursiveRestore: (entries: [FileEntry], status: String, folders: [String], facts: [String: PhotoFacts], sig: String)?
@@ -1528,6 +1535,7 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
     /// Stop everything before the pane is removed.
     func teardown() {
         for t in tabs { t.stopWatch() }       // alpha.82: tabs' folder watchers
+        stopRecursiveWatch()
         ftpBrowser?.stopRequested = true
         searchEngine?.cancel()
         if let b = ftpBrowser {

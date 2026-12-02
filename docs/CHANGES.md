@@ -1,5 +1,41 @@
 # Changes
 
+## 1.0.0-alpha.89 — watches only where you look; a limit per share; Subfolders views update live
+
+- Apple's SMB client allows only so many change watches per share, for all apps on the Mac together. Past
+  that, every change anywhere on the share sends a "something changed" to every watch over the limit,
+  which for PhotoLab would mean re-reading each of those folders. So:
+  - PhotoLab keeps all its watches together under 120 per share (and 1000 in all). When the limit says no,
+    each place falls back the safe way (below).
+  - Help > Short Report has a new line: WATCH (now, most on one share, refused). Please retype it after a
+    day of normal work.
+- Folder trees (the list view's triangles and the combo window's trees) watch an open folder only while
+  its contents are on screen. This is worked out 0.3 s after scrolling, resizing, opening or closing
+  settles. A folder off screen keeps its watch for 10 s, then it is dropped. When it comes back on screen
+  it is read again (the old list may show for a moment). Closing a folder drops its watch at once.
+  Minimised windows keep their watches. The list view's limit of 64 watched folders no longer leaves
+  folders that are on screen unwatched.
+- A Subfolders contact sheet you are looking at watches every folder of its tree (up to 300, and the share
+  limit). A change in one folder re-reads that folder only: its pictures update in the sheet, new
+  subfolders are read and added, removed ones leave. If the tree can't be watched, the status line says
+  "not watched (too many folders): Refresh to update". Auto rescan does not change this.
+- A folder that reports changes again and again (a copy into it) is passed on at most once a second,
+  the last report never lost.
+- Goodbye Drill, Keep watching: up to 300 folders watched; the status line says how many more are looked
+  at every 5 s.
+
+Test checklist (5 minutes):
+[ ] 1  List view on a share: open a few folders, scroll them off screen for 15 s, add a subfolder from
+       another Mac, scroll back: it appears within a moment.
+[ ] 2  Combo window: same as 1 in its tree; close a folder and open it again: read once, no repeated reads
+       while you scroll up and down within 10 s.
+[ ] 3  Subfolders contact sheet of a share tree (fewer than 120 folders): from another Mac add a picture to a
+       subfolder, then a new subfolder with pictures, then delete a subfolder: the sheet follows each, the
+       count in the status line too.
+[ ] 4  Subfolders sheet of a big tree (your archive job): status says "not watched ... Refresh to update";
+       Cmd-R reads it.
+[ ] 5  Help > Short Report: the WATCH line is there; retype it after some work.
+
 ## 1.0.0-alpha.88 — no more polling for changes; Open in Combo Window; drop to open or to copy
 
 - Changes are now pushed, not looked for, in three more places (alpha.82's way, which you confirmed on the

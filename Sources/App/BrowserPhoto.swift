@@ -123,6 +123,7 @@ extension BrowserPane {
         let gridOn = viewMode != "list"
         viewButtons.selectedSegment = gridOn ? 1 : 0
         list.scroll.isHidden = gridOn
+        list.viewportChanged()       // alpha.89: the list's open folders are watched only while it shows
         gridScroll.isHidden = !gridOn
         photoBar.isHidden = !gridOn
         photoBar.setPhotoMode(viewMode == "photo")
@@ -843,6 +844,7 @@ extension BrowserPane {
                 list.endResults()
                 searchStatus = r.status
                 recursiveFolders = r.folders
+                startRecursiveWatch()
                 overlay.isHidden = true        // the root's own (empty) listing said "empty"
                 photoFacts = r.facts
                 photoFactsFolder = r.sig
@@ -870,6 +872,7 @@ extension BrowserPane {
         updateStatus()
         refreshGrid()
         recursiveFolders = []
+        stopRecursiveWatch()
         let hidden = Prefs.showHidden
         App.log.info("Include subfolders: \(root)")
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
@@ -891,6 +894,7 @@ extension BrowserPane {
                 if sum.limited { t += " - first \(PhotoTree.maxPictures) only" }
                 if !sum.problems.isEmpty { t += " - \(sum.problems.count) folder\(sum.problems.count == 1 ? "" : "s") could not be read" }
                 s.searchStatus = t
+                if !sum.cancelled { s.startRecursiveWatch() }
                 App.log.info("Include subfolders: \(t)")
                 for p in sum.problems.prefix(20) { App.log.warn("Include subfolders: not read \(p.path) - \(p.reason) (code \(p.code))") }
                 s.refreshGrid()
@@ -900,6 +904,7 @@ extension BrowserPane {
     }
 
     func stopRecursive(reload: Bool) {
+        stopRecursiveWatch()
         let was = recursiveRoot != nil
         recursiveToken += 1
         recursiveRoot = nil
@@ -907,6 +912,143 @@ extension BrowserPane {
         if was && reload {
             list.load(currentPath, selectPaths: [], showHidden: Prefs.showHidden)
             updateTitle()
+        }
+    }
+
+    // MARK: alpha.89 - the shown Subfolders view watches its tree
+
+    /// Most folders a shown Subfolders view watches (beyond it: "Refresh to update").
+    static let maxRecursiveWatch = 300
+
+    func stopRecursiveWatch() {
+        if let w = recursiveWatch { w.queue.async { w.cancelAll() } }
+        recursiveWatch = nil
+        recursiveChanged.removeAll()
+        if !recursiveWatchNote.isEmpty, searchStatus.hasSuffix(recursiveWatchNote) {
+            searchStatus = String(searchStatus.dropLast(recursiveWatchNote.count))
+        }
+        recursiveWatchNote = ""
+    }
+
+    /// Every folder of the tree shown is watched (on a share the server reports changes; nothing polled).
+    /// If any folder can't be watched (too many, or the watch limit), none is: the view says "Refresh to
+    /// update" rather than showing some changes and missing others.
+    func startRecursiveWatch() {
+        stopRecursiveWatch()
+        guard recursiveRoot != nil, !recursiveFolders.isEmpty else { return }
+        let token = recursiveToken
+        if recursiveFolders.count > BrowserPane.maxRecursiveWatch {
+            noteRecursiveUnwatched()
+            return
+        }
+        let ws = FolderWatchSet(limit: BrowserPane.maxRecursiveWatch) { [weak self] f in
+            DispatchQueue.main.async { self?.recursiveFolderReported(f, token: token) }
+        }
+        recursiveWatch = ws
+        ws.addLater(recursiveFolders) { [weak self] failed in
+            if failed.isEmpty { return }
+            DispatchQueue.main.async {
+                guard let s = self, s.recursiveToken == token, s.recursiveWatch === ws else { return }
+                App.log.info("W-WATCH-2 Subfolders view not watched: \(failed.count) of \(s.recursiveFolders.count) folders over the watch limit")
+                s.stopRecursiveWatch()
+                s.noteRecursiveUnwatched()
+            }
+        }
+    }
+
+    private func noteRecursiveUnwatched() {
+        recursiveWatchNote = " - not watched (too many folders): Refresh to update"
+        searchStatus += recursiveWatchNote
+        updateStatus()
+    }
+
+    /// Reports collected for 0.3 s, then the folders read again (held while a copy of ours works there).
+    private func recursiveFolderReported(_ folder: String, token: Int) {
+        guard recursiveToken == token, recursiveWatch != nil else { return }
+        let first = recursiveChanged.isEmpty
+        recursiveChanged.insert(folder)
+        if !first { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+            guard let s = self, s.recursiveToken == token, s.recursiveWatch != nil else { return }
+            if s.recursiveChanged.contains(where: { BusyFolders.isBusy($0, holding: true) }) {
+                let held = s.recursiveChanged
+                s.recursiveChanged.removeAll()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1) { for f in held { s.recursiveFolderReported(f, token: token) } }
+                return
+            }
+            let dirs = s.recursiveChanged
+            s.recursiveChanged.removeAll()
+            s.relistRecursive(dirs, token: token)
+        }
+    }
+
+    /// Each reported folder listed again: its pictures replace the ones shown; new subfolders are read
+    /// (and watched), gone ones leave the view.
+    private func relistRecursive(_ dirs: Set<String>, token: Int) {
+        let known = Set(recursiveFolders)
+        let hidden = Prefs.showHidden
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let cancelled: () -> Bool = { [weak self] in self.map { $0.recursiveToken != token } ?? true }
+            var replace: [String: [FileEntry]] = [:]
+            var gone: [String] = []
+            var added: [FileEntry] = []
+            var newFolders: [String] = []
+            for d in dirs.sorted() where known.contains(d) {
+                if cancelled() { return }
+                let r = DirectoryReader.read(d, includeHidden: hidden, isCancelled: cancelled)
+                if r.cancelled { return }
+                if r.folderError != nil { gone.append(d); continue }
+                var pics: [FileEntry] = []
+                var subs = Set<String>()
+                for e in r.entries {
+                    if e.kind == .directory {
+                        if !KindCache.shared.isPackage(path: e.path, ext: e.ext) { subs.insert(e.path) }
+                        continue
+                    }
+                    guard e.kind == .file else { continue }
+                    if PhotoFormats.isImage(e.name) || PhotoFormats.isSidecar(e.name) { pics.append(e) }
+                }
+                replace[d] = pics
+                let kids = Set(known.filter { Paths.parent($0) == d })
+                gone += kids.subtracting(subs).sorted()
+                for sub in subs.subtracting(kids).sorted() {
+                    let sum = PhotoTree.collect(sub, includeHidden: hidden,
+                                                isPackage: { p, ext in KindCache.shared.isPackage(path: p, ext: ext) },
+                                                isCancelled: cancelled, batch: { added += $0 })
+                    if sum.cancelled { return }
+                    newFolders += sum.folderPaths
+                }
+            }
+            DispatchQueue.main.async {
+                guard let s = self, s.recursiveToken == token, let ws = s.recursiveWatch else { return }
+                if replace.isEmpty && gone.isEmpty { return }
+                s.list.updateFolderResults(replace: replace, gone: gone, added: added)
+                let isGone: (String) -> Bool = { f in gone.contains(where: { f == $0 || Paths.isInside(f, root: $0) }) }
+                let goneFolders = s.recursiveFolders.filter(isGone)
+                s.recursiveFolders = s.recursiveFolders.filter { !isGone($0) } + newFolders
+                if !goneFolders.isEmpty { ws.queue.async { for f in goneFolders { ws.remove(f) } } }
+                if !newFolders.isEmpty {
+                    if s.recursiveFolders.count > BrowserPane.maxRecursiveWatch {
+                        s.stopRecursiveWatch()
+                        s.noteRecursiveUnwatched()
+                    } else {
+                        ws.addLater(newFolders) { failed in
+                            if failed.isEmpty { return }
+                            DispatchQueue.main.async {
+                                guard s.recursiveToken == token, s.recursiveWatch === ws else { return }
+                                s.stopRecursiveWatch()
+                                s.noteRecursiveUnwatched()
+                            }
+                        }
+                    }
+                }
+                let pictures = s.list.rootEntries.filter { PhotoFormats.isImage($0.name) && !PhotoFormats.isSidecar($0.name) }.count
+                let note = s.recursiveWatchNote
+                s.searchStatus = "\(pictures) picture\(pictures == 1 ? "" : "s") in \(s.recursiveFolders.count) folder\(s.recursiveFolders.count == 1 ? "" : "s") (subfolders included)" + note
+                App.log.info("Subfolders view: \(replace.count) folder(s) read again after a change notice, \(newFolders.count) new, \(goneFolders.count) gone")
+                s.refreshGrid()
+                s.updateStatus()
+            }
         }
     }
 }

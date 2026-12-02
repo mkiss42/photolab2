@@ -372,6 +372,14 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
         table.headerView?.menu = headerMenu
         table.cornerView = cornerFill
         scroll.documentView = table
+        // alpha.89: open folders are watched while their contents are on screen (TreeViewport).
+        viewport = TreeViewport(outline: table, pathOf: { item in
+            guard let n = item as? FileNode, n.entry.kind == .directory else { return nil }
+            return n.path
+        }, watched: { [weak self] in
+            guard let s = self else { return [] }
+            return Set(s.watchers.keys).union(s.watchOpening).subtracting([s.path])
+        }, apply: { [weak self] start, stop in self?.viewportApply(start: start, stop: stop) })
         scroll.hasVerticalScroller = true
         scroll.hasHorizontalScroller = false
         scroll.verticalScroller = ThemedScroller()
@@ -382,7 +390,31 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
     }
 
     deinit {
+        viewport?.invalidate()
         stopWatching()
+    }
+
+    private var viewport: TreeViewport?
+    /// When each open folder was last listed (a folder that could not be watched is not listed again
+    /// each time the screen moves).
+    private var listedAt: [String: Date] = [:]
+
+    /// The list became visible again (view switch) or was redrawn: work out the watches again.
+    func viewportChanged() { viewport?.setNeedsUpdate() }
+
+    private func viewportApply(start: Set<String>, stop: Set<String>) {
+        for p in stop where p != path {
+            watchers[p]?.cancel()
+            watchers[p] = nil
+        }
+        if resultsMode { return }
+        let now = Date()
+        for p in start where p != path {
+            guard let node = node(forPath: p), node.children != nil, table.isItemExpanded(node) else { continue }
+            // Back on screen without a watch: listed again (and watched when listed - applyChildren).
+            if let t = listedAt[p], now.timeIntervalSince(t) < 10 { watch(p); continue }
+            loadChildren(node)
+        }
     }
 
     func applyTheme() {
@@ -821,7 +853,10 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
         }
         if Date() < me.dragReopenUntil { DispatchQueue.main.async { me.reopenDragStartFolders() } }   // alpha.71
         me.rememberMissing(keep)
+        me.listedAt[p] = Date()
+        if me.listedAt.count > 500 { me.listedAt = me.listedAt.filter { Date().timeIntervalSince($0.value) < 10 } }
         me.watch(p)
+        me.viewport?.setNeedsUpdate()
         me.queueFolderSizes(kids)
         if let fe = r.folderError {
             Log.shared?.warn("Could not open folder \(p): \(fe.reason) (code \(fe.code))")
@@ -1096,10 +1131,13 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
         expandedPaths.remove(node.path)
         recursiveRoots = recursiveRoots.filter { !Paths.isInside($0, root: node.path) }
         // Forget the contents so the next expand reads the folder fresh; stop watching it and below.
+        var closed = Set<String>()
         for p in Array(watchers.keys) where Paths.isInside(p, root: node.path) {
             watchers[p]?.cancel()
             watchers[p] = nil
+            closed.insert(p)
         }
+        viewport?.forget(closed)
         for p in Array(expandedPaths) where Paths.isInside(p, root: node.path) { expandedPaths.remove(p) }
         retire(node.children)
         node.children = nil
@@ -1112,36 +1150,48 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
     /// A delete/rename event is only a hint: network shares send them for ordinary changes.
     /// The folder is checked on disk (FolderWatchCheck) before Find ever leaves it.
     private func watch(_ p: String) {
-        if watchers[p] != nil || watchPaused.contains(p) { return }
+        if watchers[p] != nil || watchPaused.contains(p) || watchOpening.contains(p) { return }
         if watchers.count >= 64 { return }
-        if VolumeRegistry.shared.treatAsNetwork(p) {
+        // alpha.89: within the app's watch budget (per share: Apple's SMB client has a limit for all apps).
+        let net = VolumeRegistry.shared.treatAsNetwork(p)
+        if !WatchBudget.shared.take(p, network: net) {
+            Log.shared?.debug("W-WATCH-1 folder not watched (watch limit reached)")
+            return
+        }
+        if net {
             // On a share, opening the folder is a request to the server: never on the main thread.
+            watchOpening.insert(p)
             DispatchQueue.global(qos: .utility).async { [weak self] in
                 let identity = FolderIdentity.of(p)
                 let fd = open(p, O_EVTONLY)
                 DispatchQueue.main.async {
-                    guard fd >= 0 else { return }
+                    self?.watchOpening.remove(p)
+                    guard fd >= 0 else { WatchBudget.shared.give(p, network: true); return }
                     guard let s = self, s.watchers[p] == nil, !s.resultsMode, s.path == p || s.expandedPaths.contains(p) else {
-                        close(fd)   // the pane moved on meanwhile: no watcher for a folder that isn't shown
+                        // the pane moved on meanwhile: no watcher for a folder that isn't shown (closed off
+                        // the main thread - on a share it is a request too)
+                        FileListController.networkWatchQueue.async { close(fd); WatchBudget.shared.give(p, network: true) }
                         return
                     }
-                    s.installWatcher(p, fd: fd, identity: identity)
+                    s.installWatcher(p, fd: fd, identity: identity, remote: true)
                 }
             }
             return
         }
         let identity = FolderIdentity.of(p)
         let fd = open(p, O_EVTONLY)
-        if fd < 0 { return }
-        installWatcher(p, fd: fd, identity: identity)
+        if fd < 0 { WatchBudget.shared.give(p, network: false); return }
+        installWatcher(p, fd: fd, identity: identity, remote: false)
     }
+
+    /// Share folders whose watch is being opened (off the main thread).
+    private var watchOpening = Set<String>()
 
     /// Watchers of folders on shares run on their own queue: closing a share folder's handle is a request
     /// to the server (it waited for the server on the main thread each time you left a folder - 0.17.3).
     private static let networkWatchQueue = DispatchQueue(label: "find.watch.network", qos: .utility)
 
-    private func installWatcher(_ p: String, fd: Int32, identity: FolderIdentity?) {
-        let remote = VolumeRegistry.shared.treatAsNetwork(p)
+    private func installWatcher(_ p: String, fd: Int32, identity: FolderIdentity?, remote: Bool) {
         let src = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: [.write, .delete, .rename, .link],
                                                             queue: remote ? FileListController.networkWatchQueue : DispatchQueue.main)
         src.setEventHandler { [weak self] in
@@ -1154,6 +1204,7 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
         }
         src.setCancelHandler {
             close(fd)
+            WatchBudget.shared.give(p, network: remote)
         }
         watchers[p] = src
         src.resume()
@@ -1379,6 +1430,24 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
         let keep = selectedPaths()
         retire(roots)
         roots = entries.map { FileNode($0, parent: nil) }
+        table.reloadData()
+        select(paths: keep, scroll: false)
+        onRootsChanged?()
+    }
+
+    /// alpha.89: a Subfolders view whose folders changed: the items of each folder in `replace` replaced by
+    /// its new ones, items under `gone` folders taken off, `added` (new subfolders' items) put in. The
+    /// selection is kept.
+    func updateFolderResults(replace: [String: [FileEntry]], gone: [String], added: [FileEntry]) {
+        guard resultsMode, !virtualFolder else { return }
+        let keep = selectedPaths()
+        let drop: (FileEntry) -> Bool = { e in
+            let dir = Paths.parent(e.path)
+            return replace[dir] != nil || gone.contains(where: { dir == $0 || Paths.isInside(dir, root: $0) })
+        }
+        let all = roots.map { $0.entry }.filter { !drop($0) } + replace.values.flatMap { $0 } + added
+        retire(roots)
+        roots = (all.count <= 20_000 ? Listing.sorted(all, by: currentSort, kindOf: KindCache.shared.kind) : all).map { FileNode($0, parent: nil) }
         table.reloadData()
         select(paths: keep, scroll: false)
         onRootsChanged?()

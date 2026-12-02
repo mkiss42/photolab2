@@ -123,6 +123,31 @@ final class PhotoSelfTest {
                 && badShare?.share == nil && CommMessage(["id": "e", "text": "  "]) == nil
                 && hist.count == 300 && hist.first?.id == "h5" && hist.last?.id == "h304" && again.count == 300,
               "wired \(wired != nil) stored \(storedBack != nil) hist \(hist.count)")
+
+        // alpha.89: watch limits per share and over the app; the viewport rule's grace.
+        let wb = WatchBudget(perShare: 2, appLimit: 3)
+        let b1 = wb.take("/Volumes/Share/A", network: true), b2 = wb.take("/Volumes/Share/B", network: true)
+        let b3 = wb.take("/Volumes/Share/C", network: true)          // over the share's 2
+        let b4 = wb.take("/Volumes/Other/A", network: true)          // another share: allowed (3 in all)
+        let b5 = wb.take("/Users/x/Local", network: false)           // over the app's 3
+        wb.give("/Volumes/Share/A", network: true)
+        let b6 = wb.take("/Volumes/Share/C", network: true)          // a place freed on that share
+        let vp = ViewportPlan(grace: 10)
+        let t0 = Date(timeIntervalSince1970: 1000)
+        let p1 = vp.plan(wanted: ["/a", "/b"], watched: ["/b", "/c"], now: t0)
+        let p2 = vp.plan(wanted: ["/a"], watched: ["/a", "/b", "/c"], now: t0.addingTimeInterval(5))
+        let p3 = vp.plan(wanted: ["/a", "/b"], watched: ["/a", "/b", "/c"], now: t0.addingTimeInterval(8))
+        let p4 = vp.plan(wanted: ["/a"], watched: ["/a", "/b", "/c"], now: t0.addingTimeInterval(11))
+        let p5 = vp.plan(wanted: ["/a"], watched: ["/a", "/b"], now: t0.addingTimeInterval(19))
+        let p6 = vp.plan(wanted: ["/a"], watched: ["/a", "/b"], now: t0.addingTimeInterval(21.5))
+        check("T-PHOTO-99", "watch limits: 2 per share, 3 in all, a freed place reused; viewport: start what shows, stop after 10 s off screen, back on screen resets the grace",
+              b1 && b2 && !b3 && b4 && !b5 && b6 && wb.live == 3 && wb.refused == 2
+                && p1.start == ["/a"] && p1.stop.isEmpty && p1.next == t0.addingTimeInterval(10)
+                && p2.start.isEmpty && p2.stop.isEmpty
+                && p3.stop.isEmpty
+                && p4.stop == ["/c"] && p4.next == t0.addingTimeInterval(21)
+                && p5.stop.isEmpty && p6.stop == ["/b"] && p6.next == nil,
+              "\(b1) \(b2) \(b3) \(b4) \(b5) \(b6) live \(wb.live) p1 \(p1.start) \(p1.stop) p4 \(p4.stop) p6 \(p6.stop)")
         let ownJPEG = ImageMeta.preview(path: jpg, maxPixels: 64, way: .own) != nil
         let ownText = ImageMeta.preview(path: txt, maxPixels: 64, way: .own)
         check("T-PHOTO-93", "thumbnail lanes: pictures/PDF fast, Quick Look types slow, no Quick Look for big Photoshop files or on the fast lane; background order from the screen; failures remembered",

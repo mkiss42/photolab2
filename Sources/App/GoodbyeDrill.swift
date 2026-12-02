@@ -443,7 +443,7 @@ final class GoodbyeDrillWindow: NSWindowController, NSWindowDelegate, NSTableVie
         var watches: FolderWatchSet? = nil
         var willList: ((String) -> Void)? = nil
         if watch && pictures.isEmpty {
-            let w = FolderWatchSet(limit: 800, onChange: { f in noteChanged([f]) })
+            let w = FolderWatchSet(limit: 300, onChange: { f in noteChanged([f]) })
             watches = w
             willList = { f in _ = w.add(f) }
         }
@@ -535,7 +535,9 @@ final class GoodbyeDrillWindow: NSWindowController, NSWindowDelegate, NSTableVie
             }
             judge()
             if watch && !stop() {
-                say("Watching \(Paths.lastComponent(root)): \(done) pictures so far, \(decided.count) to say goodbye to")
+                // alpha.89: folders over the watch limit (300, or the share's) are looked at every 5 s - said.
+                let polled = unwatched > 0 ? " (\(unwatched) folder\(unwatched == 1 ? "" : "s") too many to watch: looked at every 5 s)" : ""
+                say("Watching \(Paths.lastComponent(root)): \(done) pictures so far, \(decided.count) to say goodbye to" + polled)
                 // Look again in 5 seconds, or at once on a notice (Stop is seen within half a second).
                 // alpha.88: with every folder watched and nothing being written, only a notice (or Stop).
                 let timed = watches == nil || unwatched > 0 || stillWriting > 0
