@@ -53,6 +53,8 @@ final class ThumbnailGrid: NSView {
     var onColorClass: ((Int) -> Void)?
     /// The folder a drop on empty space goes into (nil = no drops, e.g. search results).
     var dropFolder: (() -> String?)?
+    /// alpha.84: a path dragged in from Comm - the pane goes there (path, is a folder).
+    var onGoTo: ((String, Bool) -> Void)?
 
     // Mouse tracking: drag files from a thumbnail, or drag a selection rectangle from empty space.
     private var downPoint: NSPoint?
@@ -1229,6 +1231,10 @@ final class ThumbnailGrid: NSView {
     }
 
     private func updateDrop(_ info: NSDraggingInfo) -> NSDragOperation {
+        if CommDrag.item(info) != nil {           // alpha.84: Comm path - the whole pane, to go there
+            setDrop(nil, all: onGoTo != nil)
+            return onGoTo != nil ? .generic : []
+        }
         let p = convert(FileDrag.location(info), from: nil)
         let sources = FileDrag.paths(info)
         var dest: String? = nil
@@ -1261,6 +1267,12 @@ final class ThumbnailGrid: NSView {
     }
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        if let c = CommDrag.item(sender) {
+            setDrop(nil, all: false)
+            guard let go = onGoTo else { return false }
+            DispatchQueue.main.async { go(c.path, c.isDir) }
+            return true
+        }
         let op = updateDrop(sender)
         let dest: String?
         if let i = dropIndex, i < entries.count { dest = entries[i].path } else { dest = dropOnAll ? dropFolder?() : nil }

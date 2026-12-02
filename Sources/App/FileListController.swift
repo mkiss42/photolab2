@@ -186,6 +186,8 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
     }
     /// Files dropped: (paths, destination folder, move). Set by the pane.
     var onDrop: (([String], String, Bool) -> Void)?
+    /// alpha.84: a path dragged in from Comm - the pane goes there (path, is a folder).
+    var onGoTo: ((String, Bool) -> Void)?
     /// alpha.76: items dragged out were moved by another app (Finder, same volume): the list is read again.
     var onMovedAway: (() -> Void)?
 
@@ -248,7 +250,7 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
         if let o = pendingObserver { NotificationCenter.default.removeObserver(o); pendingObserver = nil }
         TagWatcher.shared.watch(owner: self, folder: nil)
         onRootsChanged = nil; onLoaded = nil; onSelectionChanged = nil; onRowsChanged = nil; onOpen = nil; onFolderGone = nil
-        onDrop = nil; onBackgroundCheck = nil; holdReloads = nil
+        onDrop = nil; onGoTo = nil; onBackgroundCheck = nil; holdReloads = nil
         let old = roots + retired.flatMap { $0 }
         FileListController.graveyard.append(old)
         roots = []
@@ -1776,6 +1778,11 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
         // alpha.71: a new drag over this list - remember which folders are open now (they stay open).
         if Date().timeIntervalSince(lastDropHover) > 1.5 { dragStartOpen = openFolderPaths() }
         lastDropHover = Date()
+        if CommDrag.item(info) != nil {           // alpha.84: Comm path - the whole list, to go there
+            guard onGoTo != nil else { return [] }
+            outlineView.setDropItem(nil, dropChildIndex: NSOutlineViewDropOnItemIndex)
+            return .generic
+        }
         guard let first = dropDestination(item: item, childIndex: index),
             let target = refined(first, item: item, info: info) else { return [] }
         let op = FileDrag.operation(info, sources: FileDrag.paths(info), dest: target.dest)
@@ -1786,6 +1793,11 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
     }
 
     func outlineView(_ outlineView: NSOutlineView, acceptDrop info: NSDraggingInfo, item: Any?, childIndex index: Int) -> Bool {
+        if let c = CommDrag.item(info) {
+            guard let go = onGoTo else { return false }
+            DispatchQueue.main.async { go(c.path, c.isDir) }
+            return true
+        }
         // The item is the one validateDrop set (already refined).
         guard let target = dropDestination(item: item, childIndex: index) else { return false }
         let sources = FileDrag.paths(info)

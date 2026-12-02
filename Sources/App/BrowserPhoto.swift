@@ -68,6 +68,7 @@ extension BrowserPane {
         grid.registerForDraggedTypes(FileDrag.types)
         grid.dropFolder = { [weak self] in return self?.dropFolder }
         grid.onDrop = { [weak self] paths, dest, move in self?.dropFiles(paths, into: dest, move: move) }
+        grid.onGoTo = { [weak self] path, isDir in self?.goToShared(path, isDir: isDir) }
         photoBar.onSizeChanged = { [weak self] v in
             Prefs.thumbSize = Double(v)
             self?.grid.thumbSize = v

@@ -100,6 +100,29 @@ final class PhotoSelfTest {
         check("T-PHOTO-96", "saved windows: a tab's Subfolders and a combo window survive saving; files without them still read",
               oldTab?.path == "/Volumes/Share/Job" && oldTab?.recursive == nil && back == newTab && back?.recursive == true,
               "\(String(describing: oldTab)) \(String(describing: back))")
+        // alpha.84 (Comm): a message and its paths survive the wire and the history; the bracket rule only at
+        // the start; a share path never climbs out with ".."; the history keeps the newest 300, each message once.
+        let share = LabSharePath(host: "server", share: "Share", rel: "Job/Day 1/A_0001.NEF")
+        var msg = CommMessage(id: "m1", time: 1_800_000_000, fromID: "a", fromName: "Mac A", toID: "", toName: "All",
+                              text: "here is the latest file:", items: [CommItem(path: "/Volumes/Share/Job/Day 1/A_0001.NEF", isDir: false, share: share),
+                                                                     CommItem(path: "/Users/me/Desktop/Notes", isDir: true, share: nil)])
+        msg.outgoing = true
+        msg.failed = ["Mac B"]
+        let wired = CommMessage(msg.wire)
+        let storedBack = CommMessage(msg.stored)
+        let badShare = CommItem(["path": "/Volumes/Share/x", "share": ["host": "h", "share": "Share", "rel": "Job/../../etc"]])
+        var hist: [CommMessage] = []
+        for i in 0..<305 { hist = CommHistory.adding(CommMessage(id: "h\(i)", time: Double(i), fromID: "a", fromName: "A", toID: "", toName: "All", text: "x", items: []), to: hist) }
+        let again = CommHistory.adding(hist[hist.count - 1], to: hist)
+        check("T-PHOTO-98", "Comm: messages and paths survive the wire and the history; [..] only at the start; no '..' in a share path; history 300, once each",
+              wired?.items == msg.items && wired?.outgoing == false && wired?.failed.isEmpty == true && wired?.text == msg.text && wired?.toAll == true
+                && storedBack?.outgoing == true && storedBack?.failed == ["Mac B"] && storedBack?.items.count == 2
+                && CommText.alert(in: " [Turnover due in 30 minutes!] ") == "Turnover due in 30 minutes!"
+                && CommText.alert(in: "[Turnover] and more") == "Turnover" && CommText.alert(in: "file A_[1].jpg") == nil
+                && CommText.alert(in: "[]") == nil && CommText.alert(in: "[no end") == nil
+                && badShare?.share == nil && CommMessage(["id": "e", "text": "  "]) == nil
+                && hist.count == 300 && hist.first?.id == "h5" && hist.last?.id == "h304" && again.count == 300,
+              "wired \(wired != nil) stored \(storedBack != nil) hist \(hist.count)")
         let ownJPEG = ImageMeta.preview(path: jpg, maxPixels: 64, way: .own) != nil
         let ownText = ImageMeta.preview(path: txt, maxPixels: 64, way: .own)
         check("T-PHOTO-93", "thumbnail lanes: pictures/PDF fast, Quick Look types slow, no Quick Look for big Photoshop files or on the fast lane; background order from the screen; failures remembered",

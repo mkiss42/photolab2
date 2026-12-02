@@ -639,6 +639,7 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
             if let files = n.userInfo?["files"] as? [String] { self?.forgetKept(files: files) }
         })
         list.onDrop = { [weak self] paths, dest, move in self?.dropFiles(paths, into: dest, move: move) }
+        list.onGoTo = { [weak self] path, isDir in self?.goToShared(path, isDir: isDir) }
         list.onMovedAway = { [weak self] in guard let s = self else { return }; s.refreshList(select: []) }
         // Files were dropped somewhere: panes showing a folder that changed reload it (the watcher would
         // too, but it is paused on some network shares).
@@ -935,6 +936,16 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
     }
 
     // MARK: Navigation
+
+    /// alpha.84 (Comm): show a path sent from another PhotoLab here - a folder opened, a file's folder
+    /// opened with the file selected. Nothing is read here; the listing does that, off the main thread.
+    func goToShared(_ path: String, isDir: Bool) {
+        let dir = isDir ? path : Paths.parent(path)
+        let select = isDir ? [] : [Paths.lastComponent(path)]
+        App.log.info("COMM a sent path shown in a pane")
+        if isContactSheet { showContactSheet(dir, select: select, newTab: false) } else { navigate(to: dir, select: select) }
+        window?.makeKeyAndOrderFront(nil)
+    }
 
     /// Go to a folder in the current tab.
     func navigate(to path: String, select: [String] = [], addHistory: Bool = true) {

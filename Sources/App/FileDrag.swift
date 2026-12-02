@@ -39,7 +39,8 @@ enum FileDrag {
         _ = pb.setPropertyList(list, forType: filenamesType)
     }
 
-    static var types: [NSPasteboard.PasteboardType] { return [.fileURL, FTPDragPayload.type] }
+    /// alpha.84: CommDrag.type too - a path dragged out of Comm turns a pane to it (no file is copied or moved).
+    static var types: [NSPasteboard.PasteboardType] { return [.fileURL, FTPDragPayload.type, CommDrag.type] }
 
     // NSDraggingInfo members are methods in the 10.13 SDK (Swift 4.1) and properties from Swift 4.2.
     static func pasteboard(_ info: NSDraggingInfo) -> NSPasteboard {

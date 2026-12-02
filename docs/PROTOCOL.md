@@ -64,6 +64,14 @@ host) -> vectors [[item, 512 float32 little-endian, base64]]. Answered from the 
 store (stamps compared within 2 ms); a host in server mode with the CLIP model also describes
 pictures of its own shares (same-file check, at most 9 s, capped like thumbnails).
 
+`comm.send` (alpha.84, Comm): message {id, time, from, fromName, to ("" = All), toName, text (<= 4000
+characters), items [{path, dir, share {host, share, rel}?}] (<= 200)} -> {ok}. Sent to each receiving Mac
+(All = every Mac answering now), 5 s each. The receiver takes who sent it from the proven connection, not
+from the message, and finds each item under its own mount through `share` (an item without `share` is on
+the sender's own disk: shown, not opened). Text starting with `[...]` raises a message box on the
+receiving Mac (PLAN.md decision log 2026-12-02, Comm). An older PhotoLab answers "unknown method": the
+sender lists it as not reached.
+
 Since alpha.63 the client's hello also carries `port` (the port it listens on, 0 if none): a server
 that does not know that Mac (another subnet, typed in only on the other side) asks it back at the
 address the request came from. `ping` -> {} checks that a Mac answers (used when faces are not shared).

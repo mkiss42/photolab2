@@ -29,6 +29,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         GlobalMode.shared.startAtLaunch()    // alpha.78: Global PhotoLab Mode (Desktop + dock), when on
         WindowLevels.start()                 // alpha.67: dialogs and tool windows above the browser windows
         LabNetwork.shared.apply()            // alpha.58 (P20): the lab network, if a lab code is set
+        _ = CommCenter.shared                // alpha.84: Comm's history, ready for messages from the lab
         _ = App.launched
         // 0.17.1: keep what happened if Find ever stops unexpectedly; offer last time's report.
         let pending = Paths.join(App.files.logsDir, "crash-pending.txt")
@@ -1035,6 +1036,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // 0.16: named workspaces (saved sets of windows).
         win.addItem(item("Copies and Copy Queue", #selector(showCopyQueue(_:)), "", [], target: self))
         win.addItem(item("Lab Network", #selector(showLabNetwork(_:)), "", [], target: self))
+        win.addItem(item("Comm", #selector(showComm(_:)), "k", [.command, .option], target: self))   // alpha.84
         win.addItem(item("AI Models", #selector(showAIModels(_:)), "", [], target: self))
         // PhotoLab: how copy progress shows (the small panel, or Find's Copies window opening by itself).
         let prog = NSMenuItem(title: "Copy Progress", action: nil, keyEquivalent: "")
@@ -1114,6 +1116,7 @@ extension AppDelegate: NSMenuDelegate {
 
     @objc func showCopyQueue(_ sender: Any?) { CopyQueueWindowController.show() }
     @objc func showLabNetwork(_ sender: Any?) { LabNetworkWindow.show() }
+    @objc func showComm(_ sender: Any?) { CommWindow.show() }
     @objc func showAIModels(_ sender: Any?) { AIModelsWindow.show() }
 
     @objc func setProgressStyle(_ sender: NSMenuItem) {

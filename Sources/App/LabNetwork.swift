@@ -338,6 +338,13 @@ final class LabNetwork: NSObject, NetServiceDelegate, NetServiceBrowserDelegate 
         return usable().filter { $0.1.state == "ok" }.map { (host: $0.1.host, port: $0.1.port) }
     }
 
+    /// alpha.84 (Comm): the other PhotoLabs, one per Mac, sorted by name (main thread). `ok`: answering now.
+    func commPeers() -> [(id: String, name: String, host: String, port: Int, ok: Bool)] {
+        return usable().filter { !$0.1.id.isEmpty }
+            .map { (id: $0.1.id, name: $0.1.name, host: $0.1.host, port: $0.1.port, ok: $0.1.state == "ok") }
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
     /// One entry per Mac (a Mac found by Bonjour and also typed in counts once: the found one).
     private func usable() -> [(String, Peer)] {
         var byID: [String: (String, Peer)] = [:]
@@ -527,6 +534,8 @@ final class LabNetwork: NSObject, NetServiceDelegate, NetServiceBrowserDelegate 
             return ["files": files.count, "folders": folders.count]
         case "ping":
             return [:]
+        case "comm.send":
+            return CommCenter.received(params, peerID: peerID, peerName: peerName)
         case "facts.get":
             return RemoteFacts.answer(params, served: servedShares)
         case "clip.get":

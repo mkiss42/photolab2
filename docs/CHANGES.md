@@ -1,5 +1,42 @@
 # Changes
 
+## 1.0.0-alpha.84 — Comm: send paths to the other PhotoLabs
+
+- Window > Comm (Cmd-Option-K). Left: All, then every PhotoLab of the lab network (green = answering).
+  Right: the history, and a line to type in with Send (Return sends).
+  - Click All or a Mac on the left: the next message goes there ("To: All" / "To: <Mac>" next to the line).
+    The history is one list: messages that came in say who sent them and when; yours say who they went
+    to, and if a Mac didn't get it ("not delivered to ...").
+  - Paths: drag files or folders from any PhotoLab pane or from Finder onto the line (or the history):
+    they wait above the line (x takes one out) until you press Return. Drop them on a Mac or on All on the
+    left: sent at once.
+  - A path in the history: click = a new window on it; right-click = Open in New Window, Open in Active
+    Pane, Copy Path, Add to Message. Drag it (by its handle, or anywhere on it) onto a list or contact
+    sheet: that pane goes there. Nothing is copied or moved by such a drag. A folder is opened; for a
+    file, its folder is opened with the file selected.
+  - Each Mac opens the path on its own mount of the share (as the lab's notices do). A path on the
+    sender's own disk, or on a share not mounted here, is shown greyed and isn't opened.
+- When a message comes in and Comm isn't open: a small panel at the top right (over other apps too) with
+  Open Comm and Dismiss; it goes away by itself after 45 seconds.
+- The history keeps the last 300 messages, also after quitting. It is not part of Export PhotoLab Data.
+- (For the boss only - not in the user guide.) A message that starts with text in square brackets, e.g.
+  `[Turnover due in 30 minutes!]`, opens a box in the middle of the receiving Macs' screens, over every
+  app, with the other screens dimmed, until they click OK.
+- Photo Self-Test T-PHOTO-98 (Comm messages, the bracket rule, the history).
+
+Test checklist (5 minutes, two Macs A and B with the lab network on):
+[ ] 1  A: Window > Comm. B appears on the left with a green light. Type "hello" + Return (To: All): it
+       shows on A as "To: All ... delivered to 1"; B (Comm closed) gets the panel at the top right.
+[ ] 2  B: Open Comm from the panel: the message is there, from A. On A, drag a picture from a share
+       folder onto the line, type "latest:", Return. On B, click the path: a new window on its folder,
+       the picture selected.
+[ ] 3  B: drag that path onto an open contact sheet, then onto a list pane: each goes to the folder with
+       the picture selected; nothing is copied. Right-click > Open in Active Pane: the front pane goes there.
+[ ] 4  A: drag a folder from Finder onto B's name on the left: B gets it at once; clicking it opens the
+       folder itself.
+[ ] 5  A: click B on the left, send "[Test - click OK]". B: a box over everything, screens dimmed, until
+       OK. A third Mac (if any) gets nothing. Quit and reopen PhotoLab on B: the history is still there.
+
 ## 1.0.0-alpha.83 — Photoshop files' details without reading their pictures; combo tree on its own lane; open folders jump to their tab
 
 - Photoshop files (PSD, PSB): their details - size, stars, colour class, label, camera, IPTC, colour

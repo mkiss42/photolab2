@@ -20,7 +20,7 @@ enum DataTransfer {
         // This Mac's identity in the face records (two Macs must never share it), where its models
         // are, its counters and its own history.
         let own: Set<String> = ["faces.origin", "faces.models", "faces.database", "ingest.shotSeq", "ingest.runSeq", "ingest.history",
-                                "metadataTemplateFrame", "settingsHelpShown"]
+                                "metadataTemplateFrame", "settingsHelpShown", "comm.history"]
         return own.contains(key) || key.lowercased().contains("recent")
     }
 
