@@ -75,12 +75,29 @@ final class PhotoFactsStore {
                     usleep(200_000)
                 }
                 // The host Mac read it from its own disk: nothing read over the share for this one.
-                if let r = remote, let f = r.facts(for: e.path) {
-                    s.remember(e.path, Stamp(size: e.size, modified: e.modified, sidecar: -2), f)
-                    batch[e.path] = f
-                    done += 1
-                    if batch.count >= 4 { flush(force: false) }
-                    continue
+                // alpha.79: or another Mac held it in memory - used when the sidecar here is the one it was
+                // read with (a lookup, no reading), else read here as always.
+                if let r = remote, let got = r.facts(for: e.path) {
+                    if let theirs = got.sidecar {
+                        var here = -1.0
+                        if let sc = Sidecars.find(for: e.path) {
+                            var err: Int32 = 0
+                            here = Sys.lstatInfo(sc, &err)?.modified ?? -1
+                        }
+                        if LabFactsStamp.sidecarMatches(here, theirs) {
+                            s.remember(e.path, Stamp(size: e.size, modified: e.modified, sidecar: here), got.facts)
+                            batch[e.path] = got.facts
+                            done += 1
+                            if batch.count >= 4 { flush(force: false) }
+                            continue
+                        }
+                    } else {
+                        s.remember(e.path, Stamp(size: e.size, modified: e.modified, sidecar: -2), got.facts)
+                        batch[e.path] = got.facts
+                        done += 1
+                        if batch.count >= 4 { flush(force: false) }
+                        continue
+                    }
                 }
                 let sc = Sidecars.find(for: e.path)
                 var scStamp = -1.0
@@ -199,6 +216,16 @@ final class PhotoFactsStore {
         lock.lock()
         for p in paths { memo.removeValue(forKey: p) }
         lock.unlock()
+    }
+
+    /// alpha.79 (lab): details remembered for this file at this size and date, with the sidecar date they
+    /// were read with (-1: no sidecar). Never details that came from another Mac (their sidecar is unknown).
+    /// Memory only: nothing is read.
+    func remembered(_ path: String, size: Int64, modified: Double) -> (facts: PhotoFacts, sidecar: Double)? {
+        lock.lock(); defer { lock.unlock() }
+        guard let m = memo[path], m.0.sidecar > -1.5,
+            ServedShares.sameFile(size: size, modified: modified, size: m.0.size, modified: m.0.modified) else { return nil }
+        return (m.1, m.0.sidecar)
     }
 
     private func remember(_ path: String, _ stamp: Stamp, _ f: PhotoFacts) {

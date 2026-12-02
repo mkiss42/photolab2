@@ -1,5 +1,22 @@
 # Changes
 
+## 1.0.0-alpha.79 — picture details shared between Macs (not only from a host)
+
+- A contact sheet on a share now gets the pictures' details (stars, colour class, label, camera, lens,
+  exposure, dates) from any other PhotoLab that already read them - not only from a Mac in server mode.
+  Each Mac answers from memory only: it never reads a picture for another Mac. A picture's details are
+  used only when its size and date match and its sidecar is the same one (same date); otherwise this Mac
+  reads it as before. The host (server mode), if there is one, is asked for the rest; then the share.
+- Photo Self-Test T-PHOTO-94.
+
+Test checklist (3 minutes, two Macs with the lab network on, no server mode needed):
+[ ] 1  Mac A: open a share folder of 200+ pictures in the Contact Sheet and let the details fill in.
+       Mac B: open the same folder - stars, colours and camera rows appear at once. Mac B's log:
+       "LAB facts: N of M picture details from other Macs' memory".
+[ ] 2  On Mac A, give a few RAWs (with sidecars) stars. Mac B shows the new stars (change notice).
+       Quit Mac B's PhotoLab and reopen the folder: still the new stars.
+[ ] 3  Mac A quit: Mac B opens another folder and reads its details itself as before (no wait).
+
 ## 1.0.0-alpha.78 — Global PhotoLab Mode (Desktop + dock); folder sizes by kind of place; search criteria wrap
 
 - Settings > General > Global PhotoLab Mode (asks first; Finder restarts once):

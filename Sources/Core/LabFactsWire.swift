@@ -41,3 +41,12 @@ extension PhotoFacts {
         if let c = colorClass, c < 0 || c > 8 { colorClass = nil }
     }
 }
+
+/// alpha.79: details another Mac holds in memory count only for the same sidecar state: both without
+/// one (< 0), or both with the same date (within SMB's 2 ms rounding).
+enum LabFactsStamp {
+    static func sidecarMatches(_ here: Double, _ there: Double) -> Bool {
+        if here < 0 || there < 0 { return here < 0 && there < 0 }
+        return abs(here - there) <= 0.002
+    }
+}

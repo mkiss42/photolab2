@@ -53,6 +53,11 @@ and made by the asking Mac). Shares are matched by name without case.
 cam, lens, iso, f, x, dt, md, rs}]] (keys only when known), serving (false: not a folder this Mac
 serves). Same-file check as for thumbnails; one folder at a time for others; at most 8 s.
 A Mac in server mode adds `srv=1` to its Bonjour TXT record.
+alpha.79: `facts.get` with `memory: true` is answered by any Mac from the details it already holds in
+memory (never read for the asker, not even from its own disk): facts [[item, {...}, sidecar]], sidecar =
+the date of the sidecar the details were read with (-1: none). The asking Mac uses them only when its own
+sidecar lookup gives the same date (within 2 ms) and the file's size and date match; otherwise it reads the
+picture itself. Asked of every Mac at once (2 s) per 200 pictures; the host is then asked for the rest.
 
 `clip.get` (alpha.69): folder, items [[name, size, mtime]] (<= 400), describe (true when asking a
 host) -> vectors [[item, 512 float32 little-endian, base64]]. Answered from the Mac's description

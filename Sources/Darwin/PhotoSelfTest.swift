@@ -76,6 +76,11 @@ final class PhotoSelfTest {
         let orderOK = ThumbTrack.order(count: 10, start: 4) == [4, 5, 6, 7, 8, 9, 3, 2, 1, 0]
             && ThumbTrack.order(count: 0, start: 0).isEmpty && ThumbTrack.order(count: 3, start: 99) == [2, 1, 0]
             && ThumbTrack.batches(Array(0..<7), size: 3).map { $0.count } == [3, 3, 1]
+        // alpha.79: details held by another Mac count only for the same sidecar state.
+        check("T-PHOTO-94", "lab details: used only when both have no sidecar or the same sidecar date (2 ms)",
+              LabFactsStamp.sidecarMatches(-1, -1) && LabFactsStamp.sidecarMatches(100.0, 100.001)
+                && !LabFactsStamp.sidecarMatches(-1, 100) && !LabFactsStamp.sidecarMatches(100, -1)
+                && !LabFactsStamp.sidecarMatches(100.0, 100.5))
         let ownJPEG = ImageMeta.preview(path: jpg, maxPixels: 64, way: .own) != nil
         let ownText = ImageMeta.preview(path: txt, maxPixels: 64, way: .own)
         check("T-PHOTO-93", "thumbnail lanes: pictures/PDF fast, Quick Look types slow, no Quick Look for big Photoshop files or on the fast lane; background order from the screen; failures remembered",
