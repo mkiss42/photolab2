@@ -171,7 +171,12 @@ enum ImageMeta {
         let res = resLen == 0 ? Data() : (r.read(Int64(34 + cmLen), resLen) ?? Data())
         guard res.count == resLen else { return nil }
         let standIn = PSDStandIn.make(h, headerBytes: hb, colorMode: cm, resources: res)
-        guard let src = CGImageSourceCreateWithData(standIn as CFData, [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
+        // macOS must read the stand-in's properties; if not, the caller falls back to the whole file.
+        guard let src = CGImageSourceCreateWithData(standIn as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
+            CGImageSourceCopyPropertiesAtIndex(src, 0, [kCGImageSourceShouldCache: false] as CFDictionary) != nil else {
+            Log.shared?.warn("W-PSD-1 Photoshop stand-in not read by macOS (\(h.width)x\(h.height), mode \(h.mode), \(h.depth) bit): whole file used")
+            return nil
+        }
         return (src, h.width, h.height)
     }
 

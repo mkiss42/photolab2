@@ -307,7 +307,7 @@ if [ "$WITH_SELFTEST" = 1 ]; then
       RC=$?
       SUM="$(grep -iE 'passed|failed|PASS|FAIL' "$ST" | tail -n 1)"
       note "[$R] $T rc=$RC ${SUM}"
-      grep -E '^(FAIL|E-|W-)' "$ST" | head -n 20 | while IFS= read -r l; do note "[$R]   $l"; done
+      grep -E '^(L[0-9]+ )?(FAIL|E-|W-)' "$ST" | head -n 20 | while IFS= read -r l; do note "[$R]   $l"; done
       if [ "$T" = phototest ]; then
         [ $RC -eq 2 ] && fail "E-BUILD-11" "photo metadata self-test: a file changed while being read ($R)"
       elif [ $RC -ne 0 ]; then
