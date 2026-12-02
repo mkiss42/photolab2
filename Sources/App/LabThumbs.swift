@@ -57,16 +57,49 @@ final class LabThumbs {
         }
     }
 
+    // MARK: Background pass (alpha.77, P3)
+
+    /// Who to ask, taken on the main thread when a background pass starts (nil: nobody to ask).
+    func askContext() -> (peers: [(host: String, port: Int)], me: LabIdentity)? {
+        let lab = LabNetwork.shared
+        guard lab.isOn, App.thumbs != nil else { return nil }
+        let peers = lab.thumbPeers()
+        return peers.isEmpty ? nil : (peers, lab.identity)
+    }
+
+    /// The background pass asks the other Macs for one batch before reading the share for it (worker
+    /// thread; waits for the answer). The folder's first ask (prepare) is let finish first, so nothing is
+    /// asked for twice. Pictures on local disks are not asked for. Returns how many arrived.
+    func fetchNow(_ entries: [FileEntry], px: Int, peers: [(host: String, port: Int)], me: LabIdentity,
+                  cancelled: () -> Bool) -> Int {
+        var byFolder: [String: [FileEntry]] = [:]
+        for e in entries where e.kind == .file { byFolder[Paths.parent(e.path), default: []].append(e) }
+        var got = 0
+        for (folder, list) in byFolder {
+            guard let sp = LabSharePath.from(folder, volumes: VolumeRegistry.shared.volumes) else { continue }
+            let limit = Date().addingTimeInterval(30)
+            cond.lock()
+            while let st = folders[folder], !st.done, Date() < limit, !cancelled() {
+                _ = cond.wait(until: Date().addingTimeInterval(0.5))
+            }
+            cond.unlock()
+            if cancelled() { return got }
+            got += fetch(folder: folder, sp: sp, entries: list, px: px, peers: peers, me: me, state: Folder())
+        }
+        return got
+    }
+
+    @discardableResult
     private func fetch(folder: String, sp: LabSharePath, entries: [FileEntry], px: Int,
-                       peers: [(host: String, port: Int)], me: LabIdentity, state: Folder) {
-        guard let store = App.thumbs else { return }
+                       peers: [(host: String, port: Int)], me: LabIdentity, state: Folder) -> Int {
+        guard let store = App.thumbs else { return 0 }
         let want = Array(entries.filter {
             $0.kind == .file && $0.path.hasPrefix(folder + "/") && !$0.name.contains("/")
-                && (PhotoFormats.isImage($0.name) || FastPreview.thumbnailable($0.name))
+                && ThumbTrack.hasThumbnail($0.name)
                 && !store.has(path: $0.path + "|\(px)", size: $0.size, modified: $0.modified)
         }.prefix(5000))
         let items = want.map { e -> [Any] in [e.name, Double(e.size), e.modified] }
-        if items.isEmpty { return }
+        if items.isEmpty { return 0 }
         // 1. Who holds what (all Macs at once, short).
         var held = [[Int: Int]](repeating: [:], count: peers.count)    // per Mac: item -> px it holds
         let heldLock = NSLock()
@@ -92,7 +125,7 @@ final class LabThumbs {
         state.expected = Set(taken.map { want[$0].path })
         cond.broadcast()
         cond.unlock()
-        if taken.isEmpty { return }
+        if taken.isEmpty { return 0 }
         // 2. Fetch, Macs in parallel, 150 at a time each.
         let order = Array(plan.keys)
         var got = 0
@@ -124,6 +157,7 @@ final class LabThumbs {
             }
         }
         App.log.info("LAB thumbs: \(got) of \(items.count) from other Macs (no share reads for those)")
+        return got
     }
 
     /// Before making a thumbnail from the share (any thread): if its folder is being asked about,

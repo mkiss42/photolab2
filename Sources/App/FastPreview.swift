@@ -90,7 +90,7 @@ final class FastPreview: NSObject, NSWindowDelegate {
 
     /// Non-image files that get a picture thumbnail in the grid (from Quick Look's thumbnailer).
     static func thumbnailable(_ name: String) -> Bool {
-        return ["pdf", "mov", "mp4", "m4v", "ai", "eps"].contains(Paths.fileExtension(name).lowercased())
+        return ThumbTrack.otherTypes.contains(Paths.fileExtension(name).lowercased())   // alpha.77: one list (ThumbTrack)
     }
 
     private override init() {

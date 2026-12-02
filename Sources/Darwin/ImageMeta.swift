@@ -102,7 +102,11 @@ enum ImageMeta {
     /// alpha.62: set by the lab network; called before a thumbnail is made from the file (any thread).
     static var beforeMakingThumbnail: ((String) -> Void)?
 
-    static func thumbnail(path: String, maxPixels: Int, size: Int64? = nil, modified: Double? = nil) -> CGImage? {
+    /// alpha.77 (P3): which of PhotoLab's ways may make a picture. `.own`: PhotoLab's readers only (the
+    /// contact sheet's fast lane - never Quick Look); `.quickLook`: Quick Look only (the slow lane); `.all`.
+    enum Way { case all, own, quickLook }
+
+    static func thumbnail(path: String, maxPixels: Int, size: Int64? = nil, modified: Double? = nil, way: Way = .all) -> CGImage? {
         // 1.0.0-alpha.22 Archives: the thumbnail Find Anything stored in its index (nothing else is read).
         if ArchiveCatalog.isArchive(path) { return ArchiveThumbs.data(path).flatMap { decodeStored($0) } }
         if let sz = size, let m = modified, let store = App.thumbs {
@@ -113,11 +117,11 @@ enum ImageMeta {
                 wait(path)
                 if let d = store.get(path: key, size: sz, modified: m), let img = decodeStored(d) { return img }
             }
-            guard let made = preview(path: path, maxPixels: maxPixels, allowSlow: false, size: sz, modified: m)?.image else { return nil }
+            guard let made = preview(path: path, maxPixels: maxPixels, allowSlow: false, size: sz, modified: m, way: way)?.image else { return nil }
             if let d = jpegData(made, quality: 0.8) { store.put(d, path: key, size: sz, modified: m) }
             return made
         }
-        return preview(path: path, maxPixels: maxPixels, allowSlow: false)?.image
+        return preview(path: path, maxPixels: maxPixels, allowSlow: false, way: way)?.image
     }
 
     static func decodeStored(_ d: Data) -> CGImage? {
@@ -149,13 +153,14 @@ enum ImageMeta {
     /// saved preview or Photoshop's own small thumbnail instead of reading the whole file.
     /// PhotoLab: the camera's/Photoshop's embedded JPEGs come first - the smallest that is big enough,
     /// read through the shared reader (CameraPreviews); ImageIO also reads through it.
-    static func preview(path: String, maxPixels: Int, allowSlow: Bool = true, size: Int64? = nil, modified: Double? = nil) -> (image: CGImage, source: String)? {
+    static func preview(path: String, maxPixels: Int, allowSlow: Bool = true, size: Int64? = nil, modified: Double? = nil, way: Way = .all) -> (image: CGImage, source: String)? {
         // 1.0.0-alpha.22 Archives: the stored thumbnail is all there is (the drive may be offline).
         if ArchiveCatalog.isArchive(path) {
             guard let img = ArchiveThumbs.data(path).flatMap({ decodeStored($0) }) else { return nil }
             return (img, "thumbnail saved in the Find Anything index")
         }
         let url = NSURL(fileURLWithPath: path)
+        if way == .quickLook { return quickLookPicture(url, path: path, maxPixels: maxPixels) }
         let ext = Paths.fileExtension(path).lowercased()
         var serr: Int32 = 0
         let info: (size: Int64, modified: Double)? = size.flatMap { sz in modified.map { (sz, $0) } }
@@ -223,6 +228,13 @@ enum ImageMeta {
         }
         // PDF: page 1 drawn by CoreGraphics, reading only what that page needs.
         if ext == "pdf", let r = reader, let img = pdfPage(r, maxPixels: maxPixels) { return (img, "PDF page 1") }
+        if way == .own { return nil }
+        return quickLookPicture(url, path: path, maxPixels: maxPixels)
+    }
+
+    /// Quick Look's thumbnail (it reads the file itself, sometimes much of it: the contact sheet asks for it
+    /// on its slow lane only - ThumbTrack).
+    private static func quickLookPicture(_ url: NSURL, path: String, maxPixels: Int) -> (image: CGImage, source: String)? {
         let qsize = CGSize(width: maxPixels, height: maxPixels)
         if let u = QLThumbnailImageCreate(kCFAllocatorDefault, url as CFURL, qsize, nil) {
             IOLog.smallRead(path, bytes: -1)

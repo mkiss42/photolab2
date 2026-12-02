@@ -61,6 +61,27 @@ final class PhotoSelfTest {
         check("T-PHOTO-1", "test JPEG written", files.writeData(jpeg, to: jpg) && Sys.exists(jpg))
         let before = fingerprint(jpg)
 
+        // alpha.77 (P3): thumbnail lanes and the background pass's order. Pictures and PDFs on the fast
+        // lane, Quick Look types on the slow one, big Photoshop files never to Quick Look; the pass goes from
+        // the screen onwards, then backwards; failures remembered; the fast lane never calls Quick Look.
+        let txt = p("note.txt")
+        _ = files.writeData(Data("not a picture".utf8), to: txt)
+        let fails = ThumbFailures(limit: 2)
+        fails.add("a"); fails.add("b"); fails.add("c")
+        let lanesOK = ThumbTrack.lane("A_1.NEF") == .fast && ThumbTrack.lane("a.jpg") == .fast && ThumbTrack.lane("a.PDF") == .fast
+            && ThumbTrack.lane("clip.mov") == .slow && ThumbTrack.lane("layout.indd") == .slow && ThumbTrack.lane("a.txt") == .none
+            && !ThumbTrack.hasThumbnail("notes.rtf") && ThumbTrack.hasThumbnail("logo.eps")
+            && !ThumbTrack.quickLookAfterOwn(name: "big.psd", size: 1000) && ThumbTrack.quickLookAfterOwn(name: "a.tif", size: 1000)
+            && ThumbTrack.quickLookAfterOwn(name: "a.jpg", size: 1000)
+        let orderOK = ThumbTrack.order(count: 10, start: 4) == [4, 5, 6, 7, 8, 9, 3, 2, 1, 0]
+            && ThumbTrack.order(count: 0, start: 0).isEmpty && ThumbTrack.order(count: 3, start: 99) == [2, 1, 0]
+            && ThumbTrack.batches(Array(0..<7), size: 3).map { $0.count } == [3, 3, 1]
+        let ownJPEG = ImageMeta.preview(path: jpg, maxPixels: 64, way: .own) != nil
+        let ownText = ImageMeta.preview(path: txt, maxPixels: 64, way: .own)
+        check("T-PHOTO-93", "thumbnail lanes: pictures/PDF fast, Quick Look types slow, no Quick Look for big Photoshop files or on the fast lane; background order from the screen; failures remembered",
+              lanesOK && orderOK && fails.contains("c") && !fails.contains("a") && fails.count == 1 && ownJPEG && ownText == nil,
+              "lanes \(lanesOK) order \(orderOK) fails \(fails.count) ownJPEG \(ownJPEG) ownText \(ownText?.source ?? "nil")")
+
         // 2-8 Read it back through the same code the inspector uses.
         let secs = ImageMeta.read(path: jpg)
         var rows: [String: String] = [:]

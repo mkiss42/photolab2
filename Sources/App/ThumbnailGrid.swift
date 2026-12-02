@@ -136,6 +136,8 @@ final class ThumbnailGrid: NSView {
     }
     private let wantedLock = NSLock()
     private var wanted = Set<String>()
+    /// alpha.77: which listing a slow-lane request belongs to (changes with every listing; under wantedLock).
+    private var listGen = 0
 
     private let pad: CGFloat = 10
     /// Names wrap onto up to 3 lines (then are truncated), plus one line of badges.
@@ -261,6 +263,9 @@ final class ThumbnailGrid: NSView {
         if let o = pendingObs { NotificationCenter.default.removeObserver(o); pendingObs = nil }
         tagTimer?.invalidate(); tagTimer = nil
         if let o = scrollObserver { NotificationCenter.default.removeObserver(o); scrollObserver = nil }
+        if let o = occlusionObs { NotificationCenter.default.removeObserver(o); occlusionObs = nil }
+        wantedLock.lock(); listGen += 1; wantedLock.unlock()
+        onScreen.value = false
         track.cancelAllOperations()
         queue.cancelAllOperations()
         onSelectionChanged = nil; onOpen = nil; onSpace = nil; onOptionSpace = nil; onEscape = nil
@@ -280,7 +285,7 @@ final class ThumbnailGrid: NSView {
         for (i, e) in list.enumerated() { indexByPath[e.path] = i }
         selection = IndexSet(selected.compactMap { indexByPath[$0] })
         anchor = selection.first; cursor = anchor
-        wantedLock.lock(); wanted.removeAll(); wantedLock.unlock()
+        wantedLock.lock(); wanted.removeAll(); listGen += 1; wantedLock.unlock()
         queue.cancelAllOperations()
         track.cancelAllOperations()
         trackStarted = false
@@ -467,11 +472,15 @@ final class ThumbnailGrid: NSView {
         override func draw(_ dirtyRect: NSRect) { grid?.drawOverlays() }
     }
 
-    // MARK: PhotoLab background track (from PhotoLab 2)
-    // After the pictures on screen, the rest of the folder's thumbnails are made one at a time and kept
-    // on disk (Caches/PhotoLab/Thumbs), so scrolling there later - or coming back tomorrow - needs no
-    // read from the share. It waits whenever pictures on screen are being loaded, and stops when the
-    // folder changes. Memory is not used for them.
+    // MARK: PhotoLab background track (from PhotoLab 2; alpha.77 P3: lab first, one lane for the app)
+    // After the pictures on screen, the rest of the folder's thumbnails are made and kept on disk
+    // (Caches/PhotoLab/Thumbs), so scrolling there later - or coming back tomorrow - needs no read from the
+    // share. alpha.77: from the screen onwards, then the pictures before it; in batches of 150, each first
+    // asked of the other PhotoLabs (their caches, or the host from its own disk) and made here only when
+    // nobody sends it; one picture at a time for the whole app (every pane shares the lane). It waits while
+    // this pane's pictures on screen (or any Quick Look thumbnail) are being made, while the pane is not
+    // on screen and while a copy or move of ours works in the folder; it stops when the folder changes.
+    // Thumbnails that cannot be made are remembered for the session. Memory is not used for them.
     private let track: OperationQueue = {
         let q = OperationQueue()
         q.maxConcurrentOperationCount = 1
@@ -479,28 +488,101 @@ final class ThumbnailGrid: NSView {
         return q
     }()
     private var trackStarted = false
+    /// One background thumbnail at a time, over every pane of every window.
+    private static let trackGate = DispatchSemaphore(value: 1)
+    /// alpha.77: Quick Look thumbnails, one at a time for the whole app (ThumbTrack's slow lane).
+    private static let slowLane: OperationQueue = {
+        let q = OperationQueue()
+        q.maxConcurrentOperationCount = 1
+        q.qualityOfService = .utility
+        return q
+    }()
+    /// alpha.77: thumbnails that could not be made (key = path, size, date, size bucket).
+    static let failures = ThumbFailures()
+    /// The pane is on screen (window visible and not covered, grid not hidden); read by the track.
+    private let onScreen = SharedFlag(false)
+    private var occlusionObs: NSObjectProtocol?
+
+    private func updateOnScreen() {
+        guard let w = window else { onScreen.value = false; return }
+        onScreen.value = w.isVisible && w.occlusionState.contains(.visible) && !isHiddenOrHasHiddenAncestor
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let o = occlusionObs { NotificationCenter.default.removeObserver(o); occlusionObs = nil }
+        if let w = window {
+            occlusionObs = NotificationCenter.default.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: w, queue: .main) { [weak self] _ in
+                self?.updateOnScreen()
+            }
+        }
+        updateOnScreen()
+    }
+
+    override func viewDidHide() { super.viewDidHide(); updateOnScreen() }
+    override func viewDidUnhide() { super.viewDidUnhide(); updateOnScreen() }
 
     private func startBackgroundTrack() {
         trackStarted = true
         guard App.thumbs != nil, entries.count <= 20_000 else { return }
+        updateOnScreen()
         let px = pixelBucket
-        let work = entries.filter { $0.kind == .file && (PhotoFormats.isImage($0.name) || FastPreview.thumbnailable($0.name)) }
+        let all = entries
+        let rowH = cellHeight + pad
+        let firstOnScreen = rowH > 0 ? max(0, Int((visibleRect.minY - pad) / rowH)) * columns : 0
+        let work: [(entry: FileEntry, key: String)] = ThumbTrack.order(count: all.count, start: firstOnScreen).compactMap { (i: Int) -> (entry: FileEntry, key: String)? in
+            let e = all[i]
+            return e.kind == .file && ThumbTrack.hasThumbnail(e.name) ? (entry: e, key: self.key(e)) : nil
+        }
         if work.isEmpty { return }
         let fg = queue
+        let shown = onScreen
+        let lab = LabThumbs.shared.askContext()
         let op = BlockOperation()
         op.addExecutionBlock { [weak op] in
-            var made = 0
-            for e in work {
-                // Pictures on screen first: wait while they load.
-                while fg.operationCount > 0 {
-                    if op?.isCancelled ?? true { return }
-                    Thread.sleep(forTimeInterval: 0.1)
+            func stopped() -> Bool { return op?.isCancelled ?? true }
+            // This pane may read now: its pictures on screen are done, it is on screen, no copy/move of ours there.
+            func mayGo(_ folder: String) -> Bool {
+                while fg.operationCount > 0 || ThumbnailGrid.slowLane.operationCount > 0 || !shown.value
+                        || BusyFolders.isBusy(folder) {
+                    if stopped() { return false }
+                    Thread.sleep(forTimeInterval: 0.2)
                 }
-                if op?.isCancelled ?? true { return }
-                if App.thumbs?.has(path: e.path + "|\(px)", size: e.size, modified: e.modified) == true { continue }
-                if ImageMeta.thumbnail(path: e.path, maxPixels: px, size: e.size, modified: e.modified) != nil { made += 1 }
+                return !stopped()
             }
-            if made > 0 { App.log.info("Background thumbnails: \(made) made for later (\(work.count) pictures in the folder)") }
+            guard let store = App.thumbs else { return }
+            func have(_ w: (entry: FileEntry, key: String)) -> Bool {
+                return store.has(path: w.entry.path + "|\(px)", size: w.entry.size, modified: w.entry.modified)
+                    || ThumbnailGrid.failures.contains(w.key)
+            }
+            var made = 0, fromLab = 0, failed = 0
+            var askLab = lab != nil
+            for part in ThumbTrack.batches(work, size: ThumbTrack.batch) {
+                if stopped() { return }
+                var missing = part.filter { !have($0) }
+                if missing.isEmpty { continue }
+                if askLab, let lab = lab {
+                    guard mayGo(Paths.parent(missing[0].entry.path)) else { return }
+                    let got = LabThumbs.shared.fetchNow(missing.map { $0.entry }, px: px, peers: lab.peers, me: lab.me, cancelled: stopped)
+                    fromLab += got
+                    if got == 0 { askLab = false }        // nobody has this folder's: stop asking
+                    else { missing = missing.filter { !have($0) } }
+                }
+                for w in missing {
+                    guard mayGo(Paths.parent(w.entry.path)) else { return }
+                    ThumbnailGrid.trackGate.wait()
+                    let ok = ImageMeta.thumbnail(path: w.entry.path, maxPixels: px, size: w.entry.size, modified: w.entry.modified) != nil
+                    ThumbnailGrid.trackGate.signal()
+                    if ok { made += 1 }
+                    else if ThumbTrack.quickLookAfterOwn(name: w.entry.name, size: w.entry.size) {
+                        ThumbnailGrid.failures.add(w.key)        // Quick Look was tried too
+                        failed += 1
+                    }
+                }
+            }
+            if made + fromLab + failed > 0 {
+                App.log.info("Background thumbnails: \(made) made here, \(fromLab) from other Macs, \(failed) without a picture (\(work.count) in the folder)")
+            }
         }
         track.addOperation(op)
     }
@@ -603,7 +685,7 @@ final class ThumbnailGrid: NSView {
                 let e = entries[i]
                 let k = key(e)
                 let thumb = ThumbnailGrid.cache.object(forKey: NSString(string: k))
-                if thumb == nil && e.kind == .file && (PhotoFormats.isImage(e.name) || FastPreview.thumbnailable(e.name)) {
+                if thumb == nil && e.kind == .file && ThumbTrack.hasThumbnail(e.name) {
                     nowWanted.insert(k)
                     request(e, key: k)
                 }
@@ -895,15 +977,20 @@ final class ThumbnailGrid: NSView {
     private var labAsked = false
 
     private func request(_ e: FileEntry, key k: String) {
-        if pending.contains(k) { return }
+        if pending.contains(k) || ThumbnailGrid.failures.contains(k) { return }
         pending.insert(k)
         let px = pixelBucket
         if !labAsked {
             labAsked = true
             LabThumbs.shared.prepare(entries, px: px)
         }
-        let path = e.path
+        let path = e.path, name = e.name
         let size = e.size, modified = e.modified
+        // alpha.77: files only Quick Look can draw go straight to the slow lane.
+        if ThumbTrack.lane(name) == .slow {
+            requestSlow(path: path, size: size, modified: modified, px: px, key: k)
+            return
+        }
         queue.addOperation { [weak self] in
             guard let s = self else { return }
             s.wantedLock.lock()
@@ -913,17 +1000,49 @@ final class ThumbnailGrid: NSView {
                 DispatchQueue.main.async { s.pending.remove(k) }
                 return
             }
-            let cg = ImageMeta.thumbnail(path: path, maxPixels: px, size: size, modified: modified)
+            let cg = ImageMeta.thumbnail(path: path, maxPixels: px, size: size, modified: modified, way: .own)
             DispatchQueue.main.async {
-                s.pending.remove(k)
-                guard let cg = cg else { return }
-                let img = NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
-                ThumbnailGrid.cache.setObject(img, forKey: NSString(string: k))
-                ThumbnailGrid.latestKey[path] = k
-                if ThumbnailGrid.latestKey.count > 5000 { ThumbnailGrid.latestKey.removeAll() }
-                if let i = s.indexByPath[path], i < s.entries.count { s.setNeedsDisplay(s.rect(of: i)) }
+                if let cg = cg {
+                    s.pending.remove(k)
+                    s.show(cg, path: path, key: k)
+                } else if ThumbTrack.quickLookAfterOwn(name: name, size: size) {
+                    s.requestSlow(path: path, size: size, modified: modified, px: px, key: k)   // stays pending
+                } else {
+                    s.pending.remove(k)
+                }
             }
         }
+    }
+
+    /// alpha.77: Quick Look's thumbnail on the slow lane (one at a time for the app, below the pictures).
+    /// Skipped when the picture left the screen or the folder changed meanwhile; remembered when it fails.
+    private func requestSlow(path: String, size: Int64, modified: Double, px: Int, key k: String) {
+        wantedLock.lock(); let gen = listGen; wantedLock.unlock()
+        ThumbnailGrid.slowLane.addOperation { [weak self] in
+            guard let s = self else { return }
+            s.wantedLock.lock()
+            let still = s.listGen == gen && (s.wanted.contains(k) || s.wanted.isEmpty)
+            s.wantedLock.unlock()
+            if !still {
+                DispatchQueue.main.async { s.pending.remove(k) }
+                return
+            }
+            let cg = ImageMeta.thumbnail(path: path, maxPixels: px, size: size, modified: modified, way: .quickLook)
+            if cg == nil { ThumbnailGrid.failures.add(k) }
+            DispatchQueue.main.async {
+                s.pending.remove(k)
+                if let cg = cg { s.show(cg, path: path, key: k) }
+            }
+        }
+    }
+
+    /// A finished thumbnail into memory and onto its tile (main thread).
+    private func show(_ cg: CGImage, path: String, key k: String) {
+        let img = NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
+        ThumbnailGrid.cache.setObject(img, forKey: NSString(string: k))
+        ThumbnailGrid.latestKey[path] = k
+        if ThumbnailGrid.latestKey.count > 5000 { ThumbnailGrid.latestKey.removeAll() }
+        if let i = indexByPath[path], i < entries.count { setNeedsDisplay(rect(of: i)) }
     }
 
     // MARK: Mouse

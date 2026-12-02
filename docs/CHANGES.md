@@ -1,5 +1,34 @@
 # Changes
 
+## 1.0.0-alpha.77 — whole-folder thumbnails ask the lab first; Quick Look on a slow lane (P3)
+
+- Contact Sheet, the background pass that fills the rest of a folder's thumbnails (so scrolling later, or
+  coming back tomorrow, needs no read from the share):
+  - asks the other PhotoLabs first, 150 pictures at a time - their saved thumbnails, or the Mac that hosts
+    the drive (server mode) making them from its own disk - and reads the share only for the rest. It stops
+    asking for that folder when a batch brings nothing.
+  - starts where you are looking and works on down, then the pictures above.
+  - runs one picture at a time for the whole app: two contact sheets no longer read the share side by side.
+  - waits while that window is hidden, minimized or covered, and while a copy or move of PhotoLab's works in
+    the folder; stops when you leave the folder (as before).
+- Movies, AI/EPS, InDesign and SVG files get their thumbnails from Quick Look on a lane of their own, one at
+  a time, after the pictures on screen: a folder full of movies no longer holds the pictures up. New types:
+  AVI, MTS/M2TS, MXF, InDesign, SVG. A picture PhotoLab itself can't read gets a second try from Quick
+  Look the same way (big PSD/TIFF files still never do: Quick Look would read the whole file).
+- A file that gives no thumbnail is remembered until it changes, so it isn't tried again on every scroll.
+- Photo Self-Test T-PHOTO-93.
+
+Test checklist (5 minutes):
+[ ] 1  A share folder with 500+ pictures nobody has opened: open it in the Contact Sheet and don't scroll.
+       Wait a minute, then scroll to the end: thumbnails are there at once (the activity light stays calm
+       meanwhile). Short Report / logs: "Background thumbnails: N made here, M from other Macs".
+[ ] 2  Same folder on a second Mac with the lab network on (best: first Mac done with 1): open it - most
+       thumbnails come from the first Mac ("from other Macs" in its log), scrolling to the end is instant.
+[ ] 3  A folder with movies (or AI/EPS) and pictures mixed: the pictures' thumbnails come first, the
+       movies' follow one by one. Scrolling up and down doesn't make PhotoLab try them again.
+[ ] 4  Two Contact Sheet windows on two big share folders: minimize one - only the other keeps filling.
+[ ] 5  Leave a folder while it fills: the activity light calms down within a second.
+
 ## 1.0.0-alpha.76 — drags out copy or move (no alias); stacked panes resize; PhotoLab instead of Finder; BinderDrop drop spinner
 
 - Dragging items from PhotoLab to Finder (a Finder window, the Desktop, a mounted volume or a share) no
