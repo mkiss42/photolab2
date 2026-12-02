@@ -79,6 +79,7 @@ enum ImageMeta {
             if let r = CGImageMetadataCopyStringValueWithPath(meta, nil, "xmp:Rating" as CFString) { rating = Int(r as String) ?? rating }
             if let l = CGImageMetadataCopyStringValueWithPath(meta, nil, "xmp:Label" as CFString) { label = l as String }
         }
+        if let x = photoshopFields(path) { rating = x.rating ?? rating; label = x.label ?? label }   // alpha.86
         if let r = rating { desc.add("Rating", MetaFormat.stars(r)) }
         desc.add("Label", label)
         desc.add("Title", iptc["ObjectName"] as? String)
@@ -187,8 +188,19 @@ enum ImageMeta {
         return CGImageSourceCopyMetadataAtIndex(src, 0, nil)
     }
 
-    /// Resource 1060 of a Photoshop file, from the bytes the shared reader already holds.
     static func photoshopXMP(_ path: String) -> CGImageMetadata? {
+        return photoshopXMPData(path).flatMap { CGImageMetadataCreateFromXMPData($0 as CFData) }
+    }
+
+    /// alpha.86: stars, label, colour class and metadata date of a Photoshop file's own XMP, by PhotoLab's
+    /// XMP reader (the sidecars' - CI showed macOS gives none of them for a PSD).
+    static func photoshopFields(_ path: String) -> XMPFields? {
+        guard isPhotoshop(path), let d = photoshopXMPData(path), let t = String(data: d, encoding: .utf8) ?? String(data: d, encoding: .isoLatin1) else { return nil }
+        return XMPReader.parse(t)
+    }
+
+    /// Resource 1060 of a Photoshop file, from the bytes the shared reader already holds.
+    static func photoshopXMPData(_ path: String) -> Data? {
         guard let r = FileReads.reader(path), let hb = r.read(0, 26), PSDStandIn.header(hb) != nil,
             let cl = r.read(26, 4), cl.count == 4 else { return nil }
         let cmLen = PSDStandIn.be32([UInt8](cl), 0)
@@ -196,7 +208,7 @@ enum ImageMeta {
         let resLen = PSDStandIn.be32([UInt8](rl), 0)
         guard resLen > 0, resLen <= PSDStandIn.maxResources, let res = r.read(Int64(34 + cmLen), resLen), res.count == resLen,
             let xmp = PSDStandIn.resource(1060, in: res), !xmp.isEmpty else { return nil }
-        return CGImageMetadataCreateFromXMPData(xmp as CFData)
+        return xmp
     }
 
     /// A Photoshop file's real size from its header (the shared reader already holds those bytes).
@@ -421,6 +433,13 @@ enum PhotoFactsReader {
             if let l = CGImageMetadataCopyStringValueWithPath(meta, nil, "xmp:Label" as CFString) { f.label = l as String }
             f.colorClass = ImageMetaColorClass.read(meta)
             if let d = CGImageMetadataCopyStringValueWithPath(meta, nil, "xmp:MetadataDate" as CFString) { f.metadataDate = MetaPlan.xmpDate(d as String) }
+        }
+        // alpha.86: a Photoshop file's own XMP (macOS reports none of it for a PSD).
+        if let x = ImageMeta.photoshopFields(path) {
+            if let r = x.rating { f.rating = r; f.ratingSource = "embedded" }
+            if let l = x.label { f.label = l }
+            if let c = x.colorClass { f.colorClass = c }
+            if let d = x.metadataDate { f.metadataDate = d }
         }
         let readable = f.camera != nil || (!PhotoFormats.isRaw(path) && f.width > 0)
         return (f, readable)
