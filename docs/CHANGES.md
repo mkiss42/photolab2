@@ -1,5 +1,36 @@
 # Changes
 
+## 1.0.0-alpha.80 — the combo window (P13)
+
+- File > New Combo Window (Cmd-Option-N): one window with
+  - on the left, Favorites over a folder tree. The favourites are this window's own (not the sidebar's):
+    drag folders in (from the tree, a pane or Finder); right-click > Remove from Favorites. A favourite
+    whose drive or share isn't connected, or that is gone, is greyed out. The tree shows only folders, icon
+    and name: Home and every drive and share at the top; a folder's subfolders are read when you open it.
+  - in the middle, the contact sheet with tabs. Double-click a folder or favourite: it opens in a new tab.
+    Right-click > Open in Contact Sheet with All Subfolders: that folder with everything below it, in a new
+    tab. Each tab keeps its own "Subfolders". Cmd-W closes the tab; closing the last one leaves an empty
+    contact sheet (Shift-Cmd-W closes the window).
+  - on the right, the inspector (picture, file details, metadata) of the selected picture, with an empty
+    tools area under it (drag the divider up; tools come later).
+  - every column and split can be resized; at first tree 15 %, contact sheet 70 %, inspector 15 %, and
+    favourites a quarter of the left column. Your sizes and the window's frame are remembered.
+- Settings > General > "Cmd-N opens": New Window (default) or New Combo Window. Cmd-Option-N opens the other.
+- Contact sheet windows: each tab now keeps its own "Subfolders" too.
+- Photo Self-Test T-PHOTO-95.
+
+Test checklist (5 minutes):
+[ ] 1  Cmd-Option-N: a combo window, about 15 / 70 / 15, empty contact sheet with a hint. Drag each
+       divider (including favourites / tree and inspector / tools): all resize. Close, reopen: same sizes.
+[ ] 2  Tree: open Home and a share - only folders. Double-click a folder: it fills the contact sheet;
+       double-click another: a second tab. Right-click a folder > Open in Contact Sheet with All
+       Subfolders: a third tab with everything below it. Switch tabs: each keeps its own Subfolders.
+[ ] 3  Drag two folders from the tree (and one from Finder) to Favorites; double-click one to open it.
+       Right-click > Remove from Favorites. The sidebar's favourites in other windows did not change.
+[ ] 4  Add a favourite on a share, eject the share: the favourite turns grey; reconnect: normal again.
+[ ] 5  Select a picture: the inspector shows it. Cmd-W until no tab is left: the window stays, empty.
+[ ] 6  Settings > General > Cmd-N opens: New Combo Window. Cmd-N: combo; Cmd-Option-N: an ordinary window.
+
 ## 1.0.0-alpha.79 — picture details shared between Macs (not only from a host)
 
 - A contact sheet on a share now gets the pictures' details (stars, colour class, label, camera, lens,

@@ -524,6 +524,11 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
 
     func load(_ newPath: String, selectPaths: [String], showHidden: Bool) {
         if newPath != path { wantSelected = []; pendingSelect = [] }
+        // alpha.80 (P13): the combo window's empty contact sheet - nothing to read or watch.
+        if newPath == BrowserPane.emptySheet {
+            loadVirtual(newPath, selectPaths: [], source: EmptySheetSource.shared)
+            return
+        }
         if let v = FileListController.virtualSource, v.handles(newPath) {
             loadVirtual(newPath, selectPaths: selectPaths, source: v)
             return
@@ -1773,6 +1778,14 @@ final class AtomicInt {
             lock.unlock()
         }
     }
+}
+
+/// alpha.80: the empty contact sheet of a combo window (BrowserPane.emptySheet): lists nothing.
+final class EmptySheetSource: VirtualFolderSource {
+    static let shared = EmptySheetSource()
+    func handles(_ path: String) -> Bool { return path == BrowserPane.emptySheet }
+    func list(_ path: String, completion: @escaping ([FileEntry], String) -> Void) { completion([], "") }
+    func displayPath(_ path: String) -> String { return "" }
 }
 
 /// 1.0.0-alpha.22: a place whose folders are not on disk (Archives). `list` answers on the main thread.

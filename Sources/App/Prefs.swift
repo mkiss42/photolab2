@@ -526,6 +526,33 @@ enum Prefs {
         set { d.set(newValue, forKey: Key.favorites); NotificationCenter.default.post(name: .findVolumesChanged, object: nil) }
     }
 
+    /// alpha.80 (P13): the combo window's own favourites - separate from the sidebar's (user).
+    static var comboFavorites: [String] {
+        get { return d.stringArray(forKey: "combo.favorites") ?? [] }
+        set { d.set(newValue, forKey: "combo.favorites"); NotificationCenter.default.post(name: .photoLabComboFavoritesChanged, object: nil) }
+    }
+
+    /// alpha.80 (P13): Cmd-N opens a combo window (Cmd-Option-N then opens an ordinary one). Off by default.
+    static var newWindowIsCombo: Bool {
+        get { return d.bool(forKey: "combo.cmdN") }
+        set { d.set(newValue, forKey: "combo.cmdN") }
+    }
+
+    /// alpha.80: the combo window's column widths as parts of the window (tree, sheet, inspector) and the
+    /// favourites' part of the left column - remembered as the user drags the dividers.
+    static var comboFractions: [Double] {
+        get {
+            let a = (d.array(forKey: "combo.fractions") as? [NSNumber])?.map { $0.doubleValue } ?? []
+            return a.count == 3 && a.allSatisfy({ $0 > 0.03 }) ? a : ComboPlaces.defaultFractions
+        }
+        set { d.set(newValue, forKey: "combo.fractions") }
+    }
+
+    static var comboFavoritesFraction: Double {
+        get { let v = d.double(forKey: "combo.favFraction"); return v > 0.05 && v < 0.95 ? v : ComboPlaces.favoritesFraction }
+        set { d.set(newValue, forKey: "combo.favFraction") }
+    }
+
     static var recents: [String] {
         get { return d.stringArray(forKey: Key.recents) ?? [] }
         set { d.set(newValue, forKey: Key.recents) }

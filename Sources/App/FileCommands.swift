@@ -426,6 +426,7 @@ extension BrowserPane {
 
     @objc func newFolder(_ sender: Any?) {
         if let b = ftpBrowser { b.newFolder(); return }
+        if isEmptySheet { NSSound.beep(); return }      // alpha.80: the empty combo contact sheet is no folder
         let dir = targetFolder
         do {
             let (p, rec) = try App.ops.createFolder(in: dir)
@@ -706,6 +707,7 @@ extension BrowserPane {
     }
 
     @objc func paste(_ sender: Any?) {
+        if isEmptySheet { NSSound.beep(); return }      // alpha.80: nowhere to paste into
         // 0.17.1: Paste into an FTP pane uploads the copied files and folders (same as dragging them in).
         if let b = ftpBrowser {
             if FTPDragPayload.read(NSPasteboard.general) != nil {

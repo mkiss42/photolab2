@@ -48,6 +48,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     private let dockHideCheck = NSButton(checkboxWithTitle: "Hide the dock until the pointer reaches that edge", target: nil, action: nil)
     private let drivesCheck = NSButton(checkboxWithTitle: "Drives and shares on the Desktop", target: nil, action: nil)
     private let iconSizePopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    /// alpha.80 (P13): what Cmd-N opens.
+    private let cmdNPopup = NSPopUpButton()
     private let qlCheck = NSButton(checkboxWithTitle: "Space on a file opens macOS Quick Look instead of PhotoLab's preview (a folder always opens in the contact sheet window)", target: nil, action: nil)
     private let pathBottomCheck = NSButton(checkboxWithTitle: "Path bar at the bottom of the window (above the status bar)", target: nil, action: nil)
     private let reopenCheck = NSButton(checkboxWithTitle: "Reopen windows where and how they were when PhotoLab was quit", target: nil, action: nil)
@@ -769,6 +771,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         for c in [sizesMountedCheck, sizesShareCheck] { c.target = self; c.action = #selector(sizesChanged(_:)) }
         qlCheck.target = self
         qlCheck.action = #selector(qlChanged(_:))
+        cmdNPopup.addItems(withTitles: ["New Window", "New Combo Window"])
+        cmdNPopup.target = self
+        cmdNPopup.action = #selector(cmdNChanged(_:))
+        cmdNPopup.toolTip = "The combo window: favourites and a folder tree on the left, the contact sheet (tabs) in the middle, the inspector on the right. Cmd-Option-N opens the other kind."
         viewerCheck.target = self
         viewerCheck.action = #selector(viewerChanged(_:))
         globalCheck.target = self
@@ -800,6 +806,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         let stack = NSStackView(views: [
             row([NSTextField(labelWithString: "New windows open at:"), startPopup]),
             startPathLabel,
+            row([NSTextField(labelWithString: "Cmd-N opens:"), cmdNPopup, NSTextField(labelWithString: "(Cmd-Option-N: the other one)")]),
             hiddenCheck,
             foldersCheck,
             sizesCheck,
@@ -842,6 +849,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         sizesMountedCheck.state = Prefs.mountedFolderSizes ? .on : .off
         sizesShareCheck.state = Prefs.shareFolderSizes ? .on : .off
         qlCheck.state = Prefs.spaceOpensQuickLook ? .on : .off
+        cmdNPopup.selectItem(at: Prefs.newWindowIsCombo ? 1 : 0)
         viewerCheck.state = DefaultViewer.isOn ? .on : .off
         globalCheck.state = GlobalMode.enabled ? .on : .off
         dockEdgePopup.selectItem(at: ["left": 0, "bottom": 1, "right": 2][GlobalMode.dockEdge] ?? 0)
@@ -900,6 +908,11 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
             a.runModal()
         }
         sender.state = DefaultViewer.isOn ? .on : .off
+    }
+
+    @objc private func cmdNChanged(_ sender: NSPopUpButton) {
+        Prefs.newWindowIsCombo = sender.indexOfSelectedItem == 1
+        (NSApp.delegate as? AppDelegate)?.updateNewWindowMenu()
     }
 
     @objc private func qlChanged(_ sender: NSButton) {

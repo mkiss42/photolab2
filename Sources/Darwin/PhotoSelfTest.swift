@@ -81,6 +81,18 @@ final class PhotoSelfTest {
               LabFactsStamp.sidecarMatches(-1, -1) && LabFactsStamp.sidecarMatches(100.0, 100.001)
                 && !LabFactsStamp.sidecarMatches(-1, 100) && !LabFactsStamp.sidecarMatches(100, -1)
                 && !LabFactsStamp.sidecarMatches(100.0, 100.5))
+        // alpha.80 (P13): the combo window's favourites, greyed-out check and tree rules.
+        let favs = ComboPlaces.added(["/Volumes/Share/Job"], ["/Volumes/Share/Job/", "/Users/me/Pictures", "/Volumes/Share/Job"])
+        let mounts = ["/", "/Volumes/Share"]
+        check("T-PHOTO-95", "combo favourites: added once each (trailing / ignored), removed; greyed when the drive is not mounted; packages left out of the tree; 15/70/15",
+              favs == ["/Volumes/Share/Job", "/Users/me/Pictures"] && ComboPlaces.removed(favs, "/Users/me/Pictures/") == ["/Volumes/Share/Job"]
+                && ComboPlaces.onMountedVolume("/Volumes/Share/Job/Day 1", mounts: mounts)
+                && !ComboPlaces.onMountedVolume("/Volumes/Other/Job", mounts: mounts)
+                && !ComboPlaces.onMountedVolume("/Volumes/Shared/Job", mounts: mounts)
+                && ComboPlaces.onMountedVolume("/Users/me/Pictures", mounts: mounts)
+                && ComboPlaces.isPackage("Catalog.lrdata") && ComboPlaces.isPackage("PhotoLab.app") && !ComboPlaces.isPackage("Job 2026.12")
+                && ComboPlaces.defaultFractions == [0.15, 0.70, 0.15],
+              "\(favs)")
         let ownJPEG = ImageMeta.preview(path: jpg, maxPixels: 64, way: .own) != nil
         let ownText = ImageMeta.preview(path: txt, maxPixels: 64, way: .own)
         check("T-PHOTO-93", "thumbnail lanes: pictures/PDF fast, Quick Look types slow, no Quick Look for big Photoshop files or on the fast lane; background order from the screen; failures remembered",

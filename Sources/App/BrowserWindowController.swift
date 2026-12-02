@@ -37,10 +37,19 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSSpl
     var focusView: NSView { return pane.focusView }
 
     /// PhotoLab: a contact sheet window - Photography mode only, tabs, no sidebar, no navigation.
+    /// alpha.80: combo windows are contact sheet windows too (their middle column).
     let isContactSheet: Bool
+    /// alpha.80 (P13): the combo window - favourites over a folder tree, the tabbed contact sheet, and the
+    /// inspector with a tools area under it; every column and split resizable; no sidebar.
+    let isCombo: Bool
+    let combo: ComboSidebar?
+    private let rightPanel = ThemedSplitView()
+    private let toolsArea = FillView()
 
-    init(path: String, contactSheet: Bool = false) {
-        isContactSheet = contactSheet
+    init(path: String, contactSheet: Bool = false, combo isCombo: Bool = false) {
+        self.isCombo = isCombo
+        combo = isCombo ? ComboSidebar() : nil
+        isContactSheet = contactSheet || isCombo
         let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 640),
                          styleMask: [.titled, .closable, .miniaturizable, .resizable],
                          backing: .buffered, defer: false)
@@ -68,6 +77,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSSpl
 
     private func buildUI() {
         guard let w = window, let content = w.contentView else { return }
+        if isCombo { buildComboUI(content); return }
         outer.isVertical = true
         outer.dividerStyle = .thin
         outer.delegate = self
@@ -117,10 +127,72 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSSpl
         ])
     }
 
+    /// alpha.80 (P13): tree | contact sheet | inspector over tools, in one split view (15 / 70 / 15 % at first).
+    private func buildComboUI(_ content: NSView) {
+        guard let cs = combo else { return }
+        outer.isVertical = true
+        outer.dividerStyle = .thin
+        outer.delegate = self
+        content.addSubview(outer)
+        outer.pinEdges(to: content)
+        cs.split.frame = NSRect(x: 0, y: 0, width: 180, height: 600)
+        workArea.frame = NSRect(x: 0, y: 0, width: 700, height: 600)
+        rightPanel.frame = NSRect(x: 0, y: 0, width: 220, height: 600)
+        outer.addSubview(cs.split)
+        outer.addSubview(workArea)
+        outer.addSubview(rightPanel)
+        cs.onOpen = { [weak self] path, recursive in self?.comboOpen(path, recursive: recursive) }
+
+        paneSplit.isVertical = true
+        paneSplit.dividerStyle = .thin
+        paneSplit.delegate = self
+        workArea.addSubview(paneSplit)
+        paneSplit.pinEdges(to: workArea)
+
+        // Right: the inspector (metadata + file) over a tools area, collapsed until there are tools.
+        rightPanel.isVertical = false
+        rightPanel.dividerStyle = .thin
+        rightPanel.delegate = self
+        inspector.view.frame = NSRect(x: 0, y: 0, width: 220, height: 600)
+        toolsArea.frame = NSRect(x: 0, y: 0, width: 220, height: 0)
+        rightPanel.addSubview(inspector.view)
+        rightPanel.addSubview(toolsArea)
+        inspector.view.isHidden = false
+        inspectorWidth = inspector.view.widthAnchor.constraint(equalToConstant: InspectorController.width)   // not used here
+        let hint = NSTextField(wrappingLabelWithString: "Tools will appear here.")
+        hint.alignment = .center
+        hint.textColor = .secondaryLabelColor
+        hint.translatesAutoresizingMaskIntoConstraints = false
+        toolsArea.addSubview(hint)
+        NSLayoutConstraint.activate([
+            hint.centerXAnchor.constraint(equalTo: toolsArea.centerXAnchor),
+            hint.centerYAnchor.constraint(equalTo: toolsArea.centerYAnchor),
+            hint.widthAnchor.constraint(lessThanOrEqualTo: toolsArea.widthAnchor, constant: -16),
+        ])
+    }
+
+    /// alpha.80: a folder from the combo window's left column, in a new tab of its contact sheet.
+    func comboOpen(_ path: String, recursive: Bool) {
+        pane.comboOpen(path, recursive: recursive)
+        window?.makeFirstResponder(pane.grid)
+        App.log.info("Combo window: folder opened" + (recursive ? " with all subfolders" : ""))
+    }
+
     /// Called once the window has its final frame (after placement).
     func finishLayout() {
         window?.contentView?.layoutSubtreeIfNeeded()
         outer.adjustSubviews()
+        if isCombo {
+            let t = outer.dividerThickness
+            let w = outer.bounds.width - 2 * t
+            let f = Prefs.comboFractions
+            outer.setPosition((w * CGFloat(f[0])).rounded(), ofDividerAt: 0)
+            outer.setPosition((w * CGFloat(f[0] + f[1])).rounded() + t, ofDividerAt: 1)
+            rightPanel.setPosition(rightPanel.bounds.height, ofDividerAt: 0)   // tools collapsed
+            combo?.finishLayout()
+            for p in panes { p.finishLayout() }
+            return
+        }
         if isContactSheet { for p in panes { p.finishLayout() }; return }
         let sw = CGFloat(UserDefaults.standard.double(forKey: Prefs.Key.sidebarWidth))
         lastSidebarWidth = sw >= 120 ? sw : 190
@@ -173,6 +245,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSSpl
         workArea.fillColor = tm.background
         sidebar.applyTheme()
         inspector.applyTheme()
+        combo?.applyTheme()
+        rightPanel.dividerTint = tm.separator
+        rightPanel.needsDisplay = true
+        toolsArea.fillColor = tm.sidebar
         FastPreview.shared.applyTheme()
     }
 
@@ -194,10 +270,15 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSSpl
     }
 
     func splitView(_ splitView: NSSplitView, canCollapseSubview subview: NSView) -> Bool {
+        if isCombo { return splitView === rightPanel && subview === toolsArea }
         return splitView === outer && subview === sidebarPane
     }
 
     func splitView(_ splitView: NSSplitView, constrainMinCoordinate proposedMinimumPosition: CGFloat, ofSubviewAt dividerIndex: Int) -> CGFloat {
+        if isCombo && splitView === outer {
+            return dividerIndex == 0 ? 120 : outer.subviews[0].frame.maxX + outer.dividerThickness + 320
+        }
+        if splitView === rightPanel { return 120 }
         if splitView === outer { return 120 }
         // alpha.76 (user): stacked panes are resized by their dividers too, like side-by-side ones.
         // Pane dividers: keep the pane before the divider at its minimum size.
@@ -213,6 +294,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSSpl
     }
 
     func splitView(_ splitView: NSSplitView, constrainMaxCoordinate proposedMaximumPosition: CGFloat, ofSubviewAt dividerIndex: Int) -> CGFloat {
+        if isCombo && splitView === outer {
+            return dividerIndex == 0 ? outer.subviews[2].frame.minX - outer.dividerThickness * 2 - 320 : outer.bounds.width - 180
+        }
+        if splitView === rightPanel { return splitView.bounds.height }
         if splitView === outer {
             if splitView.bounds.width < 600 { return max(120, proposedMaximumPosition) }
             return min(420, splitView.bounds.width - 300)
@@ -226,6 +311,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSSpl
     /// mouse there, so the window could not be resized from that edge. Collapsed, the divider's grab area
     /// starts a few points in from the edge: the edge itself resizes the window, just inside it opens the sidebar.
     func splitView(_ splitView: NSSplitView, effectiveRect proposedEffectiveRect: NSRect, forDrawnRect drawnRect: NSRect, ofDividerAt dividerIndex: Int) -> NSRect {
+        if isCombo { return proposedEffectiveRect }
         guard splitView === outer, dividerIndex == 0, sidebarCollapsed else { return proposedEffectiveRect }
         if isContactSheet { return .zero }       // no sidebar to open there
         return NSRect(x: 5, y: proposedEffectiveRect.minY, width: 4, height: proposedEffectiveRect.height)
@@ -238,6 +324,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSSpl
 
     func splitViewDidResizeSubviews(_ notification: Notification) {
         guard let sv = notification.object as? NSSplitView else { return }
+        // alpha.80: the combo window's column widths, as parts of the window, when the user drags a divider.
+        if isCombo && sv === outer && outer.subviews.count == 3 && NSEvent.pressedMouseButtons & 1 != 0 {
+            let w = Double(outer.bounds.width - 2 * outer.dividerThickness)
+            if w > 300 { Prefs.comboFractions = outer.subviews.map { Double($0.frame.width) / w } }
+        }
         if sv === outer && !isContactSheet {
             let w = sidebarPane.frame.width
             if w >= 120 {
@@ -428,6 +519,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSSpl
     /// Show/hide the inspector. Showing it widens the window (the panes keep their size) as far as the
     /// screen allows; hiding it gives the width back.
     @objc func toggleInspector(_ sender: Any?) {
+        if isCombo { NSSound.beep(); return }      // the combo window's inspector is a column of its own
         guard let w = window else { return }
         let show = inspector.view.isHidden
         Prefs.showInspector = show
@@ -470,7 +562,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSSpl
     /// Show or hide the Info panel without changing the window size (used when reopening: the saved
     /// window size already includes it).
     func setInspectorShown(_ show: Bool) {
-        guard show != inspectorShown else { return }
+        guard !isCombo, show != inspectorShown else { return }
         inspector.view.isHidden = !show
         inspectorWidth.constant = show ? InspectorController.width : 0
         window?.contentView?.layoutSubtreeIfNeeded()
@@ -647,14 +739,15 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSSpl
     // MARK: PhotoLab contact sheet window geometry (80% of the screen, centred, until moved or sized)
 
     static let contactSheetFrameKey = "contactSheetFrame"
+    static let comboFrameKey = "comboWindowFrame"
 
     private func saveContactSheetFrame() {
         guard let f = window?.frame else { return }
-        UserDefaults.standard.set(NSStringFromRect(f), forKey: BrowserWindowController.contactSheetFrameKey)
+        UserDefaults.standard.set(NSStringFromRect(f), forKey: isCombo ? BrowserWindowController.comboFrameKey : BrowserWindowController.contactSheetFrameKey)
     }
 
-    static func contactSheetFrame() -> NSRect {
-        if let s = UserDefaults.standard.string(forKey: contactSheetFrameKey) {
+    static func contactSheetFrame(key: String = contactSheetFrameKey) -> NSRect {
+        if let s = UserDefaults.standard.string(forKey: key) {
             let r = NSRectFromString(s)
             if r.width >= 400 && r.height >= 300 && NSScreen.screens.contains(where: { $0.visibleFrame.intersects(r) }) { return r }
         }
@@ -669,6 +762,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSSpl
 
     func windowWillClose(_ notification: Notification) {
         for p in panes { p.teardown() }
+        combo?.teardown()
+        rightPanel.delegate = nil
         for o in observers { NotificationCenter.default.removeObserver(o) }
         observers.removeAll()
         sidebar.table.delegate = nil

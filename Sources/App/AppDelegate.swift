@@ -359,10 +359,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// PhotoLab: the contact sheet window (the front one, or a new one at its remembered size: 80% of
     /// the screen, centred, the first time). `newTab`: in a new tab of it.
     func openContactSheet(_ folder: String, select: [String] = [], newTab: Bool, recursive: Bool = false) {
-        if let c = controllers.last(where: { $0.isContactSheet && $0.window?.isVisible == true }) {
-            let same = !newTab && c.pane.currentPath == folder
-            c.pane.setContactSheetRecursive(recursive, folderShown: same)
-            c.pane.showContactSheet(folder, select: select, newTab: newTab)
+        // alpha.80: combo windows keep their own contact sheet (they are not "the contact sheet window").
+        if let c = controllers.last(where: { $0.isContactSheet && !$0.isCombo && $0.window?.isVisible == true }) {
+            c.pane.showContactSheet(folder, select: select, newTab: newTab, recursive: recursive)
             c.window?.makeKeyAndOrderFront(nil)
             c.window?.makeFirstResponder(c.pane.grid)
             return
@@ -379,12 +378,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             w.makeKeyAndOrderFront(nil)
             w.makeFirstResponder(c.pane.grid)
         }
-        if !select.isEmpty { c.pane.showContactSheet(folder, select: select, newTab: false) }
-        c.pane.setContactSheetRecursive(recursive, folderShown: false)
+        c.pane.showContactSheet(folder, select: select, newTab: false, recursive: recursive)
         App.log.info("Contact sheet window opened" + (recursive ? " (with all subfolders)" : ""))
     }
 
-    func newWindow(path: String) -> BrowserWindowController {
+    func newWindow(path given: String) -> BrowserWindowController {
+        let path = given == BrowserPane.emptySheet ? Prefs.startPath : given   // alpha.80: from an empty combo window
         let reference = NSApp.keyWindow
         let c = BrowserWindowController(path: path)
         c.onClose = { [weak self] ctrl in
@@ -545,8 +544,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         IngestStatusWindow.show()
     }
 
+    /// Cmd-N: a new window, or a combo window when Settings > General says so (alpha.80).
     @objc func newWindowCommand(_ sender: Any?) {
-        newWindow(path: keyController?.currentPath ?? Prefs.startPath)
+        if Prefs.newWindowIsCombo { newComboWindow() } else { newWindow(path: keyController?.currentPath ?? Prefs.startPath) }
+    }
+
+    /// Cmd-Option-N: the other kind.
+    @objc func newOtherWindowCommand(_ sender: Any?) {
+        if Prefs.newWindowIsCombo { newWindow(path: keyController?.currentPath ?? Prefs.startPath) } else { newComboWindow() }
+    }
+
+    /// File menu titles follow the Cmd-N setting.
+    func updateNewWindowMenu() {
+        newWindowItem?.title = Prefs.newWindowIsCombo ? "New Combo Window" : "New Window"
+        newOtherWindowItem?.title = Prefs.newWindowIsCombo ? "New Window" : "New Combo Window"
+    }
+    private weak var newWindowItem: NSMenuItem?
+    private weak var newOtherWindowItem: NSMenuItem?
+
+    /// alpha.80 (P13): a combo window - empty contact sheet, at its remembered frame (80% of the screen,
+    /// centred, the first time).
+    @discardableResult
+    func newComboWindow() -> BrowserWindowController {
+        let c = BrowserWindowController(path: BrowserPane.emptySheet, combo: true)
+        c.onClose = { [weak self] ctrl in
+            guard let s = self else { return }
+            s.controllers = s.controllers.filter { $0 !== ctrl }
+        }
+        controllers.append(c)
+        if let w = c.window {
+            w.setFrame(BrowserWindowController.contactSheetFrame(key: BrowserWindowController.comboFrameKey), display: false)
+            c.finishLayout()
+            w.makeKeyAndOrderFront(nil)
+        }
+        App.log.info("Combo window opened")
+        return c
     }
 
     @objc func openSettings(_ sender: Any?) {
@@ -825,7 +857,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         // File
         let file = NSMenu(title: "File")
-        file.addItem(item("New Window", #selector(newWindowCommand(_:)), "n", [.command], target: self))
+        let nw = item("New Window", #selector(newWindowCommand(_:)), "n", [.command], target: self)
+        let no = item("New Combo Window", #selector(newOtherWindowCommand(_:)), "n", [.command, .option], target: self)
+        file.addItem(nw)
+        file.addItem(no)
+        newWindowItem = nw
+        newOtherWindowItem = no
+        updateNewWindowMenu()
         file.addItem(item("New Tab", #selector(BrowserPane.newTabCommand(_:)), "t"))
         file.addItem(item("New Folder", #selector(BrowserPane.newFolder(_:)), "n", [.command, .shift]))
         file.addItem(NSMenuItem.separator())

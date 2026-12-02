@@ -11,6 +11,8 @@ final class BrowserTab {
     var back: [String] = []
     var forward: [String] = []
     var selection: [String] = []
+    /// alpha.80: a contact sheet tab shows its folder with all subfolders (kept per tab).
+    var recursive = false
 
     init(path: String) {
         self.path = path
@@ -149,6 +151,12 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
 
     /// PhotoLab: this pane is a contact sheet window's (Photography mode only; tabs; no navigation).
     var isContactSheet: Bool { return host?.isContactSheet ?? false }
+    /// alpha.80 (P13): this pane is a combo window's contact sheet.
+    var isCombo: Bool { return host?.isCombo ?? false }
+    /// alpha.80: what an empty combo contact sheet shows - a virtual place with nothing in it (no reads,
+    /// no watching; FileListController).
+    static let emptySheet = "/.photolab-empty-sheet"
+    var isEmptySheet: Bool { return currentPath == BrowserPane.emptySheet }
 
     init(path: String, host: BrowserWindowController) {
         self.host = host
@@ -246,15 +254,34 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
     }
 
     /// PhotoLab contact sheet: show `folder` (in this tab, or a new one) with `select` selected.
-    func showContactSheet(_ folder: String, select: [String], newTab: Bool) {
+    func showContactSheet(_ folder: String, select: [String], newTab: Bool, recursive: Bool = false) {
         if newTab {
             saveTabState()
-            tabs.insert(BrowserTab(path: folder), at: active + 1)
+            let t = BrowserTab(path: folder)
+            t.recursive = recursive
+            tabs.insert(t, at: active + 1)
             showTab(active + 1, select: select)
         } else if folder == currentPath {
+            tabs[active].recursive = recursive
+            setContactSheetRecursive(recursive, folderShown: true)
             if !select.isEmpty { list.select(paths: select.map { Paths.join(folder, $0) }, scroll: true); grid.setSelection(paths: select.map { Paths.join(folder, $0) }) }
         } else {
+            tabs[active].recursive = recursive
+            setContactSheetRecursive(recursive, folderShown: false)
             navigate(to: folder, select: select)
+        }
+    }
+
+    /// alpha.80 (P13): a folder from the combo window's tree or favourites: a new tab - or the empty tab,
+    /// when nothing is open.
+    func comboOpen(_ folder: String, recursive: Bool) {
+        if tabs.count == 1 && isEmptySheet {
+            let t = BrowserTab(path: folder)
+            t.recursive = recursive
+            tabs = [t]
+            showTab(0, select: [])
+        } else {
+            showContactSheet(folder, select: [], newTab: true, recursive: recursive)
         }
     }
 
@@ -693,10 +720,12 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
         active = i
         let t = tabs[i]
         endSearchUI(reload: false)
+        // alpha.80: contact sheet tabs keep their own "with all subfolders".
+        if isContactSheet { setContactSheetRecursive(t.recursive, folderShown: false) }
         list.load(t.path, selectPaths: select.isEmpty ? t.selection : select.map { Paths.join(t.path, $0) }, showHidden: Prefs.showHidden)
         showLoadingSoon()
         pathBar.setPath(t.path)
-        csPathField.stringValue = t.path
+        csPathField.stringValue = t.path == BrowserPane.emptySheet ? "" : t.path
         if isFocused { host?.paneChangedFolder(self) }
         updateTabBar()
         updateNavButtons()
@@ -704,18 +733,21 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
     }
 
     private func updateTabBar() {
-        let titles = tabs.map { ArchiveCatalog.isArchive($0.path) ? ArchiveCatalog.shared.title($0.path)
+        let titles = tabs.map { $0.path == BrowserPane.emptySheet ? "" : ArchiveCatalog.isArchive($0.path) ? ArchiveCatalog.shared.title($0.path)
             : (Paths.lastComponent($0.path) == "/" ? "Computer" : Paths.lastComponent($0.path)) }
         tabBar.setTabs(titles, active: active)
-        // A contact sheet window always shows its tabs (they name the folders).
-        let show = tabs.count > 1 || isContactSheet
+        // A contact sheet window always shows its tabs (they name the folders); an empty one has none.
+        let show = tabs.count > 1 || (isContactSheet && !isEmptySheet)
         tabBarHeight.constant = show ? 28 : 0
         tabBar.isHidden = !show
     }
 
     func newTab(path: String) {
+        if path == BrowserPane.emptySheet { NSSound.beep(); return }   // alpha.80: one empty sheet is enough
         saveTabState()
-        tabs.insert(BrowserTab(path: path), at: active + 1)
+        let t = BrowserTab(path: path)
+        t.recursive = isContactSheet && active < tabs.count && tabs[active].recursive   // a copy of this tab
+        tabs.insert(t, at: active + 1)
         showTab(active + 1, select: [])
     }
 
@@ -751,6 +783,14 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
 
     func tabBarClose(_ index: Int) {
         guard index >= 0 && index < tabs.count else { return }
+        if tabs.count == 1 && isCombo {
+            // alpha.80 (user): the combo window stays open with an empty contact sheet.
+            if isEmptySheet { NSSound.beep(); return }
+            saveTabState()
+            tabs = [BrowserTab(path: BrowserPane.emptySheet)]
+            showTab(0, select: [])
+            return
+        }
         if tabs.count == 1 {
             // Last tab: close this pane, or the window if it is the only pane.
             if let h = host, h.panes.count > 1 { h.closePane(self) } else { window?.performClose(nil) }
@@ -797,7 +837,7 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
         showLoadingSoon()
         pathBar.setPath(path)
         csPathField.stringValue = path
-        if !ArchiveCatalog.isArchive(path) { Prefs.noteVisit(path) }   // alpha.22: Archives stay out of Recent / Frequent
+        if !ArchiveCatalog.isArchive(path) && path != BrowserPane.emptySheet { Prefs.noteVisit(path) }   // alpha.22: Archives stay out of Recent / Frequent
         if isFocused { host?.paneChangedFolder(self) }
         updateNavButtons()
         updateTabBar()
@@ -859,6 +899,7 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
         if let b = ftpBrowser { return b.title }
         let p = currentPath
         if ArchiveCatalog.isArchive(p) { return ArchiveCatalog.shared.title(p) }
+        if p == BrowserPane.emptySheet { return "PhotoLab" }
         return p == "/" ? "Computer" : Paths.lastComponent(p)
     }
 
@@ -1074,7 +1115,14 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
             overlay.isHidden = false
         } else if list.rootCount == 0 && !list.loading {
             if list.resultsMode {
-                overlay.isHidden = true
+                // alpha.80: the combo window's empty contact sheet says how to fill it.
+                if isEmptySheet {
+                    overlay.stringValue = "Double-click a folder or a favourite on the left to open it here."
+                    overlay.textColor = ThemeManager.shared.secondaryText
+                    overlay.isHidden = false
+                } else {
+                    overlay.isHidden = true
+                }
                 updateStatus()
                 return
             }

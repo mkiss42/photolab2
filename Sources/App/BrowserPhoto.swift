@@ -53,7 +53,7 @@ extension BrowserPane {
             guard let s = self else { return false }
             if s.list.table.onEscape?() == true { return true }
             // PhotoLab: Esc in a contact sheet window goes back to the window before it (as Cmd-`).
-            if s.isContactSheet, let w = s.window { (NSApp.delegate as? AppDelegate)?.bringPreviousWindow(before: w); return true }
+            if s.isContactSheet && !s.isCombo, let w = s.window { (NSApp.delegate as? AppDelegate)?.bringPreviousWindow(before: w); return true }
             return false
         }
         grid.onRename = { [weak self] in self?.tableRename() }
@@ -785,6 +785,7 @@ extension BrowserPane {
 
     func setIncludeSubfolders(_ on: Bool) {
         subfoldersOn = on
+        if isContactSheet && active < tabs.count { tabs[active].recursive = on }   // alpha.80: per tab
         photoBar.setSubfolders(on)
         if on {
             startRecursive()
