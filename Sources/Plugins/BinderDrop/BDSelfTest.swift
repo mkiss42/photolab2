@@ -116,6 +116,11 @@ final class BDFakeEnv: BDEnv {
             }
             if a == "binder_edit" { editing.insert(path) }
             else if ["binder_sync", "binder_export", "binder_close", "binder_reorder"].contains(a) { editing.remove(path) }
+            if a == "binder_delete" {
+                let gone = (job["ids"] as? [Any] ?? []).map { BD.str($0) }
+                ids = ids.filter { !gone.contains($0) }
+                binders[path] = ids
+            }
             if a == "binder_reorder" {
                 let want = (job["ids"] as? [Any] ?? []).map { BD.str($0) }.filter { ids.contains($0) }
                 ids = want + ids.filter { !want.contains($0) }
@@ -285,6 +290,28 @@ enum BDSelfTest {
                   && env.actions.filter { $0.hasPrefix("binder_pages") }.count == 1,
                   "edited in InDesign: the changed page and the added page get new PDFs, the rest are left; Open for Editing goes to the selected page",
                   "\(oldPDF) -> \(newPDF) rev \(rT.i("rev")) extra \(extra) went \(wentTo) \(env.actions)")
+        }
+        // T-BD-19 / T-BD-20 (alpha.75): a page deleted in the Editing tab, and one deleted in InDesign while the
+        // binder was open for editing: out of the binder, their PDFs (latest and earlier) moved to z_Trash
+        do {
+            let pages0 = b!.strings("pages")
+            let r1 = core.find(pages0[0])!
+            let pdfs1 = [r1.s("pdf")] + r1.strings("versions")
+            let del = core.binderAction("delete", ["binder": b!.s("id"), "ids": [pages0[0]]])
+            let trash = BD.join(out, BDCore.trash) + "/"
+            check("T-BD-19", BD.truthy(del["ok"]) && !b!.strings("pages").contains(pages0[0]) && b!.strings("pages").count == pages0.count - 1
+                  && pdfs1.allSatisfy { p in env.moves.contains { $0.0 == p && $0.1.hasPrefix(trash) } } && r1.s("pdf").isEmpty
+                  && r1.s("note").hasPrefix("Deleted from"),
+                  "Delete page (Editing tab): out of the binder, its PDFs in z_Trash", BD.str(del["error"]) + " \(env.moves.map { $0.0 + ">" + $0.1 })")
+            let r2 = core.find(b!.strings("pages")[0])!
+            let pdf2 = r2.s("pdf")
+            _ = core.binderAction("edit", [:])
+            env.lock.lock(); env.binders[b!.s("indd")] = env.binders[b!.s("indd")]!.filter { $0 != r2.s("id") }; env.lock.unlock()
+            let res = core.binderAction("resume", [:])
+            core.drain()
+            check("T-BD-20", BD.truthy(res["ok"]) && !b!.strings("pages").contains(r2.s("id")) && env.moves.contains { $0.0 == pdf2 && $0.1.hasPrefix(trash) }
+                  && r2.s("note").hasPrefix("Deleted from"),
+                  "a page deleted in InDesign while editing: its PDFs in z_Trash", BD.str(res["error"]))
         }
         env.lock.lock(); env.actions.removeAll(); env.lock.unlock()
         let order = b!.strings("pages")

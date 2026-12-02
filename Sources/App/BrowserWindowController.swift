@@ -224,6 +224,15 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSSpl
         return end - minimumExtent(of: dividerIndex + 1)
     }
 
+    /// alpha.75 (user): with the sidebar collapsed its divider sits on the window's left edge and took the
+    /// mouse there, so the window could not be resized from that edge. Collapsed, the divider's grab area
+    /// starts a few points in from the edge: the edge itself resizes the window, just inside it opens the sidebar.
+    func splitView(_ splitView: NSSplitView, effectiveRect proposedEffectiveRect: NSRect, forDrawnRect drawnRect: NSRect, ofDividerAt dividerIndex: Int) -> NSRect {
+        guard splitView === outer, dividerIndex == 0, sidebarCollapsed else { return proposedEffectiveRect }
+        if isContactSheet { return .zero }       // no sidebar to open there
+        return NSRect(x: 5, y: proposedEffectiveRect.minY, width: 4, height: proposedEffectiveRect.height)
+    }
+
     func splitView(_ splitView: NSSplitView, shouldAdjustSizeOfSubview view: NSView) -> Bool {
         if splitView === outer { return view !== sidebarPane }
         return true

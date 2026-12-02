@@ -501,6 +501,23 @@ function binderRelink(job) {
     if (job.close_after) d.close(SaveOptions.NO);
 }
 
+// alpha.75: pages deleted in BinderDrop's Editing tab - their spreads are removed from the binder (a binder
+// keeps at least one page).
+function binderDelete(job) {
+    var d = openBinder(job.path, job.force);
+    listIds(d);
+    var gone = [];
+    for (var i = 0; i < job.ids.length; i++) { var sp = spreadById(d, job.ids[i]); if (sp) gone.push(sp); }
+    if (gone.length >= d.spreads.length) {
+        if (job.close_after) d.close(SaveOptions.NO);
+        throw new Error("A binder keeps at least one page - close the binder instead");
+    }
+    for (var j = 0; j < gone.length; j++) gone[j].remove();
+    R.binderIds = listIds(d).ids;
+    d.save();
+    if (job.close_after) d.close(SaveOptions.NO);
+}
+
 function binderReorder(job) {
     var d = openBinder(job.path, job.force);
     listIds(d);
@@ -679,6 +696,8 @@ try {
         binderStatus(job);
     } else if (job.action === "binder_pages") {
         binderPages(job);
+    } else if (job.action === "binder_delete") {
+        binderDelete(job);
     } else if (job.action === "binder_relink") {
         binderRelink(job);
     } else {

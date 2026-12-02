@@ -41,7 +41,7 @@ struct BDError: Error, CustomStringConvertible {
 }
 
 enum BDState {
-    static let version = "1.4.4"            // the page checks it against its own (UI_VERSION)
+    static let version = "1.4.5"            // the page checks it against its own (UI_VERSION)
     static var support = BD.join(NSHomeDirectory(), "Library/Application Support/BinderDrop")
     static var settingsPath: String { return BD.join(support, "settings.json") }
     static var statePath: String { return BD.join(support, "state.json") }

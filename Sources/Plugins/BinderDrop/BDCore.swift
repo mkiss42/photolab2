@@ -425,18 +425,55 @@ final class BDCore {
 
     func applyBinderResult(_ b: D, _ res: J) {
         guard let ids = (res["binderIds"] as? [Any])?.map({ BD.str($0) }) else { return }
+        let before = b.strings("pages")
         b["pages"] = ids
+        trashRemovedPages(b, before: before, after: ids)
         let placed = Set(ids)
         for r in st.records {
             let pid = r.s("group").isEmpty ? r.s("id") : r.s("group")
             let g = findGroup(r.s("group"))
             let pending = !r.s("binder_pending").isEmpty || (g != nil && !g!.s("binder_pending").isEmpty)
             if r.s("binder") == b.s("id") && r.s("status") == "done" && !pending && !placed.contains(pid) {
-                r["note"] = "Not in the binder any more (removed in InDesign)"
+                if !r.s("note").hasPrefix("Deleted from") { r["note"] = "Not in the binder any more (removed in InDesign)" }
             } else if r.s("binder") == b.s("id") && placed.contains(pid) && r.s("note").hasPrefix("Not in the binder") {
                 r["note"] = ""
             }
         }
+    }
+
+    static let trash = "z_Trash"
+
+    /// alpha.75 (user): pages gone from a binder - deleted in the Editing tab, or in InDesign while it was open
+    /// for editing - have their PDFs (the latest and the earlier _R ... ones) moved into z_Trash in the output
+    /// folder. Pages that only made way for a 4-up / 3-up page, or whose photo waits to go in, are not deleted.
+    func trashRemovedPages(_ b: D, before: [String], after: [String]) {
+        let kept = Set(after)
+        var trashed = 0
+        func toTrash(_ paths: [String]) {
+            for p in paths where !p.isEmpty && env.exists(p) {
+                if env.moveTo(p, folder: BD.join(outDir, BDCore.trash), name: BD.base(p)) != nil { trashed += 1 }
+            }
+        }
+        for id in before where !kept.contains(id) {
+            if let g = findGroup(id) {
+                if g.b("gone") || !g.s("binder_pending").isEmpty { continue }
+                toTrash([g.s("pdf")] + g.strings("versions"))
+                g["pdf"] = ""; g["versions"] = [String]()
+                g["note"] = "Deleted from \(b.s("name")); its PDFs are in \(BDCore.trash)"
+                for r in groupPhotos(g) { r["note"] = g.s("note") }
+            } else if let r = find(id) {
+                if r.s("binder") != b.s("id") || !r.s("binder_pending").isEmpty { continue }
+                if let g = findGroup(r.s("group")), !g.b("gone") { continue }      // made way for its 4-up / 3-up page
+                toTrash([r.s("pdf")] + r.strings("versions"))
+                r["pdf"] = ""; r["versions"] = [String]()
+                r["note"] = "Deleted from \(b.s("name")); its PDFs are in \(BDCore.trash)"
+            } else if var extra = b["extra_pdfs"] as? J, let p = extra[id] {
+                toTrash([BD.str(p)])
+                extra.removeValue(forKey: id)
+                b["extra_pdfs"] = extra
+            }
+        }
+        if trashed > 0 { log("\(before.count - before.filter { kept.contains($0) }.count) page(s) deleted from \(b.s("name")): \(trashed) PDF(s) moved to \(BDCore.trash)") }
     }
 
     func combinedPaths(_ b: D) -> (String, String) {

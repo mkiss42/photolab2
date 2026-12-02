@@ -1,5 +1,27 @@
 # Changes
 
+## 1.0.0-alpha.75 — window resizes from its left edge with the sidebar hidden; BinderDrop: delete pages
+
+- Browser windows with the sidebar collapsed: the window's left edge resizes the window again. The
+  sidebar's divider used to sit on that edge and take the mouse; it is now grabbed a few points in from
+  the edge (drag there to bring the sidebar back, or Option-Cmd-S).
+- BinderDrop 1.4.5 (updates itself with PhotoLab):
+  - Editing tab: Delete page (or the Delete key) takes the selected pages out of the binder in InDesign
+    after asking. Their PDFs - the latest and the earlier _R ... versions - go into a z_Trash folder in the
+    output folder; nothing is erased. The combined PDF, if there is one, is made again. A binder keeps at
+    least one page. While the binder is open for editing, delete the page in InDesign instead.
+  - Pages deleted in InDesign while the binder is open for editing: when it is closed (or you resume
+    building), their PDFs go into z_Trash the same way. Pages that only made way for a 4-up / 3-up page
+    are not counted as deleted.
+
+Test checklist (3 minutes):
+[ ] 1  Collapse a window's sidebar (Option-Cmd-S): drag the window's left edge - the window resizes.
+       Drag just inside the edge - the sidebar comes back.
+[ ] 2  BinderDrop, Editing tab: select a page, Delete page, confirm: it is gone from the Editing tab and
+       from the binder in InDesign; its PDF(s) are in <output folder>/z_Trash.
+[ ] 3  Open for Editing, delete a page in InDesign, save and close: after the update, that page's PDF(s)
+       are in z_Trash too.
+
 ## 1.0.0-alpha.74 — crash fix: endless loop in the FTP console's split view
 
 - Fix: PhotoLab could crash now and then (macOS crash report: SIGSEGV, hundreds of lines of

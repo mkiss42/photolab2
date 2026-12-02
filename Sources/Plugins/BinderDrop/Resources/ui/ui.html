@@ -338,6 +338,7 @@ input.bad{border-color:var(--red)}
     <button class="btn small" id="mk4">Make 4-up</button>
     <button class="btn small" id="mk3">Make 3-up</button>
     <button class="btn small ghost" id="splitBtn">Split into singles</button>
+    <button class="btn small danger" id="delPageBtn">Delete page</button>
     <button class="btn small ghost" id="selClear">Clear selection</button>
   </div>
   <div class="arrange" id="arrange" hidden></div>
@@ -500,7 +501,7 @@ input.bad{border-color:var(--red)}
 <div class="quit-screen" id="quitScreen"><div><h1 style="font-weight:600">BinderDrop has quit</h1><p style="color:var(--muted)">You can close this window. Open the app again to resume watching.</p></div></div>
 
 <script>
-var UI_VERSION="1.4.4";      // must match the service; a mismatch means an old copy is still running
+var UI_VERSION="1.4.5";      // must match the service; a mismatch means an old copy is still running
 var S = null, selected = {}, lastRender = "", TAB = "pages", opBusy = false;
 function $(id){return document.getElementById(id)}
 // Inside BinderDrop's own window the page can ask the window for native pickers and tell it to quit.
@@ -579,8 +580,8 @@ Array.prototype.forEach.call(document.querySelectorAll(".tabs button"),function(
 
 // ---------- binder actions
 function setBusy(on, text){opBusy=on;$("busy").hidden=!on;if(text)$("busyText").textContent=text;renderBinder();if(S&&TAB==="seq")renderSeqBar()}
-var OPMSG={edit:"Opened in InDesign. Save and close it when you're done - BinderDrop carries on by itself.",resume:"Building again",close:"Binder closed",combined:"Combined PDF made",continue:"Building this binder again",update:"Updating the binder",reorder:"New order applied"};
-var OPBUSY={edit:"Opening the binder in InDesign…",resume:"Reading the binder back from InDesign…",close:"Closing the binder…",combined:"Making the combined PDF…",reorder:"Putting the pages in order…"};
+var OPMSG={edit:"Opened in InDesign. Save and close it when you're done - BinderDrop carries on by itself.",resume:"Building again",close:"Binder closed",combined:"Combined PDF made",continue:"Building this binder again",update:"Updating the binder",reorder:"New order applied",delete:"Deleted - the PDFs are in z_Trash"};
+var OPBUSY={edit:"Opening the binder in InDesign…",resume:"Reading the binder back from InDesign…",close:"Closing the binder…",combined:"Making the combined PDF…",reorder:"Putting the pages in order…",delete:"Deleting the pages in InDesign…"};
 function binderOp(op, body){
   setBusy(true, OPBUSY[op]||"Working with InDesign…");
   return api("/api/binder/"+op, body).then(function(r){
@@ -951,6 +952,12 @@ function renderPageTools(){
   $("mk3").title = n!==3 ? "Select 3 photos for a 3-up page"+(n?" ("+plural(n,"photo")+" selected)":"") : "";
   $("splitBtn").disabled = busy || !groups.length || groups.length!==sel.length;
   $("selClear").disabled = !sel.length;
+  // alpha.75 (user): delete pages from the binder (their PDFs go to z_Trash in the output folder)
+  var bb=seqBinder();
+  $("delPageBtn").hidden = !bb;
+  $("delPageBtn").disabled = !!why || !sel.length || !bb || bb.status==="editing" || sel.length>=SEQ.items.length;
+  $("delPageBtn").textContent = sel.length>1 ? "Delete "+sel.length+" pages" : "Delete page";
+  $("delPageBtn").title = sel.length && sel.length>=SEQ.items.length ? "A binder keeps at least one page" : "";
   renderArrange(!busy && sel.length===1 && groups.length===1 ? groups[0] : null);
 }
 // ---- arranging a 4-up / 3-up page: photos are dragged around a drawing of the page (no InDesign until Apply)
@@ -1088,6 +1095,21 @@ $("splitBtn").onclick=function(){
     });
 };
 $("selClear").onclick=function(){SEQ.sel={};renderGrid()};
+function deletePages(){
+  var b=seqBinder(), sel=selItems();
+  if(!b||!sel.length||$("delPageBtn").disabled) return;
+  var one=sel.length===1;
+  modal({title:one?"Delete page "+(sel[0].label||"")+" from "+b.name+"?":"Delete "+sel.length+" pages from "+b.name+"?",
+    text:(one?"The page is":"The pages are")+" taken out of the binder in InDesign. "+(one?"Its PDFs (the latest and earlier versions) go":"Their PDFs (the latest and earlier versions) go")+
+      " into the z_Trash folder in your output folder - nothing is erased."+(SEQ.dirty?" Your new page order is applied first.":"")+(b.combined?" The combined PDF is made again.":""),
+    buttons:[CANCEL,{label:one?"Delete page":"Delete pages",value:true,warn:true}]}).then(function(ok){
+      if(!ok) return;
+      var ids=sel.map(function(it){return it.id});
+      var go=function(){ return binderOp("delete",{binder:b.id, ids:ids}).then(function(r){ if(r&&r.ok){SEQ.sel={};} SEQ.loadedKey=""; loadSeq(true); }); };
+      if(SEQ.dirty) applyOrder().then(function(ok2){ if(ok2) go(); }); else go();
+    });
+}
+$("delPageBtn").onclick=deletePages;
 grid_click_setup();
 function grid_click_setup(){
   document.getElementById("grid").addEventListener("click",function(e){
@@ -1161,7 +1183,9 @@ function movePages(moving, slot){
 }
 grid.addEventListener("dragend",function(){SEQ.drag=null;SEQ.dragIds=null;clearMarks();Array.prototype.forEach.call(grid.querySelectorAll(".dragging"),function(el){el.classList.remove("dragging")})});
 grid.addEventListener("keydown",function(e){
-  var c=e.target.closest(".card"); if(!c||!e.altKey||seqLocked()) return;
+  var c=e.target.closest(".card");
+  if(c && (e.key==="Delete"||e.key==="Backspace") && !e.altKey && !seqLocked()){ e.preventDefault(); deletePages(); return; }
+  if(!c||!e.altKey||seqLocked()) return;
   var i=parseInt(c.getAttribute("data-i"),10);
   if(e.key==="ArrowLeft"||e.key==="ArrowUp"){e.preventDefault();moveItem(i,i-1)}
   else if(e.key==="ArrowRight"||e.key==="ArrowDown"){e.preventDefault();moveItem(i,i+1)}

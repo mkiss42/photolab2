@@ -128,6 +128,20 @@ extension BDCore {
             case "update":
                 put("pending", b.s("id"))
                 return ["ok": true]
+            case "delete":
+                // alpha.75 (user): pages deleted in the Editing tab; their PDFs go to z_Trash (applyBinderResult)
+                if b.s("status") == "editing" { return ["error": "\(b.s("name")) is open in InDesign for editing - delete the page there"] }
+                let ids = (body["ids"] as? [Any] ?? []).compactMap { $0 as? String }.filter { b.strings("pages").contains($0) }
+                if ids.isEmpty { return ["error": "No such page in \(b.s("name"))"] }
+                busy = "Deleting \(ids.count) page(s) from \(b.s("name"))"
+                let res = try runIndesign(["action": "binder_delete", "path": b.s("indd"), "ids": ids, "force": force,
+                                           "close_after": b.s("status") == "closed" && b.s("combined").isEmpty], timeout: 900)
+                applyBinderResult(b, res)
+                let had = !b.s("combined").isEmpty
+                if had { try makeCombined(b, force: force, closeAfter: b.s("status") == "closed") }
+                save()
+                log("\(ids.count) page(s) deleted from \(b.s("name"))\(had ? "; its combined PDF made again" : "")")
+                return ["ok": true]
             case "reorder":
                 if b.s("status") == "editing" { return ["error": "\(b.s("name")) is open in InDesign for editing"] }
                 let ids = (body["ids"] as? [Any] ?? []).compactMap { $0 as? String }
