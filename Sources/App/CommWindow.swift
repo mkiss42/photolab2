@@ -63,9 +63,42 @@ enum CommDrag {
     }
 }
 
+// MARK: - Theme colours (alpha.87)
+
+/// A rounded box whose colours are worked out each time it is drawn, in its window's appearance and
+/// from the current theme. (alpha.84 set them once as CGColors when the view was made, outside any
+/// appearance: under the Graphite theme the boxes came out white under white text.)
+class CommBox: NSView {
+    var boxFill: () -> NSColor = { ThemeManager.shared.background } { didSet { needsDisplay = true } }
+    var boxBorder: () -> NSColor? = { ThemeManager.shared.separator } { didSet { needsDisplay = true } }
+    var radius: CGFloat = 6 { didSet { needsDisplay = true } }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layerContentsRedrawPolicy = .onSetNeedsDisplay
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override var wantsUpdateLayer: Bool { return true }
+
+    override func updateLayer() {
+        guard let l = layer else { return }
+        l.cornerRadius = radius
+        l.backgroundColor = boxFill().cgColor
+        if let b = boxBorder() {
+            l.borderColor = b.cgColor
+            l.borderWidth = 1
+        } else {
+            l.borderWidth = 0
+        }
+    }
+}
+
 // MARK: - One path (in the history, or waiting to be sent)
 
-final class CommChipView: NSView, NSDraggingSource {
+final class CommChipView: CommBox, NSDraggingSource {
     let item: CommItem
     /// This Mac's path for it (nil: not on a share mounted here).
     let local: String?
@@ -77,21 +110,19 @@ final class CommChipView: NSView, NSDraggingSource {
         self.item = item
         self.local = local
         super.init(frame: .zero)
-        wantsLayer = true
-        layer?.cornerRadius = 6
-        layer?.borderWidth = 1
-        layer?.borderColor = NSColor.gridColor.cgColor
-        layer?.backgroundColor = NSColor.controlBackgroundColor.cgColor
+        let tm = ThemeManager.shared
+        boxFill = { ThemeManager.shared.sidebar }
 
         let grip = NSTextField(labelWithString: "\u{2807}\u{2807}")     // the handle to drag it by
         grip.font = NSFont.boldSystemFont(ofSize: 12)
-        grip.textColor = .tertiaryLabelColor
+        grip.textColor = tm.secondaryText
         let icon = NSImageView()
         let img = (NSWorkspace.shared.icon(forFileType: item.isDir ? "public.folder" : (Paths.fileExtension(item.name).isEmpty ? "public.data" : Paths.fileExtension(item.name))).copy() as? NSImage) ?? NSImage()
         img.size = NSSize(width: 16, height: 16)
         icon.image = img
         let name = NSTextField(labelWithString: item.name)
         name.font = NSFont.boldSystemFont(ofSize: 12)
+        name.textColor = tm.text
         name.lineBreakMode = .byTruncatingMiddle
         let whereText: String
         if let l = local {
@@ -103,13 +134,13 @@ final class CommChipView: NSView, NSDraggingSource {
         }
         let place = NSTextField(labelWithString: whereText)
         place.font = NSFont.systemFont(ofSize: 11)
-        place.textColor = .secondaryLabelColor
+        place.textColor = tm.secondaryText
         place.lineBreakMode = .byTruncatingMiddle
         var views: [NSView] = [grip, icon, name, place]
         if removable {
             let x = NSButton(title: "\u{00D7}", target: self, action: #selector(remove(_:)))
             x.isBordered = false
-            x.font = NSFont.systemFont(ofSize: 14)
+            x.attributedTitle = NSAttributedString(string: "\u{00D7}", attributes: [.font: NSFont.systemFont(ofSize: 14), .foregroundColor: tm.secondaryText])
             x.toolTip = "Take it out of the message"
             views.append(x)
         }
@@ -210,7 +241,7 @@ final class CommChipView: NSView, NSDraggingSource {
 
 // MARK: - One message in the history
 
-final class CommMessageView: NSView {
+final class CommMessageView: CommBox {
     private(set) var message: CommMessage
     private let header = NSTextField(labelWithString: "")
     private let text = NSTextField(wrappingLabelWithString: "")
@@ -235,11 +266,11 @@ final class CommMessageView: NSView {
     init(_ m: CommMessage) {
         message = m
         super.init(frame: .zero)
-        wantsLayer = true
-        layer?.cornerRadius = 8
+        radius = 8
         header.font = NSFont.systemFont(ofSize: 11)
         header.lineBreakMode = .byTruncatingTail
         text.font = NSFont.systemFont(ofSize: 13)
+        text.textColor = ThemeManager.shared.text
         text.isSelectable = true
         chips.orientation = .vertical
         chips.alignment = .leading
@@ -281,9 +312,10 @@ final class CommMessageView: NSView {
         let when = Calendar.current.isDateInToday(d) ? CommMessageView.timeFormat.string(from: d) : CommMessageView.dayFormat.string(from: d)
         let s = NSMutableAttributedString()
         let bold = NSFont.boldSystemFont(ofSize: 11), plain = NSFont.systemFont(ofSize: 11)
+        let tm = ThemeManager.shared
         if m.outgoing {
-            s.append(NSAttributedString(string: "To: \(m.toAll ? "All" : m.toName)", attributes: [.font: bold, .foregroundColor: NSColor.systemBlue]))
-            s.append(NSAttributedString(string: "   \(when)", attributes: [.font: plain, .foregroundColor: NSColor.secondaryLabelColor]))
+            s.append(NSAttributedString(string: "To: \(m.toAll ? "All" : m.toName)", attributes: [.font: bold, .foregroundColor: tm.accent]))
+            s.append(NSAttributedString(string: "   \(when)", attributes: [.font: plain, .foregroundColor: tm.secondaryText]))
             var note = "", bad = false
             if m.state == "sending" {
                 note = "sending\u{2026}"
@@ -295,14 +327,16 @@ final class CommMessageView: NSView {
                 note = "delivered to \(m.delivered)"
             }
             if !note.isEmpty {
-                s.append(NSAttributedString(string: "   " + note, attributes: [.font: plain, .foregroundColor: bad ? NSColor.systemRed : NSColor.secondaryLabelColor]))
+                s.append(NSAttributedString(string: "   " + note, attributes: [.font: plain, .foregroundColor: bad ? tm.error : tm.secondaryText]))
             }
-            layer?.backgroundColor = NSColor.systemBlue.withAlphaComponent(0.08).cgColor
+            boxFill = { ThemeManager.shared.accent.withAlphaComponent(0.16) }
+            boxBorder = { nil }
         } else {
-            s.append(NSAttributedString(string: m.fromName.isEmpty ? "Another PhotoLab" : m.fromName, attributes: [.font: bold, .foregroundColor: NSColor.labelColor]))
-            s.append(NSAttributedString(string: m.toAll ? " to All" : " to you", attributes: [.font: plain, .foregroundColor: NSColor.secondaryLabelColor]))
-            s.append(NSAttributedString(string: "   \(when)", attributes: [.font: plain, .foregroundColor: NSColor.secondaryLabelColor]))
-            layer?.backgroundColor = NSColor.controlBackgroundColor.cgColor
+            s.append(NSAttributedString(string: m.fromName.isEmpty ? "Another PhotoLab" : m.fromName, attributes: [.font: bold, .foregroundColor: tm.text]))
+            s.append(NSAttributedString(string: m.toAll ? " to All" : " to you", attributes: [.font: plain, .foregroundColor: tm.secondaryText]))
+            s.append(NSAttributedString(string: "   \(when)", attributes: [.font: plain, .foregroundColor: tm.secondaryText]))
+            boxFill = { ThemeManager.shared.background }
+            boxBorder = { ThemeManager.shared.separator }
         }
         header.attributedStringValue = s
     }
@@ -362,7 +396,7 @@ final class CommDropView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
         if hot {
-            NSColor.systemBlue.setStroke()
+            ThemeManager.shared.accent.setStroke()
             let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 2, dy: 2), xRadius: 6, yRadius: 6)
             path.lineWidth = 2
             path.stroke()
@@ -462,8 +496,26 @@ final class CommWindow: NSWindowController, NSWindowDelegate, NSTableViewDataSou
         let nc = NotificationCenter.default
         observers.append(nc.addObserver(forName: .photoLabCommChanged, object: nil, queue: .main) { [weak self] _ in self?.reloadHistory() })
         observers.append(nc.addObserver(forName: .photoLabLabChanged, object: nil, queue: .main) { [weak self] _ in self?.reloadMacs() })
+        observers.append(nc.addObserver(forName: .findThemeChanged, object: nil, queue: .main) { [weak self] _ in self?.applyTheme() })
+        applyTheme()
         reloadMacs()
+    }
+
+    /// alpha.87: the window takes PhotoLab's theme like the other windows (its appearance and colours),
+    /// and again when the theme changes: the history is made again in the new colours.
+    private func applyTheme() {
+        let tm = ThemeManager.shared
+        window?.appearance = tm.appearance
+        window?.backgroundColor = tm.sidebar
+        macTable.backgroundColor = tm.sidebar
+        offNote.textColor = tm.secondaryText
+        emptyNote.textColor = tm.secondaryText
+        for v in historyStack.arrangedSubviews { historyStack.removeArrangedSubview(v); v.removeFromSuperview() }
+        views = [:]
         reloadHistory()
+        macTable.reloadData()
+        showPending()
+        updateTo()
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -502,8 +554,9 @@ final class CommWindow: NSWindowController, NSWindowDelegate, NSTableViewDataSou
         macScroll.drawsBackground = false
         macScroll.translatesAutoresizingMaskIntoConstraints = false
         offNote.font = NSFont.systemFont(ofSize: 11)
-        offNote.textColor = .secondaryLabelColor
         offNote.translatesAutoresizingMaskIntoConstraints = false
+        offNote.setContentHuggingPriority(.required, for: .vertical)
+        offNote.setContentCompressionResistancePriority(.required, for: .vertical)
         left.addSubview(macScroll)
         left.addSubview(offNote)
         NSLayoutConstraint.activate([
@@ -544,14 +597,12 @@ final class CommWindow: NSWindowController, NSWindowDelegate, NSTableViewDataSou
         let minHeight = historyDoc.heightAnchor.constraint(greaterThanOrEqualTo: clip.heightAnchor)
         minHeight.priority = NSLayoutConstraint.Priority(rawValue: 250)
         minHeight.isActive = true
-        emptyNote.textColor = .secondaryLabelColor
         emptyNote.font = NSFont.systemFont(ofSize: 12)
 
         pendingStack.orientation = .vertical
         pendingStack.alignment = .leading
         pendingStack.spacing = 3
         toLabel.font = NSFont.boldSystemFont(ofSize: 12)
-        toLabel.textColor = .systemBlue
         toLabel.setContentHuggingPriority(.required, for: .horizontal)
         field.placeholderString = "Message (Return sends; drop paths here)"
         field.delegate = self
@@ -570,6 +621,18 @@ final class CommWindow: NSWindowController, NSWindowDelegate, NSTableViewDataSou
         compose.edgeInsets = NSEdgeInsets(top: 8, left: 10, bottom: 10, right: 10)
         compose.translatesAutoresizingMaskIntoConstraints = false
         line.translatesAutoresizingMaskIntoConstraints = false
+        // alpha.87: only the history grows and shrinks with the window. alpha.84 left the history and the
+        // message area at the same priority, so Auto Layout could give the spare height to either one
+        // (the message area took over the window, then kept half of it after a resize).
+        for st in [compose, line, pendingStack] {
+            st.setHuggingPriority(.required, for: .vertical)
+            st.setClippingResistancePriority(.required, for: .vertical)
+        }
+        historyScroll.setContentHuggingPriority(NSLayoutConstraint.Priority(rawValue: 1), for: .vertical)
+        historyScroll.setContentCompressionResistancePriority(NSLayoutConstraint.Priority(rawValue: 1), for: .vertical)
+        let historyMin = historyScroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 120)
+        historyMin.priority = NSLayoutConstraint.Priority(rawValue: 700)
+        historyMin.isActive = true
         let rule = NSBox()
         rule.boxType = .separator
         rule.translatesAutoresizingMaskIntoConstraints = false
@@ -622,7 +685,8 @@ final class CommWindow: NSWindowController, NSWindowDelegate, NSTableViewDataSou
 
     private func updateTo() {
         toLabel.stringValue = "To: " + toName
-        if let m = macs.first(where: { $0.id == toID }), !m.ok { toLabel.textColor = .systemOrange } else { toLabel.textColor = .systemBlue }
+        let tm = ThemeManager.shared
+        if let m = macs.first(where: { $0.id == toID }), !m.ok { toLabel.textColor = tm.warning } else { toLabel.textColor = tm.accent }
     }
 
     func numberOfRows(in tableView: NSTableView) -> Int { return macs.count + 1 }
@@ -739,7 +803,7 @@ final class CommWindow: NSWindowController, NSWindowDelegate, NSTableViewDataSou
         }
         if pending.count > shown.count {
             let more = NSTextField(labelWithString: "and \(pending.count - shown.count) more")
-            more.textColor = .secondaryLabelColor
+            more.textColor = ThemeManager.shared.secondaryText
             pendingStack.addArrangedSubview(more)
         }
         pendingStack.isHidden = pending.isEmpty
@@ -791,13 +855,13 @@ final class CommHistoryDocument: NSView {
 
 /// A row of the Macs list: a light (answering or not) and the name.
 final class CommMacCell: NSTableCellView {
-    private let dot = NSView()
+    private let dot = CommBox()
     private let label = NSTextField(labelWithString: "")
 
     init() {
         super.init(frame: .zero)
-        dot.wantsLayer = true
-        dot.layer?.cornerRadius = 4
+        dot.radius = 4
+        dot.boxBorder = { nil }
         dot.translatesAutoresizingMaskIntoConstraints = false
         label.translatesAutoresizingMaskIntoConstraints = false
         label.lineBreakMode = .byTruncatingTail
@@ -820,7 +884,8 @@ final class CommMacCell: NSTableCellView {
     func set(name: String, ok: Bool, isAll: Bool) {
         label.stringValue = name
         label.font = isAll ? NSFont.boldSystemFont(ofSize: 13) : NSFont.systemFont(ofSize: 13)
-        label.textColor = ok || isAll ? .labelColor : .secondaryLabelColor
-        dot.layer?.backgroundColor = (isAll ? NSColor.systemBlue : ok ? NSColor.systemGreen : NSColor.gridColor).cgColor
+        let tm = ThemeManager.shared
+        label.textColor = ok || isAll ? tm.text : tm.secondaryText
+        dot.boxFill = { isAll ? ThemeManager.shared.accent : ok ? NSColor.systemGreen : ThemeManager.shared.separator }
     }
 }

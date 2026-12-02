@@ -1,5 +1,20 @@
 # Changes
 
+## 1.0.0-alpha.87 — Comm: theme colours, steady layout
+
+- Comm follows PhotoLab's theme like the other windows (appearance and colours), and again when the theme
+  changes. Messages that came in were white on white under Graphite: their boxes got their colour once,
+  when made, outside the window's dark appearance. Boxes, paths, the Macs' lights and the "[...]" box now
+  take their colours when drawn.
+- The message area no longer grows over the history: only the history grows and shrinks with the window
+  (both had the same priority, so the spare height could go to either, and moved on a resize).
+
+Test checklist (2 minutes):
+[ ] 1  Graphite theme: open Comm with incoming and outgoing messages - text readable in both, paths readable.
+[ ] 2  Switch to Light (Settings > Themes) with Comm open: the window and the history change with it.
+[ ] 3  Drop 3 paths on the line, send, resize the window taller / shorter several times: the line stays at
+       the bottom at its own height; only the history changes.
+
 ## 1.0.0-alpha.86 — stars inside PSDs show; build log names failing self-tests
 
 - Stars, colour class and label written INSIDE a PSD (its own XMP, as Photoshop and Bridge save them) now
