@@ -20,8 +20,15 @@ final class BrowserTab {
     /// ... and the stars and details known then.
     var facts: [String: PhotoFacts]?
     var factsSig = ""
+    /// alpha.82: while the tab is not shown, its folder is watched (kqueue; on a share the server pushes change
+    /// notices - SMB2 CHANGE_NOTIFY - nothing is polled). `changed`: it reported a change (or could not be
+    /// watched): the folder is read again when the tab comes back; otherwise nothing is read.
+    var watch: DispatchSourceFileSystemObject?
+    var changed = false
+    var watchToken = 0
 
-    func forgetKept() { kept = nil; keptRecursive = nil; facts = nil }
+    func stopWatch() { watchToken += 1; watch?.cancel(); watch = nil }
+    func forgetKept() { kept = nil; keptRecursive = nil; facts = nil; changed = false; stopWatch() }
 
     init(path: String) {
         self.path = path
@@ -744,6 +751,39 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
         if t.kept != nil {
             t.facts = photoFacts
             t.factsSig = photoFactsFolder
+            if t.keptRecursive == nil { startTabWatch(t) }
+        }
+    }
+
+    /// Tabs watched while not shown, per pane (each is an open folder handle - on a share, one waiting
+    /// request at the server). Beyond this a tab keeps nothing and is read normally when it comes back.
+    static let maxTabWatches = 12
+    private static let tabWatchQueue = DispatchQueue(label: "photolab.tabwatch", qos: .utility)
+
+    private func startTabWatch(_ t: BrowserTab) {
+        if tabs.filter({ $0.watch != nil }).count >= BrowserPane.maxTabWatches { t.forgetKept(); return }
+        t.changed = false
+        let token = t.watchToken
+        let p = t.path
+        BrowserPane.tabWatchQueue.async { [weak t] in
+            let fd = Darwin.open(p, O_EVTONLY)
+            if fd < 0 { DispatchQueue.main.async { if let t = t, t.watchToken == token { t.changed = true } }; return }
+            let src = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: [.write, .delete, .rename, .link],
+                                                                queue: BrowserPane.tabWatchQueue)
+            src.setEventHandler { [weak t] in
+                DispatchQueue.main.async {
+                    guard let t = t, t.watchToken == token else { return }
+                    t.changed = true
+                    t.stopWatch()                  // one notice is enough: read when the tab comes back
+                    Log.shared?.debug("Tab watch: \(p) changed while not shown")
+                }
+            }
+            src.setCancelHandler { Darwin.close(fd) }
+            src.resume()
+            DispatchQueue.main.async {
+                guard let t = t, t.watchToken == token else { src.cancel(); return }
+                t.watch = src
+            }
         }
     }
 
@@ -782,7 +822,9 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
                 }
             } else if !(isContactSheet && t.recursive) {
                 kept = k
-                check = Prefs.autoRescan ? .full : .stamp
+                // alpha.82 (user: black or white): Auto rescan reads the folder again; otherwise only when its
+                // watcher reported a change while the tab was away.
+                check = Prefs.autoRescan || t.changed ? .full : .none
             }
         }
         if kept != nil {
@@ -864,7 +906,7 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
         if tabs.count == 1 && isCombo {
             // alpha.80 (user): the combo window stays open with an empty contact sheet.
             if isEmptySheet { NSSound.beep(); return }
-            saveTabState()
+            for t in tabs { t.forgetKept() }
             tabs = [BrowserTab(path: BrowserPane.emptySheet)]
             showTab(0, select: [])
             return
@@ -875,6 +917,7 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
             return
         }
         saveTabState()
+        tabs[index].forgetKept()
         tabs.remove(at: index)
         var next = active
         if index < active { next = active - 1 } else if index == active { next = min(index, tabs.count - 1) }
@@ -1457,6 +1500,7 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
 
     /// Stop everything before the pane is removed.
     func teardown() {
+        for t in tabs { t.stopWatch() }       // alpha.82: tabs' folder watchers
         ftpBrowser?.stopRequested = true
         searchEngine?.cancel()
         if let b = ftpBrowser {

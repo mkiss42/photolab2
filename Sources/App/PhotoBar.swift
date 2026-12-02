@@ -134,7 +134,7 @@ final class PhotoBar: FillView, NSTextFieldDelegate {
         rescanButton.controlSize = .small
         rescanButton.font = NSFont.systemFont(ofSize: 11)
         rescanButton.state = Prefs.autoRescan ? .on : .off
-        rescanButton.toolTip = "On: coming back to a tab reads its whole folder again in the background. Off (less network traffic): only the folder's date is checked - files added, removed or renamed still show; a Subfolders tab is not checked. Cmd-R always reads the folder again."
+        rescanButton.toolTip = "On: coming back to a tab (or opening a folder in the combo window's tree) reads it again. Off (less network traffic): what was shown is shown again - read again only if macOS or the file server reported a change while the tab was away. Cmd-R always reads the folder again."
         rescanObserver = NotificationCenter.default.addObserver(forName: .photoLabAutoRescanChanged, object: nil, queue: .main) { [weak self] _ in
             self?.rescanButton.state = Prefs.autoRescan ? .on : .off
         }

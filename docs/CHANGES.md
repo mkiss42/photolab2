@@ -1,5 +1,30 @@
 # Changes
 
+## 1.0.0-alpha.82 — combo window stays fast on a busy share; tabs re-read only when their folder changed
+
+- Combo window getting slower and slower (user): its inspector, always shown there, looked up the folder
+  on the main thread whenever nothing was selected (every new tab, every tab switch) - on a busy share
+  the whole window waited for the server. That lookup now happens in the background. (Normal windows had
+  it too, while their Info panel was open.)
+- Combo window tree: a folder is read the first time you open it; opening it again shows what was read
+  (with Auto rescan on, it is read again each time). Right-click > Refresh reads a folder again; folders
+  PhotoLab or the lab network change are read again by themselves. (It read every folder again on every
+  open - a full listing over the share.)
+- Contact Sheet tabs you leave are watched (the same watcher as the folder you are looking at: on a share
+  the file server sends a notice when something changes in it - nothing is polled). Coming back, the tab
+  is read again only if such a notice came; otherwise nothing is read. The folder-date check of alpha.81
+  is gone (a share does not show it). If the file server sends no notices, a tab simply shows what it
+  showed until Cmd-R. Auto rescan on: read again every time, as before.
+
+Test checklist (4 minutes):
+[ ] 1  Combo window on a share: open a folder of large PSDs (Subfolders), then keep opening folders in the
+       tree and new tabs for a few minutes: opening stays as quick as at the start.
+[ ] 2  Open a tree folder, close it, open it again: instant (nothing read). Right-click > Refresh: read.
+[ ] 3  Tab A on a share folder, switch to tab B. From another Mac (or Finder) add a picture to A's folder.
+       Back to A: the picture is there (the server sent a notice) - or, if your server sends none, it
+       appears after Cmd-R. Tell me which one happened: it says whether the server's notices work.
+[ ] 4  Without changes, switching tabs back and forth reads nothing (activity light stays calm).
+
 ## 1.0.0-alpha.81 — tabs come back without reading; folder sizes on request; combo window fixes and reopening
 
 - Contact Sheet tabs (every window): coming back to a tab shows what it showed when you left it, at once,

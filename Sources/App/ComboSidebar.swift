@@ -7,9 +7,12 @@
 // Below: a tree of folders only (icon + name, alternating rows like the list). Home and every mounted
 // drive and share at the top; a folder's subfolders are listed (bulk listing, off the main thread) when
 // you open it - nothing is read for folders that stay closed, and nothing is polled.
-// alpha.81 (user: the tree flickered when opening): a folder is listed again only when you open it
-// yourself, and redrawn only when its subfolders changed. (Redrawing an open folder made AppKit report
-// it as opening again, which listed it again - an endless loop.)
+// alpha.81 (user: the tree flickered when opening): redrawn only when a folder's subfolders changed.
+// (Redrawing an open folder made AppKit report it as opening again, which listed it again - endlessly.)
+// alpha.82 (user: opening folders got slower and slower on a busy share): a folder is read the first
+// time it is opened; opening it again shows what was read (Auto rescan on: read again each time, like
+// the Contact Sheet). Right-click > Refresh reads it again; change notices (PhotoLab's own moves and
+// copies, the lab network) read the open folders they name again.
 // Double-click opens a folder in the contact sheet (a new tab); right-click > Open in Contact Sheet with
 // All Subfolders opens it with everything below it. Dragging from these trees only adds favourites:
 // they never hand folders to Finder or the panes (no accidental moves).
@@ -66,6 +69,21 @@ final class ComboSidebar: NSObject, NSOutlineViewDataSource, NSOutlineViewDelega
             self?.rebuildRoots()
             self?.checkFavorites()
         })
+        observers.append(nc.addObserver(forName: .findFoldersChanged, object: nil, queue: .main) { [weak self] n in
+            let folders = (n.userInfo?["folders"] as? [String] ?? []) + [n.userInfo?["into"] as? String].compactMap { $0 }
+            self?.foldersChanged(Set(folders))
+        })
+    }
+
+    /// Open folders named by a change notice are read again (only those; closed ones are read when opened).
+    private func foldersChanged(_ folders: Set<String>) {
+        if folders.isEmpty { return }
+        for t in [tree, favTree] {
+            for row in 0..<t.numberOfRows {
+                guard let n = t.item(atRow: row) as? Node, n.children != nil, t.isItemExpanded(n), folders.contains(n.path) else { continue }
+                list(n, in: t, openAfter: false)
+            }
+        }
     }
 
     func teardown() {
@@ -307,9 +325,9 @@ final class ComboSidebar: NSObject, NSOutlineViewDataSource, NSOutlineViewDelega
         return n.children == nil || !(n.children!.isEmpty)
     }
 
-    /// Opened again by the user: listed again (folders may have come or gone meanwhile).
+    /// Opened again by the user: listed again only with Auto rescan (else what was read is shown).
     func outlineViewItemWillExpand(_ notification: Notification) {
-        if redrawing { return }
+        if redrawing || !Prefs.autoRescan { return }
         guard let o = notification.object as? NSOutlineView, let n = notification.userInfo?["NSObject"] as? Node,
             n.children != nil else { return }
         list(n, in: o, openAfter: false)
@@ -389,6 +407,20 @@ final class ComboSidebar: NSObject, NSOutlineViewDataSource, NSOutlineViewDelega
             add("Remove from Favorites", #selector(removeFavoriteItem(_:)), n.path)
         } else {
             add("Add to Favorites", #selector(addFavoriteItem(_:)), n.path)
+        }
+        if !n.dead && n.children != nil {
+            menu.addItem(NSMenuItem.separator())
+            add("Refresh", #selector(refreshItem(_:)), n.path)
+        }
+    }
+
+    /// alpha.82: read this folder's subfolders again.
+    @objc private func refreshItem(_ sender: NSMenuItem) {
+        guard let p = sender.representedObject as? String else { return }
+        for t in [tree, favTree] {
+            for row in 0..<t.numberOfRows {
+                if let n = t.item(atRow: row) as? Node, n.path == p, n.children != nil { list(n, in: t, openAfter: t.isItemExpanded(n)) }
+            }
         }
     }
 

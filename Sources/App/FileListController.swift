@@ -523,9 +523,10 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
     private var pendingSelect: [String] = []
 
     /// alpha.81 (user: coming back to a tab read the folder again): `kept` is what the tab showed when it
-    /// was left - shown at once, nothing read; then `check` says how it is checked: .stamp = only the
-    /// folder's own date (one request; files added, removed or renamed change it), .full = the whole folder
-    /// read again in the background (Auto rescan), .none = not at all (Cmd-R does it).
+    /// was left - shown at once, nothing read; then `check`: .full = the whole folder read again in the
+    /// background (Auto rescan, or its watcher reported a change while the tab was away), .none = not at all
+    /// (Cmd-R does it). alpha.82: the folder-date check is gone - SMB clients don't see a share folder's
+    /// date change (user).
     func load(_ newPath: String, selectPaths: [String], showHidden: Bool, kept: KeptListing? = nil, check: KeptCheck = .full) {
         if newPath != path { wantSelected = []; pendingSelect = [] }
         // alpha.80 (P13): the combo window's empty contact sheet - nothing to read or watch.
@@ -593,7 +594,6 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
                     switch check {
                     case .none: break
                     case .full: me.revalidate(newPath, cached: k.result, token: myToken, includeHidden: showHidden, sort: sort, wantAdded: wantAdded)
-                    case .stamp: me.checkStamp(newPath, kept: k, token: myToken, includeHidden: showHidden, sort: sort, wantAdded: wantAdded)
                     }
                 }
                 return
@@ -652,25 +652,6 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
         var r = result
         r.entries = rootEntries          // as shown now (items moved away already left)
         return KeptListing(path: path, result: r, stamp: folderStamp)
-    }
-
-    /// alpha.81: a tab came back - one request for the folder's own date; the folder is read again only
-    /// when it changed (or its date was not known).
-    private func checkStamp(_ p: String, kept: KeptListing, token myToken: Int, includeHidden: Bool, sort: SortSpec, wantAdded: Bool) {
-        DispatchQueue.global(qos: .utility).async { [weak self] in
-            guard let me = self, me.currentToken.value == myToken else { return }
-            var e: Int32 = 0
-            let now = Sys.statInfo(p, &e)
-            if let old = kept.stamp, let n = now, n.modified == old.modified, n.inode == old.inode {
-                Log.shared?.debug("Tab check of \(p): folder date unchanged - not read again")
-                return
-            }
-            Log.shared?.info("Tab check of \(p): the folder changed - read again")
-            DispatchQueue.main.async {
-                guard me.token == myToken else { return }
-                me.revalidate(p, cached: kept.result, token: myToken, includeHidden: includeHidden, sort: sort, wantAdded: wantAdded)
-            }
-        }
     }
 
     private func finishLoad(_ newPath: String, r: FolderReadResult, nodes: [FileNode], ms: Int, samePath: Bool,
@@ -1843,8 +1824,8 @@ struct KeptListing {
 
 /// How a kept listing is checked when its tab comes back.
 enum KeptCheck: CustomStringConvertible {
-    case none, stamp, full
-    var description: String { switch self { case .none: return "none"; case .stamp: return "folder date"; case .full: return "full read" } }
+    case none, full
+    var description: String { switch self { case .none: return "none (unchanged)"; case .full: return "full read" } }
 }
 
 /// alpha.80: the empty contact sheet of a combo window (BrowserPane.emptySheet): lists nothing.

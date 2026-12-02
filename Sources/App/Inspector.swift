@@ -183,14 +183,23 @@ final class InspectorController: NSObject, NSTextViewDelegate {
             showOne(e, gen: gen)
             return
         }
-        // Nothing selected: describe the folder being shown.
-        var err: Int32 = 0
-        if let e = FileEntry.make(path: folder, err: &err) {
-            showOne(e, gen: gen)
-        } else {
-            sections = [MetaSection("Folder", [("Path", folder), ("Can't read", "\(Sys.errorText(err)) (code \(err))")])]
-            image = nil
-            render()
+        // Nothing selected: describe the folder being shown. alpha.82 (user: the combo window, whose inspector
+        // is always shown, got slower and slower on a busy share): the folder is looked up off the main thread.
+        let flag = latest
+        work.async { [weak self] in
+            if flag.value != gen { return }
+            var err: Int32 = 0
+            let e = FileEntry.make(path: folder, err: &err)
+            DispatchQueue.main.async {
+                guard let s = self, s.generation == gen else { return }
+                if let e = e {
+                    s.showOne(e, gen: gen)
+                } else {
+                    s.sections = [MetaSection("Folder", [("Path", folder), ("Can't read", "\(Sys.errorText(err)) (code \(err))")])]
+                    s.image = nil
+                    s.render()
+                }
+            }
         }
     }
 
