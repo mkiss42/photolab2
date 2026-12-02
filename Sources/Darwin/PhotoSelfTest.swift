@@ -841,7 +841,7 @@ final class PhotoSelfTest {
                 && sec.contains { $0.0 == "Dimensions" && $0.1 == "2000 x 1500 pixels" } && bigRead >= 0 && bigRead < 512 << 10
                 && PSDStandIn.header(bigPSD) == PSDStandIn.Header(version: 1, channels: 3, height: 1500, width: 2000, depth: 8, mode: 3),
               "readable \(nat.readable) \(nat.facts.width)x\(nat.facts.height) rating \(nat.facts.rating ?? -9) label \(nat.facts.label ?? "-") read \(bigRead / 1024) KB"
-                + " xmpData \(ImageMeta.photoshopXMPData(bigPSDPath)?.count ?? -1) cgMeta \(ImageMeta.photoshopXMP(bigPSDPath) != nil) fields \(String(describing: ImageMeta.photoshopFields(bigPSDPath)))")
+                + " xmpData \(ImageMeta.photoshopXMPData(bigPath)?.count ?? -1) cgMeta \(ImageMeta.photoshopXMP(bigPath) != nil) fields \(String(describing: ImageMeta.photoshopFields(bigPath)))")
         // The file changes: a new reader (its old bytes are never shown).
         nef.append(Data(count: 10))
         FileReads.forget([nefPath])
