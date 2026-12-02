@@ -24,7 +24,8 @@ button,input,select,textarea{font:inherit;color:inherit}
 .brand{display:flex;align-items:center}
 .brand h1{margin:0;font-size:20px;font-weight:600;letter-spacing:.2px}
 .brand small{color:var(--muted);font-size:13px}
-.tabs{display:flex;margin:0 auto 0 36px;background:var(--panel);border:1px solid var(--line);border-radius:9px;padding:3px}
+#purgeBtn{margin:0 auto 0 10px}
+.tabs{display:flex;margin:0 0 0 36px;background:var(--panel);border:1px solid var(--line);border-radius:9px;padding:3px}
 .tabs button{border:0;background:transparent;padding:6px 16px;border-radius:7px;cursor:pointer;color:var(--muted)}
 .tabs button.on{background:var(--panel2);color:var(--ink);box-shadow:inset 0 0 0 1px #34557a}
 .state{display:flex;align-items:center;color:var(--muted);font-size:14px;max-width:340px}
@@ -274,6 +275,7 @@ input.bad{border-color:var(--red)}
     <button data-tab="seq" role="tab">Editing</button>
     <button data-tab="settings" role="tab">Settings</button>
   </nav>
+  <button class="btn small danger" id="purgeBtn" title="Clears BinderDrop's memory (pages, binders, thumbnails, the activity log). Settings and the files in your output folder stay.">Start fresh…</button>
   <div class="state" id="state"><span class="dot"></span><span id="stateText">Not watching</span></div>
   <button class="btn primary" id="startBtn">Start watching</button>
   <button class="btn ghost" id="quitBtn" title="Stops watching and closes BinderDrop">Quit</button>
@@ -481,11 +483,6 @@ input.bad{border-color:var(--red)}
       </div>
     </div>
 
-    <div class="box">
-      <h2>Start fresh</h2>
-      <p class="hint" style="margin:0 0 10px">Clears BinderDrop's memory: the Pages list, the current and earlier binders, the pages in Editing, 4-up/3-up pages, all thumbnails and the activity log. Your settings stay, and the PDFs and InDesign files in your output folder are left exactly where they are.</p>
-      <button class="btn danger" id="purgeBtn">Start fresh…</button>
-    </div>
   </div>
   <div class="savebar" id="saveBar">
     <span id="saveState" class="muted">All settings saved</span>
@@ -503,7 +500,7 @@ input.bad{border-color:var(--red)}
 <div class="quit-screen" id="quitScreen"><div><h1 style="font-weight:600">BinderDrop has quit</h1><p style="color:var(--muted)">You can close this window. Open the app again to resume watching.</p></div></div>
 
 <script>
-var UI_VERSION="1.4.3";      // must match the service; a mismatch means an old copy is still running
+var UI_VERSION="1.4.4";      // must match the service; a mismatch means an old copy is still running
 var S = null, selected = {}, lastRender = "", TAB = "pages", opBusy = false;
 function $(id){return document.getElementById(id)}
 // Inside BinderDrop's own window the page can ask the window for native pickers and tell it to quit.
@@ -630,15 +627,14 @@ function renderBinder(){
     if(cur.pending) meta+=" · "+cur.pending+" waiting to go in";
     $("bMeta").textContent=meta; $("bMeta").className=cls;
     var dis=opBusy?" disabled":"";
+    // alpha.73 (user): Open for Editing, Make combined PDF and Close Binder live in the Editing tab only;
+    // Pages is for the input and the listing.
     if(cur.status==="editing"){
-      acts='<button class="btn primary" data-op="resume"'+dis+'>Resume Building</button><button class="btn" data-op="close"'+dis+'>Close Binder</button>';
+      acts='<button class="btn primary" data-op="resume"'+dis+'>Resume Building</button>';
       strip="Save and close the binder in InDesign: BinderDrop notices, makes the pages you changed again and carries on by itself (or click Resume Building). New photos still get their PDFs now and go into the binder then.";
     } else {
-      acts='<button class="btn" data-op="edit"'+dis+(cur.exists?'':' disabled title="No pages yet"')+'>Open for Editing</button>'+
-        (cur.pending?'<button class="btn" data-op="update"'+dis+'>Update binder</button>':'')+
-        '<button class="btn ghost" data-op="combined"'+dis+(cur.exists?'':' disabled')+'>Make combined PDF</button>'+
-        (cur.combined?'<button class="btn ghost" data-open="'+esc(cur.combined)+'">Open combined PDF</button>':'')+
-        '<button class="btn" data-op="close"'+dis+'>Close Binder</button>';
+      acts=(cur.pending?'<button class="btn" data-op="update"'+dis+'>Update binder</button>':'')+
+        (cur.combined?'<button class="btn ghost" data-open="'+esc(cur.combined)+'">Open combined PDF</button>':'');
       if(cur.error){strip=cur.error;stripErr=true}
     }
     acts='<button class="btn ghost" data-reveal="'+esc(cur.indd)+'" title="Show the .indd in Finder"'+(cur.exists?'':' disabled')+'>Show in Finder</button>'+acts;
@@ -866,9 +862,14 @@ function renderSeqBar(){
   if(document.activeElement!==$("thumbSize")) $("thumbSize").value=S.settings.thumb_size||200;
   var b=seqBinder(), dis=opBusy?" disabled":"", eh="";
   if(b && b.status==="editing")
-    eh='<button class="btn primary" data-op="resume" data-bid="'+esc(b.id)+'"'+dis+'>Resume Building</button>';
+    eh='<button class="btn primary" data-op="resume" data-bid="'+esc(b.id)+'"'+dis+'>Resume Building</button>'+
+       '<button class="btn" data-op="close" data-bid="'+esc(b.id)+'"'+dis+'>Close Binder</button>';
   else if(b && b.status==="open")
-    eh='<button class="btn" id="seqEditBtn"'+dis+(b.exists?'':' disabled title="No pages yet"')+'>Open for Editing</button>';
+    eh='<button class="btn" id="seqEditBtn"'+dis+(b.exists?'':' disabled title="No pages yet"')+'>Open for Editing</button>'+
+       '<button class="btn ghost" data-op="combined" data-bid="'+esc(b.id)+'"'+dis+(b.exists?'':' disabled')+'>Make combined PDF</button>'+
+       '<button class="btn" data-op="close" data-bid="'+esc(b.id)+'"'+dis+'>Close Binder</button>';
+  else if(b && b.status==="closed")
+    eh='<button class="btn ghost" data-op="combined" data-bid="'+esc(b.id)+'"'+dis+(b.exists?'':' disabled')+'>Make combined PDF</button>';
   if($("seqEdit").innerHTML!==eh) $("seqEdit").innerHTML=eh;
   if(SEQ.lockedShown!==undefined && SEQ.lockedShown!==seqLocked()) renderGrid();   // opened / resumed: redraw
 }
@@ -1243,6 +1244,10 @@ document.addEventListener("click",function(e){
   } else if(t.getAttribute("data-op")){
     var op=t.getAttribute("data-op"), holder=t.closest("[data-b]"), bid=t.getAttribute("data-bid")||(holder?holder.getAttribute("data-b"):S.current_binder), b=binderById(bid);
     if(!b) return;
+    if(TAB==="seq" && SEQ.dirty && (op==="close"||op==="combined")){
+      applyOrder().then(function(ok){ if(!ok) return; if(op==="close") closeBinder(b); else binderOp(op,{binder:b.id}); });
+      return;
+    }
     if(op==="close") closeBinder(b);
     else if(op==="edit") modal({title:"Open "+b.name+" for editing?",text:"BinderDrop hands the binder to you in InDesign. Rearrange, add or delete pages, then save and close it there and click Resume Building. New photos keep getting their PDFs meanwhile.",buttons:[CANCEL,{label:"Open for Editing",value:true,primary:true}]}).then(function(ok){if(ok)binderOp("edit",{binder:b.id,page:firstSelPage(b.id)})});
     else binderOp(op,{binder:b.id});

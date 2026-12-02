@@ -270,8 +270,14 @@ struct MetaChange: Equatable {
     var set: [MetaField: String] = [:]
     /// Keywords added to those already there (not replacing them).
     var addKeywords: [String] = []
+    /// alpha.73 (Rotate Left / Right, as Photo Mechanic): the orientation tag 1-8 to write (EXIF inside JPEG /
+    /// TIFF, XMP tiff:Orientation in sidecars and inside RAWs); nil leaves it.
+    var orientation: Int? = nil
+    /// alpha.73: quarter turns clockwise (-1 = left) from each picture's own orientation; writeMetadata reads
+    /// that orientation and turns this into `orientation`.
+    var rotate: Int? = nil
 
-    var isEmpty: Bool { return rating == nil && colorClass == nil && set.isEmpty && addKeywords.isEmpty }
+    var isEmpty: Bool { return rating == nil && colorClass == nil && set.isEmpty && addKeywords.isEmpty && orientation == nil && (rotate ?? 0) % 4 == 0 }
 
     /// 0.18.10: this change followed by `later` (for changes queued in the background: one write).
     func then(_ later: MetaChange) -> MetaChange {
@@ -281,6 +287,10 @@ struct MetaChange: Equatable {
         for (k, v) in later.set { m.set[k] = v }
         if later.set[.keywords] != nil { m.addKeywords = [] }
         for k in later.addKeywords where !m.addKeywords.contains(k) { m.addKeywords.append(k) }
+        if let o = later.orientation { m.orientation = o; m.rotate = nil }
+        if let r = later.rotate {
+            if let o = m.orientation { m.orientation = MetaPlan.rotated(o, r) } else { m.rotate = (m.rotate ?? 0) + r }
+        }
         return m
     }
 
@@ -298,6 +308,7 @@ struct MetaChange: Equatable {
 
     static func == (a: MetaChange, b: MetaChange) -> Bool {
         return a.rating == b.rating && a.colorClass == b.colorClass && a.set == b.set && a.addKeywords == b.addKeywords
+            && a.orientation == b.orientation && a.rotate == b.rotate
     }
 
     var describe: String {
@@ -306,6 +317,8 @@ struct MetaChange: Equatable {
         if let c = colorClass { parts.append(c == 0 ? "colour class removed" : "colour class \(c)") }
         for f in MetaField.all where set[f] != nil { parts.append(set[f]!.isEmpty ? "\(f.label) cleared" : "\(f.label) set") }
         if !addKeywords.isEmpty { parts.append("keywords added: \(addKeywords.joined(separator: ", "))") }
+        if let o = orientation { parts.append("orientation \(o)") }
+        if let r = rotate, r % 4 != 0 { parts.append("rotated \(r > 0 ? "right" : "left")") }
         return parts.isEmpty ? "nothing" : parts.joined(separator: "; ")
     }
 }
@@ -410,6 +423,7 @@ enum MetaPlan {
         var full = MetaChange()
         full.rating = c.rating ?? currentRating(in: rec)
         full.colorClass = c.colorClass ?? currentColorClass(in: rec)
+        full.orientation = c.orientation
         for f in MetaField.all { full.set[f] = c.set[f] ?? current(f, in: rec) }
         if !c.addKeywords.isEmpty {
             var kw = listValues(full.set[.keywords] ?? "")
@@ -558,6 +572,10 @@ enum MetaPlan {
             // PhotoLab: ColorClass is the master; xmp:Label follows it (Bridge, Lightroom).
             a.append("-XMP-xmp:Label=" + (MetaPlan.labelName(cc) ?? ""))
         }
+        if let o = c.orientation, o >= 1 && o <= 8 {
+            if xmp { a.append("-XMP-tiff:Orientation#=\(o)") }
+            if case .embedded = t.kind { a.append("-EXIF:Orientation#=\(o)") }      // JPEG / TIFF / PSD: the EXIF one too
+        }
         for f in MetaField.all {
             guard let v = c.set[f] else { continue }
             var tags: [String] = xmp ? [f.xmp] : []
@@ -587,7 +605,7 @@ enum MetaPlan {
     static func readTags(for t: MetaTarget) -> [String] {
         var iptc = false
         if case .embedded(let i) = t.kind { iptc = i }
-        var tags = ["-XMP-xmp:Rating", "-XMP-photomech:ColorClass", "-XMP-xmp:Label"]
+        var tags = ["-XMP-xmp:Rating", "-XMP-photomech:ColorClass", "-XMP-xmp:Label", "-XMP-tiff:Orientation#", "-EXIF:Orientation#"]
         for f in MetaField.all {
             tags.append("-" + f.xmp)
             if iptc, let i = f.iptc { tags.append("-" + i) }
@@ -633,6 +651,29 @@ enum MetaPlan {
         return g.count <= n && g.count >= n - 3 && Array(w.prefix(g.count)) == g
     }
 
+    /// alpha.73: an orientation value read with "#" (a number 1-8); 0 = none / not a number.
+    static func currentOrientation(_ any: Any?) -> Int {
+        guard let s = values(any).first, let n = Int(s.trimmingCharacters(in: .whitespaces)), n >= 1 && n <= 8 else { return 0 }
+        return n
+    }
+    /// A picture's orientation as Photo Mechanic shows it: the XMP one (a sidecar's, or inside), else the EXIF
+    /// one, else 1 (upright).
+    static func orientation(in rec: [String: Any]) -> Int {
+        let x = currentOrientation(rec["XMP-tiff:Orientation"])
+        if x != 0 { return x }
+        let e = currentOrientation(rec["IFD0:Orientation"])
+        return e != 0 ? e : 1
+    }
+    /// Orientation `o` turned `quarterTurns` x 90 degrees clockwise (negative: anticlockwise). Upright:
+    /// 1 -> 6 -> 3 -> 8 -> 1; mirrored: 2 -> 7 -> 4 -> 5 -> 2.
+    static func rotated(_ o: Int, _ quarterTurns: Int) -> Int {
+        let plain = [1, 6, 3, 8], mirrored = [2, 7, 4, 5]
+        let cycle = mirrored.contains(o) ? mirrored : plain
+        let i = cycle.index(of: o) ?? 0
+        let n = ((i + quarterTurns) % 4 + 4) % 4
+        return cycle[n]
+    }
+
     static func currentRating(in rec: [String: Any]) -> Int {
         return Int(values(rec["XMP-xmp:Rating"]).first ?? "") ?? 0
     }
@@ -670,6 +711,12 @@ enum MetaPlan {
             let got = currentColorClass(in: rec)
             if got != max(0, min(8, cc)) { return "colour class is \(got), expected \(cc)" }
         }
+        if let o = c.orientation {
+            if xmp, currentOrientation(rec["XMP-tiff:Orientation"]) != o { return "orientation (XMP) is \(values(rec["XMP-tiff:Orientation"]).first ?? "none"), expected \(o)" }
+            if case .embedded = t.kind, currentOrientation(rec["IFD0:Orientation"]) != o {
+                return "orientation (EXIF) is \(values(rec["IFD0:Orientation"]).first ?? "none"), expected \(o)"
+            }
+        }
         // IPTC checked inside JPEG/TIFF; inside a RAW only XMP (not every RAW type holds IPTC).
         var iptc = false
         if case .embedded = t.kind { iptc = places(for: t).iptc }
@@ -705,6 +752,7 @@ enum MetaPlan {
         var u = MetaChange()
         if c.rating != nil { u.rating = currentRating(in: rec) }
         if c.colorClass != nil { u.colorClass = currentColorClass(in: rec) }
+        if c.orientation != nil { u.orientation = orientation(in: rec) }
         for f in MetaField.all where c.set[f] != nil { u.set[f] = current(f, in: rec) }
         if !c.addKeywords.isEmpty {
             u.set[.keywords] = current(.keywords, in: rec)

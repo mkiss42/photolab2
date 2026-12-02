@@ -52,6 +52,10 @@ extension BrowserPane {
     /// alpha.67: after a rename - the contact sheet shows the new names (and keeps the pictures) at once,
     /// only for the renamed items; then the folder is read again as before.
     func afterRename(_ pairs: [(from: String, to: String)], select: [String]) {
+        // alpha.73 (user: the details under renamed thumbnails still needed a refresh): the contact sheet's
+        // own copy of the details is keyed by path and is not read again for a rename (same folder, same
+        // count), so it follows the new names here.
+        for p in pairs { if let f = photoFacts[p.from] { photoFacts[p.to] = f } }
         grid.renamed(pairs)
         refreshList(select: select)
     }
@@ -407,6 +411,7 @@ extension BrowserPane {
             list.carryExpansion(from: e.path, to: newPath)
             if list.resultsMode {
                 list.updateResult(e.path, to: newPath)
+                if let f = photoFacts[e.path] { photoFacts[newPath] = f }
                 grid.renamed([(from: e.path, to: newPath)])
             } else {
                 afterRename([(from: e.path, to: newPath)], select: [newPath])
@@ -432,31 +437,47 @@ extension BrowserPane {
         }
     }
 
-    /// alpha.71 (user): right-click a folder > New Folder Inside...: a named folder inside it. Made off the
-    /// main thread (the folder may be on a share); the window then shows it inside, selected.
+    /// alpha.71 / alpha.73 (user): right-click a folder > New Folder Inside. List view: an "untitled folder"
+    /// is made inside it, the folder's row opens in place (the list stays where it is) and the new folder's
+    /// name is edited in place, as with New Folder. The Contact Sheet can't show it inside its folder, so
+    /// there the name is asked for. Made off the main thread (the folder may be on a share).
     @objc func newFolderInside(_ sender: Any?) {
         guard let f = selection.first, selection.count == 1, isPlainFolder(f) else { NSSound.beep(); return }
-        let a = ThemedAlert()
-        a.messageText = "New folder inside \u{201C}\(Paths.lastComponent(f.path))\u{201D}"
-        let field = NSTextField(string: "untitled folder")
-        field.frame = NSRect(x: 0, y: 0, width: 300, height: 22)
-        a.accessoryView = field
-        _ = a.addButton(withTitle: "Create")
-        _ = a.addButton(withTitle: "Cancel")
-        a.window.initialFirstResponder = field
-        guard a.runModal() == .alertFirstButtonReturn else { return }
-        let name = field.stringValue.trimmingCharacters(in: .whitespaces)
-        if name.isEmpty { return }
-        if let why = FileOperations.nameProblem(name) { showMessage("\u{201C}\(name)\u{201D} can\u{2019}t be used", why); return }
         let dir = f.path
+        var name: String? = nil
+        if viewMode != "list" {
+            let a = ThemedAlert()
+            a.messageText = "New folder inside \u{201C}\(Paths.lastComponent(dir))\u{201D}"
+            let field = NSTextField(string: "untitled folder")
+            field.frame = NSRect(x: 0, y: 0, width: 300, height: 22)
+            a.accessoryView = field
+            _ = a.addButton(withTitle: "Create")
+            _ = a.addButton(withTitle: "Cancel")
+            a.window.initialFirstResponder = field
+            guard a.runModal() == .alertFirstButtonReturn else { return }
+            let n = field.stringValue.trimmingCharacters(in: .whitespaces)
+            if n.isEmpty { return }
+            if let why = FileOperations.nameProblem(n) { showMessage("\u{201C}\(n)\u{201D} can\u{2019}t be used", why); return }
+            name = n
+        }
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             do {
-                let (p, rec) = try App.ops.createFolder(in: dir, name: name)
+                let made: (String, UndoRecord)
+                if let n = name { made = try App.ops.createFolder(in: dir, name: n) } else { made = try App.ops.createFolder(in: dir) }
+                let (p, rec) = made
                 DispatchQueue.main.async {
                     guard let s = self else { return }
                     s.registerUndo(rec)
                     App.log.info("NEW FOLDER inside a folder")
-                    if s.list.resultsMode { s.refreshList(select: [dir]) } else { s.navigate(to: dir, select: [Paths.lastComponent(p)]) }
+                    if s.viewMode == "list" && !s.list.resultsMode {
+                        s.list.revealNewChild(p, in: dir) { entry in
+                            guard let e = entry else { return }
+                            s.list.select(paths: [p], scroll: true)
+                            s.beginInlineRename(e)
+                        }
+                    } else {
+                        s.refreshList(select: s.list.selectedPaths())
+                    }
                 }
             } catch {
                 DispatchQueue.main.async { self?.showFailure("New folder failed", error) }
@@ -950,6 +971,13 @@ extension BrowserPane {
     }
 
     @objc func getInfo(_ sender: Any?) {
+        // alpha.73 (user): the Cmd-I key in the Contact Sheet opens the Metadata Template (the menu item still
+        // opens Get Info there).
+        if viewMode == "photo", let ev = NSApp.currentEvent, ev.type == .keyDown,
+            ev.charactersIgnoringModifiers?.lowercased() == "i", ev.modifierFlags.intersection([.command, .shift, .option, .control]) == .command {
+            metadataTemplate(sender)
+            return
+        }
         let sel = selection
         var targets: [FileEntry] = sel
         if targets.isEmpty {
@@ -1201,8 +1229,15 @@ extension BrowserPane {
             m.addItem(menuItem("Open in New Window", #selector(openSelectedInNewWindow(_:))))
         }
         // alpha.71 (user): a new folder inside the folder right-clicked
+        // alpha.73: Rotate Left / Right for pictures in the Contact Sheet (Cmd-[ / Cmd-] there).
+        if viewMode == "photo", sel.contains(where: { $0.kind == .file && PhotoFormats.isImage($0.name) && !PhotoFormats.isSidecar($0.name) }) {
+            let l = menuItem("Rotate Left", #selector(rotateLeft(_:))); l.keyEquivalent = "["; l.keyEquivalentModifierMask = .command
+            let r = menuItem("Rotate Right", #selector(rotateRight(_:))); r.keyEquivalent = "]"; r.keyEquivalentModifierMask = .command
+            m.addItem(l); m.addItem(r)
+            m.addItem(NSMenuItem.separator())
+        }
         if let f = one, isPlainFolder(f), ftpBrowser == nil {
-            m.addItem(menuItem("New Folder Inside\u{2026}", #selector(newFolderInside(_:))))
+            m.addItem(menuItem("New Folder Inside", #selector(newFolderInside(_:))))
         }
         if let first = sel.first, !isPlainFolder(first) {
             let sub = NSMenu()

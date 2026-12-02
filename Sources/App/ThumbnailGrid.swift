@@ -111,6 +111,7 @@ final class ThumbnailGrid: NSView {
             let nk = p.to + String(k.dropFirst(p.from.count))
             cache.setObject(img, forKey: NSString(string: nk))
             latestKey[p.to] = nk
+            if let n = turns[p.from] { turns[p.to] = n }
         }
     }
 
@@ -350,8 +351,20 @@ final class ThumbnailGrid: NSView {
     }
 
     private func key(_ e: FileEntry) -> String {
-        return "\(e.path)|\(e.size)|\(e.modified)|\(pixelBucket)"
+        let t = ThumbnailGrid.turns[e.path].map { "|t\($0)" } ?? ""
+        return "\(e.path)|\(e.size)|\(e.modified)|\(pixelBucket)\(t)"
     }
+
+    /// alpha.73: pictures turned (Rotate Left / Right) since launch - part of their thumbnails' memory key, so
+    /// the turned picture is made again even when its file's size and date did not change (main thread).
+    private static var turns: [String: Int] = [:]
+    static func turned(_ path: String) {
+        turns[path, default: 0] += 1
+        if let k = latestKey[path] { cache.removeObject(forKey: NSString(string: k)) }
+        latestKey[path] = nil
+        NotificationCenter.default.post(name: ThumbnailGrid.turnedNote, object: path)
+    }
+    static let turnedNote = Notification.Name("PhotoLabPictureTurned")
 
     /// 0.17.4: Glass behind the thumbnails - the background is left see-through.
     var glassBehind = false
@@ -1165,6 +1178,13 @@ final class ThumbnailGrid: NSView {
     /// it, so Cmd-1/2/3 change views everywhere else).
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         if window?.firstResponder === self, photoDigit(event) { return true }
+        // alpha.73 (user): Cmd-[ / Cmd-] turn the selected pictures left / right in the Contact Sheet (before
+        // the Go menu sees them; in list view they stay Back / Forward).
+        if window?.firstResponder === self, photoMode, !selectedPaths.isEmpty, let rot = onRotate,
+            event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command {
+            if event.keyCode == 33 { rot(-1); return true }        // [
+            if event.keyCode == 30 { rot(1); return true }         // ]
+        }
         return super.performKeyEquivalent(with: event)
     }
 
@@ -1201,6 +1221,9 @@ final class ThumbnailGrid: NSView {
 
     /// alpha.28: the names in the folders shown (from the pane's listing in memory), for a drag.
     var onFolderNames: (() -> [String: [String]])?
+
+    /// alpha.73: Rotate Left (-1) / Right (1) for the selected pictures.
+    var onRotate: ((Int) -> Void)?
 
     /// 0.18.15: the I key opens Edit Metadata for the selected pictures.
     var onKeyI: (() -> Bool)?

@@ -196,7 +196,8 @@ enum ImageMeta {
         // Embedded JPEGs: RAW (camera preview), camera JPEG (EXIF/MPF, thumbnails only), PSD/TIFF.
         let isJPEG = PhotoFormats.jpeg.contains(ext)
         if let r = reader, PhotoFormats.isRaw(path) || layered || (isJPEG && maxPixels <= 640) {
-            let e = CameraPreviews.thumbnail(r, ext: ext, maxPixels: maxPixels)
+            let e = CameraPreviews.thumbnail(r, ext: ext, maxPixels: maxPixels,
+                                             orientation: PhotoFormats.isRaw(path) ? XMPOrientation.ofSidecar(for: path) : nil)
             if let img = e.image {
                 if PhotoFormats.isRaw(path) { return (img, "embedded camera preview") }
                 // Not a RAW: only when it is big enough (else the picture itself is decoded).

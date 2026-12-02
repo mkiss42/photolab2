@@ -505,6 +505,23 @@ final class PhotoSelfTest {
                     && PSDImageCheck.samePicture(psdData, pnow) == true && pnow != psdData
                     && ((try? Data(contentsOf: URL(fileURLWithPath: psb))) ?? Data()) == psbData,
                   pw.summaryLines.joined(separator: " | ") + " \(pback)", safety: true)
+            // alpha.73: Rotate Right then Left - the orientation is written (EXIF + XMP inside the JPEG), the
+            // picture data stays bit-for-bit the same, and Left brings it back.
+            let oTags = ["-XMP-tiff:Orientation#", "-EXIF:Orientation#"]
+            let o0 = MetaPlan.orientation(in: tool.read(oTags, files: [rate])[rate] ?? [:])
+            var rc = MetaChange(); rc.rotate = 1
+            let rw = ops.writeMetadata([rate], change: rc)
+            let o1rec = tool.read(oTags, files: [rate])[rate] ?? [:]
+            var lc = MetaChange(); lc.rotate = -1
+            let lw = ops.writeMetadata([rate], change: lc)
+            let o2 = MetaPlan.orientation(in: tool.read(oTags, files: [rate])[rate] ?? [:])
+            check("T-PHOTO-92", "Rotate Right writes the next orientation (EXIF and XMP), Rotate Left turns it back; the picture data is unchanged",
+                  rw.done.count == 1 && lw.done.count == 1 && MetaPlan.currentOrientation(o1rec["IFD0:Orientation"]) == MetaPlan.rotated(o0, 1)
+                    && MetaPlan.currentOrientation(o1rec["XMP-tiff:Orientation"]) == MetaPlan.rotated(o0, 1) && o2 == o0
+                    && MetaPlan.rotated(1, 1) == 6 && MetaPlan.rotated(6, -1) == 1 && MetaPlan.rotated(8, 1) == 1 && MetaPlan.rotated(2, 1) == 7
+                    && XMPOrientation.read("<x tiff:Orientation=\"8\"/>") == 8 && XMPOrientation.read("<tiff:Orientation>3</tiff:Orientation>") == 3
+                    && tool.imageHashes([rate])[rate] == hashBefore,
+                  "\(o0) \(o1rec) \(o2) " + (rw.summaryLines + lw.summaryLines).joined(separator: " | "), safety: true)
             check("T-PHOTO-27", "Finder tag kept", platform.tagNames(rate).contains("Red"), "\(platform.tagNames(rate))")
             // 0.18: the RAW's own IPTC/XMP is written (not its picture data); no new sidecar; the previous
             // version kept (in the test's own Trash folder, as it would be in yours).

@@ -5,7 +5,7 @@ import AppKit
 import CoreServices
 
 enum App {
-    static let version = "1.0.0-alpha.72"   // must match VERSION (the build checks: E-BUILD-14)
+    static let version = "1.0.0-alpha.73"   // must match VERSION (the build checks: E-BUILD-14)
     static var files: AppFiles!
     static var log: Log!
     static var ops: FileOperations!
@@ -86,6 +86,15 @@ enum App {
             App.thumbs?.restamp(path: path, keys: [256, 512, 768, 1024].map { path + "|\($0)" }, from: old, to: new)
             App.previews?.restamp(path: path, keys: [path], from: old, to: new)
             LabNetwork.shared.noteRewritten(path, old: old, new: new)      // alpha.58: the other Macs too
+        }
+        // alpha.73: a turned picture's thumbnails are made again (saved ones removed, shown ones replaced).
+        FileOperations.pictureTurned = { img in
+            var e: Int32 = 0
+            if let st = Sys.lstatInfo(img, &e) {
+                App.thumbs?.forget(keys: [256, 512, 768, 1024].map { img + "|\($0)" }, size: st.size, modified: st.modified)
+                App.previews?.forget(keys: [img], size: st.size, modified: st.modified)
+            }
+            DispatchQueue.main.async { ThumbnailGrid.turned(img) }
         }
         BulkLister.install()   // fast folder listing (getattrlistbulk); readdir + lstat if it can't be used
         indexes = IndexStore(files: files, folder: Paths.join(files.supportDir, "Indexes"))

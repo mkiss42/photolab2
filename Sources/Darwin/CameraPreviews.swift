@@ -20,7 +20,9 @@ enum CameraPreviews {
 
     /// Thumbnail (long side <= maxPixels) from the best embedded JPEG, or nil with the reason
     /// (for the Short Report: which files need which method).
-    static func thumbnail(_ r: BlockReader, ext: String, maxPixels: Int, minSide: Int? = nil, cheapLimit: Int = .max) -> (image: CGImage?, miss: String) {
+    /// `orientation` (alpha.73): the picture's orientation from elsewhere (a RAW's sidecar, as Photo Mechanic's
+    /// Rotate writes it), used instead of the one inside the file.
+    static func thumbnail(_ r: BlockReader, ext: String, maxPixels: Int, minSide: Int? = nil, cheapLimit: Int = .max, orientation given: Int? = nil) -> (image: CGImage?, miss: String) {
         let minSide = minSide ?? maxPixels
         guard let head = r.read(0, 64), head.count >= 16 else { return (nil, "short-file") }
         var cands: [Candidate] = []
@@ -63,6 +65,7 @@ enum CameraPreviews {
         // Embedded previews rarely carry their own orientation; the container's applies then.
         let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any]
         let own = (props?[kCGImagePropertyOrientation] as? Int) ?? 1
+        if let g = given, g >= 1 && g <= 8 { orientation = g }
         return (own == 1 && orientation != 1 ? rotate(img, orientation) : img, "")
     }
 

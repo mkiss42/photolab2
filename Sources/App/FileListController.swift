@@ -119,7 +119,8 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
     private(set) var result = FolderReadResult()
     private(set) var loading = false
     private(set) var loadMillis = 0
-    var spec: SortSpec = Prefs.sortSpec
+    /// alpha.73 (user): every new window or pane starts sorted by Name, whatever the others use.
+    var spec: SortSpec = SortSpec(column: .name, ascending: true, foldersFirst: Prefs.foldersFirst)
 
     /// Search results mode: flat list, nothing expands, "Folder" column shown.
     private(set) var resultsMode = false
@@ -893,6 +894,28 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
         for p in moved {
             expandedPaths.remove(p)
             expandedPaths.insert(new + String(p.dropFirst(old.count)))
+        }
+    }
+
+    /// alpha.73 (New Folder Inside, named in place): open `dir`'s row in this list (it stays open), read it
+    /// again, and hand back the new item's entry once its row is there (nil if it never shows, ~5 s).
+    func revealNewChild(_ child: String, in dir: String, then: @escaping (FileEntry?) -> Void) {
+        guard let parent = node(forPath: dir), isExpandable(parent) else { then(nil); return }
+        expandedPaths.insert(dir)
+        if parent.children == nil || !table.isItemExpanded(parent) {
+            if parent.children == nil { loadChildren(parent) } else { expandSafely(parent); loadChildren(parent) }
+        } else {
+            loadChildren(parent)
+        }
+        waitForRow(child, tries: 0, then: then)
+    }
+
+    private func waitForRow(_ child: String, tries: Int, then: @escaping (FileEntry?) -> Void) {
+        if let n = node(forPath: child), table.row(forItem: n) >= 0 { then(n.entry); return }
+        if tries > 50 { then(nil); return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+            guard let s = self else { then(nil); return }
+            s.waitForRow(child, tries: tries + 1, then: then)
         }
     }
 

@@ -1,5 +1,47 @@
 # Changes
 
+## 1.0.0-alpha.73 — Rotate in the Contact Sheet; New Folder Inside named in place; Cmd-I is Get Info again; BinderDrop: new photo versions relinked
+
+- Contact Sheet: Rotate Left / Right (Cmd-[ / Cmd-], or right-click a picture). As in Photo Mechanic, the
+  picture's orientation is written - EXIF and XMP inside JPEG/TIFF/PSD, XMP in a RAW's sidecar (and inside
+  the RAW, as Settings say) - never its pixels; checked like every metadata write. The thumbnail turns
+  when the write is done. Edit > Undo turns it back. In list view Cmd-[ / Cmd-] stay Back / Forward.
+- Cmd-I is Get Info again everywhere except the Contact Sheet, where it still opens the Metadata
+  Template. The Metadata Template is also Shift-Cmd-I (File menu), everywhere.
+- New Folder Inside (no "..."): list view makes "untitled folder" inside the folder you right-clicked,
+  opens that folder's row in place and lets you type the name right there - the list stays where it was.
+  (In the Contact Sheet, where the inside of a folder isn't shown, it still asks for the name.)
+- Contact Sheet: after a rename the details under the renamed thumbnails stay (the real cause this time:
+  the sheet's own copy of the details).
+- Sorting: every new window, tab or pane starts sorted by Name (list view) and by File name (Contact
+  Sheet), whatever the others use. Changing the sort changes only that pane.
+- BinderDrop 1.4.4 (updates itself with PhotoLab):
+  - Open for Editing, Make combined PDF and Close Binder are in the Editing tab only (they work on the
+    binder chosen there; a changed page order is applied first). The Pages tab is for input and the list.
+  - Start fresh sits at the top beside the tabs; it is no longer in Settings.
+  - A new version of a photo (same name, replacing it in the watch folder): the picture on its binder
+    page is relinked to the new version - the page keeps its place, crop and anything done to it in
+    InDesign. With Links copies on, the earlier copy goes into Links/z_Previous Versions and the new copy
+    has the same name. That page alone gets a new PDF at once, with the next _R, _RA ... ending. While the
+    binder is open for editing, it waits for Resume Building. (A 4-up/3-up page: the photo is relinked
+    in its box.)
+
+Test checklist (6 minutes):
+[ ] 1  Contact Sheet, select a JPEG and a RAW: Cmd-] - both thumbnails turn right after the write.
+       Photo Mechanic shows both turned. Cmd-[ twice turns them back past upright. Edit > Undo works.
+       List view: Cmd-[ still goes Back.
+[ ] 2  Cmd-I on a file in list view: Get Info. In the Contact Sheet: Metadata Template.
+[ ] 3  List view, right-click a closed folder > New Folder Inside: the folder opens in place with
+       "untitled folder" ready to name; type a name, Return. The list did not move into the folder.
+[ ] 4  Contact Sheet: rename 2 pictures - stars and details stay under the thumbnails (no refresh).
+[ ] 5  Sort one pane by Date Modified, then open a new tab and a new window: both start by Name.
+[ ] 6  BinderDrop: Pages tab shows no Open for Editing / Make combined PDF / Close Binder; Editing tab
+       does. Start fresh is at the top beside the tabs, not in Settings.
+[ ] 7  BinderDrop with Links copies on: crop a page's photo in InDesign (Open for Editing, save, close),
+       then copy a retouched version of that photo, same name, over the one in the watch folder. The
+       page keeps its place and crop, shows the new picture, a new _R PDF of that page appears, and
+       Links/z_Previous Versions holds the earlier copy.
+
 ## 1.0.0-alpha.72 — folder sizes in the info side panel
 
 - The info side panel shows a folder's size too (a small spinner in the Size slot until it is known):

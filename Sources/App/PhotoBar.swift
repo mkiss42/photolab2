@@ -41,6 +41,10 @@ final class PhotoBar: FillView, NSTextFieldDelegate {
     /// alpha.35 (user): sort order of Photography mode (its own, as in Photo Mechanic).
     private let sortMenu = NSPopUpButton(frame: .zero, pullsDown: true)
     var onSortChanged: (() -> Void)?
+    /// alpha.73 (user: a new window or pane sorts by Name, whatever the others use): the Contact Sheet's
+    /// order belongs to this pane, starting at File name.
+    var sortKey: PhotoSortKey = .filename
+    var sortDescending = false
 
 
     override init(frame frameRect: NSRect) {
@@ -234,7 +238,7 @@ final class PhotoBar: FillView, NSTextFieldDelegate {
 
     /// The Sort pull-down: its title says the order; ticks on the key and the direction.
     func refreshSortMenu() {
-        let key = Prefs.photoSort, desc = Prefs.photoSortDescending
+        let key = sortKey, desc = sortDescending
         sortMenu.removeAllItems()
         sortMenu.addItem(withTitle: "Sort: \(key.title) \(desc ? "\u{2193}" : "\u{2191}")")
         for k in PhotoSortKey.all {
@@ -258,21 +262,20 @@ final class PhotoBar: FillView, NSTextFieldDelegate {
 
     @objc private func sortKeyPicked(_ sender: NSMenuItem) {
         guard let raw = sender.representedObject as? String, let k = PhotoSortKey(rawValue: raw) else { return }
-        Prefs.photoSort = k
+        sortKey = k
         App.log.info("Contact Sheet sort: \(k.rawValue)")
         sortChanged()
     }
 
     @objc private func sortDirectionPicked(_ sender: NSMenuItem) {
-        Prefs.photoSortDescending = sender.tag == 1
+        sortDescending = sender.tag == 1
         sortChanged()
     }
 
     private func sortChanged() {
         refreshSortMenu()
         onSortChanged?()
-        // Every Photography pane follows (the order is one setting).
-        NotificationCenter.default.post(name: PhotoBar.sortChangedNote, object: self)
+        // alpha.73: the order is this pane's own (other panes keep theirs).
     }
 
     static let sortChangedNote = Notification.Name("PhotoLabPhotoSortChanged")

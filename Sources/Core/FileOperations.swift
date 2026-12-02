@@ -1295,6 +1295,9 @@ final class FileOperations {
     /// alpha.51: called after a picture's metadata was rewritten (its size / date changed, its pixels did
     /// not), so cached thumbnails can follow it instead of being made again from the file.
     static var metadataRewritten: ((String, (Int64, Double), (Int64, Double)) -> Void)?
+    /// alpha.73: called with a picture whose orientation was written (Rotate, or its Undo): its saved and shown
+    /// thumbnails are out of date even where the picture file itself did not change (a RAW's sidecar).
+    static var pictureTurned: ((String) -> Void)?
 
     func writeMetadata(_ items: [(image: String, change: MetaChange)], progress: ((Int, Int) -> Void)? = nil,
                        transfer: TransferProgress? = nil, isCancelled: () -> Bool = { false }) -> BatchReport {
@@ -1322,8 +1325,25 @@ final class FileOperations {
                 uniq.append(it)
             }
         }
-        let items = uniq
+        var items = uniq
         if items.isEmpty { return report }
+        // alpha.73 (Rotate Left / Right): each picture's orientation now (as Photo Mechanic shows it: the XMP one,
+        // else the EXIF one), turned by the asked quarter turns, is what gets written.
+        var orientationBefore: [String: Int] = [:]
+        let turning = items.indices.filter { items[$0].change.rotate != nil && items[$0].change.orientation == nil }
+        if !turning.isEmpty {
+            var fileOf: [String: String] = [:]
+            for i in turning { fileOf[items[i].image] = PhotoFormats.isRaw(items[i].image) ? MetaPlan.currentFile(for: items[i].image).file : items[i].image }
+            let recs = tool.read(["-XMP-tiff:Orientation#", "-EXIF:Orientation#"], files: Array(Set(fileOf.values)))
+            for i in turning {
+                let img = items[i].image
+                let now = MetaPlan.orientation(in: recs[fileOf[img] ?? img] ?? [:])
+                orientationBefore[img] = now
+                items[i].change.orientation = MetaPlan.rotated(now, items[i].change.rotate ?? 0)
+                items[i].change.rotate = nil
+            }
+        }
+        for i in items.indices { items[i].change.rotate = nil }
         let readTags = MetaPlan.readTags(for: MetaTarget(image: "", file: "", kind: .embedded(iptc: true)))
         // 0.18.11: Find's own reader for the files it can read (sidecars, JPEG, TIFF-type RAWs); ExifTool
         // for the rest (and for anything Find's reader isn't sure of).
@@ -1373,6 +1393,7 @@ final class FileOperations {
                 if let c = changeFor[r] {
                     changeFor[r] = MetaPlan.complete(c, current: rec)
                     undoFor[r] = MetaPlan.complete(MetaChange(), current: rec)   // Undo: the full set as it was
+                    if c.orientation != nil { undoFor[r]?.orientation = orientationBefore[r] ?? MetaPlan.orientation(in: rec) }
                 }
             }
         }
@@ -1468,9 +1489,16 @@ final class FileOperations {
                     if let st = Sys.lstatInfo(w.t.file, &e) { stampBefore[w.t.file] = (st.size, st.modified) }
                 }
             }
+            // alpha.73: a turned picture's saved thumbnails don't follow it (they show it the old way up).
+            let turnedFiles = Set(group.filter { $0.change.orientation != nil }.map { $0.t.file })
+            let turnedImages = Set(group.filter { $0.change.orientation != nil }.map { $0.t.image })
             defer {
+                let doneFiles = Set(report.done.map { $0.to } + report.done.map { $0.from })
+                for img in turnedImages where group.contains(where: { $0.t.image == img && doneFiles.contains($0.t.file) }) {
+                    FileOperations.pictureTurned?(img)
+                }
                 let written = stampBefore.isEmpty ? [] : Set(report.done.map { $0.to })
-                for (f, old) in stampBefore where written.contains(f) {
+                for (f, old) in stampBefore where written.contains(f) && !turnedFiles.contains(f) {
                     var e: Int32 = 0
                     if let st = Sys.lstatInfo(f, &e), st.size != old.0 || st.modified != old.1 {
                         FileOperations.metadataRewritten?(f, old, (st.size, st.modified))
@@ -1484,7 +1512,8 @@ final class FileOperations {
                 for w in group {
                     let isFile: Bool
                     switch w.t.kind { case .embedded, .embeddedRaw: isFile = true; default: isFile = false }
-                    guard isFile, InPlaceMeta.canTry(w.t.file) else { continue }
+                    // alpha.73: an orientation change goes the normal way (ExifTool), not in place.
+                    guard isFile, w.change.orientation == nil, InPlaceMeta.canTry(w.t.file) else { continue }
                     let pl = MetaPlan.places(for: w.t)
                     let vals = InPlaceValues(w.change, current: before[w.t.file] ?? [:])
                     // A RAW type's IPTC is written only where the file already has the IPTC entry or is a TIFF/NEF/DNG.
@@ -1531,7 +1560,8 @@ final class FileOperations {
                         report.done.append((p.w.t.image, p.w.t.file))
                         if !undoDone.contains(p.w.t.image) {
                             undoDone.insert(p.w.t.image)
-                            let u = undoFor[p.w.t.image] ?? MetaPlan.undoChange(for: p.w.change, before: before[p.w.t.file] ?? [:])
+                            var u = undoFor[p.w.t.image] ?? MetaPlan.undoChange(for: p.w.change, before: before[p.w.t.file] ?? [:])
+                            if p.w.change.orientation != nil, let ob = orientationBefore[p.w.t.image] { u.orientation = ob }
                             undoItems.append((p.w.t.image, u))
                         }
                         finished += 1
@@ -1564,13 +1594,13 @@ final class FileOperations {
                         continue
                     }
                     let note = noteBegin(["PARTIAL " + temp])
-                    if MetaPlan.nativeSidecar, let rec = timed("sidecars by PhotoLab", 1, { writeSidecarNatively(t, w.change, current: [:], temp: temp) }) {
+                    if MetaPlan.nativeSidecar && w.change.orientation == nil, let rec = timed("sidecars by PhotoLab", 1, { writeSidecarNatively(t, w.change, current: [:], temp: temp) }) {
                         nativeAfter[temp] = rec
                     }
                     jobs.append((t, w.change, temp, note))
                     continue
                 }
-                if t.kind == .sidecarExisting && MetaPlan.nativeSidecar {
+                if t.kind == .sidecarExisting && MetaPlan.nativeSidecar && w.change.orientation == nil {
                     // 0.18.11: Find writes the new version of the sidecar itself, beside the old one.
                     let note = noteBegin(["PARTIAL " + temp])
                     if Sys.exists(temp) {
@@ -1781,7 +1811,8 @@ final class FileOperations {
                 }
                 if !undoDone.contains(j.t.image) {
                     undoDone.insert(j.t.image)
-                    let u = undoFor[j.t.image] ?? MetaPlan.undoChange(for: j.change, before: before[j.t.file] ?? [:])
+                    var u = undoFor[j.t.image] ?? MetaPlan.undoChange(for: j.change, before: before[j.t.file] ?? [:])
+                    if j.change.orientation != nil, let ob = orientationBefore[j.t.image] { u.orientation = ob }
                     undoItems.append((j.t.image, u))
                 }
                 finished += 1

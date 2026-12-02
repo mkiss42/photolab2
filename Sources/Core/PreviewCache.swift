@@ -62,6 +62,15 @@ final class PreviewCache {
         }
     }
 
+    /// alpha.73: saved pictures that are out of date though the file's size and date are not (a RAW turned in
+    /// its sidecar only) are removed (PhotoLab's own cache files).
+    func forget(keys: [String], size: Int64, modified: Double) {
+        for k in keys {
+            let p = Paths.join(dir, PreviewCache.key(path: k, size: size, modified: modified))
+            if Sys.exists(p) { _ = files.removeOwned(p) }
+        }
+    }
+
     func put(_ data: Data, path: String, size: Int64, modified: Double) {
         let p = Paths.join(dir, PreviewCache.key(path: path, size: size, modified: modified))
         _ = files.makeDir(dir)

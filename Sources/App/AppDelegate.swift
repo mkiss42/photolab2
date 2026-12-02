@@ -792,14 +792,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         file.addItem(item("Close Tab", #selector(closeWindowOrTab(_:)), "w", [.command], target: self))
         file.addItem(item("Close Window", #selector(NSWindow.performClose(_:)), "w", [.command, .shift]))
         file.addItem(NSMenuItem.separator())
-        // 0.18.15: Cmd-I is the Metadata Template (the user's choice); Get Info moved to Shift-Cmd-I.
-        file.addItem(item("Get Info", #selector(BrowserPane.getInfo(_:)), "i", [.command, .shift]))
+        // alpha.73 (user): Cmd-I is Get Info again - in the Contact Sheet it stays the Metadata Template
+        // (BrowserPane.getInfo hands the key to it there). The Metadata Template keeps Shift-Cmd-I everywhere.
+        file.addItem(item("Get Info", #selector(BrowserPane.getInfo(_:)), "i"))
         file.addItem(item("Fast Preview (Space)", #selector(BrowserPane.fastPreview(_:)), ""))
         file.addItem(item("Quick Look (macOS)", #selector(BrowserPane.quickLook(_:)), "y"))
         file.addItem(item("Compare Selected Pictures", #selector(BrowserPane.compareSelected(_:)), ""))
         file.addItem(item("Make Contact Sheet PDF", #selector(BrowserPane.makeContactSheet(_:)), ""))
         file.addItem(item("Edit Metadata (key: I)", #selector(BrowserPane.editMetadata(_:)), ""))
-        file.addItem(item("Metadata Template", #selector(BrowserPane.metadataTemplate(_:)), "i"))
+        file.addItem(item("Metadata Template", #selector(BrowserPane.metadataTemplate(_:)), "i", [.command, .shift]))
         file.addItem(item("Ingest", #selector(showIngest(_:)), "g", [.command], target: self))
         file.addItem(item("Export PhotoLab Data", #selector(PhotoLabData.export(_:)), "", target: PhotoLabData.shared))
         file.addItem(item("Import PhotoLab Data", #selector(PhotoLabData.importData(_:)), "", target: PhotoLabData.shared))

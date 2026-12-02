@@ -83,15 +83,17 @@ extension BrowserPane {
         photoBar.onEditMetadata = { [weak self] in self?.editMetadata(nil) }
         photoBar.onMetadataTemplate = { [weak self] in self?.metadataTemplate(nil) }
         grid.onRate = { [weak self] n in self?.rateSelected(n) }
+        grid.onRotate = { [weak self] t in self?.rotateSelected(t) }
         grid.onRateOne = { [weak self] _, n in self?.rateSelected(n) }   // the grid selected that picture first
         grid.onColorClass = { [weak self] n in self?.colorClassSelected(n) }
         photoBar.onColorClass = { [weak self] n in self?.colorClassSelected(n) }
         photoBar.onSubfolders = { [weak self] on in self?.setIncludeSubfolders(on) }
         photoBar.onSortChanged = { [weak self] in self?.refreshGrid() }
-        sortObserver = NotificationCenter.default.addObserver(forName: PhotoBar.sortChangedNote, object: nil, queue: .main) { [weak self] n in
-            guard let s = self, (n.object as? PhotoBar) !== s.photoBar else { return }
-            s.photoBar.refreshSortMenu()
-            s.refreshGrid()
+        // alpha.73: a picture turned (here, in another pane, or its Undo): its tile is drawn again.
+        sortObserver = NotificationCenter.default.addObserver(forName: ThumbnailGrid.turnedNote, object: nil, queue: .main) { [weak self] _ in
+            guard let s = self, s.viewMode != "list" else { return }
+            s.grid.needsDisplay = true
+            s.grid.needsLayout = true
         }
         applyViewMode(focus: false)
     }
@@ -231,7 +233,7 @@ extension BrowserPane {
             // alpha.35 (user): Photography mode's own order (Sort on the bar), not the list view's.
             // P25: description search results keep their order (best match first).
             if !list.scoreResults {
-                shown = PhotoSort.sorted(shown, by: Prefs.photoSort, descending: Prefs.photoSortDescending, facts: photoFacts)
+                shown = PhotoSort.sorted(shown, by: photoBar.sortKey, descending: photoBar.sortDescending, facts: photoFacts)
             }
         } else {
             shown = all
@@ -282,7 +284,7 @@ extension BrowserPane {
             s.factsBar.progress = total > 0 ? Double(done) / Double(total) : nil
             if s.photoFilter.needsFacts {
                 s.refreshGrid()
-            } else if Prefs.photoSort.needsFacts {
+            } else if s.photoBar.sortKey.needsFacts {
                 // alpha.35: sorted by a detail - place the pictures as their details come in (at most twice a second).
                 s.grid.facts = s.photoFacts
                 s.refreshGridStatusOnly()
@@ -489,6 +491,25 @@ extension BrowserPane {
     var selectedPictures: [FileEntry] {
         return list.selectedEntries().filter { $0.kind == .file && PhotoFormats.isImage($0.name) && !PhotoFormats.isSidecar($0.name) }
     }
+
+    /// alpha.73 (user, as Photo Mechanic): Cmd-[ / Cmd-] in the Contact Sheet, or the right-click menu - the
+    /// selected pictures are turned a quarter left / right: their orientation is written (EXIF inside JPEG /
+    /// TIFF, XMP in RAW sidecars and inside RAWs, as Settings say), never their pixels. Undo turns them back.
+    func rotateSelected(_ turns: Int) {
+        guard viewMode == "photo" else { NSSound.beep(); return }
+        let pics = selectedPictures.filter { !ArchiveCatalog.isArchive($0.path) }
+        if pics.isEmpty {
+            NSSound.beep()
+            photoBar.status.stringValue = "Select the pictures to rotate first"
+            return
+        }
+        var c = MetaChange()
+        c.rotate = turns
+        App.log.info("ROTATE \(turns < 0 ? "left" : "right"): \(pics.count) picture(s)")
+        applyMetadata(pics.map { $0.path }, c, title: turns < 0 ? "Rotate Left" : "Rotate Right")
+    }
+    @objc func rotateLeft(_ sender: Any?) { rotateSelected(-1) }
+    @objc func rotateRight(_ sender: Any?) { rotateSelected(1) }
 
     /// Keys 0-5 / the Rate menu: star rating for the selected pictures.
     func rateSelected(_ n: Int) {
@@ -714,7 +735,7 @@ extension BrowserPane {
         }, onDone: { [weak self] in
             guard let s = self else { return }
             s.grid.facts = s.photoFacts
-            if s.photoFilter.needsFacts || Prefs.photoSort.needsFacts { s.refreshGrid() } else { s.grid.needsDisplay = true }
+            if s.photoFilter.needsFacts || s.photoBar.sortKey.needsFacts { s.refreshGrid() } else { s.grid.needsDisplay = true }
             FastPreview.shared.refreshCaption()
         })
     }

@@ -36,6 +36,27 @@ enum PhotoFormats {
     }
 }
 
+/// alpha.73: the orientation a sidecar gives (Photo Mechanic's Rotate writes tiff:Orientation there for RAWs).
+enum XMPOrientation {
+    /// 1-8, or nil when the text has none. Attribute form (tiff:Orientation="6") or element form.
+    static func read(_ text: String) -> Int? {
+        for pat in ["tiff:Orientation=\"", "tiff:Orientation='", "<tiff:Orientation>"] {
+            guard let r = text.range(of: pat) else { continue }
+            let rest = text[r.upperBound...].prefix(8)
+            let digits = rest.prefix(while: { $0 >= "0" && $0 <= "9" })
+            if let n = Int(digits), n >= 1 && n <= 8 { return n }
+        }
+        return nil
+    }
+    /// A RAW's sidecar orientation (a small local or network read), nil if it has none.
+    static func ofSidecar(for image: String) -> Int? {
+        guard PhotoFormats.isRaw(image), let sc = Sidecars.find(for: image),
+            let d = FileManager.default.contents(atPath: sc), d.count < 4 << 20,
+            let t = String(data: d, encoding: .utf8) else { return nil }
+        return read(t)
+    }
+}
+
 enum Sidecars {
     /// Sidecar names that belong to `fileName`, most common first:
     /// "DSC_0001.xmp" (Lightroom, Capture One, Photo Mechanic, Bridge) and "DSC_0001.NEF.xmp" (darktable).

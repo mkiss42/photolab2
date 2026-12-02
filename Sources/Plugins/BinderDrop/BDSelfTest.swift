@@ -54,6 +54,7 @@ final class BDFakeEnv: BDEnv {
     var running = true
     var names: [String: [String]] = [:]
     var statusAsks = 0
+    var relinks: [String] = []
     func indesignRunning() -> Bool { return running }
     func listNames(_ dir: String) -> [String] { lock.lock(); defer { lock.unlock() }; return names[dir] ?? [] }
     func open(_ path: String) {}
@@ -103,6 +104,11 @@ final class BDFakeEnv: BDEnv {
             for id in ids { pr[id] = prints[id] ?? "page " + id }
             if ["binder_edit", "binder_sync"].contains(a) { res["prints"] = pr }
             if a == "binder_edit" { lastEditPage = BD.str(job["page_id"]) }
+            if a == "binder_relink" {
+                if editing.contains(path) && !BD.truthy(job["force"]) { return ["ok": false, "code": "BUSY", "error": "The binder is open in InDesign."] }
+                res["relinked"] = ids.contains(BD.str(job["page_id"])) ? 1 : 0
+                relinks.append(BD.str(job["page_id"]) + "<" + BD.base(BD.str(job["image"])))
+            }
             if a == "binder_pages" {
                 var made: [String] = []
                 for p in job["pages"] as? [J] ?? [] where ids.contains(BD.str(p["id"])) { files.insert(BD.str(p["pdf"])); made.append(BD.str(p["id"])) }
@@ -189,9 +195,21 @@ enum BDSelfTest {
               && env.copies.count == 2, "two photos: one binder with two pages, a PDF each, Links copies",
               recs.map { $0.s("status") + ":" + $0.s("error") }.joined(separator: ","))
         let r0 = recs[0]
+        let pagesBefore = b?.strings("pages") ?? []
+        let makesBefore = env.actions.filter { $0.hasPrefix("make") }.count
         r0["rev"] = 1; r0["status"] = "queued"
         core.put("make", r0.s("id"))
         core.drain()
+        // T-BD-18 (alpha.73): a new version of a photo already in the binder is relinked on its page (nothing
+        // made again from scratch, the page stays where it was); the earlier Links copy goes to
+        // Links/z_Previous Versions and the new copy has the same name; that page alone gets its _R PDF
+        let linkCopy = BD.join(BD.join(out, "Links"), r0.s("name"))
+        check("T-BD-18", env.relinks.last == r0.s("id") + "<" + r0.s("name") && env.actions.contains("binder_relink+pdf")
+              && env.actions.filter { $0.hasPrefix("make") }.count == makesBefore && b?.strings("pages") == pagesBefore
+              && env.moves.contains { $0.0 == linkCopy && $0.1.contains("/Links/" + BDState.prev + "/") } && env.files.contains(linkCopy)
+              && r0.s("binder_pending").isEmpty,
+              "a new version of a photo: relinked on its page in the binder, earlier Links copy kept, page PDF made",
+              "\(env.relinks) \(env.actions) moves \(env.moves.map { $0.0 + ">" + $0.1 })")
         check("T-BD-7", r0.s("pdf").hasSuffix("_0LA0001_R.pdf") && !env.moves.contains { $0.0.hasSuffix("_0LA0001.pdf") }
               && env.files.contains(BD.join(out, "20261010_IAS Anniv_Public Speaker_0LA0001.pdf")) && env.files.contains(r0.s("pdf"))
               && r0.strings("versions").first == BD.join(out, "20261010_IAS Anniv_Public Speaker_0LA0001.pdf")

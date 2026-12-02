@@ -457,6 +457,50 @@ function binderPages(job) {
     if (job.close_after) d.close(SaveOptions.NO);
 }
 
+// alpha.73: a new version of a photo on a binder page - the picture(s) linked to it on that page are
+// relinked to job.image (frame, crop and anything changed in InDesign stay), then the page alone is exported
+// to job.pdf. R.relinked = how many pictures were relinked (0: not found, nothing exported).
+function linkMatches(lk, job) {
+    var fp = "";
+    try { fp = String(lk.filePath); } catch (e0) {}
+    var olds = job.old || [];
+    for (var i = 0; i < olds.length; i++) if (olds[i] && fp && samePath(fp, olds[i])) return true;
+    try { if (job.link_name && String(lk.name).toLowerCase() === String(job.link_name).toLowerCase()) return true; } catch (e1) {}
+    return false;
+}
+function binderRelink(job) {
+    var d = openBinder(job.path, job.force);
+    listIds(d);
+    var sp = spreadById(d, job.page_id);
+    R.relinked = 0;
+    if (!sp) { R.binderIds = listIds(d).ids; if (job.close_after) d.close(SaveOptions.NO); return; }
+    var gs = sp.allGraphics, f = File(job.image);
+    if (!f.exists) throw new Error("The new version of the photo is missing");
+    for (var i = 0; i < gs.length; i++) {
+        var lk = null;
+        try { lk = gs[i].itemLink; } catch (e) {}
+        if (!lk || !lk.isValid || !linkMatches(lk, job)) continue;
+        lk.relink(f);
+        try { lk = gs[i].itemLink; if (lk.status === LinkStatus.LINK_OUT_OF_DATE) lk.update(); } catch (e2) {}
+        try { gs[i].parent.label = job.image; } catch (e3) {}
+        R.relinked++;
+    }
+    if (R.relinked > 0) {
+        d.save();
+        if (job.pdf) {
+            var p = app.pdfExportPresets.itemByName(job.preset);
+            if (!p.isValid) throw new Error("PDF preset not found in InDesign: " + job.preset);
+            try { app.pdfExportPreferences.viewPDF = false; } catch (e4) {}
+            var first = sp.pages[0].documentOffset + 1, last = sp.pages[sp.pages.length - 1].documentOffset + 1;
+            app.pdfExportPreferences.pageRange = first === last ? "+" + first : "+" + first + "-+" + last;
+            d.exportFile(ExportFormat.PDF_TYPE, File(job.pdf), false, p);
+            app.pdfExportPreferences.pageRange = PageRange.ALL_PAGES;
+        }
+    }
+    R.binderIds = listIds(d).ids;
+    if (job.close_after) d.close(SaveOptions.NO);
+}
+
 function binderReorder(job) {
     var d = openBinder(job.path, job.force);
     listIds(d);
@@ -635,6 +679,8 @@ try {
         binderStatus(job);
     } else if (job.action === "binder_pages") {
         binderPages(job);
+    } else if (job.action === "binder_relink") {
+        binderRelink(job);
     } else {
         throw new Error("Unknown action " + job.action);
     }

@@ -900,8 +900,59 @@ final class BDCore {
         env.thumbsChanged([r.s("id")])
     }
 
+    /// alpha.73 (user): a new version of a photo that is already on a binder page (same name in the watch
+    /// folder): the page keeps its place and whatever was done to it in InDesign - its picture is relinked to
+    /// the new version (with Links copies on, the earlier copy went to Links/z_Previous Versions and the new
+    /// one has the same name) and that page alone gets a new PDF, with the next _R, _RA ... ending.
+    /// While the binder is open for editing it waits for Resume Building. False: the page or its picture
+    /// isn't in the binder any more, so the page is made again the usual way.
+    func relinkInBinder(_ r: D, _ image: String, oldImages: [String], force: Bool = false) throws -> Bool {
+        guard !r.s("binder").isEmpty, let b = findBinder(r.s("binder")), env.exists(b.s("indd")) else { return false }
+        let g = findGroup(r.s("group"))
+        let pageID = g != nil && !g!.b("gone") ? g!.s("id") : r.s("id")
+        guard b.strings("pages").contains(pageID) else { return false }
+        if g == nil && !r.s("binder_pending").isEmpty && r.s("binder_pending") != "relink" { return false }
+        if b.s("status") == "editing" {
+            r["binder_pending"] = "relink"
+            r["_old_images"] = oldImages
+            r["note"] = "The new version goes into \(b.s("name")) when you resume building"
+            return true
+        }
+        let (pdf, record) = nextPagePDF(b, pageID)
+        busy = "Relinking \(r.s("name")) in \(b.s("name"))"
+        let res: J
+        do {
+            res = try runIndesign(["action": "binder_relink", "path": b.s("indd"), "page_id": pageID, "image": image,
+                                   "link_name": r.s("name"), "old": oldImages, "pdf": pdf, "preset": st.set("preset"),
+                                   "force": force, "close_after": b.s("status") == "closed"])
+        } catch let e as BDError where e.code == "BUSY" {
+            r["binder_pending"] = "relink"
+            r["_old_images"] = oldImages
+            r["note"] = "\(b.s("name")) is open in InDesign; the new version goes in when it's closed"
+            log("Binder \(b.s("name")) is open in InDesign: \(r.s("name")) is relinked when it's closed", "warn")
+            return true
+        }
+        applyBinderResult(b, res)
+        if (BDCore.num(res["relinked"]) ?? 0) < 1 { return false }
+        record()
+        r["binder_pending"] = ""
+        var v = r.v; v.removeValue(forKey: "_old_images"); v.removeValue(forKey: "_place"); r.v = v
+        r["note"] = ""
+        if let g = g { g["note"] = ""; g["error"] = "" }
+        env.thumbsChanged([pageID])
+        log("New version of \(r.s("name")) relinked in \(b.s("name")); page PDF made: \(BD.base(pdf))")
+        if b.s("status") == "closed" { try refreshCombined(b, "\(r.s("name")) updated") }
+        return true
+    }
+
     func doMake(_ r: D) throws {
+        // alpha.73: where the photo was linked before (for the relink of a new version)
+        let oldImages = r.i("rev") > 0 ? Array(Set([r.s("source"), BD.join(BD.join(outDir, "Links"), r.s("name"))])) : []
         let image = try prepareImage(r)
+        if r.i("rev") > 0, try relinkInBinder(r, image, oldImages: oldImages) {
+            finishPhoto(r)
+            return
+        }
         if let g = findGroup(r.s("group")), !g.b("gone") {
             try buildGroup(g, revision: r.i("rev") > 0 && g.s("status") == "done")
             finishPhoto(r)
@@ -936,6 +987,16 @@ final class BDCore {
         let todo = (recs.map { ("r", $0) } + gs.map { ("g", $0) }).sorted { ($0.1.s("added"), $0.1.s("updated")) < ($1.1.s("added"), $1.1.s("updated")) }
         b["pending_work"] = false
         var changedClosed = false
+        // alpha.73: new versions that waited for the binder: relinked (made again the usual way if their page is gone)
+        for r in st.records where r.s("binder") == b.s("id") && r.s("binder_pending") == "relink" && r.s("status") == "done" {
+            if !env.exists(r.s("source")) { r["note"] = "Photo is gone; not updated in the binder"; r["binder_pending"] = ""; continue }
+            let olds = (r["_old_images"] as? [Any] ?? []).map { BD.str($0) }
+            if try relinkInBinder(r, imagePath(r), oldImages: olds, force: force) { save(); continue }
+            r["binder_pending"] = ""
+            if let g = findGroup(r.s("group")), !g.b("gone") { try buildGroup(g, revision: !g.s("pdf").isEmpty, force: force) }
+            else { r["binder_pending"] = "replace"; try buildSingle(r, imagePath(r), force: force) }
+            save()
+        }
         for (kind, o) in todo {
             if kind == "g" {
                 busy = "Adding page \(o.s("base")) to \(b.s("name"))"
