@@ -5,7 +5,7 @@ import AppKit
 import CoreServices
 
 enum App {
-    static let version = "1.0.0-alpha.92"   // must match VERSION (the build checks: E-BUILD-14)
+    static let version = "1.0.0-alpha.93"   // must match VERSION (the build checks: E-BUILD-14)
     static var files: AppFiles!
     static var log: Log!
     static var ops: FileOperations!
@@ -113,6 +113,8 @@ enum App {
              clear: { PhotoFactsStore.shared.clearMemory() }),
             (name: "Info panel details (memory)", describe: { "up to 300 files, \(InspectorController.memoryCount) now" },
              clear: { onMain { InspectorController.clearMemory() } }),
+            (name: "File Info (memory)", describe: { "up to 400 pictures, read for the preview's File Info" },
+             clear: { PhotoInfoStore.shared.clearMemory() }),
             (name: "Colour labels (memory)", describe: { "for folders shown; read again when needed" },
              clear: { onMain { TagCache.shared.clear() } }),
             (name: "Network folder listings (memory)", describe: { "\(ListingCache.shared.count) of up to \(ListingCache.capacity) folders, kept \(Int(ListingCache.lifetime)) s" },

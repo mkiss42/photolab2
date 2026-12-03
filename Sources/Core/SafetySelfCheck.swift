@@ -125,6 +125,40 @@ final class SafetySelfCheck {
                   "\(types) \(inc.overrides)")
         }
 
+        // T-SAFE-97 (alpha.93): File Info beside the preview - Photo Mechanic's variables, empty lines left out,
+        // and what a preset needs read
+        do {
+            let rec: [String: Any] = ["Nikon:ShutterCount": 12345, "ExifIFD:DateTimeOriginal": "2026:11:26 14:30:05",
+                                      "IFD0:Model": "NIKON Z 9", "Nikon:SerialNumber": "3000123", "ExifIFD:FocalLength": "70.0 mm",
+                                      "ExifIFD:ISO": 400, "ExifIFD:FNumber": 2.8, "ExifIFD:ExposureTime": "1/500",
+                                      "ExifIFD:ExposureCompensation": "+1/3", "Nikon:FlashExposureComp": 0,
+                                      "ExifIFD:ExposureProgram": "Manual", "Nikon:FocusMode": "AF-C", "ExifIFD:WhiteBalance": "Auto",
+                                      "Nikon:WhiteBalance": "Auto1", "ExifIFD:ColorSpace": "sRGB",
+                                      "XMP-dc:Description": "A caption", "XMP-iptcExt:PersonInImage": ["Ann Example", "Bob Example"]]
+            let out = InfoTemplate.render(InfoTemplate.defaultText, rec: rec, path: "/Volumes/Share/Job/Raws/A_0042.NEF")
+            let want = "12345\nRaws\nDate: 2026-11-26 | 14:30:05\nCamera: NIKON Z 9 | 3000123\nFrame #: 0042\nLens (mm): 70\n"
+                + "400 | f2.8 | 1/500s\nExp. Comp.: +1/3 | Flash Comp.: 0\nProgram: Manual\nFocus Mode: AF-C\nWhite Bal.: Auto1\n"
+                + "Color: sRGB\n\nAnn Example, Bob Example\n\nA caption"
+            let n1 = InfoTemplate.needs(InfoTemplate.defaultText)
+            let n2 = InfoTemplate.needs("{filename}\n{folder-1} {fbas:0,3}")
+            let n3 = InfoTemplate.needs("{caption} {EXIF:Make}")
+            let back = InfoTemplate.decode(InfoTemplate.encode(InfoTemplate.builtIn + [InfoPreset(name: "Mine", text: "{iso}")]))
+            check("T-SAFE-97", "File Info: Photo Mechanic's variables worked out, empty lines left out, maker-note values preferred; what a preset needs read",
+                  out == want && n1.fields && n1.camera && !n2.fields && !n2.camera && n3.fields && n3.camera
+                    && back.count == InfoTemplate.builtIn.count + 1 && back.last?.name == "Mine" && InfoTemplate.decode(nil) == InfoTemplate.builtIn,
+                  out.replacingOccurrences(of: "\n", with: "|"))
+        }
+
+        // T-SAFE-98 (alpha.93): Comm - message-box messages read without their brackets; /clear
+        do {
+            let a = CommText.shown("[Lunch in 5] see you")
+            let b = CommText.shown("[ Call me ]")
+            let c = CommText.shown("file [1].jpg is ready")
+            check("T-SAFE-98", "Comm: a message-box message shows without its square brackets; other text unchanged; /clear recognised",
+                  a == "Lunch in 5 see you" && b == "Call me" && c == "file [1].jpg is ready"
+                    && CommText.isClear(" /Clear ") && !CommText.isClear("/clear now"), "\(a) | \(b) | \(c)")
+        }
+
         // 1-2 New folder, and a second one gets a unique name
         do {
             let (f1, _) = try ops.createFolder(in: root, name: "untitled folder")

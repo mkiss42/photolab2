@@ -536,6 +536,8 @@ final class LabNetwork: NSObject, NetServiceDelegate, NetServiceBrowserDelegate 
             return [:]
         case "comm.send":
             return CommCenter.received(params, peerID: peerID, peerName: peerName)
+        case "comm.clear":
+            return CommCenter.clearReceived()
         case "facts.get":
             return RemoteFacts.answer(params, served: servedShares)
         case "clip.get":

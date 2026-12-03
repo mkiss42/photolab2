@@ -395,6 +395,9 @@ final class MetaCache<Value> {
     var count: Int { lock.lock(); defer { lock.unlock() }; return slots.count }
 
     func removeAll() { lock.lock(); slots.removeAll(); lock.unlock() }
+
+    /// alpha.93: forget one path (its metadata was just written).
+    func remove(_ path: String) { lock.lock(); slots[path] = nil; lock.unlock() }
 }
 
 /// One titled block of the inspector: rows of (label, value).

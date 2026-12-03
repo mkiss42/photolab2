@@ -40,6 +40,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         WindowLevels.start()                 // alpha.67: dialogs and tool windows above the browser windows
         LabNetwork.shared.apply()            // alpha.58 (P20): the lab network, if a lab code is set
         _ = CommCenter.shared                // alpha.84: Comm's history, ready for messages from the lab
+        SheetDock.start()                    // alpha.93: the second Dock icon (Contact Sheet), when on
         _ = App.launched
         // 0.17.1: keep what happened if Find ever stops unexpectedly; offer last time's report.
         let pending = Paths.join(App.files.logsDir, "crash-pending.txt")
@@ -292,6 +293,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         GlobalMode.shared.appWillQuit()   // alpha.78: Finder's Desktop comes back
         PluginStore.shared.quitAll()     // alpha.53: plugin programs end with PhotoLab
+        SheetDock.stop()                 // alpha.93: the Contact Sheet Dock icon ends with PhotoLab
         saveWindows("quit")
         ShareListings.saveIfChanged(wait: true)
         if let d = FTPMemory.shared.encode() { _ = App.files.writeData(d, to: FTPMemory.file) }
@@ -1008,6 +1010,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         view.addItem(f5)
         view.addItem(item("Show/Hide Inspector", #selector(BrowserWindowController.toggleInspector(_:)), "i", [.command, .option]))
         view.addItem(item("Show/Hide Sidebar", #selector(BrowserWindowController.toggleSidebar(_:)), "s", [.command, .option]))
+        // alpha.93: File Info beside the preview (Photo Mechanic's Info panel)
+        let fileInfo = NSMenuItem(title: "File Info in Preview", action: #selector(FastPreview.toggleFileInfo(_:)), keyEquivalent: "")
+        fileInfo.target = FastPreview.shared
+        view.addItem(fileInfo)
         view.addItem(NSMenuItem.separator())
         view.addItem(item("Next Tab", #selector(BrowserPane.nextTab(_:)), "}", [.command]))
         view.addItem(item("Previous Tab", #selector(BrowserPane.previousTab(_:)), "{", [.command]))

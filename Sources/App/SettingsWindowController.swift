@@ -43,6 +43,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     private let sizesCheck = NSButton(checkboxWithTitle: "Calculate sizes for local folders (this Mac's startup disk)", target: nil, action: nil)
     private let sizesMountedCheck = NSButton(checkboxWithTitle: "Calculate folder sizes for locally mounted drives (external disks, card readers)", target: nil, action: nil)
     private let sizesShareCheck = NSButton(checkboxWithTitle: "Calculate folder sizes for network shares (the same setting as in Network)", target: nil, action: nil)
+    // alpha.93 (user): the second Dock icon
+    private let sheetDockCheck = NSButton(checkboxWithTitle: "Second Dock icon \u{201C}PhotoLab Contact Sheet\u{201D}: folders and files dropped on it open in a contact sheet tab (a file: its folder, with the file selected)", target: nil, action: nil)
     private let viewerCheck = NSButton(checkboxWithTitle: "Use PhotoLab instead of Finder: \u{201C}Show in Finder\u{201D} in other apps and opening folders (Dock, Spotlight, other apps) come to PhotoLab", target: nil, action: nil)
     // alpha.78 (user): Global PhotoLab Mode
     private let globalCheck = NSButton(checkboxWithTitle: "Global PhotoLab Mode: PhotoLab draws the Desktop and adds its own dock", target: nil, action: nil)
@@ -811,6 +813,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         cmdNPopup.toolTip = "The combo window: favourites and a folder tree on the left, the contact sheet (tabs) in the middle, the inspector on the right. Cmd-Option-N opens the other kind."
         viewerCheck.target = self
         viewerCheck.action = #selector(viewerChanged(_:))
+        sheetDockCheck.target = self
+        sheetDockCheck.action = #selector(sheetDockChanged(_:))
         globalCheck.target = self
         globalCheck.action = #selector(globalChanged(_:))
         dockEdgePopup.addItems(withTitles: ["Left", "Bottom", "Right"])
@@ -852,6 +856,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
             sizesMountedCheck,
             sizesShareCheck,
             qlCheck,
+            sheetDockCheck,
             viewerCheck,
             viewerNote,
             globalCheck,
@@ -890,6 +895,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         qlCheck.state = Prefs.spaceOpensQuickLook ? .on : .off
         cmdNPopup.selectItem(at: Prefs.newWindowIsCombo ? 1 : 0)
         viewerCheck.state = DefaultViewer.isOn ? .on : .off
+        sheetDockCheck.state = SheetDock.enabled ? .on : .off
         globalCheck.state = GlobalMode.enabled ? .on : .off
         dockEdgePopup.selectItem(at: ["left": 0, "bottom": 1, "right": 2][GlobalMode.dockEdge] ?? 0)
         dockHideCheck.state = GlobalMode.dockAutoHide ? .on : .off
@@ -941,6 +947,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         if lp != GlobalMode.labelPosition { GlobalMode.labelPosition = lp }
         if (dockShownCheck.state == .on) != GlobalMode.dockShown { GlobalMode.dockShown = dockShownCheck.state == .on }
         App.log.info("Global PhotoLab Mode options: dock \(GlobalMode.dockEdge), hides \(GlobalMode.dockAutoHide), drives \(GlobalMode.showDrives), icons \(GlobalMode.iconSize)")
+    }
+
+    @objc private func sheetDockChanged(_ sender: NSButton) {
+        SheetDock.enabled = sender.state == .on
     }
 
     @objc private func viewerChanged(_ sender: NSButton) {

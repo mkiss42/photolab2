@@ -66,6 +66,12 @@ final class InspectorController: NSObject, NSTextViewDelegate {
     private static var sizeMemo: [String: String] = [:]
     private static let sizeURL = "photolab-size:count"
 
+    /// alpha.93 (user): the combo window's info column shows File Info (a preset, as beside the preview) for
+    /// a picture; its menu's "All Details" brings back the sections below. nil elsewhere.
+    private(set) var photoInfo: PhotoInfoView?
+    /// The File Info text is what is shown now (not the sections).
+    private var templateShown = false
+
     init(previewHeight: CGFloat = 190) {
         self.previewHeight = previewHeight
         super.init()
@@ -126,6 +132,34 @@ final class InspectorController: NSObject, NSTextViewDelegate {
         applyTheme()
     }
 
+    /// alpha.93: File Info in place of the sections' text (the combo window). Its menu and Customize button sit
+    /// under the text; the sections are drawn into its text view when All Details is chosen or for anything
+    /// that is not a picture.
+    func enablePhotoInfo() {
+        guard photoInfo == nil else { return }
+        let pi = PhotoInfoView(place: "combo", offersDetails: true)
+        pi.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(pi)
+        scroll.isHidden = true
+        let soft = [pi.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 1),
+                    pi.trailingAnchor.constraint(equalTo: view.trailingAnchor)]
+        for c in soft { c.priority = NSLayoutConstraint.Priority(rawValue: 700) }
+        NSLayoutConstraint.activate(soft + [
+            pi.topAnchor.constraint(equalTo: imageView.bottomAnchor, constant: 6),
+            pi.bottomAnchor.constraint(equalTo: copyButton.topAnchor, constant: -4),
+        ])
+        pi.textView.delegate = self
+        pi.textView.linkTextAttributes = textView.linkTextAttributes
+        pi.onChoiceChanged = { [weak self] in
+            guard let s = self else { return }
+            if let e = s.shownEntry { s.showOne(e, gen: s.generation) } else { s.render() }
+        }
+        photoInfo = pi
+    }
+
+    /// Where the sections are drawn.
+    private var display: NSTextView { return photoInfo?.textView ?? textView }
+
     /// 0.16: glass on or off.
     func applyFinish() {
         let tm = ThemeManager.shared
@@ -143,6 +177,8 @@ final class InspectorController: NSObject, NSTextViewDelegate {
                                        .cursor: NSCursor.pointingHand]
         copyButton.applyTheme("Copy Info")
         exifButton.applyTheme("All Metadata (ExifTool)")
+        photoInfo?.textView.linkTextAttributes = textView.linkTextAttributes
+        photoInfo?.applyTheme()
         render()
     }
 
@@ -164,6 +200,8 @@ final class InspectorController: NSObject, NSTextViewDelegate {
     func clear() {
         pending?.cancel()
         generation += 1
+        templateShown = false
+        photoInfo?.clearInfo()
         sizeLink = nil
         sizeJob = nil
         sections = []
@@ -175,6 +213,7 @@ final class InspectorController: NSObject, NSTextViewDelegate {
 
     private func load(entries: [FileEntry], folder: String, gen: Int) {
         guard gen == generation else { return }
+        templateShown = false
         if entries.count > 1 {
             showMany(entries)
             return
@@ -285,19 +324,29 @@ final class InspectorController: NSObject, NSTextViewDelegate {
             sizeLink = memo == nil ? "Calculate" : "Count again"
         }
         image = InspectorController.thumbCache.object(forKey: NSString(string: thumbKey(e))) ?? IconCache.shared.largeIcon(for: e)
+        // alpha.93: a picture in the combo window - its File Info (read by PhotoInfoStore, only what the preset
+        // needs); the sections' reads are skipped.
+        templateShown = false
+        if let pi = photoInfo, !pi.showsDetails, e.kind == .file, PhotoFormats.isImage(e.name) {
+            templateShown = true
+            pi.show(e, settle: false)          // the inspector has already waited for the selection to rest
+        }
         render()
 
         let wantsThumb = e.kind == .file && InspectorController.thumbCache.object(forKey: NSString(string: thumbKey(e))) == nil
         let path = e.path
         let flag = latest
+        let template = templateShown
         work.async { [weak self] in
             if flag.value != gen { return }
-            let d = InspectorController.details(for: e, stillWanted: { flag.value == gen })
-            DispatchQueue.main.async {
-                guard let s = self, s.generation == gen, s.shownPath == path else { return }
-                if !s.sections.isEmpty { s.sections[0].rows += d.general }
-                s.sections += d.sections
-                s.render()
+            if !template {
+                let d = InspectorController.details(for: e, stillWanted: { flag.value == gen })
+                DispatchQueue.main.async {
+                    guard let s = self, s.generation == gen, s.shownPath == path else { return }
+                    if !s.sections.isEmpty { s.sections[0].rows += d.general }
+                    s.sections += d.sections
+                    s.render()
+                }
             }
             if wantsThumb && flag.value == gen {
                 let img = ImageMeta.thumbnail(path: path, maxPixels: 512)
@@ -442,6 +491,10 @@ final class InspectorController: NSObject, NSTextViewDelegate {
         exifButton.toolTip = ExifTool.path == nil
             ? "ExifTool is not available (it is normally bundled inside PhotoLab.app)."
             : "List every tag ExifTool can read (read-only)"
+        if templateShown {                  // alpha.93: the File Info text draws itself
+            placeSizeSpinner("")
+            return
+        }
         let out = NSMutableAttributedString(string: "")
         let para = NSMutableParagraphStyle()
         let labelWidth: CGFloat = 96
@@ -470,13 +523,19 @@ final class InspectorController: NSObject, NSTextViewDelegate {
                 out.append(NSAttributedString(string: v + "\n", attributes: [AttrKey.font: tm.smallFont, AttrKey.foregroundColor: tm.text, AttrKey.paragraphStyle: para]))
             }
         }
-        textView.textStorage?.setAttributedString(out)
-        textView.scroll(NSPoint.zero)
+        if let pi = photoInfo {
+            if pi.entry != nil { pi.clearInfo() }      // no File Info still on its way over the sections
+            pi.setDetails(out)
+        } else {
+            textView.textStorage?.setAttributedString(out)
+            textView.scroll(NSPoint.zero)
+        }
         placeSizeSpinner(out.string)
     }
 
     /// The spinner sits over the placeholder in the Size row; gone when there is none.
     private func placeSizeSpinner(_ text: String) {
+        let textView = display
         let r = (text as NSString).range(of: InspectorController.pending)
         guard r.location != NSNotFound, let lm = textView.layoutManager, let tc = textView.textContainer else {
             sizeSpinner.stopAnimation(nil)
@@ -496,10 +555,15 @@ final class InspectorController: NSObject, NSTextViewDelegate {
     // MARK: Buttons
 
     @objc func copyInfo(_ sender: Any?) {
-        if sections.isEmpty { return }
-        let pb = NSPasteboard.general
-        pb.clearContents()
-        pb.setString(InspectorController.numberedText(sections), forType: .string)
+        if templateShown, let pi = photoInfo {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(pi.plainText, forType: .string)
+        } else {
+            if sections.isEmpty { return }
+            let pb = NSPasteboard.general
+            pb.clearContents()
+            pb.setString(InspectorController.numberedText(sections), forType: .string)
+        }
         copyButton.applyTheme("Copied")
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in self?.copyButton.applyTheme("Copy Info") }
     }
@@ -508,6 +572,10 @@ final class InspectorController: NSObject, NSTextViewDelegate {
         guard let e = shownEntry, e.kind == .file else { return }
         let gen = generation
         let path = e.path
+        if templateShown {                  // alpha.93: the sections take the File Info's place for this picture
+            templateShown = false
+            photoInfo?.clearInfo()
+        }
         var waiting = MetaSection("ExifTool (all metadata)")
         waiting.add("Status", "Reading\u{2026}")
         sections = sections.filter { $0.title != waiting.title } + [waiting]

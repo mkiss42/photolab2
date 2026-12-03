@@ -72,6 +72,10 @@ the sender's own disk: shown, not opened). Text starting with `[...]` raises a m
 receiving Mac (PLAN.md decision log 2026-12-02, Comm). An older PhotoLab answers "unknown method": the
 sender lists it as not reached.
 
+`comm.clear` (alpha.93, Comm): no params -> {ok}. Typing `/clear` in Comm and sending it clears the history on
+the sending Mac and sends this to every Mac answering; each clears its own Comm history (nothing else). An
+older PhotoLab answers "unknown method" and keeps its history.
+
 Since alpha.63 the client's hello also carries `port` (the port it listens on, 0 if none): a server
 that does not know that Mac (another subnet, typed in only on the other side) asks it back at the
 address the request came from. `ping` -> {} checks that a Mac answers (used when faces are not shared).

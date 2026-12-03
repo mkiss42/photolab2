@@ -7,8 +7,11 @@
 //                    (NNKs for unknown faces), with its RAW / JPEG / sidecar.
 //   FaceGrabber    - head-and-shoulders crops of every face into <folder>_faces/<Name>/
 //                    (z_NNK for unknown ones), at full size.
-//   Find a Person  - the pictures a person is in (the face tool's search_for_name); double-click one
-//                    to show it in PhotoLab.
+//   Find a Person  - the pictures a person is in (the face tool's search_for_name). alpha.93 (user): a
+//                    click on one shows it selected in the PhotoLab window already showing its folder,
+//                    else in a new window; dragged onto a window, that window goes there (as a Comm path);
+//                    Add to Metadata puts the person's name into Persons Shown and Keywords of the
+//                    pictures selected in the list (through the checked writer; names already there kept).
 // The folder: typed, dropped (also from a PhotoLab pane) or chosen; it starts as the front pane's
 // folder. Sub-folders are included; a RAW+JPEG pair is read once (the JPEG). Stop ends after the
 // picture being read. Nothing is replaced: copies and crops go to new names, metadata through the writer.
@@ -50,7 +53,13 @@ final class FaceToolWindow: NSWindowController, NSWindowDelegate, NSTableViewDat
     private let progress = NSProgressIndicator()
     private let results = NSTableView()
     private var found: [String] = []            // Find a Person's pictures; the others' problems
-
+    /// alpha.93: Find a Person - each found picture's set (RAW, JPEG; no sidecars), the folder and the person of
+    /// the last run.
+    private var foundSets: [[String]] = []
+    private var foundRoot = ""
+    private var foundPerson = ""
+    private let addButton = NSButton(title: "Add to Metadata", target: nil, action: nil)
+    private var adding = false
     private var title: String {
         switch kind {
         case .autoTag: return "Auto Face Tag"
@@ -126,7 +135,14 @@ final class FaceToolWindow: NSWindowController, NSWindowDelegate, NSTableViewDat
         stopButton.target = self; stopButton.action = #selector(stop(_:)); stopButton.bezelStyle = .rounded
         stopButton.isEnabled = false
         goButton.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        rows.append(row([goButton, stopButton]))
+        if kind == .findPerson {
+            addButton.target = self; addButton.action = #selector(addToMetadata(_:)); addButton.bezelStyle = .rounded
+            addButton.isEnabled = false
+            addButton.toolTip = "Puts the person's name into Persons Shown and Keywords of the pictures selected in the list (names already there are kept)."
+            rows.append(row([goButton, stopButton, addButton]))
+        } else {
+            rows.append(row([goButton, stopButton]))
+        }
 
         // Middle: the picture being read, its faces; for Find a Person also the pictures found.
         let col = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("c"))
@@ -149,12 +165,20 @@ final class FaceToolWindow: NSWindowController, NSWindowDelegate, NSTableViewDat
         results.dataSource = self
         results.delegate = self
         results.target = self
-        results.doubleAction = #selector(revealResult(_:))
+        if kind == .findPerson {
+            // alpha.93: click = show it; drag onto a window = that window goes there; several can be selected.
+            results.action = #selector(clickResult(_:))
+            results.allowsMultipleSelection = true
+            results.setDraggingSourceOperationMask(.generic, forLocal: true)
+            results.setDraggingSourceOperationMask([], forLocal: false)
+        } else {
+            results.doubleAction = #selector(revealResult(_:))
+        }
         let resScroll = NSScrollView()
         resScroll.documentView = results
         resScroll.hasVerticalScroller = true
         resScroll.borderType = .bezelBorder
-        resScroll.toolTip = kind == .findPerson ? "Double-click a picture to show it in PhotoLab." : "Pictures that could not be read or written."
+        resScroll.toolTip = kind == .findPerson ? "Click a picture to show it in PhotoLab (in the window showing its folder, else a new one), or drag it onto a window. Select several and press Add to Metadata to name the person in them." : "Pictures that could not be read or written."
 
         info.lineBreakMode = .byTruncatingMiddle
         info.textColor = NSColor.secondaryLabelColor
@@ -264,9 +288,90 @@ final class FaceToolWindow: NSWindowController, NSWindowDelegate, NSTableViewDat
     @objc private func revealResult(_ sender: Any?) {
         let r = results.clickedRow
         guard kind == .findPerson, r >= 0, r < found.count else { return }
-        let p = Paths.join(folderField.stringValue, found[r])
-        if let pane = Faces.frontPane { pane.navigate(to: Paths.parent(p), select: [p]); pane.view.window?.makeKeyAndOrderFront(nil) }
-        else { PhotoLabReveal.show(p) }
+        FaceToolWindow.reveal(foundPath(r))
+    }
+
+    private func foundPath(_ r: Int) -> String { return Paths.join(foundRoot, found[r]) }
+
+    /// alpha.93: a single click (no Shift / Cmd: those pick several for Add to Metadata).
+    @objc private func clickResult(_ sender: Any?) {
+        let r = results.clickedRow
+        guard kind == .findPerson, r >= 0, r < found.count else { return }
+        let mods = NSApp.currentEvent?.modifierFlags.intersection([.shift, .command]) ?? []
+        if !mods.isEmpty { return }
+        FaceToolWindow.reveal(foundPath(r))
+    }
+
+    /// alpha.93 (user): selected in a visible PhotoLab window that lists it already (that window comes forward,
+    /// this one keeps the keys); otherwise a new window on its folder with it selected. Nothing is read.
+    static func reveal(_ path: String) {
+        for w in NSApp.orderedWindows where w.isVisible && !w.isMiniaturized {
+            guard let c = w.windowController as? BrowserWindowController else { continue }
+            for pane in c.panes where path.hasPrefix(pane.currentPath + "/") && pane.list.lists(path: path) {
+                pane.list.select(paths: [path], scroll: true)
+                pane.grid.setSelection(paths: [path])
+                w.orderFront(nil)
+                App.log.info("FACES find a person: shown in an open window")
+                return
+            }
+        }
+        App.log.info("FACES find a person: shown in a new window")
+        PhotoLabReveal.show(path)
+    }
+
+    // alpha.93: a found picture dragged out - as a Comm path, so a PhotoLab pane goes there (nothing is copied
+    // or moved; other apps get nothing).
+    func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> NSPasteboardWriting? {
+        guard tableView === results, kind == .findPerson, row >= 0, row < found.count else { return nil }
+        let item = NSPasteboardItem()
+        item.setPropertyList(["path": foundPath(row), "dir": false], forType: CommDrag.type)
+        return item
+    }
+
+    func tableViewSelectionDidChange(_ notification: Notification) {
+        guard kind == .findPerson, (notification.object as? NSTableView) === results else { return }
+        addButton.isEnabled = !adding && !results.selectedRowIndexes.isEmpty && !foundPerson.isEmpty
+    }
+
+    /// alpha.93 (user): the person's name into Persons Shown and Keywords of the selected pictures (each with its
+    /// RAW / JPEG; sidecars through the writer). Values are read fresh first; a picture that has both already
+    /// is not written at all.
+    @objc private func addToMetadata(_ sender: Any?) {
+        let rows = results.selectedRowIndexes.filter { $0 < foundSets.count }
+        let name = foundPerson
+        guard !rows.isEmpty, !name.isEmpty, !adding else { NSSound.beep(); return }
+        let sets = rows.map { foundSets[$0] }
+        adding = true
+        addButton.isEnabled = false
+        info.stringValue = "Adding \(name) to \(sets.count) picture\(sets.count == 1 ? "" : "s")\u{2026}"
+        DispatchQueue.global(qos: .userInitiated).async {
+            var work: [(image: String, change: MetaChange)] = []
+            var already = 0
+            for set in sets {
+                guard let primary = set.first(where: { !PhotoFormats.isRaw(Paths.lastComponent($0)) }) ?? set.first else { continue }
+                let file = MetaPlan.currentFile(for: primary).file
+                let rec = App.ops.readMetadataValues([file])[file] ?? [:]
+                let persons = MetaPlan.listValues(MetaPlan.current(.personsShown, in: rec))
+                let keywords = MetaPlan.listValues(MetaPlan.current(.keywords, in: rec))
+                var c = MetaChange()
+                let newPersons = FaceWalk.appendPersons(persons, [name])
+                if newPersons.count > persons.count { c.set[.personsShown] = newPersons.joined(separator: ", ") }
+                if !keywords.contains(where: { $0.lowercased() == name.lowercased() }) { c.addKeywords = [name] }
+                if c.isEmpty { already += 1; continue }
+                for p in set { work.append((image: p, change: c)) }
+            }
+            let r = work.isEmpty ? nil : FilesWritten.write(work)
+            let failed = r?.failed.count ?? 0
+            App.log.info("FACES find a person: name added to \(sets.count - already) picture set(s), \(already) had it, \(failed) not written")
+            DispatchQueue.main.async {
+                self.adding = false
+                self.addButton.isEnabled = !self.results.selectedRowIndexes.isEmpty
+                var t = "\(name) added to \(sets.count - already) picture\(sets.count - already == 1 ? "" : "s")"
+                if already > 0 { t += "; \(already) had the name already" }
+                if failed > 0 { t += "; \(failed) file\(failed == 1 ? "" : "s") could not be written (nothing lost)" }
+                self.info.stringValue = t + "."
+            }
+        }
     }
 
     // MARK: The run
@@ -302,6 +407,10 @@ final class FaceToolWindow: NSWindowController, NSWindowDelegate, NSTableViewDat
         goButton.title = "Working\u{2026}"
         stopButton.isEnabled = true
         found = []
+        foundSets = []
+        foundRoot = root
+        foundPerson = person
+        addButton.isEnabled = false
         results.reloadData()
         progress.doubleValue = 0
         let kind = self.kind
@@ -309,6 +418,7 @@ final class FaceToolWindow: NSWindowController, NSWindowDelegate, NSTableViewDat
             let msg = self.run(kind, root: root, only: only, person: person, refFolder: useRef ? ref : nil, copySet: copySet)
             DispatchQueue.main.async {
                 self.running = false
+                self.addButton.isEnabled = !self.adding && !self.results.selectedRowIndexes.isEmpty && !self.foundPerson.isEmpty
                 self.goButton.title = "Go!"
                 self.stopButton.isEnabled = false
                 self.info.stringValue = msg
@@ -389,7 +499,8 @@ final class FaceToolWindow: NSWindowController, NSWindowDelegate, NSTableViewDat
             switch kind {
             case .findPerson:
                 if !names.isEmpty {
-                    DispatchQueue.main.async { self.found.append(rel); self.results.reloadData() }
+                    let set = g.members.filter { PhotoFormats.isImage(Paths.lastComponent($0)) && !PhotoFormats.isSidecar(Paths.lastComponent($0)) }
+                    DispatchQueue.main.async { self.found.append(rel); self.foundSets.append(set.isEmpty ? [g.primary] : set); self.results.reloadData() }
                     App.log.info("FACES find a person: found in a picture")
                 }
             case .autoTag:

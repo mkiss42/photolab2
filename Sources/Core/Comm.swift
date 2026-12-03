@@ -123,6 +123,21 @@ enum CommText {
         let inner = t[t.index(after: t.startIndex)..<close].trimmingCharacters(in: .whitespacesAndNewlines)
         return inner.isEmpty ? nil : String(inner.prefix(1000))
     }
+
+    /// alpha.93 (user): how a message reads in the history and the toast - a message-box message without
+    /// its square brackets ("[Lunch in 5] see you" reads "Lunch in 5 see you"). What travels keeps them.
+    static func shown(_ text: String) -> String {
+        guard alert(in: text) != nil else { return text }
+        var t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        t.removeFirst()                                   // the "["
+        if let close = t.firstIndex(of: "]") { t.remove(at: close) }
+        return t.replacingOccurrences(of: "  ", with: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// alpha.93 (user): "/clear" sent from Comm clears the history on every PhotoLab ("comm.clear").
+    static func isClear(_ text: String) -> Bool {
+        return text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "/clear"
+    }
 }
 
 enum CommHistory {

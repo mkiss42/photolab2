@@ -64,7 +64,7 @@ note "guard: no Swift features that need macOS 10.15+"
 # ---- Compile -------------------------------------------------------------------------------
 SOURCES=()
 # alpha.53: plugins (Sources/Plugins/<name>, with Sources/PluginKit) are separate programs, built below.
-while IFS= read -r f; do SOURCES+=("$f"); done < <(find Sources -name '*.swift' ! -path 'Sources/Plugins/*' ! -path 'Sources/PluginKit/*' | sort)
+while IFS= read -r f; do SOURCES+=("$f"); done < <(find Sources -name '*.swift' ! -path 'Sources/Plugins/*' ! -path 'Sources/PluginKit/*' ! -path 'Sources/Helpers/*' | sort)
 note "sources: ${#SOURCES[@]} Swift files"
 OBJ="$BUILD/obj"; rm -rf "$OBJ"; mkdir -p "$OBJ"
 RPATH_FLAGS=()
@@ -208,6 +208,72 @@ fi
 # The Python brain is not wired into the Find-based app yet (PLAN.md): not bundled.
 note "brain: not bundled in this phase"
 
+# ---- The Contact Sheet Dock icon (alpha.93) ---------------------------------------------------
+# A small app inside PhotoLab (Sources/Helpers/SheetDock): PhotoLab starts it as a second Dock icon; what is
+# dropped on it opens in a contact sheet tab. It uses PhotoLab's own Swift runtime (rpath up to the app's
+# Frameworks) and is signed before the app around it.
+HELPER="$APP/Contents/Helpers/PhotoLab Contact Sheet.app"
+HEXE=PhotoLabContactSheet
+mkdir -p "$HELPER/Contents/MacOS" "$HELPER/Contents/Resources"
+HRPATH=()
+if [ "$EMBED_SWIFT_RUNTIME" = 1 ]; then HRPATH=(-Xlinker -rpath -Xlinker @executable_path/../../../../Frameworks); fi
+for pair in "x86_64:$TARGET_X86_64" "arm64:$TARGET_ARM64"; do
+  ARCH="${pair%%:*}"; TARGET="${pair#*:}"
+  if "$SWIFTC" -O -wmo -swift-version 5 -module-name SheetDock -sdk "$SDK" -target "$TARGET" -framework AppKit \
+      ${HRPATH[@]+"${HRPATH[@]}"} Sources/Helpers/SheetDock/*.swift -o "$OBJ/sheetdock-$ARCH" >> "$RAW" 2>&1; then
+    note "Contact Sheet Dock icon compile $ARCH: ok"
+  else
+    grep -E 'error:' "$RAW" | tail -20 | while IFS= read -r l; do note "  $l"; done
+    fail "E-BUILD-19" "the Contact Sheet Dock icon: Swift compile error ($ARCH)"
+  fi
+done
+lipo -create "$OBJ/sheetdock-x86_64" "$OBJ/sheetdock-arm64" -output "$HELPER/Contents/MacOS/$HEXE" >> "$RAW" 2>&1 \
+  || fail "E-BUILD-19" "the Contact Sheet Dock icon: lipo failed"
+cat > "$HELPER/Contents/Info.plist" <<HPLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key><string>PhotoLab Contact Sheet</string>
+  <key>CFBundleDisplayName</key><string>PhotoLab Contact Sheet</string>
+  <key>CFBundleIdentifier</key><string>com.smp.photolab.sheetdock</string>
+  <key>CFBundleExecutable</key><string>$HEXE</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>$VERSION</string>
+  <key>CFBundleVersion</key><string>$VERSION</string>
+  <key>LSMinimumSystemVersion</key><string>$MIN_SYSTEM</string>
+  <key>LSMinimumSystemVersionByArchitecture</key>
+  <dict><key>x86_64</key><string>$MIN_SYSTEM</string><key>arm64</key><string>${TARGET_ARM64##*macosx}</string></dict>
+  <key>LSMultipleInstancesProhibited</key><true/>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
+  <key>NSPrincipalClass</key><string>NSApplication</string>
+  <key>CFBundleDocumentTypes</key>
+  <array><dict>
+    <key>CFBundleTypeName</key><string>Folder or file</string>
+    <key>CFBundleTypeRole</key><string>Viewer</string>
+    <key>LSHandlerRank</key><string>None</string>
+    <key>LSItemContentTypes</key><array><string>public.folder</string><string>public.item</string></array>
+  </dict></array>
+</dict>
+</plist>
+HPLIST
+plutil -lint "$HELPER/Contents/Info.plist" >> "$RAW" 2>&1 || fail "E-BUILD-19" "the Contact Sheet Dock icon: Info.plist is not valid"
+SHEETICON="$OBJ/make_sheet_icon"
+if "$SWIFTC" -O -sdk "$SDK" tools/sheetdock_icon/make_sheet_icon.swift -o "$SHEETICON" >> "$RAW" 2>&1 \
+   && "$SHEETICON" "$OBJ/SheetDock.iconset" >> "$RAW" 2>&1 \
+   && iconutil -c icns "$OBJ/SheetDock.iconset" -o "$HELPER/Contents/Resources/AppIcon.icns" >> "$RAW" 2>&1; then
+  note "Contact Sheet Dock icon: icon ok"
+else
+  note "WARN the Contact Sheet Dock icon's icon could not be drawn (generic icon)"
+fi
+if [ "$EMBED_SWIFT_RUNTIME" = 1 ]; then
+  xcrun swift-stdlib-tool --copy --scan-executable "$HELPER/Contents/MacOS/$HEXE" \
+      --platform macosx --destination "$APP/Contents/Frameworks" >> "$RAW" 2>&1
+fi
+codesign --force --sign - "$HELPER" >> "$RAW" 2>&1 || fail "E-BUILD-5" "codesign failed on the Contact Sheet Dock icon"
+note "Contact Sheet Dock icon: $(lipo -archs "$HELPER/Contents/MacOS/$HEXE"), signed"
+
 # ---- Sign ----------------------------------------------------------------------------------
 # Inside out: every Mach-O file (Python runtimes, extension modules, Swift runtime) on its own,
 # then the app itself. No --deep: it only understands nested bundles.
@@ -300,6 +366,13 @@ if [ "$WITH_SELFTEST" = 1 ]; then
   [ "$VOUT" = "PhotoLab $VERSION" ] || fail "E-BUILD-14" "the app says '$VOUT' but VERSION is $VERSION: update App.version in Sources/App/Services.swift"
   RUNNERS=("native")
   if [ "$(uname -m)" = "arm64" ] && arch -x86_64 /usr/bin/true >/dev/null 2>&1; then RUNNERS+=("x86_64"); fi
+  # alpha.93: the Contact Sheet Dock icon starts (and finds its Swift runtime) on both architectures.
+  HX="$APP/Contents/Helpers/PhotoLab Contact Sheet.app/Contents/MacOS/PhotoLabContactSheet"
+  for R in "${RUNNERS[@]}"; do
+    if [ "$R" = native ]; then HOUT="$("$HX" --version 2>&1)"; else HOUT="$(arch -x86_64 "$HX" --version 2>&1)"; fi
+    note "[$R] Contact Sheet Dock icon: $HOUT"
+    [ "$HOUT" = "PhotoLab Contact Sheet $VERSION" ] || fail "E-BUILD-19" "the Contact Sheet Dock icon did not start ($R)"
+  done
   for R in "${RUNNERS[@]}"; do
     for T in selfcheck searchtest indextest phototest archivetest; do
       ST="$BUILD/$T-$R.txt"

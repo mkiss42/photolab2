@@ -10,6 +10,9 @@
 //             {dow} {hour24} {minute} {second} {ampm};  today: {today} {now} {todaysort} {yesterday} {tomorrow}
 //   Camera:   {make} {model} {lenstype} {lens} (focal length) {aperture} {shutter} {iso} {serialnum}
 //             {actuations} {width} {height} {owner} {rating} {colorclass} {latitude} {longitude}
+//             alpha.93 (the preview's File Info, as Photo Mechanic): {uniqueid} {comp} {fcmp} (flash
+//             compensation) {prgm} (exposure program) {fmod} (focus mode) {baln} (white balance) {icc}
+//             (colour profile) {shut} (= {shutter})
 //   Fields:   {caption} {headline} {title} {keywords} {persons} {event} {category} {suppcat1..3} {byline}
 //             {credit} {source} {copyright} {city} {state} {country} {countrycode} {location}
 //             {citytaken} {locationtaken}... {cityshown}... {jobid} {instructions} ... - the TEMPLATE's
@@ -102,6 +105,9 @@ struct MetaTemplate {
         "idat": "iptcdate", "iyr4": "iptcyear4", "imn0": "iptcmonth0", "idy0": "iptcday0",
         "seqn": "sequence", "auto": "sequence", "seq": "sequence", "iseq": "sequence", "ingestseq": "sequence",
         "indx": "index", "totl": "total",
+        // alpha.93: the File Info panel's variables (Photo Mechanic's short forms)
+        "shut": "shutter", "fcmp": "flashcomp", "prgm": "program", "fmod": "focusmode", "baln": "whitebalance",
+        "uniq": "uniqueid", "colorprofile": "icc", "expcomp": "comp",
     ]
 
     /// Every variable offered in the Variables menus (title, token).
@@ -119,7 +125,9 @@ struct MetaTemplate {
         ("Camera", [("Make", "{make}"), ("Model", "{model}"), ("Lens", "{lenstype}"), ("Focal length", "{lens}"),
                     ("Aperture", "{aperture}"), ("Shutter speed", "{shutter}"), ("ISO", "{iso}"), ("Serial number", "{serialnum}"),
                     ("Shutter count", "{actuations}"), ("Width", "{width}"), ("Height", "{height}"), ("Owner", "{owner}"),
-                    ("Rating", "{rating}"), ("Colour class", "{colorclass}"), ("Latitude", "{latitude}"), ("Longitude", "{longitude}")]),
+                    ("Rating", "{rating}"), ("Colour class", "{colorclass}"), ("Latitude", "{latitude}"), ("Longitude", "{longitude}"),
+                    ("Unique ID", "{uniqueid}"), ("Exposure compensation", "{comp}"), ("Flash compensation", "{fcmp}"),
+                    ("Exposure program", "{prgm}"), ("Focus mode", "{fmod}"), ("White balance", "{baln}"), ("Colour profile", "{icc}")]),
         ("Description", [("Caption", "{caption}"), ("Headline", "{headline}"), ("Title (Object Name)", "{title}"),
                          ("Keywords", "{keywords}"), ("Persons Shown", "{persons}"), ("Event", "{event}"), ("Category", "{category}"),
                          ("Supplemental Category 1", "{suppcat1}"), ("Supplemental Category 2", "{suppcat2}"),
@@ -144,7 +152,10 @@ struct MetaTemplate {
         var tags = ["-Make", "-Model", "-LensModel", "-LensID", "-Lens", "-FocalLength", "-FNumber", "-ExposureTime", "-ISO",
                     "-SerialNumber", "-InternalSerialNumber", "-ShutterCount", "-ImageWidth", "-ImageHeight",
                     "-DateTimeOriginal", "-CreateDate", "-OwnerName", "-Artist", "-Software", "-ExposureCompensation",
-                    "-GPSLatitude", "-GPSLongitude", "-GPSAltitude", "-FileSize"]
+                    "-GPSLatitude", "-GPSLongitude", "-GPSAltitude", "-FileSize",
+                    // alpha.93: the File Info panel's (Photo Mechanic's) camera variables
+                    "-ImageUniqueID", "-FlashExposureComp", "-ExposureProgram", "-FocusMode", "-WhiteBalance",
+                    "-ProfileDescription", "-ColorSpace"]
         for t in texts {
             var rest = Substring(t)
             while let o = rest.firstIndex(of: "{") {
@@ -333,6 +344,16 @@ struct MetaTemplate {
         case "artist": return MetaTemplate.anyTag(rec, ["Artist"])
         case "software": return MetaTemplate.anyTag(rec, ["Software"])
         case "comp": return MetaTemplate.anyTag(rec, ["ExposureCompensation"])
+        // alpha.93: a tag several groups carry is taken from the group Photo Mechanic shows (the maker
+        // notes for focus and white balance), never whichever came first.
+        case "uniqueid": return MetaTemplate.pick(rec, "ImageUniqueID", prefer: ["exififd"])
+        case "flashcomp": return MetaTemplate.pick(rec, "FlashExposureComp", prefer: MetaTemplate.makerGroups)
+        case "program": return MetaTemplate.pick(rec, "ExposureProgram", prefer: ["exififd"])
+        case "focusmode": return MetaTemplate.pick(rec, "FocusMode", prefer: MetaTemplate.makerGroups)
+        case "whitebalance": return MetaTemplate.pick(rec, "WhiteBalance", prefer: MetaTemplate.makerGroups + ["exififd"])
+        case "icc":
+            let p = MetaTemplate.pick(rec, "ProfileDescription", prefer: ["icc_profile"])
+            return p.isEmpty ? MetaTemplate.pick(rec, "ColorSpace", prefer: MetaTemplate.makerGroups + ["exififd"]) : p
         case "latitude": return MetaTemplate.anyTag(rec, ["GPSLatitude"])
         case "longitude": return MetaTemplate.anyTag(rec, ["GPSLongitude"])
         case "altitude": return MetaTemplate.anyTag(rec, ["GPSAltitude"])
@@ -440,6 +461,26 @@ struct MetaTemplate {
         guard let date = cal.date(from: c) else { return "" }
         let names = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
         return names[(cal.component(.weekday, from: date) + 6) % 7]
+    }
+
+    /// alpha.93: camera makers' groups in ExifTool's -G1 names (the maker notes).
+    static let makerGroups = ["nikon", "canon", "sony", "fujifilm", "olympus", "panasonic", "pentax", "leica", "samsung", "ricoh", "sigma", "apple"]
+
+    /// alpha.93: a tag's value by its name, from the first `prefer` group (by prefix) that has it, else
+    /// from the group first in alphabetical order - the same answer every time.
+    static func pick(_ rec: [String: Any], _ name: String, prefer: [String]) -> String {
+        let l = name.lowercased()
+        var found: [(group: String, value: String)] = []
+        for (k, v) in rec {
+            let parts = k.split(separator: ":", maxSplits: 1).map(String.init)
+            let tag = (parts.count == 2 ? parts[1] : parts[0]).lowercased()
+            guard tag == l else { continue }
+            let s = text(v).trimmingCharacters(in: .whitespaces)
+            if s.isEmpty { continue }
+            found.append((parts.count == 2 ? parts[0].lowercased() : "", s))
+        }
+        for p in prefer { if let f = found.first(where: { $0.group.hasPrefix(p) }) { return f.value } }
+        return found.sorted { $0.group < $1.group }.first?.value ?? ""
     }
 
     /// A tag's value by its name in any group (the first name found).
