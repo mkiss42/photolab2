@@ -160,19 +160,19 @@ final class PhotoSelfTest {
                 && NetworkAddress.parse("ftp://user@server.local:2121")?.host == "server.local:2121",
               "\(hp) \(String(describing: ftpAddr))")
         let colours = ["Red", "Orange", "Yellow", "Green", "Blue", "Purple", "Teal", "Gray"]
-        let pm = ["Winner", "Winner alt", "Superior", "Superior alt", "Typical", "Typical alt", "Extras", "Trash"]
-        let mine = ColorClassNames.resolved(saved: ["Keep", "Winner alt", "", "Second"], defaults: colours, oldDefaults: pm)
+        let pmNames = ["Winner", "Winner alt", "Superior", "Superior alt", "Typical", "Typical alt", "Extras", "Trash"]
+        let mine = ColorClassNames.resolved(saved: ["Keep", "Winner alt", "", "Second"], defaults: colours, oldDefaults: pmNames)
         check("T-PHOTO-101", "colour classes: named by colour (also the xmp:Label words); old default names read as the new ones, own names kept",
               MetaPlan.labelNames == colours && MetaPlan.labelName(7) == "Teal" && MetaPlan.labelName(0) == nil
-                && ColorClassNames.resolved(saved: pm, defaults: colours, oldDefaults: pm) == colours
+                && ColorClassNames.resolved(saved: pmNames, defaults: colours, oldDefaults: pmNames) == colours
                 && mine == ["Keep", "Orange", "Yellow", "Second", "Blue", "Purple", "Teal", "Gray"],
               "\(mine)")
         let lk = LockdownRules([.delete, .move])
-        let back = LockdownRules(saved: lk.saved + ["nonsense"])
+        let lkBack = LockdownRules(saved: lk.saved + ["nonsense"])
         let base = ["copy", "move", "generic"]
         check("T-PHOTO-102", "Lockdown: blocks only what is ticked, survives saving, drags out offer only what is allowed (Trash only without No Delete)",
               lk.blocks(.delete) && lk.blocks(move: true) && !lk.blocks(move: false) && !lk.blocks(.rename)
-                && back == lk && lk.saved == ["delete", "move"] && !LockdownRules().isOn && LockdownRules().reportLine == "LOCKDOWN off"
+                && lkBack == lk && lk.saved == ["delete", "move"] && !LockdownRules().isOn && LockdownRules().reportLine == "LOCKDOWN off"
                 && lk.reportLine == "LOCKDOWN delete,move"
                 && LockdownRules().dragMask(base: base, trash: true) == ["copy", "move", "generic", "delete"]
                 && lk.dragMask(base: base, trash: true) == ["copy"]
