@@ -1374,19 +1374,30 @@ final class FileOperations {
         // 0.18.13: what was read for a RAW's full set is reused for Undo (same file, same run, not yet written).
         var readCache: [String: [String: Any]] = [:]
         let rcLock = NSLock()
+        var exifWhy: [String: Int] = [:]
         func readValues(_ files: [String]) -> [String: [String: Any]] {
             var out: [String: [String: Any]] = [:]
             var rest: [String] = []
             var native = 0
+            var why: [String] = []
             for f in files {
                 rcLock.lock(); let cached = readCache[f]; rcLock.unlock()
                 if let r = cached { out[f] = r; continue }
-                if MetaPlan.nativeRead, NativeMeta.canRead(f), Sys.exists(f), let r = NativeMeta.read(f) { out[f] = r; native += 1 } else { rest.append(f) }
+                if MetaPlan.nativeRead, NativeMeta.canRead(f), Sys.exists(f) {
+                    if let r = NativeMeta.read(f) { out[f] = r; native += 1; continue }
+                    why.append(NativeMeta.whyNot(f))
+                } else {
+                    why.append(NativeMeta.canRead(f) ? "off" : "format " + Paths.fileExtension(f).lowercased())
+                }
+                rest.append(f)
             }
             if !rest.isEmpty {
-                for (k, v) in tool.read(readTags, files: rest) { out[k] = v }
+                // alpha.97b (user's timing: old values took most of the time): -fast2 - ExifTool skips the
+                // maker notes (slow to decode in raws), which hold none of the fields read here
+                for (k, v) in tool.read(["-fast2"] + readTags, files: rest) { out[k] = v }
             }
             rcLock.lock()
+            for w in why { exifWhy[w, default: 0] += 1 }
             nativeReads += native; exifToolReads += rest.count
             for (k, v) in out { readCache[k] = v }
             rcLock.unlock()
@@ -1882,7 +1893,10 @@ final class FileOperations {
         // 0.18.15: with the settings that decide the speed, so a line says what it measured.
         let flushName = ["thorough flush", "normal flush", "no flush"][MetaPlan.flush.rawValue]
         let setup = "[\(flushName), in place \(MetaPlan.inPlace ? "on" : "off"), check \(MetaPlan.inPlaceExifToolCheck ? "ExifTool" : "fast"), mode \(MetaPlan.writeMode)]"
-        log(String(format: "METADATA TIMING %.1fs for %d files ", Date().timeIntervalSince(tStart), total) + setup + ": " + parts.joined(separator: ", "))
+        // alpha.97b: and who read the old values (and why ExifTool had to), so one line says it all
+        let who = " | old values: \(nativeReads) by PhotoLab, \(exifToolReads) by ExifTool"
+            + (exifWhy.isEmpty ? "" : " (" + exifWhy.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }.joined(separator: ", ") + ")")
+        log(String(format: "METADATA TIMING %.1fs for %d files ", Date().timeIntervalSince(tStart), total) + setup + ": " + parts.joined(separator: ", ") + who)
         return report
     }
 

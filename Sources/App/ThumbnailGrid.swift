@@ -1320,7 +1320,9 @@ final class ThumbnailGrid: NSView {
         if idx.contains(where: { ArchiveCatalog.isArchive(entries[$0].path) }) { return }   // alpha.22 Archives: not files
         var items: [NSDraggingItem] = []
         let visible = visibleRect
-        for (n, i) in idx.enumerated() {
+        let big = idx.count >= FileDrag.bigDragFrom       // alpha.97b: one stack picture with the count
+        if big { items = [FileDrag.bigDragItem(idx.map { entries[$0].path }, at: start)] }
+        for (n, i) in idx.enumerated() where !big {
             let e = entries[i]
             let item = NSDraggingItem(pasteboardWriter: NSURL(fileURLWithPath: e.path))
             let r = rect(of: i)
@@ -1339,7 +1341,8 @@ final class ThumbnailGrid: NSView {
         FileDrag.photoDragFolders = photoMode ? (onFolderNames?() ?? [:]) : [:]
         App.log.info("DRAG \(items.count) item(s) from the contact sheet" + (photoMode ? " (XMP sidecars go along)" : ""))
         let session = beginDraggingSession(with: items, event: event, source: self)
-        FileDrag.addFilenames(session.draggingPasteboard, idx.map { entries[$0].path })
+        if big { FileDrag.addRest(session.draggingPasteboard, idx.map { entries[$0].path }) }
+        else { FileDrag.addFilenames(session.draggingPasteboard, idx.map { entries[$0].path }) }
     }
 
     // MARK: Dropping files in

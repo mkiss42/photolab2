@@ -30,6 +30,53 @@ enum FileDrag {
         return out
     }
 
+    // MARK: Big drags (alpha.97b, user: 1,000+ files were still slow to start dragging)
+
+    /// From this many files on, a drag carries one picture - a small stack of grey sheets with the count in
+    /// white on red - instead of an item for every file. AppKit then animates one item, not a thousand;
+    /// every file still goes on the pasteboard (file URLs and the file-names list), so Finder and other apps
+    /// get them all.
+    static let bigDragFrom = 20
+
+    static func stackImage(count: Int) -> NSImage {
+        let w: CGFloat = 84, h: CGFloat = 84
+        return NSImage(size: NSSize(width: w, height: h), flipped: false) { _ in
+            for k in (0..<3).reversed() {
+                let o = CGFloat(k) * 6
+                let r = NSRect(x: 8 + o, y: 8 + o, width: 52, height: 52)
+                let p = NSBezierPath(roundedRect: r, xRadius: 5, yRadius: 5)
+                NSColor(white: 0.62 + CGFloat(k) * 0.08, alpha: 0.95).setFill()
+                p.fill()
+                NSColor(white: 0.35, alpha: 0.9).setStroke()
+                p.lineWidth = 1
+                p.stroke()
+            }
+            let text = NSAttributedString(string: count < 100_000 ? "\(count)" : "99999+",
+                                          attributes: [.font: NSFont.boldSystemFont(ofSize: 13), .foregroundColor: NSColor.white])
+            let tw = text.size().width
+            let bw = max(24, tw + 14)
+            let badge = NSRect(x: w - bw - 1, y: h - 25, width: bw, height: 24)
+            NSColor(red: 0.88, green: 0.13, blue: 0.13, alpha: 1).setFill()
+            NSBezierPath(roundedRect: badge, xRadius: 12, yRadius: 12).fill()
+            text.draw(at: NSPoint(x: badge.midX - tw / 2, y: badge.minY + 4))
+            return true
+        }
+    }
+
+    /// The one dragging item of a big drag (the first file), its picture centred on `p`.
+    static func bigDragItem(_ paths: [String], at p: NSPoint) -> NSDraggingItem {
+        let item = NSDraggingItem(pasteboardWriter: NSURL(fileURLWithPath: paths[0]))
+        let img = stackImage(count: paths.count)
+        item.setDraggingFrame(NSRect(x: p.x - 16, y: p.y - img.size.height + 16, width: img.size.width, height: img.size.height), contents: img)
+        return item
+    }
+
+    /// The other files of a big drag, put on its pasteboard (as file URLs and as the file-names list).
+    static func addRest(_ pb: NSPasteboard, _ paths: [String]) {
+        if paths.count > 1 { _ = pb.writeObjects(paths.dropFirst().map { NSURL(fileURLWithPath: $0) }) }
+        addFilenames(pb, paths)
+    }
+
     /// The older "list of file paths" form some apps still read (VLC and other long-lived apps; Finder
     /// puts it on every drag too). 0.17.3: added next to the file URLs. `paths` nil: taken from the URLs.
     static let filenamesType = NSPasteboard.PasteboardType("NSFilenamesPboardType")

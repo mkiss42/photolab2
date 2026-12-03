@@ -801,22 +801,29 @@ final class GlobalDesktopView: NSView, NSDraggingSource, NSTextFieldDelegate {
             startDrag(event)
             return
         }
-        if band != nil {
+        if let old = band {
             let r = NSRect(x: min(p.x, bandStart.x), y: min(p.y, bandStart.y), width: abs(p.x - bandStart.x), height: abs(p.y - bandStart.y))
             band = r
             var s = bandBase
+            var changed: [NSRect] = []
             for it in items {
                 guard let sl = slotOf[it.key] else { continue }
                 let c = cellRect(sl)
-                if r.intersects(iconRect(c)) || r.intersects(textRect(it, c)) { s.insert(it.path) }
+                let tr = textRect(it, c)
+                let inside = r.intersects(iconRect(c)) || r.intersects(tr)
+                if inside { s.insert(it.path) }
+                if s.contains(it.path) != selected.contains(it.path) { changed.append(c.union(tr).insetBy(dx: -8, dy: -8)) }
             }
             selected = s
-            needsDisplay = true
+            // alpha.97b (user: the selection box was jerky): only what changed is drawn again - the box's
+            // old and new area and the items that were (de)selected - not the whole screen every move
+            setNeedsDisplay(old.union(r).insetBy(dx: -2, dy: -2))
+            for c in changed { setNeedsDisplay(c) }
         }
     }
 
     override func mouseUp(with event: NSEvent) {
-        if band != nil { band = nil; needsDisplay = true }
+        if let b = band { band = nil; setNeedsDisplay(b.insetBy(dx: -2, dy: -2)) }
         downItem = nil
     }
 

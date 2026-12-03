@@ -1,5 +1,26 @@
 # Changes
 
+## 1.0.0-alpha.98 — Big drags start at once; faster old-value reads; smooth Desktop selection box
+
+- Dragging 20 or more files (Photo Mode or a list) carries one picture: a small stack of grey sheets with the
+  count in white on red. Before, AppKit handled an item for every file, which still made 1,000+ files slow to
+  start. Every file still goes along (Finder and other apps get them all).
+- Metadata writes: the user's timing showed reading the old values (for Undo) took most of the time. When
+  PhotoLab can't read a file's metadata itself, ExifTool now reads it with -fast2 (it skips the camera's
+  maker notes, slow to decode in raws and holding none of the fields needed). The METADATA TIMING line now
+  ends with who read the old values and, for ExifTool's share, why PhotoLab couldn't (layout / xmp / iptc /
+  format), so the next step can make PhotoLab read those files itself.
+- Desktop: the selection box redraws only the box and the icons it (de)selects, not the whole screen at every
+  mouse move.
+
+Test checklist (about 5 minutes):
+[ ] 1  Select 1,500 files in Photo Mode, drag to another pane: the drag starts at once with the grey stack and
+       "1500" on red; drop: all 1,500 are moved/copied. Same from a list. Same onto a Finder window.
+[ ] 2  Drag 5 files: the thumbnails as before.
+[ ] 3  Apply a template to the same 621 files as last time; send the METADATA TIMING line (it now ends with
+       "old values: N by PhotoLab, M by ExifTool (...)").
+[ ] 4  Desktop: drag a selection box across many icons: smooth; icons highlight as the box reaches them.
+
 ## 1.0.0-alpha.97 — Metadata menu; Adjust Camera Dates and Times; Delete Metadata; Faces submenu; Contact Sheet naming, Esc and Space
 
 - New menu bar menu **Metadata**: Edit Metadata, Metadata Template, Adjust Camera Dates and Times, Delete

@@ -321,6 +321,18 @@ final class FileTableView: NSOutlineView {
     /// A drag started from the last press: never rename because of that press.
     private var dragBeganSincePress = false
 
+    /// alpha.97b (user: 1,000+ rows were still slow to start dragging): from FileDrag.bigDragFrom rows on, the
+    /// drag is one item with a stack picture and the count; every file still goes on the pasteboard.
+    override func beginDraggingSession(with items: [NSDraggingItem], event: NSEvent, source: NSDraggingSource) -> NSDraggingSession {
+        guard items.count >= FileDrag.bigDragFrom else { return super.beginDraggingSession(with: items, event: event, source: source) }
+        let paths = items.compactMap { ($0.item as? NSURL)?.path ?? ($0.item as? URL)?.path }
+        guard paths.count == items.count, !paths.isEmpty else { return super.beginDraggingSession(with: items, event: event, source: source) }
+        let p = convert(event.locationInWindow, from: nil)
+        let session = super.beginDraggingSession(with: [FileDrag.bigDragItem(paths, at: p)], event: event, source: source)
+        FileDrag.addRest(session.draggingPasteboard, paths)
+        return session
+    }
+
     override func draggingSession(_ session: NSDraggingSession, willBeginAt screenPoint: NSPoint) {
         dragBeganSincePress = true
         cancelClickRename()

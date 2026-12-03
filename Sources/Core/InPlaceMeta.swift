@@ -1314,6 +1314,20 @@ enum NativeMeta {
         return e == "xmp" || InPlaceMeta.canTry(path)
     }
 
+    /// alpha.97b: why `read` gave nil for a file it could try (one word, for the METADATA TIMING line).
+    static func whyNot(_ path: String) -> String {
+        if Paths.fileExtension(path).lowercased() == "xmp" { return "sidecar" }
+        guard let fb = FileBytes(path: path) else { return "unopened" }
+        let bv = ByteView(file: fb)
+        guard let blocks = InPlaceMeta.metadataBlocks(bv, isJPEG: JPEGImageCheck.isJPEG(path)), !bv.failed else { return "layout" }
+        if let x = blocks.xmp {
+            guard let s = String(data: x, encoding: .utf8)?.trimmingCharacters(in: CharacterSet(charactersIn: "\0")) else { return "xmp-text" }
+            if XMPEditor.read(s) == nil { return "xmp" }
+        }
+        if let i = blocks.iptc, IIMBlock.read(i) == nil { return "iptc" }
+        return "other"
+    }
+
     /// The picture's (or sidecar's) metadata, as ExifTool would give it for our fields. nil = ask ExifTool.
     static func read(_ path: String) -> [String: Any]? {
         if Paths.fileExtension(path).lowercased() == "xmp" {
