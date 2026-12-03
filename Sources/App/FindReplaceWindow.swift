@@ -247,6 +247,18 @@ final class FindReplaceWindow: NSWindowController, NSWindowDelegate, NSTableView
 
     @objc private func closeWindow(_ sender: Any?) { window?.performClose(nil) }
 
+    /// alpha.94 (user): Esc closes the window, also while typing in the Find / Replace fields (the field
+    /// editor takes Esc for itself, so the Close button's Esc key never saw it).
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        if commandSelector == #selector(NSResponder.cancelOperation(_:)) || commandSelector == #selector(NSResponder.complete(_:)) {
+            closeWindow(nil)
+            return true
+        }
+        return false
+    }
+
+    override func cancelOperation(_ sender: Any?) { closeWindow(nil) }
+
     func windowWillClose(_ notification: Notification) {
         previewToken += 1
         if pane?.findReplace === self { pane?.findReplace = nil }

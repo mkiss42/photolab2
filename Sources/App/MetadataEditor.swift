@@ -660,6 +660,16 @@ final class MetadataEditorWindow: NSWindowController, NSWindowDelegate, NSTextFi
             textView.insertNewlineIgnoringFieldEditor(nil)
             return true
         }
+        // alpha.94 (user): Return in Keywords and Persons Shown is a comma divider (the next value starts)
+        if commandSelector == #selector(NSResponder.insertNewline(_:)), control === fields[.keywords] || control === fields[.personsShown] {
+            let ns = textView.string as NSString
+            let at = textView.selectedRange().location
+            let before = ns.substring(to: min(at, ns.length)).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !before.isEmpty && !before.hasSuffix(",") && !before.hasSuffix(";") {
+                textView.insertText(", ", replacementRange: textView.selectedRange())
+            }
+            return true
+        }
         return false
     }
 

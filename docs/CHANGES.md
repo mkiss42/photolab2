@@ -1,5 +1,36 @@
 # Changes
 
+## 1.0.0-alpha.94 — Return as a comma in the template; steadier metadata writes; Esc closes Find and Replace
+
+- Metadata template: Return in Keywords and Persons Shown adds a comma divider and the next value starts
+  (it no longer leaves the field). A second Return right after a comma does nothing.
+- Metadata writes no longer move in chunks. Before, 24 pictures went through each step together (read, write,
+  check, swap in) and every step waited for the slowest picture, so the count jumped by 24 and the disk sat
+  idle in between. Now groups of 6 go through all the steps on their own, 3 at a time, each taking the next
+  group the moment it is done: reading, writing and checking overlap, and the count moves picture by picture.
+  The checks are the same as before (each picture is still written once, read back and checked before it
+  takes the original's place). The log's METADATA TIMING line still says where the time goes.
+- Find and Replace: Esc closes the window, also while typing in the Find or Replace field.
+
+Test checklist (about 5 minutes; alpha.93's items first, then the new ones):
+[ ] 1  View menu says "as Photo Mode"; right-click a folder shows "Open in Photo Mode"; Settings has a Photo Mode tab.
+[ ] 2  Photo Mode, filter "3 stars or more", select a 3-star picture, press 1: it disappears and the picture before it is selected.
+[ ] 3  Select 5 pictures, press Space: the arrows go only through those 5 (beep at the ends). Close, select one, Space: the arrows go through all.
+[ ] 4  Settings > Photo Mode: "Memory for screen-size previews" shows 25% with the GB figure. Arrow through 30 raws in the preview: they come up at once after the first few.
+[ ] 5  Turn on a filter: the bottom-left reads "N of M items shown".
+[ ] 6  Select 2 pictures, then Cmd + drag from another picture across 4 more: 6 are selected. A plain drag still moves pictures.
+[ ] 7  Window > Move Tab to New Window (two tabs open) and Move Pane to New Window (split pane).
+[ ] 8  Metadata template: type in a few fields, press Cmd-Backspace: every field is empty.
+[ ] 9  BinderDrop: Instant Binder, drop a folder of 6 JPEGs: Editing shows 6 page previews; nothing appears in the watch folder.
+[ ] 10 Make a 4-up, arrange it, take a page out, reorder - all instant, no InDesign.
+[ ] 11 Name it, Generate: <name>.indd and Combined/<name>.pdf in the output folder; the .indd links point at the original photos.
+[ ] 12 Live Binder: Start watching is back and works as before.
+[ ] 13 Template, Keywords: type "crowd", Return, "stage", Return, "lights": the field reads "crowd, stage, lights". Same in Persons Shown.
+[ ] 14 Apply a caption to 200 JPEGs on the local disk: the count climbs steadily, one by one, with no long pauses. Then 200 raws on the share.
+       Compare the time with Photo Mechanic on the same files; if it is still much slower, send the METADATA TIMING line from the log.
+[ ] 15 Edit > Undo after test 14: all 200 go back.
+[ ] 16 Option-Command-F (Find and Replace): click in the Find field, press Esc: the window closes. Open it again, click the list, Esc: closes.
+
 ## 1.0.0-alpha.93 — Photo Mode; faster screen previews; Cmd-drag selecting; undocking; BinderDrop Instant Binder
 
 - Contact Sheet mode is now called Photo Mode everywhere (View menu, right-click "Open in Photo Mode",

@@ -739,6 +739,27 @@ final class PhotoSelfTest {
                   mlr.done.count == 1 && mlr.failed.isEmpty && ExifToolPool.shared.served > 0,
                   "served=\(ExifToolPool.shared.served) " + mlr.summaryLines.joined(separator: " | "))
             if let u = mlr.undo { _ = try? ops.undo(u) }
+            // alpha.94: groups written side by side - 14 pictures (three groups at once and a fourth), every one
+            // written once and checked, progress counted 1, 2 ... 14 in order, nothing left behind.
+            do {
+                let many = p("many")
+                _ = files.makeDir(many)
+                let bytes = FileManager.default.contents(atPath: rate) ?? Data()
+                let pics = (1...14).map { Paths.join(many, String(format: "m%02d.jpg", $0)) }
+                for f in pics { _ = files.writeData(bytes, to: f) }
+                var mc = MetaChange()
+                mc.rating = 4
+                var seen: [Int] = []
+                let seenLock = NSLock()
+                let mr = ops.writeMetadata(pics.map { ($0, mc) }, progress: { n, _ in seenLock.lock(); seen.append(n); seenLock.unlock() })
+                let back = tool.read(["-XMP-xmp:Rating"], files: pics)
+                let left = files.list(many).filter { $0.hasPrefix(".") }
+                check("T-PHOTO-105", "metadata groups side by side: 14 pictures written once each, checked, progress in order, nothing left",
+                      mr.done.count == 14 && mr.failed.isEmpty && Set(mr.done.map { $0.to }).count == 14 && seen == Array(1...14)
+                        && pics.allSatisfy { MetaPlan.currentRating(in: back[$0] ?? [:]) == 4 } && left.isEmpty
+                        && (mr.undo.map { u -> Bool in if case .metadata(let l) = u { return l.count == 14 }; return false } ?? false),
+                      "done \(mr.done.count) seen \(seen) left \(left) " + mr.summaryLines.joined(separator: " | "), safety: true)
+            }
             // 0.18.8: "change in place" with the real ExifTool checking: the RAW (TIFF-based) and the JPEG
             // (its XMP has room now) - values right, picture data identical, file only grown by a few KB.
             MetaPlan.inPlace = true

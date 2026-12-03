@@ -1294,6 +1294,8 @@ final class FileOperations {
     /// `isCancelled`: checked before each group - pictures already done stay done (each is complete).
     /// alpha.51: called after a picture's metadata was rewritten (its size / date changed, its pixels did
     /// not), so cached thumbnails can follow it instead of being made again from the file.
+    /// alpha.94: metadata groups written side by side (each its own read / write / check / swap).
+    static var metadataWorkers = 3
     static var metadataRewritten: ((String, (Int64, Double), (Int64, Double)) -> Void)?
     /// alpha.73: called with a picture whose orientation was written (Rotate, or its Undo): its saved and shown
     /// thumbnails are out of date even where the picture file itself did not change (a RAW's sidecar).
@@ -1352,27 +1354,35 @@ final class FileOperations {
         var tm: [String: Double] = [:]
         var tmCount: [String: Int] = [:]
         let tStart = Date()
+        let tmLock = NSLock()                   // alpha.94: groups run side by side
+        func addTime(_ k: String, _ secs: Double, _ n: Int) {
+            tmLock.lock(); tm[k, default: 0] += secs; tmCount[k, default: 0] += n; tmLock.unlock()
+        }
         func timed<T>(_ k: String, _ n: Int = 1, _ f: () -> T) -> T {
             let t0 = Date()
             let r = f()
-            tm[k, default: 0] += Date().timeIntervalSince(t0)
-            tmCount[k, default: 0] += n
+            addTime(k, Date().timeIntervalSince(t0), n)
             return r
         }
         // 0.18.13: what was read for a RAW's full set is reused for Undo (same file, same run, not yet written).
         var readCache: [String: [String: Any]] = [:]
+        let rcLock = NSLock()
         func readValues(_ files: [String]) -> [String: [String: Any]] {
             var out: [String: [String: Any]] = [:]
             var rest: [String] = []
+            var native = 0
             for f in files {
-                if let r = readCache[f] { out[f] = r; continue }
-                if MetaPlan.nativeRead, NativeMeta.canRead(f), Sys.exists(f), let r = NativeMeta.read(f) { out[f] = r; nativeReads += 1 } else { rest.append(f) }
+                rcLock.lock(); let cached = readCache[f]; rcLock.unlock()
+                if let r = cached { out[f] = r; continue }
+                if MetaPlan.nativeRead, NativeMeta.canRead(f), Sys.exists(f), let r = NativeMeta.read(f) { out[f] = r; native += 1 } else { rest.append(f) }
             }
             if !rest.isEmpty {
-                exifToolReads += rest.count
                 for (k, v) in tool.read(readTags, files: rest) { out[k] = v }
             }
+            rcLock.lock()
+            nativeReads += native; exifToolReads += rest.count
             for (k, v) in out { readCache[k] = v }
+            rcLock.unlock()
             return out
         }
         // RAW pictures: the current set (the newer of the RAW's own and its sidecar's) is read first, so
@@ -1430,395 +1440,428 @@ final class FileOperations {
         var rawFailed: [String: Bool] = [:]     // RAW image -> its own file was not written
         var finished = 0
         let total = work.count
-        var start = 0
-        var queue = work
-        var fallbackAdded = false
         var fallbackImages = Set<String>()
-        while true {
-            if isCancelled() {
-                report.cancelled = true
-                transfer?.note("Stopped: the pictures already written keep their new values (each one is complete)")
-                break
-            }
-            if start >= queue.count {
-                // RAWs whose own file couldn't be written and that have no sidecar: a new sidecar instead (once).
-                if fallbackAdded { break }
-                fallbackAdded = true
-                start = queue.count
-                // 1.0.0-alpha.6: never for a DNG (no sidecars): its failure is reported, nothing else is made.
-                for (img, failed) in rawFailed where failed && !Sidecars.isDNG(img) && Sidecars.find(for: img) == nil {
-                    if let c = changeFor[img] {
-                        queue.append((MetaPlan.newSidecar(for: img), c))
-                        fallbackImages.insert(img)
+        // alpha.94 (user: "metadata writes move in chunks, Photo Mechanic's is one sustained write"): small
+        // groups (6) go through all the steps on their own, several at a time (metadataWorkers), each worker
+        // taking the next group as soon as its own is done - so reading, writing, checking and swapping
+        // overlap and the progress moves file by file. Before, one group of 24 went step by step and every
+        // step waited for the slowest file of the group. Never two jobs on one file (made sure above).
+        let shared = NSLock()
+        func tick() {
+            shared.lock(); defer { shared.unlock() }      // in order, one at a time
+            finished += 1
+            progress?(finished, max(total, finished))
+        }
+        func claimUndo(_ img: String) -> Bool { shared.lock(); defer { shared.unlock() }; return undoDone.insert(img).inserted }
+        func runGroup(_ groupIn: [(t: MetaTarget, change: MetaChange)]) -> (report: BatchReport, undo: [(image: String, change: MetaChange)], rawFailed: [String: Bool]) {
+            var group = groupIn
+            var report = BatchReport()
+            var undoItems: [(image: String, change: MetaChange)] = []
+            var rawFailed: [String: Bool] = [:]
+                // 1. Old values (for Undo) and picture fingerprints of the originals (as the setting asks).
+                let mode = MetaPlan.writeMode
+                func needsPrint(_ file: String) -> Bool {
+                    // alpha.60: a PSD (layered work) is always checked, whatever the speed setting.
+                    if PSDImageCheck.isPSD(file) { return true }
+                    switch mode {
+                    case .workingCopy, .fingerprint: return true
+                    case .fingerprintLocal: return !IOLog.isNetworkPath(file)
+                    case .fast: return false
                     }
                 }
-                if start >= queue.count { break }
-            }
-            // 0.18.2: groups of 24 (ExifTool runs 4 at a time on 6 each): progress moves steadily.
-            var group = Array(queue[start..<min(queue.count, start + 24)])
-            start += 24
-            // 1. Old values (for Undo) and picture fingerprints of the originals (as the setting asks).
-            let mode = MetaPlan.writeMode
-            func needsPrint(_ file: String) -> Bool {
-                // alpha.60: a PSD (layered work) is always checked, whatever the speed setting.
-                if PSDImageCheck.isPSD(file) { return true }
-                switch mode {
-                case .workingCopy, .fingerprint: return true
-                case .fingerprintLocal: return !IOLog.isNetworkPath(file)
-                case .fast: return false
+                let existing = group.filter { $0.t.kind != .sidecarNew }.map { $0.t.file }
+                let before = existing.isEmpty ? [:] : timed("old values", existing.count) { readValues(existing) }
+                // alpha.51 (user): a file that already has these values (red on a red picture) is not written,
+                // copied, read back or checked - its values were just read above, fresh from the disk (the
+                // screen can be out of date: other people change files on the share).
+                group = group.filter { w in
+                    guard w.t.kind != .sidecarNew, let rec = before[w.t.file], MetaPlan.unchanged(w.change, current: rec, target: w.t) else { return true }
+                    report.unchanged.append(w.t.file)
+                    tick()
+                    log("METADATA already so, not written: \(w.t.file)")
+                    return false
                 }
-            }
-            let existing = group.filter { $0.t.kind != .sidecarNew }.map { $0.t.file }
-            let before = existing.isEmpty ? [:] : timed("old values", existing.count) { readValues(existing) }
-            // alpha.51 (user): a file that already has these values (red on a red picture) is not written,
-            // copied, read back or checked - its values were just read above, fresh from the disk (the
-            // screen can be out of date: other people change files on the share).
-            group = group.filter { w in
-                guard w.t.kind != .sidecarNew, let rec = before[w.t.file], MetaPlan.unchanged(w.change, current: rec, target: w.t) else { return true }
-                report.unchanged.append(w.t.file)
-                finished += 1
-                log("METADATA already so, not written: \(w.t.file)")
-                return false
-            }
-            if group.isEmpty { continue }
-            // The pictures' own size and date before they are changed (their cached thumbnails follow them).
-            var stampBefore: [String: (Int64, Double)] = [:]
-            if FileOperations.metadataRewritten != nil {
-                for w in group where w.t.kind != .sidecarNew && w.t.kind != .sidecarExisting {
-                    var e: Int32 = 0
-                    if let st = Sys.lstatInfo(w.t.file, &e) { stampBefore[w.t.file] = (st.size, st.modified) }
-                }
-            }
-            // alpha.73: a turned picture's saved thumbnails don't follow it (they show it the old way up).
-            let turnedFiles = Set(group.filter { $0.change.orientation != nil }.map { $0.t.file })
-            let turnedImages = Set(group.filter { $0.change.orientation != nil }.map { $0.t.image })
-            defer {
-                let doneFiles = Set(report.done.map { $0.to } + report.done.map { $0.from })
-                for img in turnedImages where group.contains(where: { $0.t.image == img && doneFiles.contains($0.t.file) }) {
-                    FileOperations.pictureTurned?(img)
-                }
-                let written = stampBefore.isEmpty ? [] : Set(report.done.map { $0.to })
-                for (f, old) in stampBefore where written.contains(f) && !turnedFiles.contains(f) {
-                    var e: Int32 = 0
-                    if let st = Sys.lstatInfo(f, &e), st.size != old.0 || st.modified != old.1 {
-                        FileOperations.metadataRewritten?(f, old, (st.size, st.modified))
+                if group.isEmpty { return (report, undoItems, rawFailed) }
+                // The pictures' own size and date before they are changed (their cached thumbnails follow them).
+                var stampBefore: [String: (Int64, Double)] = [:]
+                if FileOperations.metadataRewritten != nil {
+                    for w in group where w.t.kind != .sidecarNew && w.t.kind != .sidecarExisting {
+                        var e: Int32 = 0
+                        if let st = Sys.lstatInfo(w.t.file, &e) { stampBefore[w.t.file] = (st.size, st.modified) }
                     }
                 }
-            }
-            // 0.18.8 "Faster: change the metadata in place" (Settings): only the metadata part of the file is
-            // written. What can't be done that way (or doesn't check out) goes the normal way below.
-            if MetaPlan.inPlace {
-                var patched: [(w: (t: MetaTarget, change: MetaChange), plan: InPlacePlan, note: String?)] = []
-                for w in group {
-                    let isFile: Bool
-                    switch w.t.kind { case .embedded, .embeddedRaw: isFile = true; default: isFile = false }
-                    // alpha.73: an orientation change goes the normal way (ExifTool), not in place.
-                    guard isFile, w.change.orientation == nil, InPlaceMeta.canTry(w.t.file) else { continue }
-                    let pl = MetaPlan.places(for: w.t)
-                    let vals = InPlaceValues(w.change, current: before[w.t.file] ?? [:])
-                    // A RAW type's IPTC is written only where the file already has the IPTC entry or is a TIFF/NEF/DNG.
-                    guard let plan = timed("in place: plan", 1, { InPlaceMeta.plan(path: w.t.file, values: vals, xmp: pl.xmp, iptc: pl.iptc) }) else { continue }
-                    let tPatch = Date()
-                    defer { tm["in place: write", default: 0] += Date().timeIntervalSince(tPatch); tmCount["in place: write", default: 0] += 1 }
-                    let note = noteBegin(["PATCH " + w.t.file + "\t\(plan.originalLength)\t" +
-                        plan.saved.map { "\($0.offset):" + Hex.lower($0.data) }.joined(separator: ",")])
-                    do {
-                        try platform.patchFile(w.t.file, writes: plan.blocks)
-                        if !plan.pointers.isEmpty { try platform.patchFile(w.t.file, writes: plan.pointers) }
-                        patched.append((w, plan, note))
-                        log("METADATA IN PLACE \(plan.summary): \(w.t.file)")
-                        IOLog.onFile("METADATA in place", path: w.t.file, read: 0,
-                                     written: Int64(plan.blocks.reduce(0) { $0 + $1.data.count } + plan.pointers.reduce(0) { $0 + $1.data.count }), seconds: 0)
-                    } catch {
-                        restoreInPlace(w.t.file, plan)
-                        noteEnd(note)
-                        log("METADATA IN PLACE refused (\(error)), the normal way instead: \(w.t.file)")
+                // alpha.73: a turned picture's saved thumbnails don't follow it (they show it the old way up).
+                let turnedFiles = Set(group.filter { $0.change.orientation != nil }.map { $0.t.file })
+                let turnedImages = Set(group.filter { $0.change.orientation != nil }.map { $0.t.image })
+                defer {
+                    let doneFiles = Set(report.done.map { $0.to } + report.done.map { $0.from })
+                    for img in turnedImages where group.contains(where: { $0.t.image == img && doneFiles.contains($0.t.file) }) {
+                        FileOperations.pictureTurned?(img)
+                    }
+                    let written = stampBefore.isEmpty ? [] : Set(report.done.map { $0.to })
+                    for (f, old) in stampBefore where written.contains(f) && !turnedFiles.contains(f) {
+                        var e: Int32 = 0
+                        if let st = Sys.lstatInfo(f, &e), st.size != old.0 || st.modified != old.1 {
+                            FileOperations.metadataRewritten?(f, old, (st.size, st.modified))
+                        }
                     }
                 }
-                if !patched.isEmpty {
-                    // 0.18.10: ExifTool reads every value back (default), or the fast check of the bytes written.
-                    let tCheck = Date()
-                    defer { tm["in place: check", default: 0] += Date().timeIntervalSince(tCheck); tmCount["in place: check", default: 0] += patched.count }
-                    let back: [String: [String: Any]] = MetaPlan.inPlaceExifToolCheck ? tool.read(readTags, files: patched.map { $0.w.t.file }) : [:]
-                    var done = Set<String>()
-                    for p in patched {
-                        let rec = back[p.w.t.file] ?? [:]
-                        // 0.18.11: the fast check also reads every value back with Find's own reader.
-                        let ok = MetaPlan.inPlaceExifToolCheck
-                            ? (back[p.w.t.file] != nil && MetaPlan.verify(p.w.change, readBack: rec, target: p.w.t) == nil)
-                            : (InPlaceMeta.readsBack(p.w.t.file, p.plan) &&
-                               (NativeMeta.read(p.w.t.file).map { MetaPlan.verify(p.w.change, readBack: $0, target: p.w.t) == nil } ?? false))
-                        if !ok {
-                            // Not as asked: the old bytes go back, and the normal way is used.
-                            restoreInPlace(p.w.t.file, p.plan)
+                // 0.18.8 "Faster: change the metadata in place" (Settings): only the metadata part of the file is
+                // written. What can't be done that way (or doesn't check out) goes the normal way below.
+                if MetaPlan.inPlace {
+                    var patched: [(w: (t: MetaTarget, change: MetaChange), plan: InPlacePlan, note: String?)] = []
+                    for w in group {
+                        let isFile: Bool
+                        switch w.t.kind { case .embedded, .embeddedRaw: isFile = true; default: isFile = false }
+                        // alpha.73: an orientation change goes the normal way (ExifTool), not in place.
+                        guard isFile, w.change.orientation == nil, InPlaceMeta.canTry(w.t.file) else { continue }
+                        let pl = MetaPlan.places(for: w.t)
+                        let vals = InPlaceValues(w.change, current: before[w.t.file] ?? [:])
+                        // A RAW type's IPTC is written only where the file already has the IPTC entry or is a TIFF/NEF/DNG.
+                        guard let plan = timed("in place: plan", 1, { InPlaceMeta.plan(path: w.t.file, values: vals, xmp: pl.xmp, iptc: pl.iptc) }) else { continue }
+                        let tPatch = Date()
+                        defer { addTime("in place: write", Date().timeIntervalSince(tPatch), 1) }
+                        let note = noteBegin(["PATCH " + w.t.file + "\t\(plan.originalLength)\t" +
+                            plan.saved.map { "\($0.offset):" + Hex.lower($0.data) }.joined(separator: ",")])
+                        do {
+                            try platform.patchFile(w.t.file, writes: plan.blocks)
+                            if !plan.pointers.isEmpty { try platform.patchFile(w.t.file, writes: plan.pointers) }
+                            patched.append((w, plan, note))
+                            log("METADATA IN PLACE \(plan.summary): \(w.t.file)")
+                            IOLog.onFile("METADATA in place", path: w.t.file, read: 0,
+                                         written: Int64(plan.blocks.reduce(0) { $0 + $1.data.count } + plan.pointers.reduce(0) { $0 + $1.data.count }), seconds: 0)
+                        } catch {
+                            restoreInPlace(w.t.file, plan)
+                            noteEnd(note)
+                            log("METADATA IN PLACE refused (\(error)), the normal way instead: \(w.t.file)")
+                        }
+                    }
+                    if !patched.isEmpty {
+                        // 0.18.10: ExifTool reads every value back (default), or the fast check of the bytes written.
+                        let tCheck = Date()
+                        defer { addTime("in place: check", Date().timeIntervalSince(tCheck), patched.count) }
+                        let back: [String: [String: Any]] = MetaPlan.inPlaceExifToolCheck ? tool.read(readTags, files: patched.map { $0.w.t.file }) : [:]
+                        var done = Set<String>()
+                        for p in patched {
+                            let rec = back[p.w.t.file] ?? [:]
+                            // 0.18.11: the fast check also reads every value back with Find's own reader.
+                            let ok = MetaPlan.inPlaceExifToolCheck
+                                ? (back[p.w.t.file] != nil && MetaPlan.verify(p.w.change, readBack: rec, target: p.w.t) == nil)
+                                : (InPlaceMeta.readsBack(p.w.t.file, p.plan) &&
+                                   (NativeMeta.read(p.w.t.file).map { MetaPlan.verify(p.w.change, readBack: $0, target: p.w.t) == nil } ?? false))
+                            if !ok {
+                                // Not as asked: the old bytes go back, and the normal way is used.
+                                restoreInPlace(p.w.t.file, p.plan)
+                                noteEnd(p.note)
+                                log("METADATA IN PLACE did not check out (\(MetaPlan.inPlaceExifToolCheck ? (MetaPlan.verify(p.w.change, readBack: rec, target: p.w.t) ?? "unreadable") : "bytes / structure")), put back; the normal way instead: \(p.w.t.file)")
+                                continue
+                            }
                             noteEnd(p.note)
-                            log("METADATA IN PLACE did not check out (\(MetaPlan.inPlaceExifToolCheck ? (MetaPlan.verify(p.w.change, readBack: rec, target: p.w.t) ?? "unreadable") : "bytes / structure")), put back; the normal way instead: \(p.w.t.file)")
+                            done.insert(p.w.t.file)
+                            report.done.append((p.w.t.image, p.w.t.file))
+                            if claimUndo(p.w.t.image) {
+                                var u = undoFor[p.w.t.image] ?? MetaPlan.undoChange(for: p.w.change, before: before[p.w.t.file] ?? [:])
+                                if p.w.change.orientation != nil, let ob = orientationBefore[p.w.t.image] { u.orientation = ob }
+                                undoItems.append((p.w.t.image, u))
+                            }
+                            tick()
+                        }
+                        group = group.filter { !done.contains($0.t.file) }
+                    }
+                }
+                // 0.18.7: JPEGs are checked natively after writing (JPEGImageCheck), not with ExifTool's slow hash.
+                let picFiles = group.filter { if case .embedded = $0.t.kind { return true }; return $0.t.kind == .embeddedRaw }
+                    .map { $0.t.file }.filter { needsPrint($0) && !NativePictureCheck.handles($0) }
+                let hashBefore = picFiles.isEmpty ? [:] : timed("picture fingerprints before", picFiles.count) { tool.imageHashes(picFiles) }
+                // 2. The working copies (0.18.5: only in the "working copy" mode; otherwise ExifTool writes the new
+                //    version straight beside the original in step 3, under the same kind of hidden name).
+                var jobs: [(t: MetaTarget, change: MetaChange, temp: String, note: String?)] = []
+                var beside = Set<String>()          // temps ExifTool makes itself from the original
+                var nativeAfter: [String: [String: Any]] = [:]   // 0.18.11: sidecars Find wrote itself, as read back
+                let groupPrefix = ".find-partial-\(UUID().uuidString.prefix(12))-"
+                for w in group {
+                    let t = w.t
+                    let dir = Paths.parent(t.file)
+                    let temp = Paths.join(dir, groupPrefix + Paths.lastComponent(t.file))
+                    if case .embedded = t.kind, needsPrint(t.file), !NativePictureCheck.handles(t.file), hashBefore[t.file] == nil {
+                        report.failed.append((t.image, .refused("\(Paths.lastComponent(t.image)): its picture data could not be fingerprinted, so a change could not be verified. Nothing was written.")))
+                        continue
+                    }
+                    if t.kind == .sidecarNew {
+                        if Sys.exists(t.file) {
+                            report.failed.append((t.image, .targetExists(t.file)))
                             continue
                         }
-                        noteEnd(p.note)
-                        done.insert(p.w.t.file)
-                        report.done.append((p.w.t.image, p.w.t.file))
-                        if !undoDone.contains(p.w.t.image) {
-                            undoDone.insert(p.w.t.image)
-                            var u = undoFor[p.w.t.image] ?? MetaPlan.undoChange(for: p.w.change, before: before[p.w.t.file] ?? [:])
-                            if p.w.change.orientation != nil, let ob = orientationBefore[p.w.t.image] { u.orientation = ob }
-                            undoItems.append((p.w.t.image, u))
+                        let note = noteBegin(["PARTIAL " + temp])
+                        if MetaPlan.nativeSidecar && w.change.orientation == nil, let rec = timed("sidecars by PhotoLab", 1, { writeSidecarNatively(t, w.change, current: [:], temp: temp) }) {
+                            nativeAfter[temp] = rec
                         }
-                        finished += 1
-                        progress?(finished, max(total, queue.count))
-                    }
-                    group = group.filter { !done.contains($0.t.file) }
-                }
-            }
-            // 0.18.7: JPEGs are checked natively after writing (JPEGImageCheck), not with ExifTool's slow hash.
-            let picFiles = group.filter { if case .embedded = $0.t.kind { return true }; return $0.t.kind == .embeddedRaw }
-                .map { $0.t.file }.filter { needsPrint($0) && !NativePictureCheck.handles($0) }
-            let hashBefore = picFiles.isEmpty ? [:] : timed("picture fingerprints before", picFiles.count) { tool.imageHashes(picFiles) }
-            // 2. The working copies (0.18.5: only in the "working copy" mode; otherwise ExifTool writes the new
-            //    version straight beside the original in step 3, under the same kind of hidden name).
-            var jobs: [(t: MetaTarget, change: MetaChange, temp: String, note: String?)] = []
-            var beside = Set<String>()          // temps ExifTool makes itself from the original
-            var nativeAfter: [String: [String: Any]] = [:]   // 0.18.11: sidecars Find wrote itself, as read back
-            let groupPrefix = ".find-partial-\(UUID().uuidString.prefix(12))-"
-            for w in group {
-                let t = w.t
-                let dir = Paths.parent(t.file)
-                let temp = Paths.join(dir, groupPrefix + Paths.lastComponent(t.file))
-                if case .embedded = t.kind, needsPrint(t.file), !NativePictureCheck.handles(t.file), hashBefore[t.file] == nil {
-                    report.failed.append((t.image, .refused("\(Paths.lastComponent(t.image)): its picture data could not be fingerprinted, so a change could not be verified. Nothing was written.")))
-                    continue
-                }
-                if t.kind == .sidecarNew {
-                    if Sys.exists(t.file) {
-                        report.failed.append((t.image, .targetExists(t.file)))
-                        continue
-                    }
-                    let note = noteBegin(["PARTIAL " + temp])
-                    if MetaPlan.nativeSidecar && w.change.orientation == nil, let rec = timed("sidecars by PhotoLab", 1, { writeSidecarNatively(t, w.change, current: [:], temp: temp) }) {
-                        nativeAfter[temp] = rec
-                    }
-                    jobs.append((t, w.change, temp, note))
-                    continue
-                }
-                if t.kind == .sidecarExisting && MetaPlan.nativeSidecar && w.change.orientation == nil {
-                    // 0.18.11: Find writes the new version of the sidecar itself, beside the old one.
-                    let note = noteBegin(["PARTIAL " + temp])
-                    if Sys.exists(temp) {
-                        report.failed.append((t.image, .targetExists(temp)))
-                        noteEnd(note)
-                        continue
-                    }
-                    if let rec = timed("sidecars by PhotoLab", 1, { writeSidecarNatively(t, w.change, current: before[t.file] ?? [:], temp: temp) }) {
-                        nativeAfter[temp] = rec
                         jobs.append((t, w.change, temp, note))
                         continue
                     }
-                    noteEnd(note)       // not one Find can write itself: ExifTool, below
-                }
-                var e: Int32 = 0
-                guard let info = Sys.statInfo(t.file, &e) else {
-                    report.failed.append((t.image, .notFound(t.file)))
-                    if t.kind == .embeddedRaw { rawFailed[t.image] = true }
-                    continue
-                }
-                if let free = platform.freeBytes(dir), info.size + FileOperations.spaceMargin > free {
-                    report.failed.append((t.image, .refused("Not enough free space next to \"\(Paths.lastComponent(t.file))\" for its working copy. Nothing was written.")))
-                    if t.kind == .embeddedRaw { rawFailed[t.image] = true }
-                    continue
-                }
-                let note = noteBegin(["PARTIAL " + temp])
-                if mode != .workingCopy {
-                    if Sys.exists(temp) {
-                        report.failed.append((t.image, .targetExists(temp)))
+                    if t.kind == .sidecarExisting && MetaPlan.nativeSidecar && w.change.orientation == nil {
+                        // 0.18.11: Find writes the new version of the sidecar itself, beside the old one.
+                        let note = noteBegin(["PARTIAL " + temp])
+                        if Sys.exists(temp) {
+                            report.failed.append((t.image, .targetExists(temp)))
+                            noteEnd(note)
+                            continue
+                        }
+                        if let rec = timed("sidecars by PhotoLab", 1, { writeSidecarNatively(t, w.change, current: before[t.file] ?? [:], temp: temp) }) {
+                            nativeAfter[temp] = rec
+                            jobs.append((t, w.change, temp, note))
+                            continue
+                        }
+                        noteEnd(note)       // not one Find can write itself: ExifTool, below
+                    }
+                    var e: Int32 = 0
+                    guard let info = Sys.statInfo(t.file, &e) else {
+                        report.failed.append((t.image, .notFound(t.file)))
+                        if t.kind == .embeddedRaw { rawFailed[t.image] = true }
+                        continue
+                    }
+                    if let free = platform.freeBytes(dir), info.size + FileOperations.spaceMargin > free {
+                        report.failed.append((t.image, .refused("Not enough free space next to \"\(Paths.lastComponent(t.file))\" for its working copy. Nothing was written.")))
+                        if t.kind == .embeddedRaw { rawFailed[t.image] = true }
+                        continue
+                    }
+                    let note = noteBegin(["PARTIAL " + temp])
+                    if mode != .workingCopy {
+                        if Sys.exists(temp) {
+                            report.failed.append((t.image, .targetExists(temp)))
+                            noteEnd(note)
+                            continue
+                        }
+                        beside.insert(temp)
+                        IOLog.onFile("METADATA new version beside the original", path: t.file, read: info.size, written: info.size, seconds: 0)
+                        jobs.append((t, w.change, temp, note))
+                        continue
+                    }
+                    let tCopy = Date()
+                    do {
+                        try platform.copyItem(t.file, temp)
+                        // I/O logs: the working copy, and ExifTool reading and rewriting it (about the same again).
+                        IOLog.onFile("METADATA working copy + ExifTool rewrite (approx.)", path: t.file, read: info.size * 2, written: info.size * 2,
+                                     seconds: Date().timeIntervalSince(tCopy))
+                    } catch {
+                        IOLog.onFile("METADATA working copy", path: t.file, read: -1, written: -1, seconds: Date().timeIntervalSince(tCopy),
+                                     error: (error as? FileOpError)?.code ?? "E-OP-SYS")
+                        report.failed.append((t.image, (error as? FileOpError) ?? .system("Copy", EIO, t.file)))
+                        discardPartial(temp)
                         noteEnd(note)
+                        if t.kind == .embeddedRaw { rawFailed[t.image] = true }
                         continue
                     }
-                    beside.insert(temp)
-                    IOLog.onFile("METADATA new version beside the original", path: t.file, read: info.size, written: info.size, seconds: 0)
+                    if Sys.statInfo(temp, &e)?.size != info.size {
+                        report.failed.append((t.image, .verifyFailed(t.file, "the working copy is not the same size")))
+                        discardPartial(temp)
+                        noteEnd(note)
+                        if t.kind == .embeddedRaw { rawFailed[t.image] = true }
+                        continue
+                    }
                     jobs.append((t, w.change, temp, note))
-                    continue
                 }
-                let tCopy = Date()
-                do {
-                    try platform.copyItem(t.file, temp)
-                    // I/O logs: the working copy, and ExifTool reading and rewriting it (about the same again).
-                    IOLog.onFile("METADATA working copy + ExifTool rewrite (approx.)", path: t.file, read: info.size * 2, written: info.size * 2,
-                                 seconds: Date().timeIntervalSince(tCopy))
-                } catch {
-                    IOLog.onFile("METADATA working copy", path: t.file, read: -1, written: -1, seconds: Date().timeIntervalSince(tCopy),
-                                 error: (error as? FileOpError)?.code ?? "E-OP-SYS")
-                    report.failed.append((t.image, (error as? FileOpError) ?? .system("Copy", EIO, t.file)))
-                    discardPartial(temp)
-                    noteEnd(note)
-                    if t.kind == .embeddedRaw { rawFailed[t.image] = true }
-                    continue
+                if jobs.isEmpty { return (report, undoItems, rawFailed) }
+                // 3. Change the copies (one ExifTool run per distinct set of arguments).
+                var kinds: [(args: [String], temps: [String])] = []
+                var besideKinds: [(args: [String], originals: [String])] = []
+                for j in jobs where nativeAfter[j.temp] == nil {
+                    // alpha.90: Photo Mechanic's combined field kept in step where the file has it.
+                    let hasPMPrefs = PMPrefs.parse(MetaPlan.values(before[j.t.file]?[PMPrefs.key]).first ?? "") != nil
+                    let a = MetaPlan.writeArgs(j.change, for: j.t, pmPrefs: hasPMPrefs)
+                    if beside.contains(j.temp) {
+                        if let i = besideKinds.index(where: { $0.args == a }) { besideKinds[i].originals.append(j.t.file) } else { besideKinds.append((a, [j.t.file])) }
+                    } else if let i = kinds.index(where: { $0.args == a }) { kinds[i].temps.append(j.temp) } else { kinds.append((a, [j.temp])) }
                 }
-                if Sys.statInfo(temp, &e)?.size != info.size {
-                    report.failed.append((t.image, .verifyFailed(t.file, "the working copy is not the same size")))
-                    discardPartial(temp)
-                    noteEnd(note)
-                    if t.kind == .embeddedRaw { rawFailed[t.image] = true }
-                    continue
+                let tWrite = Date()
+                for k in kinds {
+                    if let err = tool.write(k.args, files: k.temps) { log("METADATA ExifTool reported: \(err)") }
                 }
-                jobs.append((t, w.change, temp, note))
-            }
-            if jobs.isEmpty { continue }
-            // 3. Change the copies (one ExifTool run per distinct set of arguments).
-            var kinds: [(args: [String], temps: [String])] = []
-            var besideKinds: [(args: [String], originals: [String])] = []
-            for j in jobs where nativeAfter[j.temp] == nil {
-                // alpha.90: Photo Mechanic's combined field kept in step where the file has it.
-                let hasPMPrefs = PMPrefs.parse(MetaPlan.values(before[j.t.file]?[PMPrefs.key]).first ?? "") != nil
-                let a = MetaPlan.writeArgs(j.change, for: j.t, pmPrefs: hasPMPrefs)
-                if beside.contains(j.temp) {
-                    if let i = besideKinds.index(where: { $0.args == a }) { besideKinds[i].originals.append(j.t.file) } else { besideKinds.append((a, [j.t.file])) }
-                } else if let i = kinds.index(where: { $0.args == a }) { kinds[i].temps.append(j.temp) } else { kinds.append((a, [j.temp])) }
-            }
-            let tWrite = Date()
-            for k in kinds {
-                if let err = tool.write(k.args, files: k.temps) { log("METADATA ExifTool reported: \(err)") }
-            }
-            for k in besideKinds {
-                if let err = tool.writeBeside(k.args, files: k.originals, prefix: groupPrefix) { log("METADATA ExifTool reported: \(err)") }
-            }
-            let nWrite = kinds.reduce(0) { $0 + $1.temps.count } + besideKinds.reduce(0) { $0 + $1.originals.count }
-            if nWrite > 0 { tm["ExifTool writes", default: 0] += Date().timeIntervalSince(tWrite); tmCount["ExifTool writes", default: 0] += nWrite }
-            // The new versions get the originals' Finder tags, labels, comments, permissions, creation date.
-            for j in jobs where beside.contains(j.temp) && Sys.exists(j.temp) {
-                platform.carryAttributes(from: j.t.file, to: j.temp)
-            }
-            // 4. Read the copies back.
-            // 0.18.11: what Find wrote itself was read back already (and by ExifTool too if Settings ask).
-            let temps = jobs.filter { Sys.exists($0.temp) && (nativeAfter[$0.temp] == nil || MetaPlan.nativeExifToolDoubleCheck) }.map { $0.temp }
-            var after = temps.isEmpty ? [:] : timed("ExifTool read-back", temps.count) { tool.read(readTags, files: temps) }
-            for (k, v) in nativeAfter where after[k] == nil && !MetaPlan.nativeExifToolDoubleCheck { after[k] = v }
-            let picTemps = jobs.filter { if case .embedded = $0.t.kind { return true }; return $0.t.kind == .embeddedRaw }
-                .filter { needsPrint($0.t.file) && !NativePictureCheck.handles($0.t.file) }.map { $0.temp }.filter { Sys.exists($0) }
-            let hashAfter = picTemps.isEmpty ? [:] : timed("picture fingerprints after", picTemps.count) { tool.imageHashes(picTemps) }
-            let tSwap = Date()
-            defer { tm["check + swap in", default: 0] += Date().timeIntervalSince(tSwap); tmCount["check + swap in", default: 0] += jobs.count }
-            // 5. Verified copies take the originals' place.
-            for j in jobs {
-                let name = Paths.lastComponent(j.t.image)
-                let isRaw = j.t.kind == .embeddedRaw
-                func fail(_ why: String) {
-                    report.failed.append((j.t.image, .verifyFailed(j.t.file, why)))
-                    discardPartial(j.temp)
-                    noteEnd(j.note)
-                    if isRaw { rawFailed[j.t.image] = true }
+                for k in besideKinds {
+                    if let err = tool.writeBeside(k.args, files: k.originals, prefix: groupPrefix) { log("METADATA ExifTool reported: \(err)") }
                 }
-                guard Sys.exists(j.temp), let rec = after[j.temp] else {
-                    fail(isRaw ? "ExifTool could not write this RAW type" : "ExifTool did not write the metadata")
-                    continue
+                let nWrite = kinds.reduce(0) { $0 + $1.temps.count } + besideKinds.reduce(0) { $0 + $1.originals.count }
+                if nWrite > 0 { addTime("ExifTool writes", Date().timeIntervalSince(tWrite), nWrite) }
+                // The new versions get the originals' Finder tags, labels, comments, permissions, creation date.
+                for j in jobs where beside.contains(j.temp) && Sys.exists(j.temp) {
+                    platform.carryAttributes(from: j.t.file, to: j.temp)
                 }
-                if let problem = MetaPlan.verify(j.change, readBack: rec, target: j.t) {
-                    fail(isRaw ? "this RAW type did not keep the values (\(problem))" : "after writing, \(problem)")
-                    continue
-                }
-                if case .embedded = j.t.kind, needsPrint(j.t.file) {
-                    var same: Bool
-                    if JPEGImageCheck.isJPEG(j.t.file), let native = timed("JPEG picture check", 1, { JPEGImageCheck.samePicture(j.t.file, j.temp) }) {
-                        same = native     // the original is still untouched, so it can be compared now
-                    } else if PSDImageCheck.isPSD(j.t.file) {
-                        // alpha.60: PSDs are only ever checked natively (ExifTool can't fingerprint them).
-                        guard let diff = timed("PSD picture check", 1, { PSDImageCheck.difference(j.t.file, j.temp) }) else {
-                            fail("its PSD structure could not be read, so its picture could not be checked (nothing was written)")
-                            continue
-                        }
-                        if !diff.isEmpty {
-                            fail("the picture data would have changed (PSD: \(diff))")
-                            continue
-                        }
-                        same = true
-                    } else if let h0 = hashBefore[j.t.file], let h1 = hashAfter[j.temp] {
-                        same = h0 == h1
-                    } else {
-                        // A JPEG the native check can't read: ExifTool's hash of both, now.
-                        let h = tool.imageHashes([j.t.file, j.temp])
-                        same = h[j.t.file] != nil && h[j.t.file] == h[j.temp]
+                // 4. Read the copies back.
+                // 0.18.11: what Find wrote itself was read back already (and by ExifTool too if Settings ask).
+                let temps = jobs.filter { Sys.exists($0.temp) && (nativeAfter[$0.temp] == nil || MetaPlan.nativeExifToolDoubleCheck) }.map { $0.temp }
+                var after = temps.isEmpty ? [:] : timed("ExifTool read-back", temps.count) { tool.read(readTags, files: temps) }
+                for (k, v) in nativeAfter where after[k] == nil && !MetaPlan.nativeExifToolDoubleCheck { after[k] = v }
+                let picTemps = jobs.filter { if case .embedded = $0.t.kind { return true }; return $0.t.kind == .embeddedRaw }
+                    .filter { needsPrint($0.t.file) && !NativePictureCheck.handles($0.t.file) }.map { $0.temp }.filter { Sys.exists($0) }
+                let hashAfter = picTemps.isEmpty ? [:] : timed("picture fingerprints after", picTemps.count) { tool.imageHashes(picTemps) }
+                let tSwap = Date()
+                defer { addTime("check + swap in", Date().timeIntervalSince(tSwap), jobs.count) }
+                // 5. Verified copies take the originals' place.
+                for j in jobs {
+                    let name = Paths.lastComponent(j.t.image)
+                    let isRaw = j.t.kind == .embeddedRaw
+                    func fail(_ why: String) {
+                        report.failed.append((j.t.image, .verifyFailed(j.t.file, why)))
+                        discardPartial(j.temp)
+                        noteEnd(j.note)
+                        if isRaw { rawFailed[j.t.image] = true }
                     }
-                    if !same {
-                        fail("the picture data would have changed")
+                    guard Sys.exists(j.temp), let rec = after[j.temp] else {
+                        fail(isRaw ? "ExifTool could not write this RAW type" : "ExifTool did not write the metadata")
                         continue
                     }
-                }
-                if isRaw && needsPrint(j.t.file) {
-                    if let h0 = hashBefore[j.t.file] {
-                        guard let h1 = hashAfter[j.temp], h0 == h1 else {
+                    if let problem = MetaPlan.verify(j.change, readBack: rec, target: j.t) {
+                        fail(isRaw ? "this RAW type did not keep the values (\(problem))" : "after writing, \(problem)")
+                        continue
+                    }
+                    if case .embedded = j.t.kind, needsPrint(j.t.file) {
+                        var same: Bool
+                        if JPEGImageCheck.isJPEG(j.t.file), let native = timed("JPEG picture check", 1, { JPEGImageCheck.samePicture(j.t.file, j.temp) }) {
+                            same = native     // the original is still untouched, so it can be compared now
+                        } else if PSDImageCheck.isPSD(j.t.file) {
+                            // alpha.60: PSDs are only ever checked natively (ExifTool can't fingerprint them).
+                            guard let diff = timed("PSD picture check", 1, { PSDImageCheck.difference(j.t.file, j.temp) }) else {
+                                fail("its PSD structure could not be read, so its picture could not be checked (nothing was written)")
+                                continue
+                            }
+                            if !diff.isEmpty {
+                                fail("the picture data would have changed (PSD: \(diff))")
+                                continue
+                            }
+                            same = true
+                        } else if let h0 = hashBefore[j.t.file], let h1 = hashAfter[j.temp] {
+                            same = h0 == h1
+                        } else {
+                            // A JPEG the native check can't read: ExifTool's hash of both, now.
+                            let h = tool.imageHashes([j.t.file, j.temp])
+                            same = h[j.t.file] != nil && h[j.t.file] == h[j.temp]
+                        }
+                        if !same {
                             fail("the picture data would have changed")
                             continue
                         }
-                    } else {
-                        report.notes.append("\(name): ExifTool can't fingerprint this RAW type's picture data, so only the metadata could be checked.")
                     }
-                }
-                if j.t.kind == .sidecarNew {
-                    do {
-                        try platform.exclusiveRename(j.temp, j.t.file)
-                    } catch {
-                        report.failed.append((j.t.image, .targetExists(j.t.file)))
-                        discardPartial(j.temp)
-                        noteEnd(j.note)
-                        continue
-                    }
-                } else if !isRaw && (try? platform.replaceWithVerified(j.temp, j.t.file)) != nil {
-                    // 0.18.14: one rename (on a share: one request instead of four); the old version was to be removed anyway.
-                } else {
-                    let dir = Paths.parent(j.t.file)
-                    let old = Paths.join(dir, ".find-rename-\(UUID().uuidString.prefix(8))-0")
-                    // If Find stops between the two renames, the next start puts the original back.
-                    let note2 = noteBegin(["RENAME \(old)\t\(j.t.file)\t\(j.t.file)"])
-                    do {
-                        try platform.exclusiveRename(j.t.file, old)
-                    } catch {
-                        report.failed.append((j.t.image, .system("Rename", EIO, j.t.file)))
-                        discardPartial(j.temp)
-                        noteEnd(note2)
-                        noteEnd(j.note)
-                        if isRaw { rawFailed[j.t.image] = true }
-                        continue
-                    }
-                    do {
-                        try platform.exclusiveRename(j.temp, j.t.file)
-                    } catch {
-                        if (try? platform.exclusiveRename(old, j.t.file)) != nil {
-                            noteEnd(note2)
+                    if isRaw && needsPrint(j.t.file) {
+                        if let h0 = hashBefore[j.t.file] {
+                            guard let h1 = hashAfter[j.temp], h0 == h1 else {
+                                fail("the picture data would have changed")
+                                continue
+                            }
                         } else {
-                            report.notes.append("\(name): the original is safe under the hidden name \(old); PhotoLab puts it back at its next start.")
+                            report.notes.append("\(name): ExifTool can't fingerprint this RAW type's picture data, so only the metadata could be checked.")
                         }
-                        report.failed.append((j.t.image, .system("Rename", EIO, j.t.file)))
-                        discardPartial(j.temp)
-                        noteEnd(j.note)
-                        if isRaw { rawFailed[j.t.image] = true }
-                        continue
                     }
-                    // PhotoLab S4 (decided 2026-11-27): no "(before metadata edit)" copy, for RAWs either - the
-                    // new version was read back and checked, so the previous one is removed as for a JPEG.
-                    do {
-                        try platform.removeReplacedOriginal(old)
-                    } catch {
-                        report.notes.append("\(name): the previous version could not be removed and is kept hidden as \(Paths.lastComponent(old)).")
+                    if j.t.kind == .sidecarNew {
+                        do {
+                            try platform.exclusiveRename(j.temp, j.t.file)
+                        } catch {
+                            report.failed.append((j.t.image, .targetExists(j.t.file)))
+                            discardPartial(j.temp)
+                            noteEnd(j.note)
+                            continue
+                        }
+                    } else if !isRaw && (try? platform.replaceWithVerified(j.temp, j.t.file)) != nil {
+                        // 0.18.14: one rename (on a share: one request instead of four); the old version was to be removed anyway.
+                    } else {
+                        let dir = Paths.parent(j.t.file)
+                        let old = Paths.join(dir, ".find-rename-\(UUID().uuidString.prefix(8))-0")
+                        // If Find stops between the two renames, the next start puts the original back.
+                        let note2 = noteBegin(["RENAME \(old)\t\(j.t.file)\t\(j.t.file)"])
+                        do {
+                            try platform.exclusiveRename(j.t.file, old)
+                        } catch {
+                            report.failed.append((j.t.image, .system("Rename", EIO, j.t.file)))
+                            discardPartial(j.temp)
+                            noteEnd(note2)
+                            noteEnd(j.note)
+                            if isRaw { rawFailed[j.t.image] = true }
+                            continue
+                        }
+                        do {
+                            try platform.exclusiveRename(j.temp, j.t.file)
+                        } catch {
+                            if (try? platform.exclusiveRename(old, j.t.file)) != nil {
+                                noteEnd(note2)
+                            } else {
+                                report.notes.append("\(name): the original is safe under the hidden name \(old); PhotoLab puts it back at its next start.")
+                            }
+                            report.failed.append((j.t.image, .system("Rename", EIO, j.t.file)))
+                            discardPartial(j.temp)
+                            noteEnd(j.note)
+                            if isRaw { rawFailed[j.t.image] = true }
+                            continue
+                        }
+                        // PhotoLab S4 (decided 2026-11-27): no "(before metadata edit)" copy, for RAWs either - the
+                        // new version was read back and checked, so the previous one is removed as for a JPEG.
+                        do {
+                            try platform.removeReplacedOriginal(old)
+                        } catch {
+                            report.notes.append("\(name): the previous version could not be removed and is kept hidden as \(Paths.lastComponent(old)).")
+                        }
+                        noteEnd(note2)
                     }
-                    noteEnd(note2)
+                    noteEnd(j.note)
+                    log("METADATA \(j.change.describe): \(j.t.file)")
+                    report.done.append((j.t.image, j.t.file))
+                    if let tp = transfer {
+                        var e: Int32 = 0
+                        tp.countDone(name: Paths.lastComponent(j.t.file), bytes: Sys.lstatInfo(j.t.file, &e)?.size ?? 0)
+                    }
+                    if j.t.kind == .sidecarNew && fallbackImages.contains(j.t.image) {
+                        report.notes.append("\(name): its own file could not be written, so the values went into a new sidecar, \"\(Paths.lastComponent(j.t.file))\".")
+                    }
+                    if claimUndo(j.t.image) {
+                        var u = undoFor[j.t.image] ?? MetaPlan.undoChange(for: j.change, before: before[j.t.file] ?? [:])
+                        if j.change.orientation != nil, let ob = orientationBefore[j.t.image] { u.orientation = ob }
+                        undoItems.append((j.t.image, u))
+                    }
+                    tick()
                 }
-                noteEnd(j.note)
-                log("METADATA \(j.change.describe): \(j.t.file)")
-                report.done.append((j.t.image, j.t.file))
-                if let tp = transfer {
-                    var e: Int32 = 0
-                    tp.countDone(name: Paths.lastComponent(j.t.file), bytes: Sys.lstatInfo(j.t.file, &e)?.size ?? 0)
+            return (report, undoItems, rawFailed)
+        }
+        withoutActuallyEscaping(isCancelled) { cancelled in
+            func runAll(_ list: [(t: MetaTarget, change: MetaChange)]) {
+                let size = 6
+                let groups = stride(from: 0, to: list.count, by: size).map { Array(list[$0..<min(list.count, $0 + size)]) }
+                var nextGroup = 0
+                DispatchQueue.concurrentPerform(iterations: max(1, min(FileOperations.metadataWorkers, groups.count))) { _ in
+                    while true {
+                        shared.lock()
+                        if report.cancelled || nextGroup >= groups.count { shared.unlock(); return }
+                        let gi = nextGroup
+                        nextGroup += 1
+                        shared.unlock()
+                        if cancelled() {
+                            shared.lock()
+                            if !report.cancelled {
+                                report.cancelled = true
+                                transfer?.note("Stopped: the pictures already written keep their new values (each one is complete)")
+                            }
+                            shared.unlock()
+                            return
+                        }
+                        let r = runGroup(groups[gi])
+                        shared.lock()
+                        report.done += r.report.done; report.unchanged += r.report.unchanged; report.skipped += r.report.skipped
+                        report.failed += r.report.failed; report.notes += r.report.notes
+                        undoItems += r.undo
+                        for (k, v) in r.rawFailed where v { rawFailed[k] = true }
+                        shared.unlock()
+                    }
                 }
-                if j.t.kind == .sidecarNew && fallbackImages.contains(j.t.image) {
-                    report.notes.append("\(name): its own file could not be written, so the values went into a new sidecar, \"\(Paths.lastComponent(j.t.file))\".")
+            }
+            runAll(work)
+            // RAWs whose own file couldn't be written and that have no sidecar: a new sidecar instead (once).
+            // 1.0.0-alpha.6: never for a DNG (no sidecars): its failure is reported, nothing else is made.
+            if !report.cancelled {
+                var more: [(t: MetaTarget, change: MetaChange)] = []
+                for (img, failed) in rawFailed where failed && !Sidecars.isDNG(img) && Sidecars.find(for: img) == nil {
+                    if let c = changeFor[img] {
+                        more.append((MetaPlan.newSidecar(for: img), c))
+                        fallbackImages.insert(img)
+                    }
                 }
-                if !undoDone.contains(j.t.image) {
-                    undoDone.insert(j.t.image)
-                    var u = undoFor[j.t.image] ?? MetaPlan.undoChange(for: j.change, before: before[j.t.file] ?? [:])
-                    if j.change.orientation != nil, let ob = orientationBefore[j.t.image] { u.orientation = ob }
-                    undoItems.append((j.t.image, u))
-                }
-                finished += 1
-                progress?(finished, max(total, queue.count))
+                if !more.isEmpty { runAll(more) }
             }
         }
         if !undoItems.isEmpty { report.undo = .metadata(undoItems) }
