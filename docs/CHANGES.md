@@ -1,6 +1,6 @@
 # Changes
 
-## 1.0.0-alpha.98 — Big drags start at once; faster old-value reads; smooth Desktop selection box
+## 1.0.0-alpha.98 — Big drags start at once; faster old-value reads; Desktop: smooth, Space previews, Trash
 
 - Dragging 20 or more files (Photo Mode or a list) carries one picture: a small stack of grey sheets with the
   count in white on red. Before, AppKit handled an item for every file, which still made 1,000+ files slow to
@@ -11,7 +11,13 @@
   ends with who read the old values and, for ExifTool's share, why PhotoLab couldn't (layout / xmp / iptc /
   format), so the next step can make PhotoLab read those files itself.
 - Desktop: the selection box redraws only the box and the icons it (de)selects, not the whole screen at every
-  mouse move.
+  mouse move; each icon is drawn once at the size it is shown (not a 1,024-pixel icon scaled at every redraw),
+  and a drop target lights up without redrawing the screen - dragging icons is smooth too.
+- Desktop: Space shows the selected items in Quick Look (as in Finder; arrows move between them, Space or Esc
+  closes). Clicking the Desktop makes PhotoLab the active app, so its keys work (Space, Return to rename,
+  Cmd-Delete to the Trash).
+- Desktop: items can be dragged to the Dock's Trash (unless Lockdown forbids deleting); Cmd-Delete and the
+  right-click Move to Trash work as before. Edit > Undo puts them back.
 
 Test checklist (about 5 minutes):
 [ ] 1  Select 1,500 files in Photo Mode, drag to another pane: the drag starts at once with the grey stack and
@@ -20,6 +26,9 @@ Test checklist (about 5 minutes):
 [ ] 3  Apply a template to the same 621 files as last time; send the METADATA TIMING line (it now ends with
        "old values: N by PhotoLab, M by ExifTool (...)").
 [ ] 4  Desktop: drag a selection box across many icons: smooth; icons highlight as the box reaches them.
+[ ] 5  Desktop: drag a few icons around and over a folder: smooth; the folder lights up.
+[ ] 6  Desktop: click a picture, press Space: Quick Look shows it; select three, Space, arrows move; Space closes.
+[ ] 7  Desktop: drag a file to the Dock's Trash: it goes there. Select another, Cmd-Delete: to the Trash. Edit > Undo.
 
 ## 1.0.0-alpha.97 — Metadata menu; Adjust Camera Dates and Times; Delete Metadata; Faces submenu; Contact Sheet naming, Esc and Space
 

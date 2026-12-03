@@ -17,6 +17,7 @@
 // Files change only through FileOperations (App.ops); a name clash keeps both items.
 
 import AppKit
+import Quartz
 
 final class GlobalMode: NSObject {
     static let shared = GlobalMode()
@@ -551,7 +552,7 @@ final class GlobalDesktopWindow: NSWindow, NSWindowDelegate {
     func windowWillReturnUndoManager(_ window: NSWindow) -> UndoManager? { return GlobalMode.shared.undo }
 }
 
-final class GlobalDesktopView: NSView, NSDraggingSource, NSTextFieldDelegate {
+final class GlobalDesktopView: NSView, NSDraggingSource, NSTextFieldDelegate, QLPreviewPanelDataSource, QLPreviewPanelDelegate {
     typealias Item = DeskItem
 
     var screenKey = "main"
@@ -699,13 +700,50 @@ final class GlobalDesktopView: NSView, NSDraggingSource, NSTextFieldDelegate {
             DispatchQueue.global(qos: .utility).async { [weak self] in
                 guard let cg = ImageMeta.thumbnail(path: p, maxPixels: px, way: .own) else { return }
                 let img = NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
-                DispatchQueue.main.async { self?.icons[p] = img; self?.needsDisplay = true }
+                DispatchQueue.main.async { self?.icons[p] = img; self?.redraw(p) }
             }
         }
         return i
     }
 
-    func forgetIcons() { icons.removeAll(); thumbsAsked.removeAll() }
+    func forgetIcons() { icons.removeAll(); thumbsAsked.removeAll(); sized.removeAll() }
+
+    /// alpha.98 (user: dragging icons and the selection box were jerky): each icon drawn once at the size it
+    /// is shown, then reused - not a full-size icon (1024 px) scaled down at every redraw.
+    private var sized: [String: NSImage] = [:]
+    private func sizedIcon(_ it: Item, _ box: NSRect) -> (NSImage, NSRect) {
+        let img = icon(it)
+        let sz = img.size
+        var r = box
+        if sz.width > 0 && sz.height > 0 {
+            let k = min(box.width / sz.width, box.height / sz.height)
+            r = NSRect(x: box.midX - sz.width * k / 2, y: box.midY - sz.height * k / 2, width: sz.width * k, height: sz.height * k)
+        }
+        let key = "\(it.path)|\(Int(r.width))x\(Int(r.height))|\(ObjectIdentifier(img).hashValue)"
+        if let s = sized[key] { return (s, r) }
+        let scale = window?.backingScaleFactor ?? 2
+        let pw = max(1, Int(r.width * scale)), ph = max(1, Int(r.height * scale))
+        guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: pw, pixelsHigh: ph, bitsPerSample: 8, samplesPerPixel: 4,
+                                         hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { return (img, r) }
+        rep.size = r.size
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        NSGraphicsContext.current?.imageInterpolation = .high
+        img.draw(in: NSRect(origin: .zero, size: r.size), from: .zero, operation: .copy, fraction: 1)
+        NSGraphicsContext.restoreGraphicsState()
+        let out = NSImage(size: r.size)
+        out.addRepresentation(rep)
+        if sized.count > 2000 { sized.removeAll() }
+        sized[key] = out
+        return (out, r)
+    }
+
+    /// Redraw one item's place only.
+    private func redraw(_ path: String?) {
+        guard let p = path, let it = items.first(where: { $0.path == p }), let sl = slotOf[it.key] else { return }
+        let c = cellRect(sl)
+        setNeedsDisplay(c.union(textRect(it, c)).insetBy(dx: -8, dy: -8))
+    }
 
     override func draw(_ dirtyRect: NSRect) {
         // alpha.84: not quite clear - a window's fully clear parts let clicks through to whatever is
@@ -728,15 +766,9 @@ final class GlobalDesktopView: NSView, NSDraggingSource, NSTextFieldDelegate {
                 (hot ? tm.accent.withAlphaComponent(0.35) : NSColor(white: 0, alpha: 0.32)).setFill()
                 NSBezierPath(roundedRect: ir.insetBy(dx: -4, dy: -4), xRadius: 6, yRadius: 6).fill()
             }
-            // the picture, keeping its proportions inside the icon square
-            let img = icon(it)
-            var r = ir
-            let sz = img.size
-            if sz.width > 0 && sz.height > 0 {
-                let k = min(ir.width / sz.width, ir.height / sz.height)
-                r = NSRect(x: ir.midX - sz.width * k / 2, y: ir.midY - sz.height * k / 2, width: sz.width * k, height: sz.height * k)
-            }
-            img.draw(in: r, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: [.interpolation: NSNumber(value: NSImageInterpolation.high.rawValue)])
+            // the picture, keeping its proportions inside the icon square (drawn ready-sized, see sizedIcon)
+            let (img, r) = sizedIcon(it, ir)
+            img.draw(in: r, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
             if editing?.path == it.path { continue }
             // the whole name, white with a shadow (or on the selection colour)
             var attrs = nameAttrs()
@@ -759,7 +791,10 @@ final class GlobalDesktopView: NSView, NSDraggingSource, NSTextFieldDelegate {
     // MARK: Mouse
 
     override func mouseDown(with event: NSEvent) {
+        // alpha.98: PhotoLab becomes the active app, so the Desktop gets its keys (Space, Cmd-Delete, Return)
+        if !NSApp.isActive { NSApp.activate(ignoringOtherApps: true) }
         window?.makeKey()
+        window?.makeFirstResponder(self)
         endRename(commit: true)
         let p = convert(event.locationInWindow, from: nil)
         let flags = event.modifierFlags
@@ -1049,12 +1084,40 @@ final class GlobalDesktopView: NSView, NSDraggingSource, NSTextFieldDelegate {
             openSel(nil)
         } else if cmd && chars == "i" {
             infoSel(nil)
+        } else if event.keyCode == 49 && !cmd {                                 // Space: Quick Look
+            toggleQuickLook()
         } else if event.keyCode == 53 {                                         // Esc
+            if let ql = QLPreviewPanel.shared(), ql.isVisible { ql.orderOut(nil); return }
             selected = []
             needsDisplay = true
         } else {
             super.keyDown(with: event)
         }
+    }
+
+    // MARK: Quick Look (alpha.98, user: Space on the Desktop shows a preview, as in Finder)
+
+    private var qlItems: [URL] = []
+
+    private func toggleQuickLook() {
+        guard let ql = QLPreviewPanel.shared() else { return }
+        if ql.isVisible { ql.orderOut(nil); return }
+        let paths = selectedItems().filter { !$0.isVolume }.map { $0.path }
+        guard !paths.isEmpty else { NSSound.beep(); return }
+        qlItems = paths.map { URL(fileURLWithPath: $0) }
+        App.log.info("GLOBAL Quick Look \(paths.count) item(s)")
+        ql.makeKeyAndOrderFront(nil)
+        ql.reloadData()
+    }
+
+    override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel!) -> Bool { return true }
+    override func beginPreviewPanelControl(_ panel: QLPreviewPanel!) { panel.dataSource = self; panel.delegate = self }
+    override func endPreviewPanelControl(_ panel: QLPreviewPanel!) { panel.dataSource = nil; panel.delegate = nil }
+    func numberOfPreviewItems(in panel: QLPreviewPanel!) -> Int { return qlItems.count }
+    func previewPanel(_ panel: QLPreviewPanel!, previewItemAt index: Int) -> QLPreviewItem! { return qlItems[index] as NSURL }
+    func previewPanel(_ panel: QLPreviewPanel!, handle event: NSEvent!) -> Bool {
+        if event.type == .keyDown && event.keyCode == 49 { panel.orderOut(nil); return true }   // Space again: close
+        return false
     }
 
     // MARK: Rename in place
@@ -1165,11 +1228,19 @@ final class GlobalDesktopView: NSView, NSDraggingSource, NSTextFieldDelegate {
     }
 
     func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
-        return context == .withinApplication ? [.copy, .move, .generic] : Lockdown.dragMask(trash: false)   // alpha.90
+        // alpha.98 (user): the Dock's Trash takes Desktop items too (unless Lockdown forbids deleting)
+        return context == .withinApplication ? [.copy, .move, .generic] : Lockdown.dragMask(trash: true)
     }
 
     func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
         dragGrab = nil
+        if operation == .delete {
+            // dropped on the Dock's Trash: PhotoLab moves them there (as Finder does for its own drags)
+            let dragged = FileDrag.pathsOnPasteboard(session.draggingPasteboard)
+            App.log.info("GLOBAL \(dragged.count) item(s) dragged from the Desktop to the Trash")
+            trash(dragged)
+            return
+        }
         if operation.contains(.move) || operation.contains(.delete) {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { GlobalMode.shared.reloadDesktop() }
         }
@@ -1197,14 +1268,14 @@ final class GlobalDesktopView: NSView, NSDraggingSource, NSTextFieldDelegate {
         let sources = FileDrag.paths(info)
         let t = dropTarget(p, sources: sources)
         let hot = t.item?.path
-        if hot != dropHighlight { dropHighlight = hot; needsDisplay = true }
+        if hot != dropHighlight { let was = dropHighlight; dropHighlight = hot; redraw(was); redraw(hot) }
         if desktopSource(info) != nil && t.item == nil { return .move }        // arranging the Desktop(s)
         return FileDrag.operation(info, sources: sources, dest: t.path)
     }
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { return operation(sender) }
     override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { return operation(sender) }
-    override func draggingExited(_ sender: NSDraggingInfo?) { dropHighlight = nil; needsDisplay = true }
+    override func draggingExited(_ sender: NSDraggingInfo?) { let was = dropHighlight; dropHighlight = nil; redraw(was) }
 
     override func performDragOperation(_ info: NSDraggingInfo) -> Bool {
         dropHighlight = nil
