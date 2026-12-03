@@ -995,7 +995,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         view.addItem(NSMenuItem.separator())
         view.addItem(item("as List", #selector(BrowserPane.viewAsList(_:)), "1"))
         // alpha.51 (user): no plain thumbnail view; Photography Mode is called Contact Sheet.
-        view.addItem(item("as Contact Sheet", #selector(BrowserPane.viewPhotography(_:)), "2"))
+        view.addItem(item("as Photo Mode", #selector(BrowserPane.viewPhotography(_:)), "2"))
         view.addItem(item("Larger Thumbnails", #selector(BrowserPane.largerThumbnails(_:)), "="))
         view.addItem(item("Smaller Thumbnails", #selector(BrowserPane.smallerThumbnails(_:)), "-"))
         view.addItem(NSMenuItem.separator())
@@ -1047,6 +1047,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         win.addItem(item("New Pane", #selector(BrowserPane.openNewPane(_:)), "2", [.command, .control]))
         win.addItem(item("Ingest Status", #selector(showIngestStatus(_:)), "g", [.command, .option], target: self))
         win.addItem(item("Close Pane", #selector(BrowserPane.closePaneCommand(_:)), "w", [.command, .control]))
+        // alpha.93 (user): undocking, the other way from dragging a window onto another
+        win.addItem(item("Move Tab to New Window", #selector(BrowserPane.moveTabToNewWindow(_:)), ""))
+        win.addItem(item("Move Pane to New Window", #selector(BrowserPane.movePaneToNewWindow(_:)), ""))
         win.addItem(item("Arrange Panes Side by Side", #selector(BrowserWindowController.arrangePanesSideBySide(_:)), ""))
         win.addItem(item("Arrange Panes Stacked", #selector(BrowserWindowController.arrangePanesStacked(_:)), ""))
         win.addItem(item("Move Pane Left", #selector(BrowserPane.movePaneEarlier(_:)), ""))

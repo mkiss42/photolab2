@@ -48,6 +48,10 @@ final class BDSchemeHandler: NSObject, WKURLSchemeHandler {
 
     private func thumb(_ core: BDCore, _ id: String, _ q: String) -> (Data?, String) {
         let t = core.thing(id)
+        // 1.5.0 Instant Binder: the page as it will look, drawn here (InDesign has not made it yet)
+        if let o = t, o.b("instant_page"), o.s("pdf").isEmpty {
+            if let d = BDThumbs.shared.cached("i:\(id):\(q)", { BDThumbs.pagePreview(core, o) }) { return (d, "image/png") }
+        }
         if let o = t {
             let key = "t:\(id):\(q):\(o.s("pdf"))"
             if let d = BDThumbs.shared.cached(key, {
@@ -197,6 +201,16 @@ final class BDWindow: NSObject, WKScriptMessageHandler, WKUIDelegate, WKNavigati
     func dropped(_ paths: [String]) {
         let watch = core.st.set("watch_folder"), watching = core.st.watching
         tellPage(["dropping": paths.count])      // alpha.75: the page shows a spinner at once
+        if core.instantOn {
+            // 1.5.0 Instant Binder: the photos are used where they are (nothing copied)
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                guard let s = self else { return }
+                let r = s.core.instantAdd(paths)
+                PluginKit.shared.log("I-BDROP-3 drop zone: \(BD.int(r["added"]) ?? 0) photo(s) added to the Instant Binder")
+                s.tellPage(["instant_added": BD.int(r["added"]) ?? 0, "skipped": BD.int(r["skipped"]) ?? 0])
+            }
+            return
+        }
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             guard let s = self else { return }
             guard BD.isDir(watch) else { s.tellPage(["error": "Choose a watch folder in Settings first."]); return }

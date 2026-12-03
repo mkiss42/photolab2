@@ -28,6 +28,14 @@ button,input,select,textarea{font:inherit;color:inherit}
 .tabs{display:flex;margin:0 0 0 36px;background:var(--panel);border:1px solid var(--line);border-radius:9px;padding:3px}
 .tabs button{border:0;background:transparent;padding:6px 16px;border-radius:7px;cursor:pointer;color:var(--muted)}
 .tabs button.on{background:var(--panel2);color:var(--ink);box-shadow:inset 0 0 0 1px #34557a}
+.bkind{display:flex;margin-right:14px;background:var(--panel);border:1px solid var(--line);border-radius:9px;padding:3px}
+.bkind button{border:0;background:transparent;padding:6px 12px;border-radius:7px;cursor:pointer;color:var(--muted);white-space:nowrap}
+.bkind button.on{background:var(--teal);color:#06231f;font-weight:600}
+.genbar{display:flex;flex-direction:column;align-items:center;margin:2px 0 14px}
+.genbar .row{display:flex;align-items:center;gap:10px}
+.genbar input{width:280px}
+.btn.gen{font-size:18px;padding:12px 44px;border-radius:12px;font-weight:600}
+.genbar small{color:var(--muted);margin-top:6px}
 .state{display:flex;align-items:center;color:var(--muted);font-size:14px;max-width:340px}
 .state span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dot{width:10px;height:10px;border-radius:50%;background:#5b6f86;flex:none}
@@ -279,6 +287,10 @@ input.bad{border-color:var(--red)}
     <button data-tab="settings" role="tab">Settings</button>
   </nav>
   <button class="btn small danger" id="purgeBtn" title="Clears BinderDrop's memory (pages, binders, thumbnails, the activity log). Settings and the files in your output folder stay.">Start fresh…</button>
+  <div class="bkind" id="kindSwitch" role="radiogroup" aria-label="How BinderDrop works">
+    <button data-kind="live" title="A watch folder: each new photo gets its page in InDesign as it arrives">Live Binder</button>
+    <button data-kind="instant" title="Drop finished photos; arrange the pages in Editing; Generate makes the binder and one PDF">Instant Binder</button>
+  </div>
   <div class="state" id="state"><span class="dot"></span><span id="stateText">Not watching</span></div>
   <button class="btn primary" id="startBtn">Start watching</button>
   <button class="btn ghost" id="quitBtn" title="Stops watching and closes BinderDrop">Quit</button>
@@ -326,6 +338,14 @@ input.bad{border-color:var(--red)}
 
 <!-- ============================== SEQUENCING ============================== -->
 <section id="tab-seq" hidden>
+  <div class="genbar" id="genBar" hidden>
+    <div class="row">
+      <input type="text" id="genName" placeholder="Binder name (automatic from the photos)">
+      <button class="btn primary gen" id="genBtn">Generate</button>
+      <button class="btn small ghost" id="genClear" title="Takes every page out of the draft. The photos are not touched.">Clear draft</button>
+    </div>
+    <small id="genNote">InDesign makes the binder (.indd) and one combined PDF in the output folder. The photos are linked where they are.</small>
+  </div>
   <div class="seqbar">
     <select id="seqWhich" aria-label="What to sequence"></select>
     <span class="counts grow" id="seqCount"></span>
@@ -505,7 +525,7 @@ input.bad{border-color:var(--red)}
 <div class="quit-screen" id="quitScreen"><div><h1 style="font-weight:600">BinderDrop has quit</h1><p style="color:var(--muted)">You can close this window. Open the app again to resume watching.</p></div></div>
 
 <script>
-var UI_VERSION="1.4.6";      // must match the service; a mismatch means an old copy is still running
+var UI_VERSION="1.5.0";      // must match the service; a mismatch means an old copy is still running
 var S = null, selected = {}, lastRender = "", TAB = "pages", opBusy = false;
 function $(id){return document.getElementById(id)}
 // Inside BinderDrop's own window the page can ask the window for native pickers and tell it to quit.
@@ -535,11 +555,19 @@ function checkDropWait(){
   if(n>=DW.expect) dropWait(null);
   else if(n>0) dropWait("Adding "+DW.expect+" photo"+(DW.expect===1?"":"s")+" to the list\u2026 ("+n+" so far)");
 }
+var LIVE_HINT="A copy goes into the watch folder (Settings); the originals stay where they are.";
+var INSTANT_HINT="A folder of finished photos, or photos: they are used where they are (nothing is copied). Arrange the pages in Editing, then Generate.";
+function isInstant(){return !!S && S.binder_kind==="instant"}
 window.bdDropped=function(r){var z=$("dropZone");if(z){z.classList.remove("over");z.classList.remove("busy")}
+  if(r.instant_added!==undefined){ dropWait(null);
+    if(!r.instant_added){ toast(r.skipped?"Those photos are already in the Instant Binder":"No photos BinderDrop can use were dropped",true); return; }
+    toast(plural(r.instant_added,"photo")+" added to the Instant Binder"+(r.skipped?" ("+r.skipped+" already in it)":""));
+    SEQ.which="instant"; SEQ.loadedKey=""; showTab("seq"); poll(true).then(function(){ loadSeq(true); }); return; }
+  if(r.dropping && isInstant()){ if(z)z.classList.add("busy"); dropWait("Reading what was dropped\u2026"); return; }
   if(r.dropping){ var had={}; (S?S.records:[]).forEach(function(x){had[x.id]=true}); DW={had:had,expect:null,t:Date.now()};
     if(z)z.classList.add("busy"); dropWait("Reading what was dropped\u2026"); return; }
   if(r.busy){ if(DW){DW.t=Date.now();} dropWait("Copying "+plural(r.busy,"photo")+" into the watch folder\u2026");if(z)z.classList.add("busy");$("dropHint").textContent="Copying "+r.busy+" into the watch folder\u2026";return}
-  $("dropHint").textContent="A copy goes into the watch folder (Settings); the originals stay where they are.";
+  $("dropHint").textContent=isInstant()?INSTANT_HINT:LIVE_HINT;
   if(r.error){dropWait(null);toast(r.error,true);return}
   if(DW && r.watching && r.copied>0){ DW.expect=r.copied; DW.t=Date.now(); dropWait("Adding "+plural(r.copied,"photo")+" to the list\u2026"); checkDropWait(); }
   else dropWait(null);
@@ -866,6 +894,7 @@ $("importBtn").onclick=function(){pickPath("joboptions","Choose the .joboptions 
 var SEQ={which:null, items:[], orig:"", dirty:false, drag:null, loadedKey:"", sel:{}, arr:null};
 function seqOptions(){
   var opts=[], cur=S.current_binder;
+  if(isInstant()||S.instant_count) opts.push({v:"instant",l:"Instant Binder (not generated yet) — "+plural(S.instant_count||0,"page")});
   (S.binders||[]).slice().reverse().forEach(function(b){
     opts.push({v:b.id,l:b.name+" — "+plural(b.page_count,"page")+(b.id===cur?" (building)":b.status==="closed"?" (closed)":"")});
   });
@@ -875,6 +904,8 @@ function seqOptions(){
 }
 function renderSeqBar(){
   var opts=seqOptions(), sel=$("seqWhich");
+  if(isInstant() && SEQ.kindSeen!=="instant") SEQ.which="instant";
+  SEQ.kindSeen=S.binder_kind;
   if(SEQ.which===null || !opts.some(function(o){return o.v===SEQ.which})) SEQ.which = opts.length?(S.current_binder&&opts.some(function(o){return o.v===S.current_binder})?S.current_binder:opts[0].v):null;
   var html=opts.map(function(o){return '<option value="'+esc(o.v)+'"'+(o.v===SEQ.which?" selected":"")+'>'+esc(o.l)+'</option>'}).join("");
   if(sel.innerHTML!==html && document.activeElement!==sel) sel.innerHTML=html;
@@ -891,6 +922,10 @@ function renderSeqBar(){
   else if(b && b.status==="closed")
     eh='<button class="btn ghost" data-op="combined" data-bid="'+esc(b.id)+'"'+dis+(b.exists?'':' disabled')+'>Make combined PDF</button>';
   if($("seqEdit").innerHTML!==eh) $("seqEdit").innerHTML=eh;
+  var inst=SEQ.which==="instant";
+  $("genBar").hidden=!inst;
+  if(inst){ $("genBtn").disabled=opBusy||!S.instant_count||!!S.busy; $("genClear").disabled=opBusy||!S.instant_count;
+    $("genBtn").title=S.instant_count?"":"Drop photos on the Pages tab first"; }
   if(SEQ.lockedShown!==undefined && SEQ.lockedShown!==seqLocked()) renderGrid();   // opened / resumed: redraw
 }
 function seqBinder(){return SEQ.which?binderById(SEQ.which):null}
@@ -921,10 +956,12 @@ function renderGrid(){
   $("seqCount").textContent = SEQ.which===null ? "" : plural(SEQ.items.length,"page");
   var msg="";
   if(SEQ.which===null) msg="<b>Nothing to sequence yet</b>Pages appear here once they're made.";
+  else if(SEQ.which==="instant" && !SEQ.items.length) msg="<b>The Instant Binder is empty</b>Drop a folder of finished photos, or photos, on the Pages tab. Each gets a page here to arrange; InDesign does nothing until you click Generate.";
   else if(locked) msg="<b>"+esc(b.name)+" is open in InDesign for editing</b>Make your changes there, then save and close it: BinderDrop carries on by itself and makes the changed pages again. These thumbnails show the pages as they were when you opened it.";
   else if(!SEQ.items.length) msg="<b>No pages yet</b>Pages appear here as they're made.";
   $("seqMsg").hidden=!msg; if($("seqMsg").innerHTML!==msg) $("seqMsg").innerHTML=msg; $("seqMsg").className="seqmsg"+(locked?" editing":"");
-  $("seqHint").textContent = b ? "Drag pages into order, or select one and use Option + arrow keys. Apply order rearranges the InDesign binder"+(b.combined?" and makes its combined PDF again (as _R, _RA ...; the earlier one stays).":".")
+  $("seqHint").textContent = SEQ.which==="instant" ? "These are previews drawn by BinderDrop. Drag pages into order, make 4-up / 3-up pages, arrange or take pages out, then click Generate: only then does InDesign make the binder and its PDF."
+    : b ? "Drag pages into order, or select one and use Option + arrow keys. Apply order rearranges the InDesign binder"+(b.combined?" and makes its combined PDF again (as _R, _RA ...; the earlier one stays).":".")
     : "Drag pages into order. Apply order saves it as the order Combine uses.";
   grid.hidden=!SEQ.items.length;
   if(locked) grid.classList.add("locked"); else grid.classList.remove("locked");
@@ -973,10 +1010,11 @@ function renderPageTools(){
   $("selClear").disabled = !sel.length;
   // alpha.75 (user): delete pages from the binder (their PDFs go to z_Trash in the output folder)
   var bb=seqBinder();
-  $("delPageBtn").hidden = !bb;
-  $("delPageBtn").disabled = !!why || !sel.length || !bb || bb.status==="editing" || sel.length>=SEQ.items.length;
-  $("delPageBtn").textContent = sel.length>1 ? "Delete "+sel.length+" pages" : "Delete page";
-  $("delPageBtn").title = sel.length && sel.length>=SEQ.items.length ? "A binder keeps at least one page" : "";
+  var inst=SEQ.which==="instant";
+  $("delPageBtn").hidden = !bb && !inst;
+  $("delPageBtn").disabled = inst ? (!sel.length||opBusy) : (!!why || !sel.length || !bb || bb.status==="editing" || sel.length>=SEQ.items.length);
+  $("delPageBtn").textContent = inst ? (sel.length>1 ? "Take out "+sel.length+" pages" : "Take out page") : (sel.length>1 ? "Delete "+sel.length+" pages" : "Delete page");
+  $("delPageBtn").title = !inst && sel.length && sel.length>=SEQ.items.length ? "A binder keeps at least one page" : "";
   renderArrange(!busy && sel.length===1 && groups.length===1 ? groups[0] : null);
 }
 // ---- arranging a 4-up / 3-up page: photos are dragged around a drawing of the page (no InDesign until Apply)
@@ -1075,6 +1113,7 @@ $("arrange").addEventListener("click",function(e){
 function groupOp(op, body, busyText){
   body.binder=SEQ.which||"";
   if(SEQ.dirty) return applyOrder().then(function(ok){ return ok ? groupOp(op, body, busyText) : {error:"order not applied"}; });
+  if(SEQ.which==="instant") busyText="Updating the preview…";
   setBusy(true, busyText||"Building the page in InDesign…");
   return api("/api/group/"+op, body).then(function(r){
     setBusy(false);
@@ -1089,6 +1128,11 @@ function undoPage(id){
   var g=SEQ.items.filter(function(it){return it.id===id})[0]; if(!g) return;
   if(seqLocked()){ toast("Resume building first, then Undo.",true); return; }
   var name=g.layout==="4up"?"4-up":"3-up";
+  if(SEQ.which==="instant"){
+    modal({title:"Undo the "+name+" page?",text:"Its photos go back to their own pages, in its place.",buttons:[CANCEL,{label:"Undo page",value:true,primary:true}]})
+      .then(function(ok){ if(ok) groupOp("split",{id:id}); });
+    return;
+  }
   var text = g.undo==="pages" ? "The pages it was made from come back in its place, with the PDFs they had."
     : g.undo==="singles" ? "Its photos go back to their own pages in its place, with the PDFs they had before."
     : "This page filled up by itself as photos arrived, so each photo gets its own page, in its place.";
@@ -1115,6 +1159,18 @@ $("splitBtn").onclick=function(){
 };
 $("selClear").onclick=function(){SEQ.sel={};renderGrid()};
 function deletePages(){
+  if(SEQ.which==="instant"){
+    var isel=selItems(); if(!isel.length) return;
+    modal({title:isel.length===1?"Take this page out of the Instant Binder?":"Take "+isel.length+" pages out of the Instant Binder?",
+      text:"The photos are not touched; drop them again to bring them back.",
+      buttons:[CANCEL,{label:"Take out",value:true,warn:true}]}).then(function(ok){
+        if(!ok) return;
+        var ids=isel.map(function(it){return it.id});
+        var go=function(){ return api("/api/instant/remove",{ids:ids}).then(function(r){ if(r.error) toast(r.error,true); SEQ.sel={}; SEQ.loadedKey=""; poll(true); loadSeq(true); }); };
+        if(SEQ.dirty) applyOrder().then(function(ok2){ if(ok2) go(); }); else go();
+      });
+    return;
+  }
   var b=seqBinder(), sel=selItems();
   if(!b||!sel.length||$("delPageBtn").disabled) return;
   var one=sel.length===1;
@@ -1226,7 +1282,7 @@ function applyOrder(){
   if(!SEQ.dirty) return Promise.resolve(true);
   var ids=SEQ.items.map(function(i){return i.id}), b=seqBinder();
   var p = b ? binderOp("reorder",{binder:b.id,ids:ids})
-            : api("/api/sequence/apply",{ids:ids}).then(function(r){ if(!r.error) toast("Order saved for Combine"); else toast(r.error,true); return r; });
+            : api("/api/sequence/apply",{ids:ids, binder:SEQ.which==="instant"?"instant":""}).then(function(r){ if(!r.error) toast(SEQ.which==="instant"?"Page order changed":"Order saved for Combine"); else toast(r.error,true); return r; });
   return p.then(function(r){
     var ok=!!r && !r.error && !r.busy;
     if(ok){ SEQ.orig=JSON.stringify(ids); SEQ.dirty=false; setDirty(); SEQ.loadedKey=""; }
@@ -1265,6 +1321,15 @@ function render(){
   if(S.updating){ $("updTitle").textContent = S.updating; $("updText").textContent = S.busy || ""; }
   $("startBtn").textContent = on ? "Pause" : "Start watching";
   $("startBtn").className = "btn"+(on?"":" primary");
+  // 1.5.0: Live Binder (watch folder) / Instant Binder (drop, arrange, Generate)
+  var inst=isInstant();
+  Array.prototype.forEach.call(document.querySelectorAll("#kindSwitch button"),function(k){
+    var o=k.getAttribute("data-kind")===(inst?"instant":"live"); k.className=o?"on":""; k.setAttribute("aria-checked",o); });
+  $("startBtn").hidden = inst;
+  $("existingBtn").hidden = inst;
+  if(inst && !S.busy) $("stateText").textContent = "Instant Binder: "+plural(S.instant_count||0,"page")+" waiting for Generate";
+  if(!$("dropZone").classList.contains("busy")) $("dropHint").textContent = inst?INSTANT_HINT:LIVE_HINT;
+  checkGenerate();
   renderBinder(); renderPages(); renderSettings();
 }
 var lastSeqPoll=0;
@@ -1326,6 +1391,45 @@ $("purgeBtn").onclick=function(){
         poll(true);
       },function(){setBusy(false);toast("BinderDrop didn't answer",true)});
     });
+};
+Array.prototype.forEach.call(document.querySelectorAll("#kindSwitch button"),function(k){k.onclick=function(){
+  var want=k.getAttribute("data-kind"); if(!S || S.binder_kind===want) return;
+  var go=function(){ api("/api/kind",{kind:want}).then(function(r){ if(r.error){toast(r.error,true);return}
+    toast(want==="instant"?"Instant Binder: drop finished photos, arrange them in Editing, then Generate":"Live Binder: new photos in the watch folder get their pages");
+    SEQ.loadedKey=""; poll(true).then(function(){ if(TAB==="seq") loadSeq(true); }); }); };
+  if(want==="instant" && S.watching)
+    modal({title:"Switch to Instant Binder?",text:"Watching the watch folder pauses. Switch back to Live Binder and click Start watching to carry on.",
+      buttons:[CANCEL,{label:"Switch",value:true,primary:true}]}).then(function(ok){ if(ok) go(); });
+  else go();
+}});
+var GEN_WAIT=false;
+function checkGenerate(){
+  if(!GEN_WAIT || !S) return;
+  if(S.busy) { $("busyText").textContent=S.busy; return; }
+  var r=S.instant_result; if(!r) return;
+  GEN_WAIT=false; setBusy(false);
+  if(r.error){ toast(r.busy?r.error+" Save and close it there, then click Generate again.":"Generate stopped: "+r.error+" The pages made so far are in the binder; click Generate again to carry on with the rest.",true); SEQ.loadedKey=""; loadSeq(true); return; }
+  SEQ.which=r.binder; SEQ.loadedKey=""; $("genName").value="";
+  modal({title:r.name+" is generated",text:"The InDesign binder and its combined PDF are in the output folder. The photos are linked where they were dropped from.",
+    buttons:[{label:"Show the PDF",value:"pdf"},{label:"OK",value:true,primary:true}]}).then(function(v){ if(v==="pdf") api("/api/reveal",{path:r.pdf}); });
+  loadSeq(true);
+}
+$("genBtn").onclick=function(){
+  if(!S||!S.instant_count) return;
+  modal({title:"Generate the binder?",text:(SEQ.dirty?"Your new page order is applied first. ":"")+"InDesign builds "+plural(S.instant_count,"page")+" into one binder and makes one combined PDF"+(S.settings.make_idml?" and IDML":"")+" in the output folder. Keep InDesign free until it's done.",
+    buttons:[CANCEL,{label:"Generate",value:true,primary:true}]}).then(function(ok){
+      if(!ok) return;
+      applyOrder().then(function(ok2){ if(!ok2) return;
+        api("/api/instant/generate",{name:$("genName").value}).then(function(r){
+          if(r.error){toast(r.error,true);return}
+          GEN_WAIT=true; setBusy(true,"Generating the binder in InDesign…"); poll(true);
+        });
+      });
+    });
+};
+$("genClear").onclick=function(){
+  modal({title:"Clear the Instant Binder?",text:"Every page is taken out of the draft. The photos are not touched.",buttons:[CANCEL,{label:"Clear",value:true,warn:true}]})
+    .then(function(ok){ if(ok) api("/api/instant/clear").then(function(){ SEQ.sel={}; SEQ.loadedKey=""; poll(true); loadSeq(true); }); });
 };
 $("existingBtn").onclick=function(){api("/api/process-existing").then(function(r){toast(r.count?plural(r.count,"photo")+" added to the queue":"No unprocessed photos in the folder");poll(true)})};
 $("clearBtn").onclick=function(){

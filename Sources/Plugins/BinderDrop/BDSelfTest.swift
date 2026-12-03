@@ -337,6 +337,60 @@ enum BDSelfTest {
         check("T-BD-13", BD.truthy(fresh["ok"]) && core.st.records.isEmpty && core.st.binders.isEmpty, "Start fresh forgets pages and binders")
         let p = core.api("/api/preview", ["name": "20261010_IAS Anniv_Public Speaker_0LA1234.jpg"]) ?? [:]
         check("T-BD-14", BD.str(p["job"]) == "20261010_IAS Anniv_Public Speaker" && BD.str(p["shot"]) == "_0LA1234", "Try a filename (Settings)")
+        // T-BD-21..24 (1.5.0, user): Instant Binder - photos dropped are used where they are, the pages are
+        // arranged without InDesign, and Generate makes one binder and one combined PDF
+        do {
+            core.st.watching = true
+            env.lock.lock(); env.actions.removeAll(); let copies0 = env.copies.count; env.lock.unlock()
+            let k = core.api("/api/kind", ["kind": "instant"]) ?? [:]
+            let add = core.instantAdd([inp])
+            let again = core.instantAdd([BD.join(inp, "20261010_IAS Anniv_Public Speaker_0LA0002.jpg")])
+            let seq = (core.api("/api/sequence", ["binder": BDCore.instantID]) ?? [:])["items"] as? [J] ?? []
+            let pub = (core.publicState()["records"] as? [Any] ?? []).count
+            check("T-BD-21", BD.truthy(k["ok"]) && core.instantOn && !core.st.watching && BD.int(add["added"]) == 4 && BD.int(again["skipped"]) == 1
+                  && BD.int(again["added"]) == 0 && seq.count == 4 && env.copies.count == copies0 && env.actions.isEmpty && pub == 0
+                  && seq.allSatisfy { BD.str($0["thumb"]).hasPrefix("/thumb/") }
+                  && core.st.records.allSatisfy { !$0.b("instant") || $0.s("source").hasPrefix(inp + "/") },
+                  "Instant Binder: dropped photos become draft pages where they are - no copies, no InDesign, no watching",
+                  "\(add) \(again) \(seq.count) \(env.actions) pub \(pub)")
+            let ids = seq.map { BD.str($0["id"]) }
+            _ = core.api("/api/sequence/apply", ["binder": BDCore.instantID, "ids": [ids[3], ids[0], ids[1], ids[2]]])
+            let made = core.groupAction("make", ["binder": BDCore.instantID, "ids": [ids[0], ids[1], ids[2]], "layout": "3up", "side": "left"])
+            let gid = BD.str(made["id"])
+            let g = core.findGroup(gid)
+            let slots = [ids[2], ids[0], ids[1]]
+            let arr = core.groupAction("arrange", ["binder": BDCore.instantID, "id": gid, "slots": slots, "side": "right"])
+            let bad = core.groupAction("arrange", ["binder": BDCore.instantID, "id": gid, "slots": [ids[2], ids[2], ids[1]]])
+            check("T-BD-22", BD.truthy(made["ok"]) && core.instantPages() == [ids[3], gid] && g?.strings("slots") == slots && g?.s("side") == "right"
+                  && BD.truthy(arr["ok"]) && bad["error"] != nil && env.actions.isEmpty && g?.s("status") == "draft",
+                  "Instant Binder: order, a 3-up page made and arranged - all without InDesign", "\(made) \(arr) \(core.instantPages()) \(env.actions)")
+            _ = core.groupAction("split", ["binder": BDCore.instantID, "id": gid])
+            let afterSplit = core.instantPages()
+            _ = core.instantRemove([ids[1]])
+            let made2 = core.groupAction("make", ["binder": BDCore.instantID, "ids": [ids[0], ids[2]], "layout": "4up"])
+            let gid2 = BD.str(made2["id"])
+            check("T-BD-23", afterSplit == [ids[3], ids[2], ids[0], ids[1]] && core.instantPages() == [ids[3], gid2]
+                  && core.find(ids[1])?.s("status") == "removed" && env.actions.isEmpty,
+                  "Instant Binder: split back into singles in place, a page taken out (its photo untouched)", "\(afterSplit) \(core.instantPages())")
+            let pagesBefore = core.instantPages()
+            let b = try core.instantGenerate("Gala Binder")
+            let pdf = BD.join(out, "Combined/Gala Binder.pdf")
+            check("T-BD-24", b.strings("pages") == pagesBefore && b.s("status") == "closed" && b.s("combined") == pdf && env.files.contains(pdf)
+                  && env.actions.filter { $0 == "make" }.count == 2 && !env.actions.contains("make+pdf") && env.actions.contains("binder_export+pdf")
+                  && core.instantPages().isEmpty && core.find(ids[3])?.s("status") == "done" && core.find(ids[3])?.s("binder") == b.s("id")
+                  && core.st.currentBinder != b.s("id") && b.s("indd") == BD.join(out, "Gala Binder.indd"),
+                  "Generate: InDesign makes the binder page by page with the photos where they are, then one combined PDF; the draft is done",
+                  "\(b.strings("pages")) vs \(pagesBefore) \(b.s("combined")) \(env.actions)")
+            var threw = false
+            do { _ = try core.instantGenerate("") } catch { threw = true }
+            _ = core.instantAdd([BD.join(inp, "20261010_IAS Anniv_Public Speaker_0LA0001.jpg")])
+            let b2 = try core.instantGenerate("Gala Binder")
+            check("T-BD-25", threw && b2.s("name") == "Gala Binder_2" && b2.s("combined") == BD.join(out, "Combined/Gala Binder_2.pdf")
+                  && env.files.contains(pdf) && core.api("/api/kind", ["kind": "live"]).map { BD.truthy($0["ok"]) } == true && !core.instantOn,
+                  "Generate twice: nothing to generate is refused; a second binder never overwrites the first", "\(b2.s("name")) \(b2.s("combined"))")
+        } catch {
+            check("T-BD-24", false, "Generate", "\(error)")
+        }
         print("PASSED \(passed) FAILED \(failed)")
         return failed == 0 ? 0 : 1
     }

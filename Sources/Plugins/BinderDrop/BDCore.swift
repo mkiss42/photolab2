@@ -1189,6 +1189,7 @@ final class BDCore {
     }
 
     func groupAction(_ op: String, _ body: J) -> J {
+        if BD.str(body["binder"]) == BDCore.instantID { return instantGroupAction(op, body) }
         taskLock.lock()
         defer { taskLock.unlock(); busy = "" }
         do {

@@ -44,7 +44,13 @@ final class FastPreview: NSObject, NSWindowDelegate {
     /// Clear All Disposable Caches.
     func clearMemory() { cache.removeAllObjects() }
 
-    private let cache = NSCache<NSString, NSImage>()
+    private lazy var cache: NSCache<NSString, NSImage> = {
+        let c = NSCache<NSString, NSImage>()
+        c.totalCostLimit = FastPreview.memoryBytes
+        c.countLimit = 0
+        FastPreview.existing = self
+        return c
+    }()
     private let queue: OperationQueue = {
         let q = OperationQueue()
         q.maxConcurrentOperationCount = 2
@@ -95,8 +101,28 @@ final class FastPreview: NSObject, NSWindowDelegate {
 
     private override init() {
         super.init()
-        cache.countLimit = 12
+        FastPreview.applyMemorySetting()
     }
+
+    /// alpha.93 (user): screen-size previews kept ready in memory - a share of this Mac's RAM (Settings,
+    /// 25% by default), as Photo Mechanic keeps its previews: each preview read once (from the picture's
+    /// embedded JPEG where it has one) and kept decoded, so going back and forth through a shoot only
+    /// shows finished pictures. macOS can still take memory back under pressure (NSCache).
+    static var memoryPercent: Int {
+        let d = UserDefaults.standard
+        return d.object(forKey: "previewMemoryPercent") == nil ? 25 : max(5, min(60, d.integer(forKey: "previewMemoryPercent")))
+    }
+    static var memoryBytes: Int {
+        return Int(Double(ProcessInfo.processInfo.physicalMemory) * Double(memoryPercent) / 100)
+    }
+    static func applyMemorySetting() {
+        existing?.cache.totalCostLimit = memoryBytes
+    }
+    private static var existing: FastPreview?
+    /// How many pictures to read ahead while arrowing: more when the memory allows (a screen-size
+    /// preview is ~15 MB decoded).
+    private var aheadCount: Int { return FastPreview.memoryBytes >= 2 << 30 ? 8 : 3 }
+    private var behindCount: Int { return FastPreview.memoryBytes >= 2 << 30 ? 2 : 1 }
 
     // MARK: Open / close
 
@@ -122,6 +148,7 @@ final class FastPreview: NSObject, NSWindowDelegate {
 
     func close() {
         guard isVisible else { return }
+        rangePaths = []
         stopMedia()
         if normalFrame == nil && !shapedForPDF { saveFrame() }
         if shapedForPDF, let f = savedFrame() { shapedForPDF = false; panel.setFrame(f, display: false) }
@@ -139,7 +166,45 @@ final class FastPreview: NSObject, NSWindowDelegate {
             close()
             return
         }
+        // alpha.93: a new selection ends the range (one picture: free movement through the sheet again;
+        // several: they become the range)
+        let sel = list.selectedPaths()
+        if !rangePaths.isEmpty && Set(sel) != Set(rangePaths) {
+            rangePaths = sel.count > 1 ? sel : []
+            rangeIndex = 0
+        }
         show(force: false)
+    }
+
+    // MARK: Range (alpha.93, user)
+
+    /// The pictures selected when the preview opened (in the sheet's order): the arrows move only among
+    /// them while they stay selected. Empty = free movement.
+    private var rangePaths: [String] = []
+    private var rangeIndex = 0
+
+    func startRange(_ paths: [String]) {
+        rangePaths = paths.count > 1 ? paths : []
+        rangeIndex = 0
+        if !rangePaths.isEmpty { show(force: true) }
+    }
+
+    /// One step through the range (true = done here; false = no range, the sheet moves as usual).
+    func stepRange(_ d: Int) -> Bool {
+        guard isVisible, rangePaths.count > 1 else { return false }
+        let n = rangePaths.count
+        let to = max(0, min(n - 1, rangeIndex + d))
+        if to == rangeIndex { NSSound.beep(); return true }
+        rangeIndex = to
+        show(force: true)
+        return true
+    }
+
+    /// The entry the preview shows: the range's current one, else the first selected.
+    private func rangeEntry(_ list: FileListController, _ entries: [FileEntry]) -> FileEntry? {
+        guard rangePaths.count > 1, rangeIndex < rangePaths.count else { return entries.first }
+        let p = rangePaths[rangeIndex]
+        return entries.first { $0.path == p } ?? list.node(forPath: p)?.entry ?? entries.first
     }
 
     /// Option-Space or double-click: fill the screen / back to the normal size.
@@ -277,16 +342,17 @@ final class FastPreview: NSObject, NSWindowDelegate {
     private func show(force: Bool) {
         guard let list = owner else { return }
         let entries = list.selectedRowEntries()   // a set row: its RAW (or JPEG)
-        guard let e = entries.first else { return }
+        guard let e = rangeEntry(list, entries) else { return }
         if !force && e.path == currentPath { return }
         currentPath = e.path
         generation += 1
         latest.value = generation
         let gen = generation
         stopMedia()
-        let index = list.selectedRowIndex()
-        let position = index.map { "\($0 + 1) of \(list.table.numberOfRows)" } ?? ""
-        let extra = entries.count > 1 ? "  \u{00B7}  \(entries.count) selected" : ""
+        let index = rangePaths.count > 1 ? nil : list.selectedRowIndex()
+        let position = rangePaths.count > 1 ? "\(rangeIndex + 1) of \(rangePaths.count) selected"
+            : (index.map { "\($0 + 1) of \(list.table.numberOfRows)" } ?? "")
+        let extra = entries.count > 1 && rangePaths.count < 2 ? "  \u{00B7}  \(entries.count) selected" : ""
         panel.title = e.name
         let sizeText = e.size >= 0 ? Listing.sizeText(e.size) : ""
         let ext = e.ext.lowercased()
@@ -460,9 +526,9 @@ final class FastPreview: NSObject, NSWindowDelegate {
                 var ns: NSImage? = nil
                 if let r = r {
                     let img = NSImage(cgImage: r.image, size: NSSize(width: r.image.width, height: r.image.height))
-                    s.cache.setObject(img, forKey: k)
+                    s.cache.setObject(img, forKey: k, cost: r.image.width * r.image.height * 4)
                     s.cachedSource[k as String] = r.source
-                    if s.cachedSource.count > 200 { s.cachedSource.removeAll() }
+                    if s.cachedSource.count > 5000 { s.cachedSource.removeAll() }
                     ns = img
                 }
                 done?(ns, r?.source ?? "")
@@ -502,8 +568,8 @@ final class FastPreview: NSObject, NSWindowDelegate {
                 want.append((e, key(e, px)))
             }
         }
-        collect(back ? -1 : 1, 3)
-        collect(back ? 1 : -1, 1)
+        collect(back ? -1 : 1, aheadCount)
+        collect(back ? 1 : -1, behindCount)
         FastPreview.aheadLock.lock()
         FastPreview.ahead = Set(want.map { $0.1 as String })
         FastPreview.aheadLock.unlock()

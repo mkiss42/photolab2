@@ -164,6 +164,66 @@ final class BDThumbs {
         return CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary)
     }
 
+    /// 1.5.0 Instant Binder: a page drawn as InDesign will lay it out - the photo (or the 4-up / 3-up photos
+    /// in their boxes) on a landscape letter page with the caption under it. A preview, 600 pixels wide.
+    static func pagePreview(_ core: BDCore, _ o: D) -> Data? {
+        let W: CGFloat = 792, H: CGFloat = 612, scale: CGFloat = 600 / 792
+        guard let ctx = CGContext(data: nil, width: Int(W * scale), height: Int(H * scale), bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        ctx.scaleBy(x: scale, y: scale)
+        ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+        ctx.fill(CGRect(x: 0, y: 0, width: W, height: H))
+        ctx.interpolationQuality = .high
+        // boxes in page points from the top-left (as the Editing tab's drawings)
+        func flip(_ r: CGRect) -> CGRect { return CGRect(x: r.minX, y: H - r.maxY, width: r.width, height: r.height) }
+        func draw(_ path: String, in box: CGRect, fill: Bool) {
+            guard let img = image(path, max: 900) else {
+                ctx.setFillColor(CGColor(red: 0.79, green: 0.84, blue: 0.88, alpha: 1)); ctx.fill(flip(box)); return
+            }
+            let iw = CGFloat(img.width), ih = CGFloat(img.height)
+            let k = fill ? max(box.width / iw, box.height / ih) : min(box.width / iw, box.height / ih)
+            let r = CGRect(x: box.midX - iw * k / 2, y: box.midY - ih * k / 2, width: iw * k, height: ih * k)
+            ctx.saveGState()
+            ctx.clip(to: flip(box))
+            ctx.draw(img, in: flip(r))
+            ctx.restoreGState()
+        }
+        let (x0, y0, w, h, g): (CGFloat, CGFloat, CGFloat, CGFloat, CGFloat) = (9, 48, 774, 516, 9)
+        var caption = o.s("caption")
+        if core.findGroup(o.s("id")) != nil {
+            let cw = (w - g) / 2, ch = (h - g) / 2
+            let boxes: [CGRect]
+            if o.s("layout") == "4up" {
+                boxes = [CGRect(x: x0, y: y0, width: cw, height: ch), CGRect(x: x0 + cw + g, y: y0, width: cw, height: ch),
+                         CGRect(x: x0, y: y0 + ch + g, width: cw, height: ch), CGRect(x: x0 + cw + g, y: y0 + ch + g, width: cw, height: ch)]
+            } else {
+                let tall: CGFloat = o.s("side") == "right" ? x0 + cw + g : x0, other: CGFloat = o.s("side") == "right" ? x0 : x0 + cw + g
+                boxes = [CGRect(x: tall, y: y0, width: cw, height: h), CGRect(x: other, y: y0, width: cw, height: ch),
+                         CGRect(x: other, y: y0 + ch + g, width: cw, height: ch)]
+            }
+            let slots = o.strings("slots")
+            for (i, b) in boxes.enumerated() {
+                if i < slots.count, !slots[i].isEmpty, let r = core.find(slots[i]) { draw(r.s("source"), in: b, fill: true) }
+                else { ctx.setFillColor(CGColor(red: 0.88, green: 0.91, blue: 0.94, alpha: 1)); ctx.fill(flip(b)) }
+            }
+        } else {
+            draw(o.s("source"), in: CGRect(x: x0, y: y0, width: w, height: h), fill: false)
+            if caption.isEmpty { caption = BDNames.captionFor(o.s("name"), core.st.settingsCopy()) }
+        }
+        // the caption, centred under the photos
+        let gc = NSGraphicsContext(cgContext: ctx, flipped: false)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = gc
+        let para = NSMutableParagraphStyle()
+        para.alignment = .center
+        para.lineBreakMode = .byTruncatingTail
+        (caption as NSString).draw(in: CGRect(x: 20, y: 6, width: W - 40, height: 22),
+                                   withAttributes: [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor(white: 0.2, alpha: 1), .paragraphStyle: para])
+        NSGraphicsContext.restoreGraphicsState()
+        guard let out = ctx.makeImage() else { return nil }
+        return png(out)
+    }
+
     /// The first page of a PDF, `max` pixels on its long side.
     static func pdfPage(_ path: String, max: CGFloat) -> CGImage? {
         guard let doc = CGPDFDocument(URL(fileURLWithPath: path) as CFURL), let page = doc.page(at: 1) else { return nil }

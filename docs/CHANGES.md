@@ -1,5 +1,48 @@
 # Changes
 
+## 1.0.0-alpha.93 — Photo Mode; faster screen previews; Cmd-drag selecting; undocking; BinderDrop Instant Binder
+
+- Contact Sheet mode is now called Photo Mode everywhere (View menu, right-click "Open in Photo Mode",
+  Settings > Photo Mode). "Make Contact Sheet PDF" keeps its name: that is the printed contact sheet.
+- Photo Mode, rating or colour class under a filter: when the change hides the picture, the selection moves
+  to the picture before it (or the one after, if it was first), so you can keep going with the keys.
+- Spacebar preview with several pictures selected: the arrow keys step only through the selection
+  ("3 of 12 selected"), with a beep at either end. With one picture selected they go through the whole sheet.
+- Screen-size previews: Settings > Photo Mode > "Memory for screen-size previews" (default 25% of the Mac's
+  RAM; 5 to 50%). Photo Mechanic's speed comes from showing the JPEG embedded in each raw and reading ahead
+  of you; PhotoLab already used the embedded JPEG, and now keeps that many previews in memory and reads
+  further ahead (8 pictures ahead and 2 behind when the memory is 2 GB or more, else 3 and 1). Nothing is
+  written to disk; macOS can take the memory back when it needs it.
+- With a filter or Include in effect, the bottom-left count reads "120 of 1,480 items shown".
+- Photo Mode: Cmd + drag from a picture draws a selection rectangle that adds to what is selected (a plain
+  drag still drags the pictures; Cmd-click still adds or removes one).
+- Window > Move Tab to New Window and Move Pane to New Window undock a tab or a pane into a window of its own
+  (same folder, same view).
+- Metadata template: Cmd-Backspace empties every field of the template (as the Clear button).
+- BinderDrop 1.5.0: two ways of working, switched at the top of its window.
+  - Live Binder: as before - the watch folder; each new photo gets its page in InDesign as it arrives.
+  - Instant Binder: drop a folder of finished photos (or chosen photos) on the drop zone. Nothing is copied
+    and InDesign is not touched: the Editing tab shows a drawn preview of every page. Put them in order,
+    make 4-up / 3-up pages, arrange them, take pages out or Clear the draft. The big Generate button at the
+    top of Editing then has InDesign build one binder (.indd, the photos linked where they are) and export
+    one combined PDF (and the IDML when that setting is on) into the output folder. If Generate stops (for
+    example InDesign is busy), the pages made so far stay in the binder and Generate carries on with the
+    rest. A second Generate with the same name makes "<name>_2"; nothing is overwritten.
+
+Test checklist (about 5 minutes; iMac 10.13 and MacBook Pro; any folder of raws or JPEGs):
+[ ] 1  View menu says "as Photo Mode"; right-click a folder shows "Open in Photo Mode"; Settings has a Photo Mode tab.
+[ ] 2  Photo Mode, filter "3 stars or more", select a 3-star picture, press 1: it disappears and the picture before it is selected.
+[ ] 3  Select 5 pictures, press Space: the arrows go only through those 5 (beep at the ends). Close, select one, Space: the arrows go through all.
+[ ] 4  Settings > Photo Mode: "Memory for screen-size previews" shows 25% with the GB figure. Arrow through 30 raws in the preview: they come up at once after the first few.
+[ ] 5  Turn on a filter: the bottom-left reads "N of M items shown". Turn it off: the usual count.
+[ ] 6  Select 2 pictures, then Cmd + drag from another picture across 4 more: 6 are selected. A plain drag still moves pictures.
+[ ] 7  Open two tabs; Window > Move Tab to New Window: that tab comes out as its own window. Window > Move Pane to New Window with a split pane.
+[ ] 8  Metadata > template: type in a few fields, press Cmd-Backspace: every field is empty.
+[ ] 9  BinderDrop: click Instant Binder. Drop a folder of 6 JPEGs: Editing opens with 6 page previews (caption under each). Nothing appears in the watch folder.
+[ ] 10 Select 4 pages > Make 4-up (instant, no InDesign); arrange it; take one page out; drag the order around.
+[ ] 11 Type a name, click Generate: InDesign makes <name>.indd in the output folder and Combined/<name>.pdf, pages in your order. Open the .indd: Links point at the original photos.
+[ ] 12 Click Live Binder: Start watching is back and works as before.
+
 ## 1.0.0-alpha.92 — Lockdown; drag to the Trash; colour classes as Photo Mechanic; small fixes
 
 (Built on the alpha90-lockdown-fixes branch - the code says alpha.90 - and released after alpha.91.)

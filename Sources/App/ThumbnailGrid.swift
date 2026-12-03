@@ -65,6 +65,8 @@ final class ThumbnailGrid: NSView {
     private var collapseOnUp: Int?
     private var dragStarted = false
     private var bandStart: NSPoint?
+    /// alpha.93: a Cmd-click on a thumbnail that may become a Cmd-drag selection box (the selection before).
+    private var cmdBandBase: IndexSet?
     private var bandRect: NSRect?
     private var bandBase = IndexSet()
     /// Photography mode (not plain thumbnails): dragged pictures take their XMP sidecars along.
@@ -973,7 +975,7 @@ final class ThumbnailGrid: NSView {
         tm.background.withAlphaComponent(0.6).setFill()
         visibleRect.fill()
         let rects = chooserRects()
-        let titles = rects.count == 1 ? ["Open in Contact Sheet"] : ["Copy / Move here", "Open in Contact Sheet"]
+        let titles = rects.count == 1 ? ["Open in Photo Mode"] : ["Copy / Move here", "Open in Photo Mode"]
         let hints = rects.count == 1 ? ["in a new tab"]
             : [chooserCopyOp.isEmpty ? "can't be dropped into this folder" : chooserCopyOp == .move ? "moves the items into this folder" : "copies the items into this folder",
                "folders in a new tab; a file: its folder, the file selected"]
@@ -1119,6 +1121,7 @@ final class ThumbnailGrid: NSView {
         collapseOnUp = nil
         dragStarted = false
         bandStart = nil
+        cmdBandBase = nil
         if bandRect != nil {
             bandRect = nil
             needsDisplay = true
@@ -1171,6 +1174,8 @@ final class ThumbnailGrid: NSView {
             return
         }
         if flags.contains(.command) {
+            // alpha.93 (user): Cmd and a drag from here draws a selection box that adds to the selection
+            cmdBandBase = selection
             if selection.contains(i) { selection.remove(i) } else { selection.insert(i) }
             anchor = i; cursor = anchor
         } else if flags.contains(.shift), let a = anchor {
@@ -1206,6 +1211,14 @@ final class ThumbnailGrid: NSView {
         }
         if dragStarted || downIndex == nil { return }
         if hypot(p.x - start.x, p.y - start.y) < 4 { return }
+        if let base = cmdBandBase {
+            // Cmd-drag over thumbnails: a selection box added to what was selected (no file drag)
+            cmdBandBase = nil
+            bandStart = start
+            bandBase = base
+            mouseDragged(with: event)
+            return
+        }
         guard let ev = downEvent else { return }
         dragStarted = true
         collapseOnUp = nil
@@ -1483,6 +1496,9 @@ final class ThumbnailGrid: NSView {
     /// alpha.28: the names in the folders shown (from the pane's listing in memory), for a drag.
     var onFolderNames: (() -> [String: [String]])?
 
+    /// alpha.93: the arrows while the preview moves within a selected range (true = taken).
+    var onPreviewStep: ((Int) -> Bool)?
+
     /// alpha.73: Rotate Left (-1) / Right (1) for the selected pictures.
     var onRotate: ((Int) -> Void)?
 
@@ -1494,6 +1510,9 @@ final class ThumbnailGrid: NSView {
         if FastPreview.shared.handleKey(event) { return }   // PhotoLab: Z / Cmd-0 zoom the preview
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         if event.keyCode == 34 && (flags.isEmpty || flags == .capsLock), onKeyI?() == true { return }
+        // alpha.93 (user): previewing a selected range - the arrows go through those pictures only
+        if [123, 124, 125, 126].contains(event.keyCode) && !flags.contains(.shift) && !flags.contains(.command),
+            onPreviewStep?(event.keyCode == 123 || event.keyCode == 126 ? -1 : 1) == true { return }
         switch event.keyCode {
         case 49:
             if flags == .option { onOptionSpace?() } else { onSpace?() }

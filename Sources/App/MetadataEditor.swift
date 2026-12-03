@@ -50,6 +50,17 @@ final class MetadataEditorWindow: NSWindowController, NSWindowDelegate, NSTextFi
         super.init(window: w)
         w.delegate = self
         build()
+        if mode == .template {
+            // alpha.93 (user): Cmd-Backspace wipes the whole template (every field empty, like Clear Template)
+            keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] ev in
+                guard let s = self, let w = s.window, w.isKeyWindow, ev.keyCode == 51,
+                    ev.modifierFlags.intersection([.command, .shift, .option, .control]) == .command else { return ev }
+                w.makeFirstResponder(nil)
+                s.clearTemplate(nil)
+                App.log.info("Metadata Template wiped (Cmd-Backspace)")
+                return nil
+            }
+        }
         if let st = laidOut {
             st.layoutSubtreeIfNeeded()
             let fit = st.fittingSize
@@ -242,7 +253,7 @@ final class MetadataEditorWindow: NSWindowController, NSWindowDelegate, NSTextFi
         let buttons = NSStackView(views: buttonViews + [cancel, applyButton])
         buttons.orientation = .horizontal
         buttons.spacing = 10
-        let note = NSTextField(wrappingLabelWithString: (mode == .template ? "A template: what you type here is kept for next time (Cmd-I). Apply to Selected writes the TICKED fields to the pictures selected at that moment - an empty ticked field is cleared, unticked fields are left as they are. The window stays open for the next selection. " : "") + "Shown: each picture's current metadata (its own, or its XMP sidecar's if that was changed later). Written to: " + [MetaPlan.writeSidecar ? "the .xmp sidecar (RAW: made when missing)" : nil, MetaPlan.writeEmbeddedXMP ? "the embedded XMP" : nil, MetaPlan.writeEmbeddedIPTC ? "the embedded IPTC" : nil].compactMap { $0 }.joined(separator: ", ") + " (Settings > Contact Sheet). Only metadata is written, never the picture, and every value is checked before a new version replaces the original. Edit > Undo puts the old values back.")
+        let note = NSTextField(wrappingLabelWithString: (mode == .template ? "A template: what you type here is kept for next time (Cmd-I). Apply to Selected writes the TICKED fields to the pictures selected at that moment - an empty ticked field is cleared, unticked fields are left as they are. The window stays open for the next selection. " : "") + "Shown: each picture's current metadata (its own, or its XMP sidecar's if that was changed later). Written to: " + [MetaPlan.writeSidecar ? "the .xmp sidecar (RAW: made when missing)" : nil, MetaPlan.writeEmbeddedXMP ? "the embedded XMP" : nil, MetaPlan.writeEmbeddedIPTC ? "the embedded IPTC" : nil].compactMap { $0 }.joined(separator: ", ") + " (Settings > Photo Mode). Only metadata is written, never the picture, and every value is checked before a new version replaces the original. Edit > Undo puts the old values back.")
         note.textColor = NSColor.secondaryLabelColor
         note.font = NSFont.systemFont(ofSize: 11)
         note.translatesAutoresizingMaskIntoConstraints = false
@@ -758,8 +769,10 @@ final class MetadataEditorWindow: NSWindowController, NSWindowDelegate, NSTextFi
         status.stringValue = "Template cleared."
     }
 
+    private var keyMonitor: Any?
+
     func windowWillClose(_ notification: Notification) {
-        saveTemplate()
+        saveTemplate()      // (the key watch stays: the template window is opened again later)
         if mode == .template, let f = window?.frame {
             UserDefaults.standard.set([Double(f.origin.x), Double(f.origin.y), Double(f.size.width), Double(f.size.height)], forKey: "metadataTemplateFrame")
         }

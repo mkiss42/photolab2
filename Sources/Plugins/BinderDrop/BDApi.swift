@@ -40,6 +40,14 @@ extension BDCore {
     // MARK: Binder actions
 
     func binderAction(_ op: String, _ body: J) -> J {
+        if BD.str(body["binder"]) == BDCore.instantID {
+            // 1.5.0: the Instant Binder draft (no InDesign until Generate)
+            switch op {
+            case "delete": return instantRemove((body["ids"] as? [Any] ?? []).map { BD.str($0) })
+            case "reorder": return instantReorder((body["ids"] as? [Any] ?? []).map { BD.str($0) })
+            default: return ["error": "Generate the Instant Binder first"]
+            }
+        }
         taskLock.lock(); defer { taskLock.unlock() }
         return binderActionLocked(op, body)
     }
@@ -243,7 +251,7 @@ extension BDCore {
     }
 
     func publicState() -> J {
-        let visible = st.records.filter { !$0.b("hidden") }
+        let visible = st.records.filter { !$0.b("hidden") && !($0.b("instant") && $0.s("status") == "draft") }
         var recs: [J] = []
         for r in visible.suffix(1000) {
             var x = r.v
@@ -268,6 +276,8 @@ extension BDCore {
             return x
         }
         return ["version": BDState.version, "settings": st.settingsCopy(), "watching": st.watching, "busy": busy, "updating": updating,
+                "binder_kind": instantOn ? "instant" : "live", "instant_count": instantPages().count,
+                "instant_result": st["instant_result"] ?? NSNull(),
                 "records": recs, "counts": counts, "presets": st["presets"] ?? [Any](), "indesign_version": BD.str(st["indesign_version"]),
                 "log": recentLog, "combines": st.combines.suffix(20).map { $0.v }, "queue": queueSize, "dryrun": false,
                 "binders": binders, "current_binder": currentBinder()?.s("id") ?? ""]
@@ -390,9 +400,13 @@ extension BDCore {
             log("Combine queued: \(recs.count) pages -> \(name)")
             return ["ok": true]
         case "/api/sequence":
+            if BD.str(body["binder"]) == BDCore.instantID { return ["items": instantItems()] }
             guard let items = sequenceItems(BD.str(body["binder"])) else { return ["error": "Binder not found"] }
             return ["items": items]
         case "/api/sequence/apply":
+            if BD.str(body["binder"]) == BDCore.instantID {
+                return instantReorder((body["ids"] as? [Any] ?? []).compactMap { $0 as? String })
+            }
             if !BD.str(body["binder"]).isEmpty { return binderAction("reorder", body) }
             st.sequence = (body["ids"] as? [Any] ?? []).compactMap { $0 as? String }
             save()
@@ -422,6 +436,38 @@ extension BDCore {
             info["job"] = BDNames.jobName(BD.splitext(sample).0)
             info["group_caption"] = groupCaption([["stem": BD.splitext(sample).0, "name": sample]], body)
             return info
+        // BinderDrop 1.5.0: Live Binder / Instant Binder
+        case "/api/kind":
+            return setBinderKind(BD.str(body["kind"]))
+        case "/api/instant/add":
+            return instantAdd((body["paths"] as? [Any] ?? []).map { BD.str($0) })
+        case "/api/instant/remove":
+            return instantRemove((body["ids"] as? [Any] ?? []).map { BD.str($0) })
+        case "/api/instant/clear":
+            return instantClear()
+        case "/api/instant/generate":
+            if !busy.isEmpty { return ["error": "BinderDrop is busy: \(busy). Try again when it's done."] }
+            if instantPages().isEmpty { return ["error": "There are no pages to generate"] }
+            st["instant_result"] = NSNull()
+            let name = BD.str(body["name"]), force = BD.truthy(body["force"])
+            busy = "Generating the binder"
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                guard let s = self else { return }
+                s.taskLock.lock()
+                defer { s.taskLock.unlock(); s.busy = "" }
+                do {
+                    let b = try s.instantGenerate(name, force: force)
+                    s.st["instant_result"] = ["ok": true, "binder": b.s("id"), "name": b.s("name"), "pdf": b.s("combined"), "indd": b.s("indd")] as J
+                } catch let e as BDError {
+                    s.log("Generate: \(e.message)", "error")
+                    s.st["instant_result"] = ["error": e.message, "busy": e.code == "BUSY"] as J
+                } catch {
+                    s.log("Generate: \(error)", "error")
+                    s.st["instant_result"] = ["error": "\(error)"] as J
+                }
+                s.save()
+            }
+            return ["ok": true, "started": true]
         case "/api/ping":
             return ["app": "BinderDrop", "version": BDState.version, "watching": st.watching]
         default:

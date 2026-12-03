@@ -361,7 +361,7 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
         viewButtons.controlSize = .small
         viewButtons.segmentStyle = .texturedRounded
         viewButtons.setToolTip("as List (Cmd-1)", forSegment: 0)
-        viewButtons.setToolTip("as Contact Sheet (Cmd-2)", forSegment: 1)
+        viewButtons.setToolTip("as Photo Mode (Cmd-2)", forSegment: 1)
         viewButtons.translatesAutoresizingMaskIntoConstraints = false
         pathBar.delegate = self
         navStack.translatesAutoresizingMaskIntoConstraints = false
@@ -433,7 +433,7 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
         includePopup.controlSize = .small
         includePopup.font = NSFont.systemFont(ofSize: 11)
         includePopup.isBordered = false
-        includePopup.toolTip = "What the Contact Sheet shows: folders, photos and each file type here"
+        includePopup.toolTip = "What Photo Mode shows: folders, photos and each file type here"
         includeStack = NSStackView(views: [includeLabel, includePopup])
         includeStack.orientation = .horizontal
         includeStack.spacing = 2
@@ -941,6 +941,46 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
         applyViewMode(focus: false)
     }
 
+    // MARK: Undocking (alpha.93, user)
+
+    /// The active tab in a window of its own (with this pane's view); the tab leaves this pane. With one
+    /// tab, the whole pane moves (when the window has other panes).
+    @objc func moveTabToNewWindow(_ sender: Any?) {
+        guard ftpBrowser == nil, !isContactSheet, let ad = NSApp.delegate as? AppDelegate else { NSSound.beep(); return }
+        if tabs.count < 2 { movePaneToNewWindow(sender); return }
+        saveTabState()
+        let path = currentPath, mode = viewMode, i = active
+        let c = ad.newWindow(path: path)
+        c.pane.restoreViewMode(mode)
+        placeUndocked(c)
+        tabBarClose(i)
+        App.log.info("Tab moved to a new window")
+    }
+
+    /// This pane (its tabs, history of tabs and view) in a window of its own; it leaves this window.
+    @objc func movePaneToNewWindow(_ sender: Any?) {
+        guard ftpBrowser == nil, !isContactSheet, let h = host, h.panes.count > 1, let ad = NSApp.delegate as? AppDelegate else {
+            NSSound.beep(); return
+        }
+        saveTabState()
+        let st = savedState(size: 0)
+        guard !st.tabs.isEmpty else { NSSound.beep(); return }
+        let a = min(max(0, st.active), st.tabs.count - 1)
+        let c = ad.newWindow(path: st.tabs[a].path)
+        c.pane.restoreTabs(st.tabs.map { $0.path }, active: a)
+        c.pane.restoreViewMode(st.viewMode)
+        placeUndocked(c)
+        h.closePane(self)
+        App.log.info("Pane moved to a new window")
+    }
+
+    /// The new window a little down and right of this one, the same size.
+    private func placeUndocked(_ c: BrowserWindowController) {
+        guard let f = view.window?.frame, let w = c.window else { return }
+        w.setFrame(NSRect(x: f.minX + 40, y: f.minY - 40, width: f.width, height: f.height), display: true)
+        w.makeKeyAndOrderFront(nil)
+    }
+
     func tabBarSelect(_ index: Int) {
         if index == active { return }
         saveTabState()
@@ -1434,6 +1474,10 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
             if list.groupSets && sc.sets > 0 && shown == list.rootCount {
                 // PhotoLab: "7 items (1 set, 9 total)"
                 parts.append("\(shown) item\(shown == 1 ? "" : "s") (\(sc.sets) set\(sc.sets == 1 ? "" : "s"), \(sc.files) total)")
+            } else if viewMode == "photo" && (photoFilter.isActive || !include.isDefault) {
+                // alpha.93 (user): with a filter on, how many are shown next to the total
+                let n = grid.entries.count
+                parts.append("\(n) of \(list.rootCount) item\(list.rootCount == 1 ? "" : "s") shown")
             } else {
                 parts.append("\(shown) item\(shown == 1 ? "" : "s")" + (shown != list.rootCount ? " shown (\(list.rootCount) in this folder)" : ""))
             }

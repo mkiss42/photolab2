@@ -1164,7 +1164,7 @@ extension BrowserPane {
         m.addItem(menuItem("Open in New Pane", #selector(crumbOpenInNewPane(_:)), folder))
         m.addItem(menuItem("Open in New Window", #selector(crumbOpenInNewWindow(_:)), folder))
         if archive { return m }
-        m.addItem(menuItem("Open in Contact Sheet", #selector(crumbContactSheet(_:)), folder))
+        m.addItem(menuItem("Open in Photo Mode", #selector(crumbContactSheet(_:)), folder))
         m.addItem(NSMenuItem.separator())
         m.addItem(menuItem("New Folder Here", #selector(crumbNewFolder(_:)), folder))
         let clip = !pasteboardPaths().isEmpty
@@ -1278,11 +1278,11 @@ extension BrowserPane {
 
         m.addItem(menuItem("Open", #selector(openSelected(_:))))
         if hasFolders {
-            m.addItem(menuItem("Open in Contact Sheet", #selector(openInContactSheet(_:))))
-            m.addItem(menuItem("Open in Contact Sheet with All Subfolders", #selector(openInContactSheetRecursive(_:))))
+            m.addItem(menuItem("Open in Photo Mode", #selector(openInContactSheet(_:))))
+            m.addItem(menuItem("Open in Photo Mode with All Subfolders", #selector(openInContactSheetRecursive(_:))))
             if ftpBrowser == nil { m.addItem(menuItem("Open in Combo Window", #selector(openInComboWindow(_:)))) }
         } else if let f = one, f.kind == .file {
-            m.addItem(menuItem("Open Enclosing Folder in Contact Sheet", #selector(openInContactSheet(_:))))
+            m.addItem(menuItem("Open Enclosing Folder in Photo Mode", #selector(openInContactSheet(_:))))
             if ftpBrowser == nil { m.addItem(menuItem("Open in Combo Window", #selector(openInComboWindow(_:)))) }
         }
         if hasFolders {

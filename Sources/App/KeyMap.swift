@@ -154,7 +154,7 @@ final class KeysSettingsController: NSObject, NSTableViewDataSource, NSTableView
         let buttons = NSStackView(views: [recordButton, clear, reset, resetAll])
         buttons.orientation = .horizontal
         buttons.spacing = 8
-        let photo = NSStackView(views: [NSTextField(labelWithString: "Contact Sheet: stars"), starPopup,
+        let photo = NSStackView(views: [NSTextField(labelWithString: "Photo Mode: stars"), starPopup,
                                         NSTextField(labelWithString: "colour classes"), colourPopup])
         photo.orientation = .horizontal
         photo.spacing = 8
@@ -279,6 +279,6 @@ final class KeysSettingsController: NSObject, NSTableViewDataSource, NSTableView
         }
         Prefs.starModifier = star
         Prefs.colourModifier = colour
-        App.log.info("Keys: Contact Sheet stars \(star), colour classes \(colour)")
+        App.log.info("Keys: Photo Mode stars \(star), colour classes \(colour)")
     }
 }

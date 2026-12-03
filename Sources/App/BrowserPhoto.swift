@@ -30,7 +30,14 @@ extension BrowserPane {
             for e in s.list.rootEntries { out[Paths.parent(e.path), default: []].append(e.name) }
             return out
         }
-        grid.onSpace = { [weak self] in self?.list.previewSelection() }
+        grid.onSpace = { [weak self] in
+            guard let s = self else { return }
+            // alpha.93 (user): several pictures selected - the preview moves only among them
+            let wasOpen = FastPreview.shared.isVisible
+            s.list.previewSelection()
+            if !wasOpen && FastPreview.shared.isVisible { FastPreview.shared.startRange(s.grid.selectedPaths) }
+        }
+        grid.onPreviewStep = { d in FastPreview.shared.stepRange(d) }
         grid.onBusyChanged = { [weak self] busy in
             guard let s = self else { return }
             if busy { s.thumbSpinner.startAnimation(nil) } else { s.thumbSpinner.stopAnimation(nil) }
@@ -256,7 +263,25 @@ extension BrowserPane {
             shown = all
             grid.facts = [:]
         }
-        grid.setEntries(shown, selected: list.selectedPaths())
+        // alpha.93 (user): a picture that leaves the sheet (its new stars or colour no longer pass the filter)
+        // hands the selection to the one before it - or after it, at the start - so you keep your place.
+        let wasShown = grid.entries.map { $0.path }
+        var handedOn: String? = nil
+        var sel = list.selectedPaths()
+        let nowShown = Set(shown.map { $0.path })
+        if viewMode == "photo", !sel.isEmpty, !wasShown.isEmpty, !sel.contains(where: { nowShown.contains($0) }),
+            let i = wasShown.firstIndex(where: { sel.contains($0) }) {
+            let before = wasShown[..<i].reversed().first { nowShown.contains($0) }
+            let after = wasShown[(i + 1)...].first { nowShown.contains($0) && !sel.contains($0) }
+            if let p = before ?? after {
+                sel = [p]
+                list.select(paths: [p], scroll: false)
+                handedOn = p
+            }
+        }
+        grid.setEntries(shown, selected: sel)
+        if let p = handedOn, let idx = shown.firstIndex(where: { $0.path == p }) { grid.scrollTo(idx) }
+        updateStatus()
         let shownKey = list.resultsMode ? "results" : currentPath
         if !list.loading && gridShownPath != shownKey {
             gridShownPath = shownKey
@@ -349,7 +374,7 @@ extension BrowserPane {
     @objc func includeReset(_ s: Any?) { include = SheetInclude(); includeChanged() }
 
     private func includeChanged() {
-        App.log.info("Contact Sheet include: folders \(include.folders), \(include.overrides.filter { $0.value }.count) type(s) on, \(include.overrides.filter { !$0.value }.count) off")
+        App.log.info("Photo Mode include: folders \(include.folders), \(include.overrides.filter { $0.value }.count) type(s) on, \(include.overrides.filter { !$0.value }.count) off")
         refreshGrid()
     }
 
