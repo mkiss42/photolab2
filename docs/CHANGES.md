@@ -1,5 +1,59 @@
 # Changes
 
+## 1.0.0-alpha.97 — Metadata menu; Adjust Camera Dates and Times; Delete Metadata; Faces submenu; Contact Sheet naming, Esc and Space
+
+- New menu bar menu **Metadata**: Edit Metadata, Metadata Template, Adjust Camera Dates and Times, Delete
+  Metadata, Rotate Left / Right and File Info in Preview (they left the File and View menus).
+- New: **Metadata > Adjust Camera Dates and Times** (Photo Mechanic's tool). Select pictures, then: the window
+  shows them one at a time (arrows) with their camera time. Adjust Relative moves every picture by days /
+  hours / minutes / seconds (negative = earlier, -3 hours for Eastern to Pacific). Adjust Absolute: type the
+  right date and time of the picture shown (a picture of a clock, say) - the difference is applied to every
+  picture; or tick "Use the adjusted time for all selected pictures" to give them all that time. "Also set the
+  files' creation date" is offered too. Changed: the date/time fields each picture has - Exif Date/Time
+  Original and Digitized (RAW files too), their XMP twins inside the picture and in a RAW's sidecar, and the
+  IPTC dates (date and time moved together); none is added; a time zone or fraction of a second is kept.
+  Each new version is read back and its picture proven unchanged before it replaces the original. Edit >
+  Undo puts the old times back. RAW + JPEG sets and hidden JPEG twins follow, as for other metadata.
+- New: **Metadata > Delete Metadata** (Photo Mechanic's tool): tick Exif, IPTC, XMP (Embedded and Sidecar),
+  TIFF Fields (Image Description, Artist), ICC Profile - all ticked except ICC Profile. Exif metadata cannot be
+  deleted from RAW files (kept, and said so); the colour profile of RAW and Photoshop files is kept. XMP
+  sidecars go to the Trash (on a share without one they are kept and the report says so; Lockdown's No Delete
+  refuses it). Cannot be undone; the picture data is proven unchanged before each new version replaces the
+  original.
+- Export PhotoLab Data always carries the preview's File Info presets (also ones never changed). Import lists
+  them one by one under "File Info preset": a new one is added, a different one of the same name is kept,
+  taken (this Mac's presets are backed up first) or kept both ("X (imported)").
+- Right-click: Identify Faces, Review Unknown Faces, Goodbye Drill and Teach Goodbye Drill are now in one
+  **Faces** submenu.
+- Contact Sheet window: **Esc hides it** (the window behind comes forward); it keeps its tabs, and the next
+  folder opened in the Contact Sheet shows it again with them. Cmd-W closes it as before.
+- **Space on a folder opens it in a new Contact Sheet tab** (it replaced the tab shown); a folder already
+  open in a tab goes to that tab.
+- Names: the Contact Sheet window and the combo window's sheet are the **Contact Sheet** again everywhere -
+  right-click "Open in Contact Sheet" (and with All Subfolders, Enclosing Folder), the combo tree's menu, the
+  drop zone ("Open in Contact Sheet"). **Photo Mode** stays the name of a normal window's thumbnail view
+  (View > as Photo Mode, with folders and navigation). Settings texts that apply to both say so.
+
+Test checklist (about 5 minutes):
+[ ] 1  Menu bar: a Metadata menu with Edit Metadata, Metadata Template (Shift-Cmd-I), Adjust Camera Dates and
+       Times, Delete Metadata, Rotate Left/Right, File Info in Preview. File and View no longer have them.
+[ ] 2  Copy 3 NEFs (one with an .xmp sidecar) and 2 JPEGs to a test folder. Select all, Metadata > Adjust
+       Camera Dates and Times: arrows step through them with their times. Relative: Hours -3, Adjust. Get Info
+       / File Info: each is 3 hours earlier; Photo Mechanic shows the same capture times. Edit > Undo: back.
+[ ] 3  Absolute: on picture 2 type a time 10 minutes later than shown: every picture moves 10 minutes. Then
+       tick "Use the adjusted time for all": all get that one time. Try "Also set the files' creation date"
+       and check Finder's Created date.
+[ ] 4  Same 5 copies, Metadata > Delete Metadata: ICC unticked by default. Delete. Photo Mechanic / Get Info:
+       no IPTC or XMP; the JPEGs have no Exif; the NEFs keep their Exif (the report says so) and their .xmp
+       went to the Trash; pictures look the same.
+[ ] 5  Right-click pictures: one Faces submenu with the four face / Goodbye Drill items.
+[ ] 6  Space on a folder: it opens in a new Contact Sheet tab (the tab before stays). Space on it again: that
+       tab. Esc: the Contact Sheet window hides. Space on another folder: it comes back with all its tabs.
+       Cmd-W still closes tabs / the window as before.
+[ ] 7  Right-click a folder: "Open in Contact Sheet"; View menu still says "as Photo Mode"; drag a folder from
+       Finder onto the Contact Sheet: the zone says "Open in Contact Sheet".
+[ ] 8  File > Export PhotoLab Data, import it on the other Mac: File Info presets are listed one by one.
+
 ## 1.0.0-alpha.96 — Cmd-drag paints a selection; quicker drags; names keep their extension; File Router queue and World Region; folders stay as they were
 
 - Photo Mode: Cmd + drag from a picture no longer draws a box. Every picture the pointer passes over is

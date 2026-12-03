@@ -154,7 +154,7 @@ final class KeysSettingsController: NSObject, NSTableViewDataSource, NSTableView
         let buttons = NSStackView(views: [recordButton, clear, reset, resetAll])
         buttons.orientation = .horizontal
         buttons.spacing = 8
-        let photo = NSStackView(views: [NSTextField(labelWithString: "Photo Mode: stars"), starPopup,
+        let photo = NSStackView(views: [NSTextField(labelWithString: "Thumbnails: stars"), starPopup,
                                         NSTextField(labelWithString: "colour classes"), colourPopup])
         photo.orientation = .horizontal
         photo.spacing = 8

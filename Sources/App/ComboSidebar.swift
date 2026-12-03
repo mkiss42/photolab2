@@ -520,8 +520,8 @@ final class ComboSidebar: NSObject, NSOutlineViewDataSource, NSOutlineViewDelega
         let t: NSOutlineView = menu === favTree.menu ? favTree : tree
         guard let n = t.item(atRow: t.clickedRow) as? Node else { return }
         if !n.dead {
-            add("Open in Photo Mode", #selector(openItem(_:)), n.path)
-            add("Open in Photo Mode with All Subfolders", #selector(openRecursiveItem(_:)), n.path)
+            add("Open in Contact Sheet", #selector(openItem(_:)), n.path)
+            add("Open in Contact Sheet with All Subfolders", #selector(openRecursiveItem(_:)), n.path)
             menu.addItem(NSMenuItem.separator())
         }
         if n.isFavorite {

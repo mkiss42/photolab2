@@ -22,7 +22,7 @@ extension Notification.Name {
 // MARK: - Presets (app settings)
 
 enum InfoPresets {
-    private static let key = "fileInfo.presets"
+    static let key = "fileInfo.presets"
     /// "All Details" in the combo window's menu: the inspector's own sections instead of a preset.
     static let detailsChoice = "\u{0001}details"
 
@@ -45,6 +45,24 @@ enum InfoPresets {
     static func choose(_ name: String, for place: String) {
         UserDefaults.standard.set(name, forKey: "fileInfo.preset." + place)
         NotificationCenter.default.post(name: .photoLabInfoPresetsChanged, object: nil)
+    }
+
+    /// alpha.97 (Import PhotoLab Data): a preset from another Mac - replacing the one of its name, or beside
+    /// it under a new name ("X (imported)"). Any thread; the panels hear of it on the main thread.
+    static func importPreset(_ p: InfoPreset, keepBoth: Bool) {
+        var list = InfoTemplate.decode(UserDefaults.standard.array(forKey: key))
+        if let i = list.firstIndex(where: { $0.name == p.name }) {
+            if keepBoth {
+                let taken = Set(list.map { $0.name.lowercased() })
+                list.append(InfoPreset(name: DataTransfer.importedName(p.name, taken: taken), text: p.text))
+            } else {
+                list[i] = p
+            }
+        } else {
+            list.append(p)
+        }
+        UserDefaults.standard.set(InfoTemplate.encode(list), forKey: key)
+        DispatchQueue.main.async { NotificationCenter.default.post(name: .photoLabInfoPresetsChanged, object: nil) }
     }
 
     static func text(_ name: String) -> String {

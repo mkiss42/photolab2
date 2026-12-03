@@ -1167,7 +1167,7 @@ extension BrowserPane {
         m.addItem(menuItem("Open in New Pane", #selector(crumbOpenInNewPane(_:)), folder))
         m.addItem(menuItem("Open in New Window", #selector(crumbOpenInNewWindow(_:)), folder))
         if archive { return m }
-        m.addItem(menuItem("Open in Photo Mode", #selector(crumbContactSheet(_:)), folder))
+        m.addItem(menuItem("Open in Contact Sheet", #selector(crumbContactSheet(_:)), folder))
         m.addItem(NSMenuItem.separator())
         m.addItem(menuItem("New Folder Here", #selector(crumbNewFolder(_:)), folder))
         let clip = !pasteboardPaths().isEmpty
@@ -1281,11 +1281,11 @@ extension BrowserPane {
 
         m.addItem(menuItem("Open", #selector(openSelected(_:))))
         if hasFolders {
-            m.addItem(menuItem("Open in Photo Mode", #selector(openInContactSheet(_:))))
-            m.addItem(menuItem("Open in Photo Mode with All Subfolders", #selector(openInContactSheetRecursive(_:))))
+            m.addItem(menuItem("Open in Contact Sheet", #selector(openInContactSheet(_:))))
+            m.addItem(menuItem("Open in Contact Sheet with All Subfolders", #selector(openInContactSheetRecursive(_:))))
             if ftpBrowser == nil { m.addItem(menuItem("Open in Combo Window", #selector(openInComboWindow(_:)))) }
         } else if let f = one, f.kind == .file {
-            m.addItem(menuItem("Open Enclosing Folder in Photo Mode", #selector(openInContactSheet(_:))))
+            m.addItem(menuItem("Open Enclosing Folder in Contact Sheet", #selector(openInContactSheet(_:))))
             if ftpBrowser == nil { m.addItem(menuItem("Open in Combo Window", #selector(openInComboWindow(_:)))) }
         }
         if hasFolders {
@@ -1348,10 +1348,14 @@ extension BrowserPane {
         let pics = sel.filter { $0.kind == .file && PhotoFormats.isImage($0.name) }.count
         if pics >= 2 && pics <= 4 { m.addItem(menuItem("Compare \(pics) Pictures", #selector(compareSelected(_:)))) }
         if pics >= 1 && !isFTP && !ArchiveCatalog.isArchive(currentPath) {      // PhotoLab P22
-            m.addItem(menuItem(pics == 1 ? "Identify Faces" : "Identify Faces in \(pics) Pictures", #selector(identifyFacesInSelection(_:))))
-            m.addItem(menuItem("Review Unknown Faces", #selector(reviewUnknownFaces(_:))))
-            m.addItem(menuItem("Goodbye Drill", #selector(goodbyeDrillSelection(_:))))
-            m.addItem(menuItem("Teach Goodbye Drill (Bad Shots)", #selector(teachGoodbyeDrill(_:))))
+            // alpha.97 (user): the face tools and the Goodbye Drill in one Faces submenu.
+            let faces = NSMenu()
+            faces.addItem(menuItem(pics == 1 ? "Identify Faces" : "Identify Faces in \(pics) Pictures", #selector(identifyFacesInSelection(_:))))
+            faces.addItem(menuItem("Review Unknown Faces", #selector(reviewUnknownFaces(_:))))
+            faces.addItem(NSMenuItem.separator())
+            faces.addItem(menuItem("Goodbye Drill", #selector(goodbyeDrillSelection(_:))))
+            faces.addItem(menuItem("Teach Goodbye Drill (Bad Shots)", #selector(teachGoodbyeDrill(_:))))
+            addSub(m, "Faces", faces)
             if pics == 1 { m.addItem(menuItem("Find Similar Pictures", #selector(findSimilarPictures(_:)))) }      // P25
         }
         if !list.resultsMode {

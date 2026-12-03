@@ -1014,7 +1014,7 @@ final class ThumbnailGrid: NSView {
         tm.background.withAlphaComponent(0.6).setFill()
         visibleRect.fill()
         let rects = chooserRects()
-        let titles = rects.count == 1 ? ["Open in Photo Mode"] : ["Copy / Move here", "Open in Photo Mode"]
+        let titles = rects.count == 1 ? ["Open in Contact Sheet"] : ["Copy / Move here", "Open in Contact Sheet"]
         let hints = rects.count == 1 ? ["in a new tab"]
             : [chooserCopyOp.isEmpty ? "can't be dropped into this folder" : chooserCopyOp == .move ? "moves the items into this folder" : "copies the items into this folder",
                "folders in a new tab; a file: its folder, the file selected"]

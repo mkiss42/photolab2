@@ -1513,14 +1513,15 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
 
     /// Space: Fast Preview, or macOS Quick Look if chosen in Settings.
     func previewSelection() {
-        // PhotoLab: Space on one folder shows it in the contact sheet window; Shift-Space in a new tab
-        // of it. Shift-Space on a file: its folder in a new contact sheet tab, with the file selected.
+        // PhotoLab: Space on one folder shows it in the Contact Sheet window, in a new tab (alpha.97, user:
+        // it no longer replaces the tab shown; a folder already open in a tab goes to that tab), Shift-Space
+        // too. Shift-Space on a file: its folder in a new Contact Sheet tab, with the file selected.
         let rows = selectedRowEntries()
         let shift = NSEvent.modifierFlags.contains(.shift)
         if rows.count == 1, let f = rows.first, let d = NSApp.delegate as? AppDelegate {
             if f.kind == .directory && FileDrag.isDropFolder(f) {
                 FastPreview.shared.close()
-                d.openContactSheet(f.path, newTab: shift)
+                d.openContactSheet(f.path, newTab: true)
                 return
             }
             if shift && f.kind == .file {

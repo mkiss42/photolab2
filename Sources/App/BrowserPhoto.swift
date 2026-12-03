@@ -59,8 +59,9 @@ extension BrowserPane {
         grid.onEscape = { [weak self] in
             guard let s = self else { return false }
             if s.list.table.onEscape?() == true { return true }
-            // PhotoLab: Esc in a contact sheet window goes back to the window before it (as Cmd-`).
-            if s.isContactSheet && !s.isCombo, let w = s.window { (NSApp.delegate as? AppDelegate)?.bringPreviousWindow(before: w); return true }
+            // alpha.97 (user): Esc hides the Contact Sheet window (its tabs kept for the next time it opens);
+            // the window before it comes forward. Cmd-W still closes it.
+            if s.isContactSheet && !s.isCombo, let w = s.window { (NSApp.delegate as? AppDelegate)?.hideContactSheet(w); return true }
             return false
         }
         grid.onRename = { [weak self] in self?.tableRename() }
@@ -707,6 +708,19 @@ extension BrowserPane {
 
     /// Write a change (FileOperations.writeMetadata: copy, write the copy, verify, swap) and show the result.
     func applyMetadata(_ paths: [String], _ c: MetaChange, title: String, background: Bool = false, done: ((BatchReport) -> Void)? = nil) {
+        let all = metadataFamily(paths)
+        if background && App.ops.metadataTool != nil {
+            // PhotoLab: every picture waiting for this write shows a spinner until it is done.
+            MetaPending.shared.add(all)
+            BackgroundMetaWriter.shared.enqueue(all.map { (image: $0, change: c) }, title: title, pane: self)
+            return
+        }
+        applyMetadata(items: all.map { (image: $0, change: c) }, title: title, done: done)
+    }
+
+    /// The pictures a metadata change to `paths` goes to: they, their set's other pictures (RAW and JPEG)
+    /// and their hidden JPEG twins when those share metadata (Settings).
+    func metadataFamily(_ paths: [String]) -> [String] {
         // 0.18.10: hidden JPEG twins get the same stars, labels and metadata (Settings > Photography).
         var all = paths
         // PhotoLab: a set row's pictures (RAW and JPEG) get the same values (its sidecar is handled with the RAW).
@@ -724,13 +738,7 @@ extension BrowserPane {
             for e in list.rootEntries where e.kind == .file { byFolder[Paths.parent(e.path), default: []].append(e.name) }
             all += RawTwins.twins(of: paths) { d in byFolder[d] ?? [] }
         }
-        if background && App.ops.metadataTool != nil {
-            // PhotoLab: every picture waiting for this write shows a spinner until it is done.
-            MetaPending.shared.add(all)
-            BackgroundMetaWriter.shared.enqueue(all.map { (image: $0, change: c) }, title: title, pane: self)
-            return
-        }
-        applyMetadata(items: all.map { (image: $0, change: c) }, title: title, done: done)
+        return all
     }
 
     /// PhotoLab P19: a different change per picture (template tokens, append / prepend), each picture's
@@ -852,7 +860,7 @@ extension BrowserPane {
     }
 
     /// After a metadata write: Undo, the pictures' details read again, a report only if something failed.
-    private func metadataWritten(_ r: BatchReport, title: String, registerUndo: Bool, done: ((BatchReport) -> Void)?) {
+    func metadataWritten(_ r: BatchReport, title: String, registerUndo: Bool, done: ((BatchReport) -> Void)?) {
         do {
             let s = self
             // 0.18.14: the steps after a write are marked, so a beachball names the right one.

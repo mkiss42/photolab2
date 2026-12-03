@@ -369,12 +369,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let n = next { n.makeKeyAndOrderFront(nil) } else { NSSound.beep() }
     }
 
-    /// PhotoLab: the contact sheet window (the front one, or a new one at its remembered size: 80% of
-    /// the screen, centred, the first time). `newTab`: in a new tab of it.
+    /// alpha.97 (user): Esc in the Contact Sheet window hides it - it stays open with its tabs, and the
+    /// next folder opened in the Contact Sheet shows it again - and the window behind it comes forward.
+    func hideContactSheet(_ w: NSWindow) {
+        let next = NSApp.orderedWindows.first { win in win !== w && win.isVisible && !win.isMiniaturized && win.canBecomeMain
+            && controllers.contains(where: { c in c.window === win }) }
+        w.orderOut(nil)
+        next?.makeKeyAndOrderFront(nil)
+        App.log.info("Contact Sheet window hidden (Esc), tabs kept")
+    }
+
+    /// PhotoLab: the contact sheet window (the front one, one hidden by Esc, or a new one at its remembered
+    /// size: 80% of the screen, centred, the first time). `newTab`: in a new tab of it.
     func openContactSheet(_ folder: String, select: [String] = [], newTab: Bool, recursive: Bool = false) {
         // alpha.80: combo windows keep their own contact sheet (they are not "the contact sheet window").
-        if let c = controllers.last(where: { $0.isContactSheet && !$0.isCombo && $0.window?.isVisible == true }) {
-            c.pane.showContactSheet(folder, select: select, newTab: newTab, recursive: recursive)
+        let sheets = controllers.filter { $0.isContactSheet && !$0.isCombo }
+        let shown = sheets.last(where: { $0.window?.isVisible == true })
+        let hidden = sheets.last(where: { $0.window.map { !$0.isVisible && !$0.isMiniaturized } ?? false })
+        if let c = shown ?? hidden {
+            // An empty sheet (its last tab closed) takes the folder in its one tab.
+            if newTab && c.pane.tabs.count == 1 && c.pane.isEmptySheet {
+                c.pane.comboOpen(folder, recursive: recursive, select: select)
+            } else {
+                c.pane.showContactSheet(folder, select: select, newTab: newTab, recursive: recursive)
+            }
             c.window?.makeKeyAndOrderFront(nil)
             c.window?.makeFirstResponder(c.pane.grid)
             return
@@ -911,8 +929,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         file.addItem(item("Quick Look (macOS)", #selector(BrowserPane.quickLook(_:)), "y"))
         file.addItem(item("Compare Selected Pictures", #selector(BrowserPane.compareSelected(_:)), ""))
         file.addItem(item("Make Contact Sheet PDF", #selector(BrowserPane.makeContactSheet(_:)), ""))
-        file.addItem(item("Edit Metadata (key: I)", #selector(BrowserPane.editMetadata(_:)), ""))
-        file.addItem(item("Metadata Template", #selector(BrowserPane.metadataTemplate(_:)), "i", [.command, .shift]))
         file.addItem(item("Ingest", #selector(showIngest(_:)), "g", [.command], target: self))
         file.addItem(item("Export PhotoLab Data", #selector(PhotoLabData.export(_:)), "", target: PhotoLabData.shared))
         file.addItem(item("Import PhotoLab Data", #selector(PhotoLabData.importData(_:)), "", target: PhotoLabData.shared))
@@ -1010,10 +1026,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         view.addItem(f5)
         view.addItem(item("Show/Hide Inspector", #selector(BrowserWindowController.toggleInspector(_:)), "i", [.command, .option]))
         view.addItem(item("Show/Hide Sidebar", #selector(BrowserWindowController.toggleSidebar(_:)), "s", [.command, .option]))
-        // alpha.95: File Info beside the preview (Photo Mechanic's Info panel)
-        let fileInfo = NSMenuItem(title: "File Info in Preview", action: #selector(FastPreview.toggleFileInfo(_:)), keyEquivalent: "")
-        fileInfo.target = FastPreview.shared
-        view.addItem(fileInfo)
         view.addItem(NSMenuItem.separator())
         view.addItem(item("Next Tab", #selector(BrowserPane.nextTab(_:)), "}", [.command]))
         view.addItem(item("Previous Tab", #selector(BrowserPane.previousTab(_:)), "{", [.command]))
@@ -1036,6 +1048,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         go.addItem(NSMenuItem.separator())
         go.addItem(item("Go to Folder", #selector(BrowserPane.goToFolder(_:)), "g", [.command, .shift]))
         addSubmenu(main, "Go", go)
+
+        // Metadata (alpha.97, user): everything about the pictures' metadata in one menu.
+        let meta = NSMenu(title: "Metadata")
+        meta.addItem(item("Edit Metadata (key: I)", #selector(BrowserPane.editMetadata(_:)), ""))
+        meta.addItem(item("Metadata Template", #selector(BrowserPane.metadataTemplate(_:)), "i", [.command, .shift]))
+        meta.addItem(NSMenuItem.separator())
+        meta.addItem(item("Adjust Camera Dates and Times\u{2026}", #selector(BrowserPane.adjustCaptureTimes(_:)), ""))
+        meta.addItem(item("Delete Metadata\u{2026}", #selector(BrowserPane.deleteMetadata(_:)), ""))
+        meta.addItem(NSMenuItem.separator())
+        // Cmd-[ / Cmd-] turn pictures in Photo Mode and the Contact Sheet: the thumbnails take those keys (in
+        // the menu bar they stay Back / Forward), so the menu items only name them.
+        meta.addItem(item("Rotate Left (Cmd-[)", #selector(BrowserPane.rotateLeft(_:)), ""))
+        meta.addItem(item("Rotate Right (Cmd-])", #selector(BrowserPane.rotateRight(_:)), ""))
+        meta.addItem(NSMenuItem.separator())
+        // alpha.95: File Info beside the preview (Photo Mechanic's Info panel)
+        let fileInfo = NSMenuItem(title: "File Info in Preview", action: #selector(FastPreview.toggleFileInfo(_:)), keyEquivalent: "")
+        fileInfo.target = FastPreview.shared
+        meta.addItem(fileInfo)
+        addSubmenu(main, "Metadata", meta)
 
         // Window
         let win = NSMenu(title: "Window")

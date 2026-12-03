@@ -95,6 +95,9 @@ protocol FilePlatform: class {
     func tagNames(_ path: String) -> [String]
     /// Replace an item's Finder tags. Changes metadata only, never the file's contents.
     func setTagNames(_ path: String, _ names: [String]) throws
+    /// alpha.97 (Adjust Camera Dates and Times): the creation date of a new version PhotoLab just wrote
+    /// (a ".find-partial-" file, before it takes the original's place). Never the file's contents.
+    func setCreationDate(_ path: String, _ date: Date) throws
 }
 
 extension FilePlatform {
@@ -111,6 +114,7 @@ extension FilePlatform {
     func copyItem(_ src: String, _ dst: String) throws { try copyItem(src, dst, onFile: nil) }
     func freeBytes(_ path: String) -> Int64? { return nil }
     func carryAttributes(from: String, to: String) {}
+    func setCreationDate(_ path: String, _ date: Date) throws { throw FileOpError.refused("not supported here") }
 }
 
 /// Finder's seven colour labels, in Finder's menu order, with Finder's colour numbers.
@@ -143,6 +147,8 @@ enum UndoRecord {
     case tagsChanged([(path: String, names: [String])])
     /// Ratings / metadata before a change: undo writes the old values back (same safe way).
     case metadata([(image: String, change: MetaChange)])
+    /// alpha.97: capture dates and times before Adjust Camera Dates and Times: undo writes them back.
+    case captureTimes([CaptureValues])
     /// 0.18.2: several changes made as one (Find and Replace in names AND metadata): undone last
     /// first, as one Undo.
     case group([UndoRecord], label: String)
@@ -158,6 +164,7 @@ enum UndoRecord {
         case .createdItems(_, let label): return label
         case .tagsChanged: return "Color Label"
         case .metadata: return "Metadata"
+        case .captureTimes: return "Adjust Camera Dates and Times"
         case .group(_, let label): return label
         }
     }
@@ -2199,6 +2206,14 @@ final class FileOperations {
             for f in r.failed { problems.append(f.error.description) }
             if !problems.isEmpty { throw FileOpError.refused("Some metadata could not be put back:\n" + problems.joined(separator: "\n")) }
             return redo.isEmpty ? nil : .metadata(redo)
+        case .captureTimes(let items):
+            // alpha.97: the old dates and times written back the same checked way; Redo = the ones now.
+            let r = writeCaptureValues(items, previous: currentCaptureValues(items))
+            if !r.failed.isEmpty {
+                throw FileOpError.refused("Some dates and times could not be put back:\n" + r.failed.map { $0.error.description }.joined(separator: "\n"))
+            }
+            if case .captureTimes(let back)? = r.undo { return .captureTimes(back) }
+            return nil
         case .tagsChanged(let items):
             var redo: [(path: String, names: [String])] = []
             var problems: [String] = []
@@ -2221,6 +2236,366 @@ final class FileOperations {
             }
             return nil
         }
+    }
+}
+
+// MARK: - alpha.97: Adjust Camera Dates and Times; Delete Metadata (Photo Mechanic's tools)
+
+/// One file rewritten by ExifTool with its own arguments (FileOperations.rewriteTags).
+struct TagRewrite {
+    /// The picture it belongs to (for the report): the file itself, or the RAW whose sidecar it is.
+    var image: String
+    var file: String
+    var args: [String]
+    /// Read back from the new version (ExifTool, -G1) and given to `check`.
+    var readTags: [String]
+    /// nil = the new version reads as it should; else why not (nothing is changed then).
+    var check: ([String: Any]) -> String?
+    /// A creation date for the new version (seconds since 1970); nil keeps the original's.
+    var created: Double? = nil
+}
+
+extension FileOperations {
+    /// Files rewritten by ExifTool, each with its own arguments, the checked way - as writeMetadata's
+    /// normal path: a new version is written BESIDE the original under a hidden name (noted for crash
+    /// recovery), given the original's Finder tags and dates, read back and checked, its picture proven
+    /// unchanged (JPEG and PSD natively, others by ExifTool's picture fingerprint - always, whatever the
+    /// speed setting: these are rare tools; a RAW type ExifTool can't fingerprint is noted, as for every
+    /// RAW write), and only then put in the original's place. The original is untouched until then; any
+    /// failure leaves it exactly as it was. One file is never written twice in a run.
+    func rewriteTags(_ jobsIn: [TagRewrite], progress: ((Int, Int) -> Void)? = nil, isCancelled: () -> Bool = { false }) -> BatchReport {
+        Activity.shared.begin(.fileOperation)
+        defer { Activity.shared.end(.fileOperation) }
+        var report = BatchReport()
+        guard let tool = metadataTool else {
+            report.notes.append("ExifTool is not available, so nothing was written.")
+            return report
+        }
+        var seen = Set<String>()
+        var jobs: [TagRewrite] = []
+        for j in jobsIn where !j.args.isEmpty {
+            var e: Int32 = 0
+            let k = Sys.statInfo(j.file, &e).map { "\($0.device):\($0.inode)" } ?? Paths.normalize(j.file, home: "/")
+            if seen.insert(k).inserted { jobs.append(j) } else { log("TAGS written once, not twice: \(j.file)") }
+        }
+        let total = jobs.count
+        var finished = 0
+        func tick() {
+            finished += 1
+            progress?(finished, max(total, finished))
+        }
+        var start = 0
+        while start < jobs.count {
+            if isCancelled() {
+                report.cancelled = true
+                break
+            }
+            let group = Array(jobs[start..<min(jobs.count, start + 8)])
+            start += 8
+            func fingerprinted(_ f: String) -> Bool { return !PhotoFormats.isSidecar(f) && !NativePictureCheck.handles(f) }
+            let printed = group.map { $0.file }.filter(fingerprinted)
+            let hashBefore = printed.isEmpty ? [:] : tool.imageHashes(printed)
+            let prefix = ".find-partial-\(UUID().uuidString.prefix(12))-"
+            var ready: [(j: TagRewrite, temp: String, note: String?, stamp: (Int64, Double))] = []
+            for j in group {
+                let name = Paths.lastComponent(j.file)
+                var e: Int32 = 0
+                guard let info = Sys.statInfo(j.file, &e) else {
+                    report.failed.append((j.image, .notFound(j.file)))
+                    tick()
+                    continue
+                }
+                if fingerprinted(j.file) && !PhotoFormats.isRaw(j.file) && hashBefore[j.file] == nil {
+                    report.failed.append((j.image, .refused("\(name): its picture data could not be fingerprinted, so a change could not be verified. Nothing was written.")))
+                    tick()
+                    continue
+                }
+                let dir = Paths.parent(j.file)
+                if let free = platform.freeBytes(dir), info.size + FileOperations.spaceMargin > free {
+                    report.failed.append((j.image, .refused("Not enough free space next to \"\(name)\" for its new version. Nothing was written.")))
+                    tick()
+                    continue
+                }
+                let temp = Paths.join(dir, prefix + name)
+                if Sys.exists(temp) {
+                    report.failed.append((j.image, .targetExists(temp)))
+                    tick()
+                    continue
+                }
+                ready.append((j, temp, noteBegin(["PARTIAL " + temp]), (info.size, info.modified)))
+            }
+            // The new versions: one ExifTool run per distinct set of arguments.
+            var kinds: [(args: [String], files: [String])] = []
+            for r in ready {
+                if let i = kinds.index(where: { $0.args == r.j.args }) { kinds[i].files.append(r.j.file) } else { kinds.append((r.j.args, [r.j.file])) }
+            }
+            for k in kinds {
+                if let err = tool.writeBeside(k.args, files: k.files, prefix: prefix) { log("TAGS ExifTool reported: \(err)") }
+            }
+            for r in ready where Sys.exists(r.temp) {
+                platform.carryAttributes(from: r.j.file, to: r.temp)
+                if let c = r.j.created {
+                    do { try platform.setCreationDate(r.temp, Date(timeIntervalSince1970: c)) } catch {
+                        report.notes.append("\(Paths.lastComponent(r.j.file)): its creation date could not be set (\(error)).")
+                    }
+                }
+            }
+            let temps = ready.map { $0.temp }.filter { Sys.exists($0) }
+            var tags: [String] = []
+            for r in ready { for t in r.j.readTags where !tags.contains(t) { tags.append(t) } }
+            let after = temps.isEmpty ? [:] : tool.read(tags, files: temps)
+            let printedTemps = ready.filter { hashBefore[$0.j.file] != nil }.map { $0.temp }.filter { Sys.exists($0) }
+            let hashAfter = printedTemps.isEmpty ? [:] : tool.imageHashes(printedTemps)
+            for r in ready {
+                let j = r.j
+                let name = Paths.lastComponent(j.file)
+                let isRaw = PhotoFormats.isRaw(j.file)
+                func fail(_ why: String) {
+                    report.failed.append((j.image, .verifyFailed(j.file, why)))
+                    discardPartial(r.temp)
+                    noteEnd(r.note)
+                    tick()
+                }
+                guard Sys.exists(r.temp), let rec = after[r.temp] else {
+                    fail(isRaw ? "ExifTool could not write this RAW type" : "ExifTool did not write it")
+                    continue
+                }
+                if let problem = j.check(rec) {
+                    fail("after writing, \(problem)")
+                    continue
+                }
+                if !PhotoFormats.isSidecar(j.file) {
+                    if PSDImageCheck.isPSD(j.file) {
+                        guard let diff = PSDImageCheck.difference(j.file, r.temp) else {
+                            fail("its PSD structure could not be read, so its picture could not be checked (nothing was written)")
+                            continue
+                        }
+                        if !diff.isEmpty {
+                            fail("the picture data would have changed (PSD: \(diff))")
+                            continue
+                        }
+                    } else if JPEGImageCheck.isJPEG(j.file) {
+                        var same = JPEGImageCheck.samePicture(j.file, r.temp)
+                        if same == nil {
+                            let h = tool.imageHashes([j.file, r.temp])
+                            same = h[j.file] != nil && h[j.file] == h[r.temp]
+                        }
+                        if same != true {
+                            fail("the picture data would have changed")
+                            continue
+                        }
+                    } else if let h0 = hashBefore[j.file] {
+                        if hashAfter[r.temp] != h0 {
+                            fail("the picture data would have changed")
+                            continue
+                        }
+                    } else if isRaw {
+                        report.notes.append("\(name): ExifTool can't fingerprint this RAW type's picture data, so only the metadata could be checked.")
+                    } else {
+                        fail("its picture data could not be fingerprinted")
+                        continue
+                    }
+                }
+                let swap = swapInVerified(r.temp, j.file, isRaw: isRaw)
+                if let n = swap.note { report.notes.append(n) }
+                if let err = swap.error {
+                    report.failed.append((j.image, err))
+                    discardPartial(r.temp)
+                    noteEnd(r.note)
+                    tick()
+                    continue
+                }
+                noteEnd(r.note)
+                log("TAGS \(j.args.joined(separator: " ")): \(j.file)")
+                report.done.append((j.image, j.file))
+                if !PhotoFormats.isSidecar(j.file) {
+                    var e: Int32 = 0
+                    if let st = Sys.lstatInfo(j.file, &e), st.size != r.stamp.0 || st.modified != r.stamp.1 {
+                        FileOperations.metadataRewritten?(j.file, r.stamp, (st.size, st.modified))
+                    }
+                }
+                tick()
+            }
+        }
+        return report
+    }
+
+    /// A checked new version takes the original's place (as writeMetadata does it): one replacing rename
+    /// where the volume can (never for a RAW), else the original goes aside under a hidden name (noted:
+    /// the next start puts it back if PhotoLab stops in between), the new version takes the name, and the
+    /// previous version is removed (PhotoLab S4).
+    private func swapInVerified(_ temp: String, _ file: String, isRaw: Bool) -> (error: FileOpError?, note: String?) {
+        if !isRaw && (try? platform.replaceWithVerified(temp, file)) != nil { return (nil, nil) }
+        let name = Paths.lastComponent(file)
+        let old = Paths.join(Paths.parent(file), ".find-rename-\(UUID().uuidString.prefix(8))-0")
+        let note2 = noteBegin(["RENAME \(old)\t\(file)\t\(file)"])
+        do {
+            try platform.exclusiveRename(file, old)
+        } catch {
+            noteEnd(note2)
+            return (.system("Rename", EIO, file), nil)
+        }
+        do {
+            try platform.exclusiveRename(temp, file)
+        } catch {
+            if (try? platform.exclusiveRename(old, file)) != nil {
+                noteEnd(note2)
+                return (.system("Rename", EIO, file), nil)
+            }
+            return (.system("Rename", EIO, file), "\(name): the original is safe under the hidden name \(old); PhotoLab puts it back at its next start.")
+        }
+        var note: String? = nil
+        do {
+            try platform.removeReplacedOriginal(old)
+        } catch {
+            note = "\(name): the previous version could not be removed and is kept hidden as \(Paths.lastComponent(old))."
+        }
+        noteEnd(note2)
+        return (nil, note)
+    }
+
+    /// The files Adjust Camera Dates and Times changes for a picture: the picture (RAWs too - the camera's
+    /// own EXIF) and a RAW's XMP sidecar (a DNG has none).
+    static func captureFiles(_ images: [String]) -> [(image: String, file: String)] {
+        var out: [(image: String, file: String)] = []
+        var seen = Set<String>()
+        for img in images where !PhotoFormats.isSidecar(Paths.lastComponent(img)) {
+            if seen.insert(img).inserted { out.append((img, img)) }
+            if PhotoFormats.isRaw(img), let s = Sidecars.find(for: img), seen.insert(s).inserted { out.append((img, s)) }
+        }
+        return out
+    }
+
+    /// Metadata > Adjust Camera Dates and Times: every capture date/time field each picture (and its RAW
+    /// sidecar) has is moved or set (CaptureTimes.plan); a picture with none is skipped. `setCreationDate`:
+    /// the files' creation date becomes the new capture time (read as this Mac's local time, as the
+    /// camera's clock has no time zone). Undo writes the old values back.
+    func adjustCaptureTimes(_ images: [String], _ adjust: CaptureAdjust, setCreationDate: Bool,
+                            progress: ((Int, Int) -> Void)? = nil, isCancelled: () -> Bool = { false }) -> BatchReport {
+        guard let tool = metadataTool else {
+            var r = BatchReport()
+            r.notes.append("ExifTool is not available, so nothing was written.")
+            return r
+        }
+        let files = FileOperations.captureFiles(images)
+        var recs: [String: [String: Any]] = [:]
+        let list = files.map { $0.file }
+        var i = 0
+        while i < list.count {
+            for (k, v) in tool.read(CaptureTimes.readArgs, files: Array(list[i..<min(list.count, i + 200)])) { recs[k] = v }
+            i += 200
+        }
+        var items: [CaptureValues] = []
+        var previous: [CaptureValues] = []
+        var skipped: [String] = []
+        for f in files {
+            let rec = recs[f.file] ?? [:]
+            let new = CaptureTimes.plan(rec, adjust)
+            if new.isEmpty {
+                if f.file == f.image {
+                    let why = CaptureTimes.original(rec) == nil ? "no camera date or time in it" : "its dates and times are so already"
+                    skipped.append("\(Paths.lastComponent(f.image)): \(why)")
+                }
+                continue
+            }
+            var created: Double? = nil
+            var oldCreated: Double? = nil
+            if setCreationDate && f.file == f.image, let t = CaptureTimes.original(new) {
+                var dc = DateComponents()
+                dc.year = t.year; dc.month = t.month; dc.day = t.day
+                dc.hour = t.hour; dc.minute = t.minute; dc.second = t.second
+                var cal = Calendar(identifier: .gregorian)
+                cal.timeZone = TimeZone.current
+                created = cal.date(from: dc)?.timeIntervalSince1970
+                oldCreated = FileOperations.creationDate(f.file)
+            }
+            items.append(CaptureValues(image: f.image, file: f.file, values: new, created: created))
+            var old: [String: String] = [:]
+            for k in new.keys { old[k] = CaptureTimes.stamp(rec[k])?.text }
+            previous.append(CaptureValues(image: f.image, file: f.file, values: old, created: oldCreated))
+        }
+        var r = writeCaptureValues(items, previous: previous, progress: progress, isCancelled: isCancelled)
+        r.skipped = skipped + r.skipped
+        return r
+    }
+
+    /// A file's creation date (seconds since 1970), if the system says.
+    static func creationDate(_ path: String) -> Double? {
+        return ((try? FileManager.default.attributesOfItem(atPath: path))?[.creationDate] as? Date)?.timeIntervalSince1970
+    }
+
+    /// The capture values these files have now, for the same fields (Undo's Redo).
+    func currentCaptureValues(_ items: [CaptureValues]) -> [CaptureValues] {
+        guard let tool = metadataTool else { return [] }
+        let recs = tool.read(CaptureTimes.readArgs, files: items.map { $0.file })
+        return items.map { it in
+            var v: [String: String] = [:]
+            for k in it.values.keys { v[k] = CaptureTimes.stamp(recs[it.file]?[k])?.text }
+            return CaptureValues(image: it.image, file: it.file, values: v, created: it.created == nil ? nil : FileOperations.creationDate(it.file))
+        }
+    }
+
+    /// Writes capture values (rewriteTags); Undo = `previous` for the files done.
+    func writeCaptureValues(_ items: [CaptureValues], previous: [CaptureValues], progress: ((Int, Int) -> Void)? = nil,
+                            isCancelled: () -> Bool = { false }) -> BatchReport {
+        var jobs: [TagRewrite] = []
+        for it in items {
+            let want = it.values.filter { !$0.value.isEmpty }
+            var args = CaptureTimes.writeArgs(want)
+            // A field that had no value before goes back to none (Undo of a value that was added - not
+            // done by Adjust itself, which only changes fields that are there).
+            for (k, v) in it.values where v.isEmpty { args.append("-\(k)=") }
+            let cleared = it.values.filter { $0.value.isEmpty }.map { $0.key }
+            jobs.append(TagRewrite(image: it.image, file: it.file, args: args, readTags: CaptureTimes.readArgs, check: { rec in
+                if let p = CaptureTimes.check(want, readBack: rec) { return p }
+                if let k = cleared.first(where: { rec[$0] != nil }) { return "\(k) is still there" }
+                return nil
+            }, created: it.created))
+        }
+        var r = rewriteTags(jobs, progress: progress, isCancelled: isCancelled)
+        let doneFiles = Set(r.done.map { $0.to })
+        let back = previous.filter { doneFiles.contains($0.file) }
+        if !back.isEmpty { r.undo = .captureTimes(back) }
+        return r
+    }
+
+    /// Metadata > Delete Metadata: what was chosen is taken out of each picture (MetaStrip.plan: not Exif
+    /// from RAW files, not the colour profile of Photoshop files); with XMP chosen, a RAW's XMP sidecar goes
+    /// to the Trash (where there is none - a share - it is kept and the report says so). Not undoable.
+    func deleteMetadata(_ images: [String], _ choice: StripChoice, progress: ((Int, Int) -> Void)? = nil,
+                        isCancelled: () -> Bool = { false }) -> BatchReport {
+        var jobs: [TagRewrite] = []
+        var skipped: [String] = []
+        var sidecars: [String] = []
+        var exifKept = 0, iccKept = 0
+        var seen = Set<String>()
+        for img in images where seen.insert(img).inserted {
+            let p = MetaStrip.plan(img, choice)
+            if p.exifKeptRaw { exifKept += 1 }
+            if p.iccKept { iccKept += 1 }
+            if let why = p.skip {
+                skipped.append("\(Paths.lastComponent(img)): \(why)")
+            } else {
+                jobs.append(TagRewrite(image: img, file: img, args: p.args, readTags: p.readTags, check: { rec in
+                    MetaStrip.check(p, file: img, readBack: rec)
+                }))
+            }
+            if choice.xmp && PhotoFormats.isRaw(img), let s = Sidecars.find(for: img), !sidecars.contains(s) { sidecars.append(s) }
+        }
+        var r = rewriteTags(jobs, progress: progress, isCancelled: isCancelled)
+        r.skipped = skipped + r.skipped
+        if exifKept > 0 { r.notes.append("Exif was kept in \(exifKept) RAW file\(exifKept == 1 ? "" : "s"): Exif metadata cannot be deleted from RAW files.") }
+        if iccKept > 0 { r.notes.append("The colour profile was kept in \(iccKept) RAW or Photoshop file\(iccKept == 1 ? "" : "s").") }
+        if !r.cancelled && !sidecars.isEmpty {
+            let t = trash(sidecars)
+            r.done += t.done
+            r.failed += t.failed
+            r.notes += t.notes
+            if !t.done.isEmpty { r.notes.append("\(t.done.count) XMP sidecar\(t.done.count == 1 ? "" : "s") moved to the Trash.") }
+        }
+        r.undo = nil
+        log("DELETE METADATA \(r.done.count) done, \(r.failed.count) failed, \(r.skipped.count) skipped")
+        return r
     }
 }
 

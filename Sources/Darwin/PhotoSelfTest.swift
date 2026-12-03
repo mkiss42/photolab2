@@ -760,6 +760,52 @@ final class PhotoSelfTest {
                         && (mr.undo.map { u -> Bool in if case .metadata(let l) = u { return l.count == 14 }; return false } ?? false),
                       "done \(mr.done.count) seen \(seen) left \(left) " + mr.summaryLines.joined(separator: " | "), safety: true)
             }
+            // alpha.97: Adjust Camera Dates and Times with the real ExifTool - moved by 1 h 30 min (Exif read back),
+            // the creation date set to the new time, the picture unchanged; Undo puts the time back; then
+            // every picture set to one time; nothing left behind.
+            do {
+                let dt = p("dates.jpg")
+                files.writeData(jpeg, to: dt)
+                let h0 = tool.imageHashes([dt])[dt]
+                let ar = ops.adjustCaptureTimes([dt], .shift(CaptureTimes.seconds(days: 0, hours: 1, minutes: 30, seconds: 0)), setCreationDate: true)
+                let t1 = CaptureTimes.stamp((tool.read(CaptureTimes.readArgs, files: [dt])[dt] ?? [:])["ExifIFD:DateTimeOriginal"])?.text ?? "-"
+                var dc = DateComponents()
+                dc.year = 2026; dc.month = 11; dc.day = 21; dc.hour = 12; dc.minute = 0; dc.second = 0
+                var cal = Calendar(identifier: .gregorian)
+                cal.timeZone = TimeZone.current
+                let want = cal.date(from: dc)?.timeIntervalSince1970 ?? 0
+                let created = FileOperations.creationDate(dt) ?? -1
+                if let u = ar.undo { _ = try? ops.undo(u) }
+                let t2 = CaptureTimes.stamp((tool.read(CaptureTimes.readArgs, files: [dt])[dt] ?? [:])["ExifIFD:DateTimeOriginal"])?.text ?? "-"
+                let sr = ops.adjustCaptureTimes([dt], .setAll(CaptureStamp.parse("2025:01:02 03:04:05") ?? CaptureStamp()), setCreationDate: false)
+                let t3 = CaptureTimes.stamp((tool.read(CaptureTimes.readArgs, files: [dt])[dt] ?? [:])["ExifIFD:DateTimeOriginal"])?.text ?? "-"
+                let h1 = tool.imageHashes([dt])[dt]
+                let left = files.list(root).filter { $0.hasPrefix(".find-") }
+                check("T-PHOTO-106", "Adjust Camera Dates and Times: Exif time moved and read back, creation date set, picture unchanged; Undo puts it back; all set to one time; nothing left",
+                      ar.done.count == 1 && ar.failed.isEmpty && t1 == "2026:11:21 12:00:00" && abs(created - want) < 2 && t2 == "2026:11:21 10:30:00"
+                        && sr.done.count == 1 && t3 == "2025:01:02 03:04:05" && h0 != nil && h1 == h0 && left.isEmpty && (ops.journal?.pendingCount ?? 0) == 0,
+                      "t1 \(t1) created \(created - want) t2 \(t2) t3 \(t3) left \(left) " + (ar.summaryLines + sr.summaryLines).joined(separator: " | "), safety: true)
+            }
+            // alpha.97: Delete Metadata with the real ExifTool - Exif, IPTC and XMP out of a JPEG (read back: none
+            // left), the picture unchanged, nothing left behind; no Undo offered.
+            do {
+                let st = p("strip.jpg")
+                files.writeData(jpeg, to: st)
+                var sc = MetaChange()
+                sc.rating = 2
+                _ = ops.writeMetadata([st], change: sc)          // XMP to take out too
+                let h0 = tool.imageHashes([st])[st]
+                let before = tool.read(["-EXIF:all", "-IPTC:all", "-XMP:all"], files: [st])[st] ?? [:]
+                let had = before.keys.contains { $0.hasPrefix("ExifIFD:") } && before.keys.contains { $0.hasPrefix("IPTC:") } && before.keys.contains { $0.hasPrefix("XMP") }
+                let dr = ops.deleteMetadata([st], StripChoice())
+                let after = tool.read(["-EXIF:all", "-IPTC:all", "-XMP:all"], files: [st])[st] ?? [:]
+                let still = after.keys.filter { $0 != "SourceFile" }.sorted()
+                let left = files.list(root).filter { $0.hasPrefix(".find-") }
+                check("T-PHOTO-107", "Delete Metadata: Exif, IPTC and XMP taken out of a JPEG and read back gone, picture unchanged, nothing left",
+                      had && dr.done.count == 1 && dr.failed.isEmpty && still.isEmpty && h0 != nil && tool.imageHashes([st])[st] == h0
+                        && dr.undo == nil && left.isEmpty,
+                      "had \(had) still \(still) left \(left) " + dr.summaryLines.joined(separator: " | "), safety: true)
+            }
             // 0.18.8: "change in place" with the real ExifTool checking: the RAW (TIFF-based) and the JPEG
             // (its XMP has room now) - values right, picture data identical, file only grown by a few KB.
             MetaPlan.inPlace = true

@@ -199,7 +199,7 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
             csPathField.font = ThemeManager.shared.smallFont
             csPathField.textColor = ThemeManager.shared.secondaryText
             csPathField.translatesAutoresizingMaskIntoConstraints = false
-            csPathField.toolTip = "Where this contact sheet is (select to copy)"
+            csPathField.toolTip = "Where this Contact Sheet is (select to copy)"
             navRow.addSubview(csPathField)
             csPathTop = [csPathField.leadingAnchor.constraint(equalTo: navRow.leadingAnchor, constant: 10),
                          csPathField.trailingAnchor.constraint(equalTo: navRow.trailingAnchor, constant: -10),
@@ -433,7 +433,7 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
         includePopup.controlSize = .small
         includePopup.font = NSFont.systemFont(ofSize: 11)
         includePopup.isBordered = false
-        includePopup.toolTip = "What Photo Mode shows: folders, photos and each file type here"
+        includePopup.toolTip = "What the thumbnails show (Photo Mode and the Contact Sheet): folders, photos and each file type here"
         includeStack = NSStackView(views: [includeLabel, includePopup])
         includeStack.orientation = .horizontal
         includeStack.spacing = 2

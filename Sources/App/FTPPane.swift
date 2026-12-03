@@ -1133,7 +1133,8 @@ extension BrowserPane {
                                               "showPackageContents:", "trashSelected:", "quickLook:", "addToSidebar:",
                                               "openInContactSheet:", "openInContactSheetRecursive:", "copyInfoAsText:",
                                               "identifyFacesInSelection:", "goodbyeDrillSelection:", "teachGoodbyeDrill:", "reviewUnknownFaces:",
-                                              "findByDescription:", "findSimilarPictures:"]
+                                              "findByDescription:", "findSimilarPictures:",
+                                              "adjustCaptureTimes:", "deleteMetadata:", "rotateLeft:", "rotateRight:"]
 }
 
 

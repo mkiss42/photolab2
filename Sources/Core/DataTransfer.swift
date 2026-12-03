@@ -30,6 +30,7 @@ enum DataTransfer {
         if k.hasPrefix("goodbye") { return "Goodbye Drill" }
         if k.hasPrefix("faces") { return "Faces" }
         if k.hasPrefix("metadata") || k.hasPrefix("meta") { return "Metadata" }
+        if k.hasPrefix("fileinfo") { return "File Info" }
         if k.hasPrefix("rename") || k.hasPrefix("findreplace") { return "Rename" }
         if k.hasPrefix("cs") || k.hasPrefix("sheet") || k.hasPrefix("thumb") || k.hasPrefix("photo") { return "Contact Sheet" }
         if k.contains("ftp") { return "FTP" }

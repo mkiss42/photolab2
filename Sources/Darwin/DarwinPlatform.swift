@@ -240,6 +240,16 @@ extension DarwinPlatform {
         }
     }
 
+    /// alpha.97: the creation date of a new version PhotoLab wrote (Adjust Camera Dates and Times), before
+    /// it takes the original's place - only PhotoLab's own hidden ".find-partial-" files.
+    func setCreationDate(_ path: String, _ date: Date) throws {
+        var e: Int32 = 0
+        guard path.hasPrefix("/"), Paths.lastComponent(path).hasPrefix(".find-partial-"), let st = Sys.lstatInfo(path, &e), st.isRegular else {
+            throw FileOpError.refused("creation date refused: \(path) is not PhotoLab's own new version")
+        }
+        try FileManager.default.setAttributes([.creationDate: date], ofItemAtPath: path)
+    }
+
     /// 0.18.8: in-place metadata writes (see FilePlatform.patchFile).
     func patchFile(_ path: String, writes: [(offset: Int64, data: Data)]) throws {
         FileReads.forget([path])   // its cached bytes are about to be stale

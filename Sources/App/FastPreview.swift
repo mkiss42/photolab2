@@ -165,7 +165,7 @@ final class FastPreview: NSObject, NSWindowDelegate {
         info.clearInfo()
     }
 
-    /// alpha.95: View > File Info in Preview.
+    /// alpha.95: File Info in Preview (alpha.97: in the Metadata menu).
     @objc func toggleFileInfo(_ sender: Any?) {
         InfoPresets.previewShowsInfo = !InfoPresets.previewShowsInfo
         App.log.info("PREVIEW file info \(InfoPresets.previewShowsInfo ? "on" : "off")")

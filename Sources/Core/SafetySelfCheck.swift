@@ -159,6 +159,64 @@ final class SafetySelfCheck {
                     && CommText.isClear(" /Clear ") && !CommText.isClear("/clear now"), "\(a) | \(b) | \(c)")
         }
 
+        // T-SAFE-100 (alpha.97): Adjust Camera Dates and Times - the clock moved across days, months, years
+        // and a leap day; fraction and time zone kept; IPTC date and time moved together; a date alone moves
+        // as its noon; partial dates left alone; "all to one time"; the read-back check
+        do {
+            func moved(_ s: String, _ n: Int) -> String { return CaptureStamp.parse(s)?.shifted(by: n).text ?? "-" }
+            let clocks = [moved("2026:12:31 23:30:00", 3600), moved("2024:02:28 22:00:00", 3 * 3600), moved("2025:03:01 01:00:00", -2 * 3600),
+                          moved("2026:11:21 10:30:00.12+02:00", -3 * 3600), moved("2026:11:21", -3 * 3600), moved("2026:11:21", -86400),
+                          moved("23:50:00+01:00", 1200), moved("1969:12:31 23:59:59", 2)]
+            let clocksOK = clocks == ["2027:01:01 00:30:00", "2024:02:29 01:00:00", "2025:02:28 23:00:00", "2026:11:21 07:30:00.12+02:00",
+                                      "2026:11:21", "2026:11:20", "00:10:00+01:00", "1970:01:01 00:00:01"]
+            let rec: [String: Any] = ["ExifIFD:DateTimeOriginal": "2026:11:21 00:30:00", "IPTC:DateCreated": "2026:11:21",
+                                      "IPTC:TimeCreated": "00:30:00+01:00", "XMP-photoshop:DateCreated": "2026", "IFD0:Model": "X"]
+            let plan = CaptureTimes.plan(rec, .shift(-3600))
+            let planOK = plan == ["ExifIFD:DateTimeOriginal": "2026:11:20 23:30:00", "IPTC:DateCreated": "2026:11:20", "IPTC:TimeCreated": "23:30:00+01:00"]
+            let target = CaptureStamp.parse("2025:01:02 03:04:05") ?? CaptureStamp()
+            let all = CaptureTimes.plan(["ExifIFD:CreateDate": "2026:11:21 10:30:00", "XMP-xmp:CreateDate": "2026:11:21 10:30:00.55-05:00"], .setAll(target))
+            let allOK = all == ["ExifIFD:CreateDate": "2025:01:02 03:04:05", "XMP-xmp:CreateDate": "2025:01:02 03:04:05-05:00"]
+            let checkOK = CaptureTimes.check(plan, readBack: plan) == nil && CaptureTimes.check(plan, readBack: rec) != nil
+                && CaptureTimes.check(["IPTC:TimeCreated": "10:00:00"], readBack: ["IPTC:TimeCreated": "10:00:00+00:00"]) == nil
+            let badOK = CaptureStamp.parse("0000:00:00 00:00:00") == nil && CaptureStamp.parse("2026:02:30 10:00:00") == nil
+                && CaptureStamp.parse("junk") == nil && CaptureStamp.parse("2026") == nil && CaptureStamp.parse("2026:11") == nil
+            let restOK = CaptureTimes.plan(rec, .shift(0)).isEmpty && CaptureTimes.seconds(days: 1, hours: -2, minutes: 0, seconds: 5) == 79205
+                && CaptureTimes.describe(-10800) == "-3 h" && CaptureTimes.describe(90061) == "+1 day 1 h 1 min 1 s"
+                && CaptureTimes.original(["IPTC:DateCreated": "2026:11:21", "IPTC:TimeCreated": "10:00:00"])?.text == "2026:11:21 10:00:00"
+                && CaptureTimes.writeArgs(["IPTC:DateCreated": "2026:11:20"]) == ["-IPTC:DateCreated=2026:11:20"]
+            check("T-SAFE-100", "Adjust Camera Dates and Times: the clock moves across days, months, years and leap days; fraction and time zone kept; IPTC date + time together; set all; checked",
+                  clocksOK && planOK && allOK && checkOK && badOK && restOK, "\(clocks) \(plan) \(all)")
+        }
+
+        // T-SAFE-101 (alpha.97): Delete Metadata - what each kind of file loses; Exif never from a RAW, the
+        // colour profile never from a RAW or a Photoshop file; sidecars and unknown files left; the check
+        do {
+            let all = StripChoice()
+            let jpg = MetaStrip.plan("/Volumes/Share/Job/A_0001.jpg", all)
+            let nef = MetaStrip.plan("/Volumes/Share/Job/A_0001.NEF", all)
+            let nefExif = MetaStrip.plan("/Volumes/Share/Job/A_0001.NEF", StripChoice(exif: true, iptc: false, xmp: false, tiff: false, icc: false))
+            var withICC = all
+            withICC.icc = true
+            let psd = MetaStrip.plan("/Volumes/Share/Job/A_0001.psd", withICC)
+            let tif = MetaStrip.plan("/Volumes/Share/Job/A_0001.tif", withICC)
+            let ok = jpg.args == ["-EXIF:all=", "-IPTC:all=", "-XMP:all=", "-IFD0:ImageDescription=", "-IFD0:Artist="] && jpg.skip == nil
+                && !nef.args.contains("-EXIF:all=") && nef.args.contains("-XMP:all=") && nef.exifKeptRaw && nef.skip == nil
+                && nefExif.skip != nil && nefExif.args.isEmpty
+                && psd.iccKept && !psd.args.contains("-ICC_Profile=") && psd.args.contains("-EXIF:all=") && tif.args.contains("-ICC_Profile=")
+                && MetaStrip.plan("/Volumes/Share/Job/A_0001.xmp", all).skip != nil && MetaStrip.plan("/Volumes/Share/Job/notes.txt", all).skip != nil
+                && !StripChoice().icc && StripChoice(exif: false, iptc: false, xmp: false, tiff: false, icc: false).isEmpty
+            let checks = MetaStrip.check(jpg, file: "/x/a.jpg", readBack: ["SourceFile": "/x/a.jpg"]) == nil
+                && MetaStrip.check(jpg, file: "/x/a.jpg", readBack: ["IPTC:Keywords": "a"]) != nil
+                && MetaStrip.check(jpg, file: "/x/a.jpg", readBack: ["IFD0:Make": "a"]) != nil
+                && MetaStrip.check(jpg, file: "/x/a.jpg", readBack: ["XMP-xmp:Rating": 3]) != nil
+                && MetaStrip.check(tif, file: "/x/a.tif", readBack: ["IFD0:ImageWidth": 60]) == nil
+                && MetaStrip.check(tif, file: "/x/a.tif", readBack: ["IFD0:Artist": "me"]) != nil
+                && MetaStrip.check(tif, file: "/x/a.tif", readBack: ["ICC-header:ProfileClass": "x"]) != nil
+                && MetaStrip.check(nef, file: "/x/a.NEF", readBack: ["ExifIFD:ISO": 400]) == nil
+            check("T-SAFE-101", "Delete Metadata: what each file type loses; never Exif from a RAW, never the colour profile of a RAW or PSD; the read-back check",
+                  ok && checks, "\(jpg.args) \(nef.args) \(psd.args)")
+        }
+
         // 1-2 New folder, and a second one gets a unique name
         do {
             let (f1, _) = try ops.createFolder(in: root, name: "untitled folder")

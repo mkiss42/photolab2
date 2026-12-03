@@ -38,7 +38,7 @@ final class PhotoLabData: NSObject {
     // MARK: Export
 
     @objc func export(_ sender: Any?) {
-        let boxes = [("Settings and presets (ingest, metadata templates, variables, Goodbye Drill, ...)", true),
+        let boxes = [("Settings and presets (ingest, metadata templates, variables, File Info presets, Goodbye Drill, ...)", true),
                      ("Workspaces (window setups)", true), ("Face databases", true), ("Goodbye Drill trainings", true),
                      ("AI models: face models and CLIP (adds \(mb(modelsLocal.reduce(0) { $0 + size($1) })))", false),
                      ("Plugins added on this Mac, and their settings (shared with their apps)", true)]
@@ -65,7 +65,9 @@ final class PhotoLabData: NSObject {
         f.dateFormat = "yyyy-MM-dd"
         guard let dest = FolderChooser.saveFile(title: "Export PhotoLab Data", prompt: "Export", message: "Where the PhotoLab data file goes (a memory stick, say)",
                                                 name: "PhotoLab Data \(f.string(from: Date())).\(DataTransfer.fileExtension)") else { return }
-        let settings = UserDefaults.standard.persistentDomain(forName: bundleID) ?? [:]
+        var settings = UserDefaults.standard.persistentDomain(forName: bundleID) ?? [:]
+        // alpha.97 (user): the preview's File Info presets always travel (also the built-in ones never changed).
+        settings[InfoPresets.key] = InfoTemplate.encode(InfoPresets.all)
         let models = modelsLocal
         let current = Faces.shared.databaseName
         Progress.show("Exporting PhotoLab data\u{2026}")
@@ -226,7 +228,7 @@ final class PhotoLabData: NSObject {
            let imp = (try? PropertyListSerialization.propertyList(from: d, options: [], format: nil)) as? [String: Any] {
             let local = UserDefaults.standard.persistentDomain(forName: bundleID) ?? [:]
             var backedUp = false
-            for (k, st) in DataTransfer.compare(local: local, imported: imp) where st != .same {
+            for (k, st) in DataTransfer.compare(local: local, imported: imp) where st != .same && k != InfoPresets.key {
                 let v = imp[k]
                 items.append(Item(kind: DataTransfer.group(k), name: k, status: st, here: DataTransfer.describe(local[k]), imported: DataTransfer.describe(v)) { ch in
                     guard ch == .take else { return nil }
@@ -242,6 +244,37 @@ final class PhotoLabData: NSObject {
                     }
                     UserDefaults.standard.set(v, forKey: k)
                     return "setting"
+                })
+            }
+        }
+        // alpha.97: File Info presets one by one (new ones added; a different one of the same name: keep
+        // mine, take the imported one, or keep both).
+        if let d = FileManager.default.contents(atPath: Paths.join(root, "settings.plist")),
+           let imp = (try? PropertyListSerialization.propertyList(from: d, options: [], format: nil)) as? [String: Any],
+           imp[InfoPresets.key] != nil {
+            let mine = InfoPresets.all
+            var presetsBackedUp = false
+            for p in InfoTemplate.decode(imp[InfoPresets.key]) {
+                let here = mine.first { $0.name == p.name }
+                if here == p { continue }
+                items.append(Item(kind: "File Info preset", name: p.name, status: here == nil ? .new : .different,
+                                  here: here.map { DataTransfer.describe($0.text) } ?? "-", imported: DataTransfer.describe(p.text), canKeepBoth: true) { ch in
+                    switch ch {
+                    case .keep: return nil
+                    case .take:
+                        if here != nil && !presetsBackedUp {
+                            // This Mac's presets, once, before the first one is replaced.
+                            let data = try PropertyListSerialization.data(fromPropertyList: InfoTemplate.encode(InfoPresets.all), format: .xml, options: 0)
+                            let tmp = Paths.join(files.tempDir, "fileinfo-\(UUID().uuidString).plist")
+                            guard files.writeData(data, to: tmp) else { throw FileOpError.refused("File Info presets backup") }
+                            defer { files.removeOwned(tmp) }
+                            try self.backup(tmp, as: "File Info presets.plist")
+                            presetsBackedUp = true
+                        }
+                        InfoPresets.importPreset(p, keepBoth: false)
+                    case .both: InfoPresets.importPreset(p, keepBoth: true)
+                    }
+                    return "File Info preset"
                 })
             }
         }
