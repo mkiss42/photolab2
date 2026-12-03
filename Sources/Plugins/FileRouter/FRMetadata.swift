@@ -38,7 +38,11 @@ enum FRMeta {
         ("ISO Country Code", true, ["XMP-iptcCore:CountryCode", "IPTC:Country-PrimaryLocationCode"]),
     ]
     static let locationParts: [(String, String)] = [("Sublocation", "Sublocation"), ("City", "City"), ("ProvinceState", "State/Province"),
-                                                    ("CountryName", "Country"), ("CountryCode", "ISO Country Code"), ("WorldRegion", "World Region")]
+                                                    ("CountryName", "Country"), ("CountryCode", "ISO Country Code")]
+    /// PhotoLab alpha.96 (user): World Region is never checked, for any file (some DNGs' World Region could
+    /// not be told filled or empty and blocked Elvis uploads although the zone did not require it). It is not
+    /// offered in Settings and a #####FILL##### in it does not count either.
+    static let ignoredKeys: Set<String> = ["WorldRegion", "LocationCreatedWorldRegion", "LocationShownWorldRegion"]
     static let sections: [(String, String)] = [("Location Created", "XMP-iptcExt:LocationCreated"), ("Location Shown", "XMP-iptcExt:LocationShown")]
     static let dateSources = ["EXIF:DateTimeOriginal", "ExifIFD:DateTimeOriginal", "XMP-exif:DateTimeOriginal",
                               "XMP-photoshop:DateCreated", "IPTC:DateCreated", "XMP-xmp:CreateDate"]
@@ -105,8 +109,24 @@ enum FRMeta {
     }
 
     /// (missing labels, labels holding #####FILL#####)
-    static func check(_ meta: J, _ required: [String]) -> ([String], [String]) {
-        let req = Set(required)
+    /// The metadata without World Region (in the location structures and as flattened tags).
+    static func withoutIgnored(_ v: Any) -> Any {
+        if let d = v as? J {
+            var o: J = [:]
+            for (k, x) in d {
+                let bare = k.firstIndex(of: ":").map { String(k[k.index(after: $0)...]) } ?? k
+                if ignoredKeys.contains(bare) { continue }
+                o[k] = withoutIgnored(x)
+            }
+            return o
+        }
+        if let a = v as? [Any] { return a.map { withoutIgnored($0) } }
+        return v
+    }
+
+    static func check(_ metaIn: J, _ required: [String]) -> ([String], [String]) {
+        let meta = withoutIgnored(metaIn) as? J ?? metaIn
+        let req = Set(required.filter { !$0.hasSuffix(": World Region") })
         var missing: [String] = []
         for (name, _, _) in fields where req.contains(name) && !present(fieldValue(meta, name)) { missing.append(name) }
         for (sec, tag) in sections {

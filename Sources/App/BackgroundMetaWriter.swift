@@ -11,6 +11,8 @@ import AppKit
 extension Notification.Name {
     /// alpha.81: pictures written - tabs that kept them (not shown now) forget what they kept.
     static let photoLabKeptStale = Notification.Name("PhotoLabKeptStale")
+    /// alpha.96: PhotoLab renamed a folder: userInfo "from", "to" (panes showing it follow the new name).
+    static let photoLabPathRenamed = Notification.Name("PhotoLabPathRenamed")
     /// alpha.81: Auto rescan switched (every Contact Sheet bar shows it).
     static let photoLabAutoRescanChanged = Notification.Name("PhotoLabAutoRescanChanged")
 }

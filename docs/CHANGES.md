@@ -1,5 +1,47 @@
 # Changes
 
+## 1.0.0-alpha.96 — Cmd-drag paints a selection; quicker drags; names keep their extension; File Router queue and World Region; folders stay as they were
+
+- Photo Mode: Cmd + drag from a picture no longer draws a box. Every picture the pointer passes over is
+  added to the selection, along any path (a plain drag still drags the pictures).
+- Dragging a big selection out of Photo Mode or the list starts at once. The drag shows pictures for the
+  first 20 (Photo Mode) or 12 rows (list) and a count for the rest; before, an image was made for every
+  file. While hovering over a pane, the dragged files are read from the drag once instead of at every
+  mouse move.
+- Photo Mode: a name too long for its thumbnail is shortened in the middle, so the end and the extension
+  always show ("DSC_12...4567.NEF"), however small the thumbnails.
+- Dropping into a closed folder of a list (from another pane or window) leaves it closed: a drag hovering
+  over a folder no longer opens it. Open folders stay open.
+- A folder renamed while another pane or window is inside it (in PhotoLab or in Finder): that pane stays
+  in the folder under its new name - same selection, scroll and open subfolders; Back and Forward follow.
+- Plugins grid (the Plugins icon): drag a tile to another place to arrange the plugins. The menu bar's
+  Plugins menu follows the same order.
+- File Router: World Region is never checked, for any file (not offered in Settings; an empty or
+  #####FILL##### World Region no longer stops an Elvis upload).
+- File Router: drops made while one is being routed wait their turn and start by themselves, one after the
+  other. The job panel lists the waiting drops, with Remove waiting drops.
+- Photo Mechanic research (metadata speed): its documentation says it writes RAW metadata to XMP sidecars by
+  default "for speed", and modifies RAW files only when allowed (its Tools menu can strip "Photo Mechanic end
+  of file" data from TIFF-based RAWs, so it appends its own block there instead of rewriting the file). PhotoLab already changes files in place where there is room; the remaining
+  difference is that PhotoLab reads every picture back and checks it before it counts as written. The log's
+  METADATA TIMING line after a big write shows which step takes the time.
+
+Test checklist (about 5 minutes):
+[ ] 1  Photo Mode: hold Cmd, press on a picture and wander in a curve over others: each one passed over is
+       added; no box is drawn. A plain drag still moves pictures.
+[ ] 2  Select 1,000 pictures (Cmd-A in a big folder), drag them to another window: the drag starts at once.
+       Same from the list view.
+[ ] 3  Photo Mode, smallest thumbnails, a long file name: "start...end.NEF" - the extension shows.
+[ ] 4  Two panes; in the right one a list with a closed folder. Drag files from the left pane onto that folder
+       and hold over it for 2 s before dropping: it stays closed, the files are in it.
+[ ] 5  Left pane inside folder "A"; in the right pane rename "A" to "B": the left pane stays inside, now "B",
+       same selection. Rename it in Finder: the same (within a few seconds).
+[ ] 6  Plugins icon: drag File Router's tile to the first place; the Plugins menu (menu bar) shows the same order.
+[ ] 7  File Router: drop the DNGs whose World Region blocked the upload: no World Region complaint.
+[ ] 8  File Router: drop a folder, and while it runs drop two more: "Waiting its turn"; the panel lists them;
+       they run one after the other by themselves.
+[ ] 9  Metadata: apply a template to 200 JPEGs and 200 raws; send the METADATA TIMING lines from the log.
+
 ## 1.0.0-alpha.95 — File Info beside the preview; Find a Person in use; Comm /clear; the Contact Sheet Dock icon
 
 - New: File Info beside the preview, as Photo Mechanic's Info panel. The preview window has a column on its

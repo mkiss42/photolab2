@@ -74,4 +74,18 @@ enum FolderWatchCheck {
         let second = look(path, watched: watched)
         return second.verdict
     }
+
+    /// alpha.96 (user): a folder that went from its path because it was renamed (in Finder, or in another
+    /// PhotoLab pane) is the same folder under a new name in the same parent: its new path, else nil.
+    /// Reads the parent's names and looks at its folders only. Blocking (call off the main thread).
+    static func renamed(_ path: String, watched: FolderIdentity?) -> String? {
+        guard let w = watched else { return nil }
+        let parent = Paths.parent(path)
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: parent) else { return nil }
+        for n in names where n != Paths.lastComponent(path) {
+            let p = Paths.join(parent, n)
+            if FolderIdentity.of(p) == w { return p }
+        }
+        return nil
+    }
 }

@@ -80,6 +80,8 @@ final class FRFakeServices: FRServices {
     var haltKinds: [String] { lock.lock(); defer { lock.unlock() }; return halts.map { String($0.split(separator: "#")[0]) } }
 }
 
+private func BD_int(_ v: Any?) -> Int { return (v as? Int) ?? Int(FR.str(v)) ?? 0 }
+
 enum FRSelfTest {
     static func meta(cat1: String, cat2: String, date: String = "2026:01:01 10:00:00", caption: String = "Fine") -> J {
         var m: J = ["XMP-photoshop:SupplementalCategories": [cat1, cat2], "ExifIFD:DateTimeOriginal": date, "XMP-dc:Description": caption]
@@ -242,6 +244,29 @@ enum FRSelfTest {
         j = drop(e, "s1", [FR.join(src, "one.txt")])
         lastHalts = sv_halts(); lastLog = sv_log()
         check("T-FR-16", FR.str(j["stage"]) == "done" && sv.copies.isEmpty, "shortcut zone: Skip copies nothing")
+        // T-FR-17 (PhotoLab alpha.96): World Region is never checked - not required, not offered, a FILL in it ignored
+        let wr: J = ["XMP-iptcExt:LocationShown": [["City": "Town", "WorldRegion": FRMeta.fill]] as [Any],
+                     "XMP-iptcExt:LocationShownWorldRegion": FRMeta.fill, "XMP-dc:Description": "Fine"]
+        let (wrMissing, wrFill) = FRMeta.check(wr, ["Location Shown: City", "Location Shown: World Region", "Location Created: World Region", "Description/Caption"])
+        let (wrMissing2, _) = FRMeta.check(["XMP-iptcExt:LocationShown": [["City": "Town"]] as [Any]], ["Location Shown: World Region"])
+        check("T-FR-17", wrMissing.isEmpty && wrFill.isEmpty && wrMissing2.isEmpty && !FRMeta.allFieldLabels().contains { $0.contains("World Region") },
+              "World Region never checked (missing or FILL), not offered in Settings")
+        // T-FR-18 (PhotoLab alpha.96): a drop while one is routed waits its turn and starts by itself after it
+        sv.copies.removeAll(); sv.halts.removeAll()
+        sv.answers["duplicates"] = "hold"          // not a choice: the first drop stays waiting for the user
+        let firstJob = (try? e.start("s1", [FR.join(src, "one.txt")])) ?? [:]
+        var held = false
+        for _ in 0..<500 { if FR.str(e.current()?["stage"]) == "halted" { held = true; break }; usleep(10_000) }
+        let q1 = (try? e.start("s1", [FR.join(src, "one.txt")])) ?? [:]
+        let q2 = (try? e.start("s1", [FR.join(src, "Dir")])) ?? [:]
+        let shown = (e.current()?["queued"] as? [Any] ?? []).count
+        sv.answers["duplicates"] = "skip"
+        _ = try? e.resolve(FR.str(firstJob["job"]), "skip")
+        let until = Date().addingTimeInterval(20)
+        while Date() < until && (e.busy || sv.haltKinds.count < 3) { usleep(10_000) }
+        sv.lock.lock(); let ran = Set(sv.halts.map { $0.split(separator: "#").last.map(String.init) ?? "" }).count; sv.lock.unlock()
+        check("T-FR-18", held && BD_int(q1["queued"]) == 1 && BD_int(q2["queued"]) == 2 && shown == 2 && ran == 3 && e.queuedCount == 0 && !e.busy,
+              "drops made while one is routed wait in line and run one after the other by themselves")
         FRConfig.read = savedRead
         FRConfig.dataDir = savedDir
         print("PASSED \(passed) FAILED \(failed)")

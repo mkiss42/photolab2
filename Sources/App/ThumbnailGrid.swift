@@ -66,7 +66,11 @@ final class ThumbnailGrid: NSView {
     private var dragStarted = false
     private var bandStart: NSPoint?
     /// alpha.93: a Cmd-click on a thumbnail that may become a Cmd-drag selection box (the selection before).
-    private var cmdBandBase: IndexSet?
+    /// alpha.96 (user): Cmd + drag from a thumbnail "paints" a selection - every thumbnail the pointer passes
+    /// over is added, along any path; no box is drawn. (alpha.93 drew a box.)
+    private var cmdPaintFrom: Int?
+    private var cmdPainting = false
+    private var cmdPaintLast: NSPoint?
     private var bandRect: NSRect?
     private var bandBase = IndexSet()
     /// Photography mode (not plain thumbnails): dragged pictures take their XMP sidecars along.
@@ -798,6 +802,41 @@ final class ThumbnailGrid: NSView {
         return ctx.makeImage()
     }
 
+    /// alpha.96 (user): a name too long for its place is shortened in the middle, so its end and the
+    /// extension always show ("DSC_12…4567.NEF"), however small the thumbnails. Remembered per size.
+    private var fittedNames: [String: String] = [:]
+    private func fittedName(_ name: String, _ size: NSSize, _ attrs: [AttrKey: Any]) -> String {
+        let key = "\(Int(size.width))x\(Int(size.height))|" + name
+        if let f = fittedNames[key] { return f }
+        func fits(_ t: String) -> Bool {
+            let b = NSAttributedString(string: t, attributes: attrs).boundingRect(with: NSSize(width: size.width, height: 10_000), options: [.usesLineFragmentOrigin])
+            return ceil(b.height) <= size.height + 0.5
+        }
+        var out = name
+        if !fits(name) {
+            let chars = Array(name)
+            let ext = (name as NSString).pathExtension
+            // keep the extension and up to 4 characters before it; take from the start as many as fit
+            let tailLen = min(chars.count - 1, ext.isEmpty ? 4 : ext.count + 1 + min(4, max(0, chars.count - ext.count - 2)))
+            let tail = String(chars.suffix(tailLen))
+            var lo = 0, hi = max(0, chars.count - tailLen - 1)
+            out = "\u{2026}" + tail
+            while lo <= hi {
+                let mid = (lo + hi) / 2
+                let t = String(chars.prefix(mid)) + "\u{2026}" + tail
+                if fits(t) { out = t; lo = mid + 1 } else { hi = mid - 1 }
+            }
+            if !fits(out) {                       // very small: as much of the end as fits
+                var t = tail
+                while t.count > 1 && !fits("\u{2026}" + t) { t.removeFirst() }
+                out = "\u{2026}" + t
+            }
+        }
+        if fittedNames.count > 20_000 { fittedNames.removeAll() }
+        fittedNames[key] = out
+        return out
+    }
+
     /// Draws cell `i` with its top-left at `r.origin` (in the view, or in a cell bitmap).
     private func drawCell(_ i: Int, in r0: NSRect, picture: Bool = true) {
         let tm = ThemeManager.shared
@@ -840,7 +879,7 @@ final class ThumbnailGrid: NSView {
                       operation: .sourceOver, fraction: 0.85, respectFlipped: true, hints: nil)
         }
         let nameRect = self.nameRect(cell: r, box: box)
-        let nameStr = NSAttributedString(string: e.name, attributes: nameAttrs)
+        let nameStr = NSAttributedString(string: fittedName(e.name, nameRect.size, nameAttrs), attributes: nameAttrs)
         nameStr.draw(with: nameRect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
         if photoMode {
             drawSheetCaption(i, e, r, nameRect: nameRect, badgeAttrs: badgeAttrs)
@@ -1121,7 +1160,9 @@ final class ThumbnailGrid: NSView {
         collapseOnUp = nil
         dragStarted = false
         bandStart = nil
-        cmdBandBase = nil
+        cmdPaintFrom = nil
+        cmdPainting = false
+        cmdPaintLast = nil
         if bandRect != nil {
             bandRect = nil
             needsDisplay = true
@@ -1174,8 +1215,8 @@ final class ThumbnailGrid: NSView {
             return
         }
         if flags.contains(.command) {
-            // alpha.93 (user): Cmd and a drag from here draws a selection box that adds to the selection
-            cmdBandBase = selection
+            // alpha.96 (user): Cmd and a drag from here paints the selection (see cmdPaintFrom)
+            cmdPaintFrom = i
             if selection.contains(i) { selection.remove(i) } else { selection.insert(i) }
             anchor = i; cursor = anchor
         } else if flags.contains(.shift), let a = anchor {
@@ -1209,13 +1250,32 @@ final class ThumbnailGrid: NSView {
             _ = autoscroll(with: event)
             return
         }
+        if cmdPainting {
+            // every thumbnail under the path since the last event (fast moves skip none)
+            let from = cmdPaintLast ?? p
+            let steps = max(1, Int(hypot(p.x - from.x, p.y - from.y) / 8))
+            var s = selection
+            for k in 0...steps {
+                let t = CGFloat(k) / CGFloat(steps)
+                if let i = index(at: NSPoint(x: from.x + (p.x - from.x) * t, y: from.y + (p.y - from.y) * t)) { s.insert(i) }
+            }
+            cmdPaintLast = p
+            if s != selection {
+                selection = s
+                if let i = index(at: p) { cursor = i }
+                changed()
+            }
+            _ = autoscroll(with: event)
+            return
+        }
         if dragStarted || downIndex == nil { return }
         if hypot(p.x - start.x, p.y - start.y) < 4 { return }
-        if let base = cmdBandBase {
-            // Cmd-drag over thumbnails: a selection box added to what was selected (no file drag)
-            cmdBandBase = nil
-            bandStart = start
-            bandBase = base
+        if let i = cmdPaintFrom {
+            // Cmd-drag from a thumbnail: paint (no file drag, no box); the one pressed on is in it too
+            cmdPaintFrom = nil
+            cmdPainting = true
+            cmdPaintLast = start
+            if !selection.contains(i), i < entries.count { selection.insert(i); changed() }
             mouseDragged(with: event)
             return
         }
@@ -1265,14 +1325,14 @@ final class ThumbnailGrid: NSView {
             let item = NSDraggingItem(pasteboardWriter: NSURL(fileURLWithPath: e.path))
             let r = rect(of: i)
             let box = NSRect(x: r.minX + 8, y: r.minY + 6, width: thumbSize, height: thumbSize)
-            let img = ThumbnailGrid.cache.object(forKey: NSString(string: key(e))) ?? IconCache.shared.icon(for: e)
-            let frame: NSRect
-            if n < 60 && visible.intersects(r) {
-                frame = fit(img.size, in: box)
+            // alpha.96 (user: big selections were slow to start dragging): a picture for the first 20 on screen
+            // only - no icon looked up and no image made for the rest (the drag shows how many go)
+            if n < 20 && visible.intersects(r) {
+                let img = ThumbnailGrid.cache.object(forKey: NSString(string: key(e))) ?? IconCache.shared.icon(for: e)
+                item.setDraggingFrame(fit(img.size, in: box), contents: img)
             } else {
-                frame = NSRect(x: start.x - 32, y: start.y - 32, width: 64, height: 64)
+                item.setDraggingFrame(NSRect(x: start.x - 16, y: start.y - 16, width: 32, height: 32), contents: nil)
             }
-            item.setDraggingFrame(frame, contents: img)
             items.append(item)
         }
         FileDrag.photoDrag = photoMode ? Set(idx.map { entries[$0].path }) : nil

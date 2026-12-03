@@ -301,7 +301,11 @@
   function start(zid, paths) {
     goTab("zones").then(function (ok) {
       if (!ok) return;
-      HT.backend("start", { zone: zid, paths: paths }).then(showJob).catch(function (e) { toast(e.message); });
+      HT.backend("start", { zone: zid, paths: paths }).then(function (r) {
+        // PhotoLab alpha.96: a drop made while another is routed waits its turn and starts by itself
+        if (r && r.queued) { toast("Waiting its turn (" + r.queued + " in line): " + r.files + " file(s) to " + r.zone + ". It starts by itself."); return; }
+        showJob(r);
+      }).catch(function (e) { toast(e.message); });
     });
   }
 
@@ -371,6 +375,8 @@
   // ---------------------------------------------------------------- job
   HT.on("job", showJob);
   function showJob(j) {
+    if (j && JOB && j.job !== JOB.job && ["done", "cancelled", "error"].indexOf(JOB.stage) >= 0 && JOB.summary)
+      toast("Next drop started. The one before: " + JOB.summary.title + " (see History).");
     JOB = j;
     $("jobwrap").hidden = !j;
     if (!j) return;
@@ -414,6 +420,11 @@
       h += '<div class="' + (j.stage === "done" ? "done" : "halt") + '"><b>' + esc(j.summary.title) + '</b>\n' + esc(j.summary.text || "") +
         (j.summary.opened ? "\nOpened " + esc(j.summary.opened) + "." : "") + '</div>';
     }
+    if (j.queued && j.queued.length) {
+      h += '<div class="meta" style="margin-top:8px"><b>Waiting their turn:</b> ' + j.queued.map(function (q, i) {
+        return (i + 1) + ". " + esc(q.zone) + " (" + q.files + " file(s))"; }).join(" · ") +
+        ' <button data-q="clear" style="margin-left:8px">Remove waiting drops</button></div>';
+    }
     h += '<div class="loglines">' + esc((j.log || []).join("\n")) + '</div>';
     $("job").innerHTML = h;
     var lg = $("job").querySelector(".loglines");
@@ -424,6 +435,8 @@
         HT.backend("resolve", { job: j.job, choice: b.getAttribute("data-choice") }).catch(function (e) { toast(e.message); });
       });
     }, $("job"));
+    var qb = $("job").querySelector("[data-q]");
+    if (qb) qb.addEventListener("click", function () { HT.backend("clear_queue", {}).then(function (r) { toast(r.removed + " waiting drop(s) removed."); }); });
     var a = $("job").querySelector("[data-a]");
     if (a) a.addEventListener("click", function () {
       if (a.getAttribute("data-a") === "cancel") HT.backend("cancel", { job: j.job });

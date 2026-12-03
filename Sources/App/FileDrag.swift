@@ -75,8 +75,21 @@ enum FileDrag {
         #endif
     }
 
+    /// alpha.96 (user: a drag of many files was slow to get going): the paths of one drag are read from its
+    /// pasteboard once, not again at every mouse move over a pane (thousands of URLs each time).
+    private static var pathsCache: (stamp: Int, extra: Int, paths: [String])?
+
     /// The file paths being dragged (file URLs only).
     static func paths(_ info: NSDraggingInfo) -> [String] {
+        let stamp = pasteboard(info).changeCount
+        let extraStamp = setDragExtra?.stamp ?? -1
+        if let c = pathsCache, c.stamp == stamp, c.extra == extraStamp { return c.paths }
+        let out = readPaths(info)
+        pathsCache = (stamp, extraStamp, out)
+        return out
+    }
+
+    private static func readPaths(_ info: NSDraggingInfo) -> [String] {
         let objs = pasteboard(info).readObjects(forClasses: [NSURL.self],
                                                 options: [NSPasteboard.ReadingOptionKey.urlReadingFileURLsOnly: true]) ?? []
         var out: [String] = []
@@ -124,6 +137,8 @@ enum FileDrag {
     }
 
     /// What dropping `sources` into `dest` would do: .move, .copy, or [] (refused).
+    private static var intoCache: (stamp: Int, count: Int, answers: [String: Bool])?
+
     static func operation(_ info: NSDraggingInfo, sources: [String], dest: String) -> NSDragOperation {
         let stamp = pasteboard(info).changeCount
         if stamp != cacheStamp {
@@ -140,12 +155,17 @@ enum FileDrag {
             return []
         }
         ftpDropPayload = nil
-        for s in sources {
-            // Onto itself, or into its own subfolder.
-            if s == dest || Paths.isInside(dest, root: s) { return [] }
+        // alpha.96: worked out once per drag and folder (not for every file at every mouse move)
+        if let c = intoCache, c.stamp == stamp, c.count == sources.count, let r = c.answers[dest] {
+            if !r { return [] }
+        } else {
+            var ok = true
+            for s in sources where s == dest || Paths.isInside(dest, root: s) { ok = false; break }   // onto itself or its own subfolder
+            if ok && sources.allSatisfyCompat({ Paths.parent($0) == dest }) { ok = false }            // already in that folder
+            if intoCache == nil || intoCache!.stamp != stamp || intoCache!.count != sources.count { intoCache = (stamp, sources.count, [:]) }
+            intoCache!.answers[dest] = ok
+            if !ok { return [] }
         }
-        // Already in that folder: nothing to do.
-        if sources.allSatisfyCompat({ Paths.parent($0) == dest }) { return [] }
         let mask = sourceMask(info)
         let flags = NSEvent.modifierFlags.intersection(.deviceIndependentFlagsMask)
         let canMove = mask.contains(.move) || mask.contains(.generic)

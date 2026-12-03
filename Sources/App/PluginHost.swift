@@ -72,7 +72,20 @@ final class PluginStore {
             let p = Paths.join(folder, n)
             if let m = PluginProtocol.readManifest(bundle: p) { out.append(InstalledPlugin(path: p, manifest: m)) }
         }
-        return out.sorted { $0.manifest.name.localizedStandardCompare($1.manifest.name) == .orderedAscending }
+        // alpha.96 (user): in the order the user arranged them (Plugins grid, drag a tile); new ones by name after
+        let order = UserDefaults.standard.stringArray(forKey: "pluginOrder") ?? []
+        func rank(_ p: InstalledPlugin) -> Int { return order.firstIndex(of: p.manifest.id) ?? Int.max }
+        return out.sorted {
+            let a = rank($0), b = rank($1)
+            if a != b { return a < b }
+            return $0.manifest.name.localizedStandardCompare($1.manifest.name) == .orderedAscending
+        }
+    }
+
+    /// alpha.96: the plugins' order (ids), as arranged in the Plugins grid; the Plugins menu follows it.
+    func setOrder(_ ids: [String]) {
+        UserDefaults.standard.set(ids, forKey: "pluginOrder")
+        Log.shared?.info("Plugins arranged: \(ids.count) in the new order")
     }
 
     // MARK: Opening

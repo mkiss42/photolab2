@@ -630,6 +630,7 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
         list.onRootsChanged = { [weak self] in self?.refreshGrid() }
         list.onOpen = { [weak self] e in self?.openClicked(e) }
         list.onFolderGone = { [weak self] p in self?.folderGone(p) }
+        list.onFolderRenamed = { [weak self] old, new in self?.followRename(from: old, to: new) }
         search.onSearch = { [weak self] in self?.startSearch() }
         search.onStop = { [weak self] in self?.stopSearch() }
         search.onClear = { [weak self] in self?.endSearchUI() }
@@ -655,6 +656,11 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
     private func observe() {
         let nc = NotificationCenter.default
         // alpha.81: metadata written by any pane: other tabs' kept stars and details for those files go.
+        // alpha.96 (user): a folder renamed in another pane or window - this pane stays in it, under its new name
+        observers.append(nc.addObserver(forName: .photoLabPathRenamed, object: nil, queue: .main) { [weak self] n in
+            guard let from = n.userInfo?["from"] as? String, let to = n.userInfo?["to"] as? String else { return }
+            self?.followRename(from: from, to: to)
+        })
         observers.append(nc.addObserver(forName: .photoLabKeptStale, object: nil, queue: .main) { [weak self] n in
             if let files = n.userInfo?["files"] as? [String] { self?.forgetKept(files: files) }
         })
@@ -1179,6 +1185,43 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
         updateTabBar()
     }
 
+
+    /// alpha.96 (user): the folder this pane shows (or one it is inside) was renamed - in another pane or
+    /// window, or in Finder. The pane stays where it is under the new name: same selection, same scroll,
+    /// same open folders; its tabs' Back / Forward follow too. Nothing is navigated away from.
+    func followRename(from old: String, to new: String) {
+        let prefix = old + "/"
+        func moved(_ p: String) -> String? {
+            if p == old { return new }
+            if p.hasPrefix(prefix) { return new + String(p.dropFirst(old.count)) }
+            return nil
+        }
+        for (k, t) in tabs.enumerated() {
+            t.back = t.back.map { moved($0) ?? $0 }
+            t.forward = t.forward.map { moved($0) ?? $0 }
+            guard let np = moved(t.path) else { continue }
+            if k != active || list.resultsMode {
+                t.path = np
+                t.forgetKept()
+                continue
+            }
+            let sel = list.selectedPaths().compactMap { moved($0) }.filter { Paths.parent($0) == np }.map { Paths.lastComponent($0) }
+            rememberScroll()
+            for key in ["L:", "G:"] { if let y = scrollMemory[key + t.path] { scrollMemory[key + np] = y } }
+            list.carryExpansion(from: old, to: new)
+            t.path = np
+            t.forgetKept()
+            restoreScroll(for: np)
+            list.load(np, select: sel, showHidden: Prefs.showHidden)
+            pathBar.setPath(np)
+            csPathField.stringValue = np
+            if isFocused { host?.paneChangedFolder(self) }
+            updateNavButtons()
+            updateTabBar()
+            updateTitle()
+            Log.shared?.info("RENAME the folder shown was renamed; the pane stays in it")
+        }
+    }
 
     private func folderGone(_ p: String) {
         guard p == currentPath else { return }

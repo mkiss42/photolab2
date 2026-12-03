@@ -326,6 +326,13 @@ final class FileTableView: NSOutlineView {
         cancelClickRename()
         FileDrag.photoDrag = nil   // a list drag never brings hidden sidecars along
         super.draggingSession(session, willBeginAt: screenPoint)
+        // alpha.96 (user: a big selection took 5-10 s to start dragging): pictures for the first 12 rows
+        // only; the others go along without one (the drag shows how many), so no row view is made for them.
+        var shown = 0
+        session.enumerateDraggingItems(options: [], for: nil, classes: [NSPasteboardItem.self], searchOptions: [:]) { item, _, _ in
+            shown += 1
+            if shown > 12 { item.imageComponentsProvider = nil }
+        }
         // PhotoLab sets: a set's row drags all its files. Drops inside PhotoLab take them all
         // (FileDrag.paths); other apps get the file list too (the older "file names" form).
         let pb = session.draggingPasteboard

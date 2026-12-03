@@ -26,7 +26,7 @@ final class PluginGridController: NSViewController {
         let height = 16 + 22 + 8 + gridH + 12 + 28 + 14
         let v = NSView(frame: NSRect(x: 0, y: 0, width: width, height: height))
 
-        let title = NSTextField(labelWithString: "Plugins")
+        let title = NSTextField(labelWithString: plugins.count > 1 ? "Plugins   (drag to arrange)" : "Plugins")
         title.font = NSFont.boldSystemFont(ofSize: 13)
         title.frame = NSRect(x: 16, y: height - 16 - 20, width: width - 32, height: 20)
         v.addSubview(title)
@@ -42,7 +42,8 @@ final class PluginGridController: NSViewController {
         let x0 = (width - gridW) / 2
         for (i, p) in plugins.enumerated() {
             let c = i % cols, r = i / cols
-            let b = NSButton(frame: NSRect(x: x0 + CGFloat(c) * tileW, y: gridTop - CGFloat(r + 1) * tileH, width: tileW, height: tileH))
+            let b = PluginTile(frame: NSRect(x: x0 + CGFloat(c) * tileW, y: gridTop - CGFloat(r + 1) * tileH, width: tileW, height: tileH))
+            b.onMoved = { [weak self] from, point in self?.moveTile(from, to: point) }
             let icon = p.icon.copy() as? NSImage ?? p.icon
             icon.size = NSSize(width: 56, height: 56)
             b.image = icon
@@ -76,6 +77,26 @@ final class PluginGridController: NSViewController {
         v.addSubview(remove)
         view = v
         self.plugins = plugins
+        self.gridOrigin = NSPoint(x: x0, y: gridTop)
+        self.cols = cols
+    }
+
+    private var gridOrigin = NSPoint.zero
+    private var cols = 1
+
+    /// alpha.96 (user): a tile dragged to another place: the plugins take that order (grid and menu).
+    private func moveTile(_ from: Int, to p: NSPoint) {
+        guard from < plugins.count else { return }
+        let c = max(0, min(cols - 1, Int((p.x - gridOrigin.x) / tileW)))
+        let r = max(0, Int((gridOrigin.y - p.y) / tileH))
+        let to = max(0, min(plugins.count - 1, r * cols + c))
+        var ids = plugins.map { $0.manifest.id }
+        if to != from {
+            let id = ids.remove(at: from)
+            ids.insert(id, at: to)
+            PluginStore.shared.setOrder(ids)
+        }
+        if let pop = popover { pop.contentViewController = PluginGridController(popover: pop) }   // drawn again in the new order
     }
 
     private var plugins: [InstalledPlugin] = []
@@ -164,6 +185,36 @@ enum PluginsUI {
         let it = NSMenuItem(title: "Plugins", action: nil, keyEquivalent: "")
         it.submenu = m
         return it
+    }
+}
+
+/// alpha.96: a plugin tile that opens on a click and can be dragged to another place in the grid.
+final class PluginTile: NSButton {
+    var onMoved: ((Int, NSPoint) -> Void)?
+
+    override func mouseDown(with event: NSEvent) {
+        guard let win = window, let sup = superview else { super.mouseDown(with: event); return }
+        let start = sup.convert(event.locationInWindow, from: nil)
+        let origin = frame.origin
+        var dragging = false
+        while let e = win.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) {
+            let p = sup.convert(e.locationInWindow, from: nil)
+            if e.type == .leftMouseUp {
+                if dragging {
+                    onMoved?(tag, NSPoint(x: frame.midX, y: frame.midY))
+                } else {
+                    frame.origin = origin
+                    _ = sendAction(action, to: target)
+                }
+                return
+            }
+            if !dragging && hypot(p.x - start.x, p.y - start.y) > 4 {
+                dragging = true
+                sup.addSubview(self, positioned: .above, relativeTo: nil)     // on top of the others
+                alphaValue = 0.75
+            }
+            if dragging { frame.origin = NSPoint(x: origin.x + p.x - start.x, y: origin.y + p.y - start.y) }
+        }
     }
 }
 

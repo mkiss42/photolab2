@@ -148,6 +148,8 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
     var onRowsChanged: (() -> Void)?
     var onOpen: ((FileEntry) -> Void)?
     var onFolderGone: ((String) -> Void)?
+    /// alpha.96: the folder shown was renamed (old path, new path).
+    var onFolderRenamed: ((String, String) -> Void)?
 
     private var token = 0 {
         didSet { currentToken.value = token }
@@ -1023,6 +1025,16 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
         expandingNow.remove(id)
     }
 
+    /// alpha.96 (user: "dragging items into a collapsed folder from another pane expands it - keep it as it
+    /// was"): a folder is never opened by a drag hovering over it. A drop on a closed folder's row still goes
+    /// into it; the folder stays closed (and an open one stays open, see dragStartOpen).
+    func outlineView(_ outlineView: NSOutlineView, shouldExpandItem item: Any) -> Bool {
+        if internalExpansions > 0 { return true }
+        let hovering = Date().timeIntervalSince(lastDropHover) < 0.5 && NSEvent.pressedMouseButtons & 1 != 0
+        if hovering, let n = item as? FileNode, !expandedPaths.contains(n.path) { return false }
+        return true
+    }
+
     func outlineViewItemWillExpand(_ notification: Notification) {
         guard let node = notification.userInfo?["NSObject"] as? FileNode else { return }
         let wasOpen = expandedPaths.contains(node.path)
@@ -1229,12 +1241,16 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
         let myPath = path
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let verdict = FolderWatchCheck.verify(p, watched: identity)
+            let renamedTo = verdict == .gone ? FolderWatchCheck.renamed(p, watched: identity) : nil   // alpha.96
             DispatchQueue.main.async {
                 guard let s = self else { return }
                 Log.shared?.info("WATCH \(event) event for \(p): checked on disk, result \(verdict.name)")
                 if s.path != myPath || s.resultsMode { return }
                 if verdict == .gone {
-                    if p == s.path {
+                    if p == s.path, let to = renamedTo, let follow = s.onFolderRenamed {
+                        Log.shared?.info("WATCH the folder shown was renamed; the pane follows it")
+                        follow(p, to)
+                    } else if p == s.path {
                         s.onFolderGone?(p)
                     } else {
                         s.scheduleReload(Paths.parent(p))

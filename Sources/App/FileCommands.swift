@@ -446,6 +446,9 @@ extension BrowserPane {
             let (newPath, rec) = try App.ops.rename(e.path, to: newName)
             registerUndo(rec)
             list.carryExpansion(from: e.path, to: newPath)
+            if e.kind == .directory {
+                NotificationCenter.default.post(name: .photoLabPathRenamed, object: nil, userInfo: ["from": e.path, "to": newPath])
+            }
             if list.resultsMode {
                 list.updateResult(e.path, to: newPath)
                 if let f = photoFacts[e.path] { photoFacts[newPath] = f }

@@ -324,6 +324,8 @@ final class FRWindow: NSObject, WKScriptMessageHandler, WKUIDelegate, WKNavigati
             return try e.resolve(FR.str(p["job"]), FR.str(p["choice"]))
         case "cancel":
             return e.cancel(FR.str(p["job"]))
+        case "clear_queue":
+            return e.clearQueue()
         case "current":
             return ["job": e.current() ?? NSNull()] as J
         case "history":
@@ -406,6 +408,7 @@ final class FRWindow: NSObject, WKScriptMessageHandler, WKUIDelegate, WKNavigati
             a.addButton(withTitle: "Keep Working")
             a.addButton(withTitle: "Close Anyway")
             if a.runModal() != .alertSecondButtonReturn { return false }
+            _ = engine.clearQueue()
             if let c = engine.current() { _ = engine.cancel(FR.str(c["job"])) }
         }
         if dirty {

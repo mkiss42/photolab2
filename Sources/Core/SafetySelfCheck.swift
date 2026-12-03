@@ -180,6 +180,19 @@ final class SafetySelfCheck {
             check("T-SAFE-3", "rename works and keeps content", false, "\(error)")
         }
 
+        // alpha.96: a folder renamed while a pane shows it is found again under its new name (same folder)
+        _ = files.makeDir(p("shown"))
+        _ = files.makeDir(p("other"))
+        let shownID = FolderIdentity.of(p("shown"))
+        if let _ = try? ops.rename(p("shown"), to: "shown renamed") {
+            let found = FolderWatchCheck.renamed(p("shown"), watched: shownID)
+            let none = FolderWatchCheck.renamed(p("other-gone"), watched: FolderIdentity.of(p("other")).map { FolderIdentity(device: $0.device, inode: $0.inode &+ 99_999_999) })
+            check("T-SAFE-99", "a renamed folder shown in a pane is found under its new name; an unknown one is not",
+                  found == p("shown renamed") && none == nil, "\(String(describing: found))")
+        } else {
+            check("T-SAFE-99", "a renamed folder shown in a pane is found under its new name", false, "rename refused")
+        }
+
         // 4 Rename onto an existing name is refused; both files intact
         do {
             _ = try ops.rename(p("renamed.txt"), to: "b.txt")

@@ -174,6 +174,9 @@ final class FREngine {
     }
     private var jobs: [String: FRJob] = [:]
     private let lock = NSLock()
+    /// PhotoLab alpha.96 (user): drops made while one is being routed wait here and start by themselves,
+    /// one after the other, in the order they were dropped.
+    private var waiting: [(zone: J, paths: [String])] = []
     private var elvis: FRElvisAPI?
 
     init(services: FRServices, settings: J) { self.services = services; _settings = settings }
@@ -185,17 +188,71 @@ final class FREngine {
             throw FRJobError("That drop zone no longer exists.")
         }
         lock.lock()
-        let busy = jobs.values.contains { ["checking", "halted", "uploading"].contains(FR.str($0.snapshot["stage"])) || $0.snapshot.isEmpty }
-        if busy { lock.unlock(); throw FRJobError("A drop is still being handled. Finish or cancel it first.") }
+        let busy = jobs.values.contains { ["checking", "halted", "uploading", "dry_run"].contains(FR.str($0.snapshot["stage"])) || $0.snapshot.isEmpty }
+            || !waiting.isEmpty
+        if busy {
+            waiting.append((zone, paths))
+            let n = waiting.count
+            let cur = jobs.values.max(by: { $0.started < $1.started })
+            lock.unlock()
+            services.log("I-FROUTER-2 a drop is waiting its turn (\(n) waiting)", warn: false)
+            if let c = cur { emit(c) }          // the page shows the waiting drops
+            return ["queued": n, "zone": FR.str(zone["name"]), "files": paths.count] as J
+        }
         let job = FRJob(zone: zone, paths: paths, dryRun: FR.truthy(settings["dry_run"]))
         jobs[job.id] = job
         lock.unlock()
-        let first = job.makeSnapshot()
-        let t = Thread { [weak self] in self?.run(job) }
+        return launch(job)
+    }
+
+    private func launch(_ job: FRJob) -> J {
+        let first = withQueue(job.makeSnapshot())
+        let t = Thread { [weak self] in
+            self?.run(job)
+            self?.startNext()
+        }
         t.name = "FileRouter job"
         t.start()
         return first
     }
+
+    /// The next waiting drop, once the one before has finished (done, cancelled or stopped).
+    private func startNext() {
+        lock.lock()
+        guard !waiting.isEmpty else { lock.unlock(); return }
+        let w = waiting.removeFirst()
+        // the zone as it is now (settings may have been saved meanwhile); gone: that drop is skipped
+        let zone = (settings["zones"] as? [J] ?? []).first(where: { FR.str($0["id"]) == FR.str(w.zone["id"]) })
+        guard let z = zone else {
+            lock.unlock()
+            services.log("W-FROUTER-3 a waiting drop was skipped: its drop zone no longer exists", warn: true)
+            startNext()
+            return
+        }
+        let job = FRJob(zone: z, paths: w.paths, dryRun: FR.truthy(settings["dry_run"]))
+        jobs[job.id] = job
+        lock.unlock()
+        services.log("I-FROUTER-3 the next waiting drop starts", warn: false)
+        _ = launch(job)
+    }
+
+    /// The waiting drops, for the page: [{zone, files}].
+    private func withQueue(_ s: J) -> J {
+        var s = s
+        lock.lock()
+        s["queued"] = waiting.map { ["zone": FR.str($0.zone["name"]), "files": $0.paths.count] as J }
+        lock.unlock()
+        return s
+    }
+
+    func clearQueue() -> J {
+        lock.lock(); let n = waiting.count; waiting.removeAll(); let cur = jobs.values.max(by: { $0.started < $1.started }); lock.unlock()
+        if n > 0 { services.log("I-FROUTER-4 \(n) waiting drop(s) removed", warn: false) }
+        if let c = cur { emit(c) }
+        return ["ok": true, "removed": n] as J
+    }
+
+    var queuedCount: Int { lock.lock(); defer { lock.unlock() }; return waiting.count }
 
     func resolve(_ jobID: String, _ choice: String) throws -> J {
         lock.lock(); let job = jobs[jobID]; lock.unlock()
@@ -219,12 +276,14 @@ final class FREngine {
     func current() -> J? {
         lock.lock(); defer { lock.unlock() }
         guard let j = jobs.values.max(by: { $0.started < $1.started }) else { return nil }
-        return j.snapshot
+        var s = j.snapshot
+        s["queued"] = waiting.map { ["zone": FR.str($0.zone["name"]), "files": $0.paths.count] as J }
+        return s
     }
 
     var busy: Bool {
         guard let c = current() else { return false }
-        return !["done", "error", "cancelled"].contains(FR.str(c["stage"]))
+        return !["done", "error", "cancelled"].contains(FR.str(c["stage"])) || queuedCount > 0
     }
 
     static var historyPath: String { return FR.join(FRConfig.dataDir, "history.jsonl") }
@@ -240,7 +299,7 @@ final class FREngine {
 
     // MARK: Helpers
 
-    private func emit(_ job: FRJob) { services.emit(job.makeSnapshot()) }
+    private func emit(_ job: FRJob) { services.emit(withQueue(job.makeSnapshot())) }
 
     private func say(_ job: FRJob, _ step: String) {
         job.step = step
