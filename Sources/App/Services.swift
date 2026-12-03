@@ -54,6 +54,7 @@ enum App {
         MetaPlan.writeEmbeddedXMP = Prefs.metaEmbeddedXMP
         MetaPlan.writeEmbeddedIPTC = Prefs.metaEmbeddedIPTC
         MetaPlan.inPlace = Prefs.metaInPlace
+        MetaPlan.classNames = Prefs.colorClassNames      // alpha.90: written as xmp:Label, as Photo Mechanic does
         MetaPlan.inPlaceExifToolCheck = Prefs.inPlaceExifToolCheck
         MetaPlan.nativeRead = Prefs.metaNativeRead
         MetaPlan.nativeSidecar = Prefs.metaNativeSidecar

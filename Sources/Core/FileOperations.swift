@@ -1667,7 +1667,9 @@ final class FileOperations {
             var kinds: [(args: [String], temps: [String])] = []
             var besideKinds: [(args: [String], originals: [String])] = []
             for j in jobs where nativeAfter[j.temp] == nil {
-                let a = MetaPlan.writeArgs(j.change, for: j.t)
+                // alpha.90: Photo Mechanic's combined field kept in step where the file has it.
+                let hasPMPrefs = PMPrefs.parse(MetaPlan.values(before[j.t.file]?[PMPrefs.key]).first ?? "") != nil
+                let a = MetaPlan.writeArgs(j.change, for: j.t, pmPrefs: hasPMPrefs)
                 if beside.contains(j.temp) {
                     if let i = besideKinds.index(where: { $0.args == a }) { besideKinds[i].originals.append(j.t.file) } else { besideKinds.append((a, [j.t.file])) }
                 } else if let i = kinds.index(where: { $0.args == a }) { kinds[i].temps.append(j.temp) } else { kinds.append((a, [j.temp])) }

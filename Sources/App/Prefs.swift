@@ -421,10 +421,13 @@ enum Prefs {
         set { d.set(newValue, forKey: Key.photoArrowSteps) }
     }
 
-    /// alpha.90 (user): the classes are called by their colour by default - the same words written as
-    /// xmp:Label. Settings also offers Adobe Bridge's and Photo Mechanic's names (ColorClassNames).
-    static var defaultColorClassNames: [String] { return ColorClassNames.colours }
-    static let defaultColorClassColors = ["#E5413B", "#F08A24", "#F2CB2C", "#55B848", "#3C8CE7", "#9B59D0", "#3EC7C7", "#8E8E93"]
+    /// alpha.90 (user: PhotoLab and Photo Mechanic fully compatible): Photo Mechanic 6's default classes,
+    /// as the lab's Photo Mechanic has them - names (also what is written as xmp:Label) and colours:
+    /// Red, Yellow, Green, Blue, Purple, Cyan, Brown, Trash. Settings offers the other sets (ColorClassNames).
+    static var defaultColorClassNames: [String] { return ColorClassNames.pm6 }
+    static let defaultColorClassColors = ["#E5413B", "#F2CB2C", "#55B848", "#3C8CE7", "#9B59D0", "#3EC7C7", "#9A6B43", "#8E8E93"]
+    /// The colours before alpha.90 (Photo Mechanic Classic's order: red, orange, yellow ... gray).
+    static let oldDefaultColorClassColors = ["#E5413B", "#F08A24", "#F2CB2C", "#55B848", "#3C8CE7", "#9B59D0", "#3EC7C7", "#8E8E93"]
 
     /// Names of classes 1-8, as set in Photo Mechanic's Preferences > General (edit to match yours).
     /// 0.18.15: the Metadata Template (Cmd-I): field values, ticked fields, rating choice, add-keywords box.
@@ -448,6 +451,7 @@ enum Prefs {
         set {
             d.set(newValue, forKey: Key.colorClassNames)
             d.set(true, forKey: "colorClassNamesChosen")
+            MetaPlan.classNames = colorClassNames
             NotificationCenter.default.post(name: .findPrefsChanged, object: nil)
         }
     }
@@ -456,9 +460,15 @@ enum Prefs {
     static var colorClassColors: [String] {
         get {
             let a = d.stringArray(forKey: Key.colorClassColors) ?? []
-            return (0..<8).map { i in i < a.count && Theme.rgb(a[i]) != nil ? a[i] : defaultColorClassColors[i] }
+            // alpha.90: colours saved before as the old defaults (Settings saved all eight) follow the new order.
+            if !d.bool(forKey: "colorClassColorsChosen") && ColorClassNames.sameColours(a, oldDefaultColorClassColors) { return defaultColorClassColors }
+            return (0..<8).map { (i: Int) -> String in i < a.count && Theme.rgb(a[i]) != nil ? a[i] : defaultColorClassColors[i] }
         }
-        set { d.set(newValue, forKey: Key.colorClassColors); NotificationCenter.default.post(name: .findPrefsChanged, object: nil) }
+        set {
+            d.set(newValue, forKey: Key.colorClassColors)
+            d.set(true, forKey: "colorClassColorsChosen")
+            NotificationCenter.default.post(name: .findPrefsChanged, object: nil)
+        }
     }
 
     static func colorClassColor(_ n: Int) -> NSColor? {

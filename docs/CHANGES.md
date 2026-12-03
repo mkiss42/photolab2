@@ -12,14 +12,21 @@
 - Dragging pictures from the contact sheet (or files from the list) onto the Dock's Trash now moves them to
   the Trash, as Cmd-Backspace does (Edit > Undo puts them back). On a share without a Trash you are asked
   about deleting immediately, as before.
-- Colour classes are now called by their colour by default: Red, Orange, Yellow, Green, Blue, Purple,
-  Cyan, Gray (the same words PhotoLab writes as the XMP Label; "Gray" as Finder and Lightroom spell it).
-  Settings > Contact Sheet has a Names menu: Colour names (default), Adobe Bridge (Select, Second,
-  Approved, Review, To Do for red, yellow, green, blue, purple; Bridge has no orange, cyan or gray, so
-  those keep their colour's name) or Photo Mechanic (Winner, Winner alt, Superior ...). Picking one fills
-  the eight names; you can still change any of them ("Your own names"). Names you typed yourself are
-  kept; the old Photo Mechanic defaults, if never changed, now show as the colour names. Only the names
-  PhotoLab shows change: the XMP Label written into files stays the colour word.
+- Colour classes now work exactly as in Photo Mechanic with "Synchronize Color Class with IPTC/XMP Label" on:
+  - The default classes are Photo Mechanic 6's: 1 Red, 2 Yellow, 3 Green, 4 Blue, 5 Purple, 6 Cyan,
+    7 Brown, 8 Trash (names and colours). Before, PhotoLab's class 2 showed as orange and 7 as cyan.
+  - The XMP Label written is the class's name, as Photo Mechanic writes it (before: a fixed colour word).
+    So PhotoLab's eight names must be exactly Photo Mechanic's. Settings > Contact Sheet has a Names menu
+    with Photo Mechanic's snapshots: Photo Mechanic 6 default, Photo Mechanic Classic (Winner, Winner alt
+    ...), Adobe Bridge (Select, Second, Approved, Review, To Do on classes 1-5). Picking one fills the
+    eight names; change any of them and the menu says "Your own names".
+  - A picture with only a Label (from Lightroom, Bridge, or Photo Mechanic with no class number) shows
+    the class whose name it is, as Photo Mechanic does.
+  - Pictures Photo Mechanic has marked carry its combined "Prefs" field (tag, class, rating, frame).
+    Photo Mechanic can show what that field says, so when PhotoLab changes the class or rating it now
+    changes them there too (tag and frame kept). PhotoLab never adds the field to a picture without it.
+  - Names you typed yourself are kept. PhotoLab's old untouched defaults (Winner ... / red, orange ...)
+    become Photo Mechanic 6's.
 - FTP: an address without a port uses port 21, also when it ends in ":" (ftp://192.168.1.20:/Jobs).
 - Add Plugin: closing the chooser window with its close button no longer crashes PhotoLab (the same fix
   applies to every PhotoLab choose window).
@@ -37,9 +44,10 @@ Test checklist (5 minutes):
 [ ] 3  With Lockdown on, run an auto ingest of a card: it copies as usual.
 [ ] 4  Contact sheet: drag two pictures onto the Dock's Trash - they leave the sheet and are in the Trash;
        Edit > Undo brings them back.
-[ ] 5  Settings > Contact Sheet: colour class names read Red ... Cyan, Gray (unless you had your own).
-       Names menu > Adobe Bridge: the fields read Select, Orange, Second ...; Cmd-1 on a picture shows
-       "Select". Change one name: the menu says "Your own names".
+[ ] 5  Settings > Contact Sheet: Names reads "Photo Mechanic 6 default" (Red, Yellow, ... Brown, Trash);
+       the colours match Photo Mechanic's. Mark a RAW 3 (Green) in PhotoLab, open it in Photo Mechanic:
+       Green. Mark one 5 in Photo Mechanic: PhotoLab shows Purple. Change a picture PM marked to 2 in
+       PhotoLab: Photo Mechanic shows Yellow (not its old class).
 [ ] 6  Add a server ftp://<an FTP server> with no port: it connects. Plugins > Add Plugin, then the red
        close button: no crash. Right-click a folder in the list > Open in Contact Sheet: a new tab.
        Open Comm, click a browser window: it comes in front of Comm.
