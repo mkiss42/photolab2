@@ -36,6 +36,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     private let startPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     private let startPathLabel = NSTextField(labelWithString: "")
     private let hiddenCheck = NSButton(checkboxWithTitle: "Show hidden files", target: nil, action: nil)
+    /// alpha.90: Settings > Lockdown, one box per kind of file change (LockdownOp.all order).
+    private let lockdownChecks: [NSButton] = LockdownOp.all.map { NSButton(checkboxWithTitle: "No " + $0.title, target: nil, action: nil) }
     private let foldersCheck = NSButton(checkboxWithTitle: "Keep folders on top when sorting by name or kind", target: nil, action: nil)
     // alpha.78 (user): folder sizes in lists, by kind of place (counted in the background after the list appears)
     private let sizesCheck = NSButton(checkboxWithTitle: "Calculate sizes for local folders (this Mac's startup disk)", target: nil, action: nil)
@@ -115,6 +117,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         networkTab.label = "Network"
         networkTab.view = scrollWrap(networkSettings.view)
         tabs.addTabViewItem(networkTab)
+        let lockdownTab = NSTabViewItem(identifier: "lockdown")
+        lockdownTab.label = "Lockdown"
+        lockdownTab.view = scrollWrap(buildLockdown())
+        tabs.addTabViewItem(lockdownTab)
         let advancedTab = NSTabViewItem(identifier: "advanced")
         advancedTab.label = "Advanced"
         advancedTab.view = scrollWrap(advancedSettings.view)
@@ -236,6 +242,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         working = ThemeManager.shared.theme
         refreshAppearance()
         refreshGeneral()
+        refreshLockdown()
         indexSettings.refresh()
         storageSettings.refresh()
         networkSettings.refresh()
@@ -371,12 +378,20 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     private let inPlaceCheck = NSButton(checkboxWithTitle: "Faster: change only the metadata part of the file, in place, when possible", target: nil, action: nil)
     private let stepCheck = NSButton(checkboxWithTitle: "Arrow keys step through thumbnails in whole rows, without animation", target: nil, action: nil)
     private var classWells: [NSColorWell] = []
+    /// alpha.90: which set of names the eight classes use (ColorClassNames.presets, then "Your own names").
+    private let classNamesPopup = NSPopUpButton(frame: .zero, pullsDown: false)
 
     private func buildPhotography() -> NSView {
         let v = NSView(frame: NSRect(x: 0, y: 0, width: 700, height: 2500))
-        let intro = NSTextField(wrappingLabelWithString: "Colour classes are written into Photo Mechanic's own field (in the picture, or in the .xmp sidecar for RAW files), so Photo Mechanic shows them. Set the names and colours to match Photo Mechanic > Preferences > General; only the number is written, so names and colours here are just how PhotoLab shows them.\n\nKeys in Contact Sheet (thumbnails selected), as set in Settings > Keys: Cmd-1 to Cmd-8 set a colour class, Cmd-0 removes it; Ctrl-1 to Ctrl-5 (or 1 to 5) set stars, Ctrl-0 (or 0) removes them. With Cmd for colour classes, Cmd-1/2 don't switch views in Contact Sheet: use the view buttons.")
+        let intro = NSTextField(wrappingLabelWithString: "Colour classes are written into Photo Mechanic's own field (in the picture, or in the .xmp sidecar for RAW files), so Photo Mechanic shows them. Set the names to exactly those in Photo Mechanic > Preferences > General (Names menu: the same sets as Photo Mechanic's snapshot button): as Photo Mechanic does with \u{201C}Synchronize Color Class with IPTC/XMP Label\u{201D} on, PhotoLab writes the class's name as the XMP Label, and a picture with only a Label (from Lightroom or Bridge) shows the class with that name. Where a file has Photo Mechanic's combined Prefs field, its class and rating are kept in step. The colours are only how PhotoLab shows the classes.\n\nKeys in Contact Sheet (thumbnails selected), as set in Settings > Keys: Cmd-1 to Cmd-8 set a colour class, Cmd-0 removes it; Ctrl-1 to Ctrl-5 (or 1 to 5) set stars, Ctrl-0 (or 0) removes them. With Cmd for colour classes, Cmd-1/2 don't switch views in Contact Sheet: use the view buttons.")
         intro.textColor = NSColor.secondaryLabelColor
         var rows: [NSView] = [intro]
+        classNamesPopup.addItems(withTitles: ColorClassNames.presets.map { $0.title } + ["Your own names"])
+        classNamesPopup.lastItem?.isEnabled = false        // shown, not picked: type a name to get it
+        classNamesPopup.autoenablesItems = false
+        classNamesPopup.target = self
+        classNamesPopup.action = #selector(classNamesPicked(_:))
+        rows.append(row([NSTextField(labelWithString: "Names:"), classNamesPopup]))
         let names = Prefs.colorClassNames, colors = Prefs.colorClassColors
         for i in 0..<8 {
             let num = NSTextField(labelWithString: "\(i + 1)")
@@ -398,6 +413,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
             classFields.append(field)
             rows.append(row([num, well, field]))
         }
+        showClassNamesPreset(names)
         let reset = NSButton(title: "Default Names and Colours", target: self, action: #selector(resetClasses(_:)))
         rows.append(reset)
         stepCheck.state = Prefs.photoArrowSteps ? .on : .off
@@ -625,6 +641,21 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     @objc private func classChanged(_ sender: Any?) {
         Prefs.colorClassNames = classFields.map { $0.stringValue.trimmingCharacters(in: .whitespaces) }
         Prefs.colorClassColors = classWells.map { ThemeManager.hex(of: $0.color) }
+        showClassNamesPreset(Prefs.colorClassNames)
+    }
+
+    /// alpha.90: a set of names picked from the menu fills the eight fields (each can still be changed).
+    @objc private func classNamesPicked(_ sender: NSPopUpButton) {
+        let i = sender.indexOfSelectedItem
+        guard i >= 0 && i < ColorClassNames.presets.count else { return }
+        let names = ColorClassNames.presets[i].names
+        for (k, f) in classFields.enumerated() where k < names.count { f.stringValue = names[k] }
+        Prefs.colorClassNames = names
+        App.log.info("Colour class names: \(ColorClassNames.presets[i].title)")
+    }
+
+    private func showClassNamesPreset(_ names: [String]) {
+        classNamesPopup.selectItem(at: ColorClassNames.preset(of: names) ?? ColorClassNames.presets.count)
     }
 
     @objc private func placesChanged(_ sender: NSButton) {
@@ -745,6 +776,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
             classFields[i].stringValue = Prefs.defaultColorClassNames[i]
             classWells[i].color = ThemeManager.color(Prefs.defaultColorClassColors[i])
         }
+        showClassNamesPreset(Prefs.defaultColorClassNames)
     }
 
     // MARK: General
@@ -943,6 +975,63 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
 
     func showSidebarTab() {
         tabs.selectTabViewItem(withIdentifier: "sidebar")
+    }
+
+    // MARK: Lockdown (alpha.90)
+
+    private func buildLockdown() -> NSView {
+        let v = NSView(frame: NSRect(x: 0, y: 0, width: 580, height: 360))
+        let what: [LockdownOp: String] = [
+            .delete: "Move to Trash, Delete Immediately, dragging to the Trash, deleting on an FTP server.",
+            .copy: "Paste, Copy To, Duplicate, the Copy Queue, copying by drag and drop, FTP upload and download.",
+            .move: "Move To, Move Here, New Folder with Selection, moving by drag and drop, moving on an FTP server.",
+            .rename: "Renaming in place, Batch Rename, Find & Replace names, renaming on an FTP server.",
+        ]
+        var views: [NSView] = []
+        let intro = NSTextField(wrappingLabelWithString: "Turn off kinds of file change on this Mac - for a Mac with one job, so nothing is changed by accident. Example: the ingest Mac at an event gets No Delete, No Move and No Rename; ingest and card handling still work.")
+        intro.widthAnchor.constraint(equalToConstant: 520).isActive = true
+        views.append(intro)
+        for (i, op) in LockdownOp.all.enumerated() {
+            let c = lockdownChecks[i]
+            c.target = self
+            c.action = #selector(lockdownChanged(_:))
+            let d = NSTextField(wrappingLabelWithString: what[op] ?? "")
+            d.textColor = NSColor.secondaryLabelColor
+            d.font = NSFont.systemFont(ofSize: 11)
+            d.widthAnchor.constraint(equalToConstant: 500).isActive = true
+            let pair = NSStackView(views: [c, d])
+            pair.orientation = .vertical
+            pair.alignment = .leading
+            pair.spacing = 2
+            views.append(pair)
+        }
+        let note = NSTextField(wrappingLabelWithString: "A safety catch, not a lock: anyone can untick a box here. Ingest (its copies, and erasing a card after a checked ingest when you chose that), metadata, colour classes, ratings and Finder tags are never blocked. Dragging to other apps offers only what is allowed. Plugins are told no when they ask for a blocked change. Each Mac keeps its own setting.")
+        note.textColor = NSColor.secondaryLabelColor
+        note.widthAnchor.constraint(equalToConstant: 520).isActive = true
+        views.append(note)
+        let stack = NSStackView(views: views)
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 14
+        v.addSubview(stack)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: v.topAnchor, constant: 24),
+            stack.leadingAnchor.constraint(equalTo: v.leadingAnchor, constant: 24),
+            stack.trailingAnchor.constraint(lessThanOrEqualTo: v.trailingAnchor, constant: -24),
+        ])
+        return v
+    }
+
+    private func refreshLockdown() {
+        let rules = Prefs.lockdown
+        for (i, op) in LockdownOp.all.enumerated() { lockdownChecks[i].state = rules.blocks(op) ? .on : .off }
+    }
+
+    @objc private func lockdownChanged(_ sender: NSButton) {
+        var blocked = Set<LockdownOp>()
+        for (i, op) in LockdownOp.all.enumerated() where lockdownChecks[i].state == .on { blocked.insert(op) }
+        Prefs.lockdown = LockdownRules(blocked)
     }
 
     private func buildSidebar() -> NSView {

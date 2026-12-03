@@ -411,7 +411,7 @@ final class FastPreview: NSObject, NSWindowDelegate {
         guard let f = owner?.factsProvider?(path) else { return "" }
         var parts: [String] = []
         if let r = f.rating, r != 0 { parts.append(r < 0 ? "Rejected" : String(repeating: "\u{2605}", count: min(5, r))) }
-        if let cc = f.colorClass, cc >= 1, cc <= 8 { parts.append("\u{25A0} " + Prefs.colorClassNames[cc - 1]) }
+        if let cc = f.shownColorClass, cc >= 1, cc <= 8 { parts.append("\u{25A0} " + Prefs.colorClassNames[cc - 1]) }
         return parts.joined(separator: " ")
     }
 

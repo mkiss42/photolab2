@@ -276,7 +276,8 @@ extension BrowserPane {
     @objc func openInContactSheetRecursive(_ sender: Any?) {
         guard let d = NSApp.delegate as? AppDelegate else { return }
         let folders = (isFTP ? [] : list.selectedRowEntries()).filter { isPlainFolder($0) }
-        for (i, f) in folders.enumerated() { d.openContactSheet(f.path, newTab: i > 0, recursive: true) }
+        // alpha.90 (user): each folder in a new tab - never in place of the tab that is showing.
+        for f in folders { d.openContactSheet(f.path, newTab: true, recursive: true) }
     }
 
     /// alpha.88: folders in the front combo window (each in a tab); a file: its folder, file selected.
@@ -297,7 +298,7 @@ extension BrowserPane {
         let rows = isFTP ? [] : list.selectedRowEntries()
         let folders = rows.filter { isPlainFolder($0) }
         if !folders.isEmpty {
-            for (i, f) in folders.enumerated() { d.openContactSheet(f.path, newTab: i > 0) }
+            for f in folders { d.openContactSheet(f.path, newTab: true) }   // alpha.90 (user): never in place
             return
         }
         if let f = rows.first { d.openContactSheet(Paths.parent(f.path), select: [f.name], newTab: true) }
@@ -368,6 +369,7 @@ extension BrowserPane {
     // MARK: Rename
 
     @objc func renameSelected(_ sender: Any?) {
+        if Lockdown.refuses(.rename) { return }
         if let b = ftpBrowser { b.renameSelected(nil); return }
         // PhotoLab: one set row is one item to rename (in place; all its files follow the new name).
         let rows = isFTP ? [] : list.selectedRowEntries()
@@ -390,6 +392,7 @@ extension BrowserPane {
 
     /// The old dialog, used only when the item isn't on screen.
     func renameWithDialog(_ e: FileEntry) {
+        if Lockdown.refuses(.rename) { return }
         var proposed = e.name
         while true {
             guard let newName = promptName(title: "Rename \"\(e.name)\"", info: "Enter a new name.", initial: proposed, button: "Rename") else { return }
@@ -402,6 +405,7 @@ extension BrowserPane {
     /// or the typed name when the user should keep editing it.
     func applyRename(_ e: FileEntry, to newName: String) -> String? {
         if newName == e.name || newName.isEmpty { return nil }
+        if Lockdown.refuses(.rename) { return nil }
         if let why = FileOperations.nameProblem(newName) {
             showMessage("That name can't be used", "\"\(newName)\": \(why).")
             return newName
@@ -523,6 +527,7 @@ extension BrowserPane {
     @objc func newFolderWithSelection(_ sender: Any?) {
         let sel = selection
         if sel.isEmpty { NSSound.beep(); return }
+        if Lockdown.refuses(.move) { return }
         let dir = Paths.parent(sel[0].path)
         if sel.contains(where: { Paths.parent($0.path) != dir }) {
             showMessage("Items are in different folders", "New Folder with Selection needs items from one folder.")
@@ -544,22 +549,37 @@ extension BrowserPane {
     // MARK: Trash
 
     @objc func trashSelected(_ sender: Any?) {
-        // FTP pane: delete on the server (files only, asks first) - never the local list behind it.
-        if let b = ftpBrowser { b.deleteSelected(nil); return }
         if let tv = editingText {
             tv.deleteToBeginningOfLine(nil)
             return
         }
+        if Lockdown.refuses(.delete) { return }
+        // FTP pane: delete on the server (files only, asks first) - never the local list behind it.
+        if let b = ftpBrowser { b.deleteSelected(nil); return }
         let sel = selection
         if sel.isEmpty { NSSound.beep(); return }
-        let r = App.ops.trash(withHiddenTwins(sel.map { $0.path }))
+        trashPaths(withHiddenTwins(sel.map { $0.path }), selected: sel.count)
+    }
+
+    /// alpha.90: files dragged from this pane onto the Dock's Trash. Hidden JPEG twins go along, as with
+    /// Cmd-Backspace; the list is read again afterwards.
+    func trashDragged(_ paths: [String]) {
+        if isFTP || paths.contains(where: { ArchiveCatalog.isArchive($0) }) { return }
+        trashPaths(withHiddenTwins(paths), selected: paths.count)
+    }
+
+    /// Move to the Trash (the menu, Cmd-Backspace, a drag to the Dock's Trash). Items that can't go to the
+    /// Trash are offered Delete Immediately, as in Finder.
+    func trashPaths(_ paths: [String], selected: Int) {
+        if Lockdown.refuses(.delete) { return }
+        let r = App.ops.trash(paths)
         if let u = r.undo { registerUndo(u) }
         if list.resultsMode {
             showMessage("Moved \(r.done.count) item\(r.done.count == 1 ? "" : "s") to the Trash", "Search results are not updated automatically; run the search again to refresh them.", style: .informational)
         } else {
             refreshList(select: [])
         }
-        App.log.info("Trashed \(r.done.count) of \(sel.count) selected")
+        App.log.info("Trashed \(r.done.count) of \(selected) selected")
         // 0.18.4: like Finder - items that can't go to the Trash (a shared volume usually has none) can be
         // deleted immediately, after you confirm.
         let noTrash = r.failed.filter { if case .trashUnavailable = $0.error { return true }; return false }.map { $0.path }
@@ -571,6 +591,7 @@ extension BrowserPane {
 
     /// File > Delete Immediately... (Option-Cmd-Backspace), as in Finder.
     @objc func deleteImmediatelySelected(_ sender: Any?) {
+        if Lockdown.refuses(.delete) { return }
         if let b = ftpBrowser { b.deleteSelected(nil); return }
         let sel = selection
         if sel.isEmpty { NSSound.beep(); return }
@@ -588,6 +609,7 @@ extension BrowserPane {
 
     /// Asks first (names the items), then deletes them permanently. No Undo.
     func deleteImmediately(_ paths: [String], becauseNoTrash: Bool) {
+        if Lockdown.refuses(.delete) { return }
         let refused = paths.compactMap { p in FileOperations.deleteRefusal(p).map { (p, $0) } }
         if !refused.isEmpty {
             showMessage("Not deleted", refused.prefix(6).map { "\u{2022} \(Paths.lastComponent($0.0)): it is \($0.1)" }.joined(separator: "\n")
@@ -634,6 +656,7 @@ extension BrowserPane {
     @objc func duplicateSelected(_ sender: Any?) {
         let sel = selection
         if sel.isEmpty { NSSound.beep(); return }
+        if Lockdown.refuses(.copy) { return }
         let jobs = sel.map { e -> (String, String, String) in
             let ext = Paths.fileExtension(e.name)
             let base = Paths.baseName(e.name)
@@ -780,6 +803,7 @@ extension BrowserPane {
     private func chooseDestination(move: Bool) {
         let sel = selection
         if sel.isEmpty { NSSound.beep(); return }
+        if Lockdown.refuses(move: move) { return }
         guard let dest = FolderChooser.choose(title: move ? "Move To" : "Copy To", prompt: move ? "Move Here" : "Copy Here", start: currentPath,
                                               message: "\(move ? "Move" : "Copy") \(sel.count) item\(sel.count == 1 ? "" : "s") to:") else { return }
         transfer(sel.map { $0.path }, into: dest, move: move, withSidecars: viewMode == "photo")
@@ -789,6 +813,7 @@ extension BrowserPane {
     /// `withSidecars`: Photography mode - the XMP sidecars of the pictures go along (Sidecars.companions).
     func transfer(_ picked: [String], into dest: String, move: Bool, withSidecars: Bool = false,
                   then: ((BatchReport) -> Void)? = nil) {
+        if Lockdown.refuses(move: move) { return }
         var sources = picked
         var sidecarNotes: [String] = []
         // alpha.30: how long each step before the move takes (ASCII, no names) - a slow drop shows where.

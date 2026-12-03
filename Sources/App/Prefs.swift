@@ -421,8 +421,13 @@ enum Prefs {
         set { d.set(newValue, forKey: Key.photoArrowSteps) }
     }
 
-    static let defaultColorClassNames = ["Winner", "Winner alt", "Superior", "Superior alt", "Typical", "Typical alt", "Extras", "Trash"]
-    static let defaultColorClassColors = ["#E5413B", "#F08A24", "#F2CB2C", "#55B848", "#3C8CE7", "#9B59D0", "#3EC7C7", "#8E8E93"]
+    /// alpha.90 (user: PhotoLab and Photo Mechanic fully compatible): Photo Mechanic 6's default classes,
+    /// as the lab's Photo Mechanic has them - names (also what is written as xmp:Label) and colours:
+    /// Red, Yellow, Green, Blue, Purple, Cyan, Brown, Trash. Settings offers the other sets (ColorClassNames).
+    static var defaultColorClassNames: [String] { return ColorClassNames.pm6 }
+    static let defaultColorClassColors = ["#E5413B", "#F2CB2C", "#55B848", "#3C8CE7", "#9B59D0", "#3EC7C7", "#9A6B43", "#8E8E93"]
+    /// The colours before alpha.90 (Photo Mechanic Classic's order: red, orange, yellow ... gray).
+    static let oldDefaultColorClassColors = ["#E5413B", "#F08A24", "#F2CB2C", "#55B848", "#3C8CE7", "#9B59D0", "#3EC7C7", "#8E8E93"]
 
     /// Names of classes 1-8, as set in Photo Mechanic's Preferences > General (edit to match yours).
     /// 0.18.15: the Metadata Template (Cmd-I): field values, ticked fields, rating choice, add-keywords box.
@@ -441,18 +446,29 @@ enum Prefs {
     static var colorClassNames: [String] {
         get {
             let a = d.stringArray(forKey: Key.colorClassNames) ?? []
-            return (0..<8).map { i in i < a.count && !a[i].isEmpty ? a[i] : defaultColorClassNames[i] }
+            return ColorClassNames.resolved(saved: a, chosen: d.bool(forKey: "colorClassNamesChosen"))
         }
-        set { d.set(newValue, forKey: Key.colorClassNames); NotificationCenter.default.post(name: .findPrefsChanged, object: nil) }
+        set {
+            d.set(newValue, forKey: Key.colorClassNames)
+            d.set(true, forKey: "colorClassNamesChosen")
+            MetaPlan.classNames = colorClassNames
+            NotificationCenter.default.post(name: .findPrefsChanged, object: nil)
+        }
     }
 
     /// Colours of classes 1-8 (hex), shown on the thumbnails.
     static var colorClassColors: [String] {
         get {
             let a = d.stringArray(forKey: Key.colorClassColors) ?? []
-            return (0..<8).map { i in i < a.count && Theme.rgb(a[i]) != nil ? a[i] : defaultColorClassColors[i] }
+            // alpha.90: colours saved before as the old defaults (Settings saved all eight) follow the new order.
+            if !d.bool(forKey: "colorClassColorsChosen") && ColorClassNames.sameColours(a, oldDefaultColorClassColors) { return defaultColorClassColors }
+            return (0..<8).map { (i: Int) -> String in i < a.count && Theme.rgb(a[i]) != nil ? a[i] : defaultColorClassColors[i] }
         }
-        set { d.set(newValue, forKey: Key.colorClassColors); NotificationCenter.default.post(name: .findPrefsChanged, object: nil) }
+        set {
+            d.set(newValue, forKey: Key.colorClassColors)
+            d.set(true, forKey: "colorClassColorsChosen")
+            NotificationCenter.default.post(name: .findPrefsChanged, object: nil)
+        }
     }
 
     static func colorClassColor(_ n: Int) -> NSColor? {
@@ -612,5 +628,57 @@ enum Prefs {
         var e: Int32 = 0
         if let info = Sys.statInfo(p, &e), info.isDirectory { return p }
         return home
+    }
+}
+
+// MARK: - Lockdown (alpha.90)
+
+extension Prefs {
+    /// Settings > Lockdown: the kinds of file change refused on this Mac (Core/Lockdown.swift).
+    static var lockdown: LockdownRules {
+        get { return LockdownRules(saved: d.stringArray(forKey: "lockdown") ?? []) }
+        set {
+            d.set(newValue.saved, forKey: "lockdown")
+            App.log.info(newValue.reportLine)
+            NotificationCenter.default.post(name: .findPrefsChanged, object: nil)
+        }
+    }
+}
+
+/// The one check before a file change the user asked for. Returns true (and says so, on the main thread)
+/// when Lockdown refuses it: the caller then stops, nothing changed.
+enum Lockdown {
+    @discardableResult
+    static func refuses(_ op: LockdownOp, quiet: Bool = false) -> Bool {
+        guard Prefs.lockdown.blocks(op) else { return false }
+        App.log.info("LOCKDOWN refused a \(op.rawValue)")
+        if quiet { return true }
+        let show = {
+            let m = LockdownRules.refusal(op)
+            let a = ThemedAlert()
+            a.messageText = m.title
+            a.informativeText = m.text
+            a.runModal()
+        }
+        if Thread.isMainThread { show() } else { DispatchQueue.main.async(execute: show) }
+        return true
+    }
+
+    static func refuses(move: Bool) -> Bool { return refuses(move ? .move : .copy) }
+
+    /// What a drag out of PhotoLab offers other apps under the current Lockdown (`trash`: the Dock's
+    /// Trash may take it, when the drag's end is handled).
+    static func dragMask(trash: Bool) -> NSDragOperation {
+        var m: NSDragOperation = []
+        for w in Prefs.lockdown.dragMask(base: ["copy", "move", "generic"], trash: trash) {
+            switch w {
+            case "copy": m.insert(.copy)
+            case "move": m.insert(.move)
+            case "generic": m.insert(.generic)
+            case "delete": m.insert(.delete)
+            default: break
+            }
+        }
+        return m
     }
 }

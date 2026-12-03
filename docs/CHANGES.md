@@ -1,5 +1,59 @@
 # Changes
 
+## 1.0.0-alpha.92 — Lockdown; drag to the Trash; colour classes as Photo Mechanic; small fixes
+
+(Built on the alpha90-lockdown-fixes branch - the code says alpha.90 - and released after alpha.91.)
+
+- New: Settings > Lockdown. Tick No Delete, No Copy, No Move or No Rename and PhotoLab refuses that kind of
+  file change on this Mac - menus, keys, drag and drop, the FTP pane, the PhotoLab Desktop, Batch Rename,
+  Find & Replace, the Copy Queue, and plugins asking for it. You get "<Op> is turned off on this Mac ...
+  Nothing was changed." It is a safety catch for a role, not a lock (anyone can untick it). Ingest and card
+  handling, metadata, ratings, colour classes and Finder tags are never blocked. Drags out to Finder or
+  other apps only offer what is allowed (with No Copy and No Move both ticked, files can't be dragged out).
+  Each Mac keeps its own setting; Help > Short Report has a LOCKDOWN line.
+- Dragging pictures from the contact sheet (or files from the list) onto the Dock's Trash now moves them to
+  the Trash, as Cmd-Backspace does (Edit > Undo puts them back). On a share without a Trash you are asked
+  about deleting immediately, as before.
+- Colour classes now work exactly as in Photo Mechanic with "Synchronize Color Class with IPTC/XMP Label" on:
+  - The default classes are Photo Mechanic 6's: 1 Red, 2 Yellow, 3 Green, 4 Blue, 5 Purple, 6 Cyan,
+    7 Brown, 8 Trash (names and colours). Before, PhotoLab's class 2 showed as orange and 7 as cyan.
+  - The XMP Label written is the class's name, as Photo Mechanic writes it (before: a fixed colour word).
+    So PhotoLab's eight names must be exactly Photo Mechanic's. Settings > Contact Sheet has a Names menu
+    with Photo Mechanic's snapshots: Photo Mechanic 6 default, Photo Mechanic Classic (Winner, Winner alt
+    ...), Adobe Bridge (Select, Second, Approved, Review, To Do on classes 1-5). Picking one fills the
+    eight names; change any of them and the menu says "Your own names".
+  - A picture with only a Label (from Lightroom, Bridge, or Photo Mechanic with no class number) shows
+    the class whose name it is, as Photo Mechanic does.
+  - Pictures Photo Mechanic has marked carry its combined "Prefs" field (tag, class, rating, frame).
+    Photo Mechanic can show what that field says, so when PhotoLab changes the class or rating it now
+    changes them there too (tag and frame kept). PhotoLab never adds the field to a picture without it.
+  - Names you typed yourself are kept. PhotoLab's old untouched defaults (Winner ... / red, orange ...)
+    become Photo Mechanic 6's.
+- FTP: an address without a port uses port 21, also when it ends in ":" (ftp://192.168.1.20:/Jobs).
+- Add Plugin: closing the chooser window with its close button no longer crashes PhotoLab (the same fix
+  applies to every PhotoLab choose window).
+- Right-click a folder > Open in Contact Sheet (and ... with All Subfolders) always opens a new tab; it no
+  longer replaces the tab that is showing. A folder already open in a tab goes to that tab.
+- The Comm window is an ordinary window: other windows can go in front of it. The toast for a new message
+  still stays on top.
+
+Test checklist (5 minutes):
+[ ] 1  Settings > Lockdown: tick No Delete and No Rename. Cmd-Backspace, a drag to the Dock's Trash and
+       renaming a file each say "... is turned off on this Mac"; nothing changes. Copy/paste still works.
+       Untick: all work again.
+[ ] 2  Tick No Move: dragging a picture onto a folder in the same share is refused; dragging it to a Finder
+       window on the same volume does nothing. Short Report shows "LOCKDOWN move".
+[ ] 3  With Lockdown on, run an auto ingest of a card: it copies as usual.
+[ ] 4  Contact sheet: drag two pictures onto the Dock's Trash - they leave the sheet and are in the Trash;
+       Edit > Undo brings them back.
+[ ] 5  Settings > Contact Sheet: Names reads "Photo Mechanic 6 default" (Red, Yellow, ... Brown, Trash);
+       the colours match Photo Mechanic's. Mark a RAW 3 (Green) in PhotoLab, open it in Photo Mechanic:
+       Green. Mark one 5 in Photo Mechanic: PhotoLab shows Purple. Change a picture PM marked to 2 in
+       PhotoLab: Photo Mechanic shows Yellow (not its old class).
+[ ] 6  Add a server ftp://<an FTP server> with no port: it connects. Plugins > Add Plugin, then the red
+       close button: no crash. Right-click a folder in the list > Open in Contact Sheet: a new tab.
+       Open Comm, click a browser window: it comes in front of Comm.
+
 ## 1.0.0-alpha.91 — Contact Sheet: Include menu
 
 (alpha.90 is taken by the alpha90-lockdown-fixes branch, not yet in main.)
@@ -18,6 +72,7 @@ Test checklist (3 minutes):
        Photos". Open it: Folders, Photos (NEF, JPG under it), MOV, TXT with counts.
 [ ] 2  Untick JPG: only the RAWs show, Photos shows a dash. Tick MOV: the video shows. Untick Folders.
 [ ] 3  Move to another folder: the same choices apply. Photos and Folders Only: back as before.
+
 
 ## 1.0.0-alpha.89 — watches only where you look; a limit per share; Subfolders views update live
 

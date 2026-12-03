@@ -148,6 +148,62 @@ final class PhotoSelfTest {
                 && p4.stop == ["/c"] && p4.next == t0.addingTimeInterval(21)
                 && p5.stop.isEmpty && p6.stop == ["/b"] && p6.next == nil,
               "\(b1) \(b2) \(b3) \(b4) \(b5) \(b6) live \(wb.live) p1 \(p1.start) \(p1.stop) p4 \(p4.stop) p6 \(p6.stop)")
+        // alpha.90: FTP without a port is port 21; the colour classes are named by their colour; Lockdown.
+        let hp = ["192.168.1.20", "192.168.1.20:", "server.local:2121", "server.local:0", "server.local:x", "[::1]:2121", "[::1]", "::1"]
+            .map { FTPServer.hostPort($0) }
+        let ftpAddr = NetworkAddress.parse("ftp://192.168.1.20:/Jobs")
+        check("T-PHOTO-100", "FTP: no port (or an empty or impossible one) is port 21; the host keeps no stray ':'",
+              hp.map { $0.1 } == [21, 21, 2121, 21, 21, 2121, 21, 21]
+                && hp.map { $0.0 } == ["192.168.1.20", "192.168.1.20", "server.local", "server.local", "server.local", "::1", "::1", "::1"]
+                && FTPServer.normalizedHost("server.local:21") == "server.local" && FTPServer.normalizedHost("server.local:2121") == "server.local:2121"
+                && ftpAddr?.host == "192.168.1.20" && ftpAddr?.subpath == ["Jobs"]
+                && NetworkAddress.parse("ftp://user@server.local:2121")?.host == "server.local:2121",
+              "\(hp) \(String(describing: ftpAddr))")
+        MetaPlan.classNames = ColorClassNames.pm6
+        let pm6 = ["Red", "Yellow", "Green", "Blue", "Purple", "Cyan", "Brown", "Trash"]
+        let pmNames = ["Winner", "Winner alt", "Superior", "Superior alt", "Typical", "Typical alt", "Extras", "Trash"]
+        let mine = ColorClassNames.resolved(saved: ["Keep", "Winner alt", "", "Second"], chosen: false)
+        var lrFacts = PhotoFacts(); lrFacts.label = " cyan "
+        var bothFacts = PhotoFacts(); bothFacts.label = "Cyan"; bothFacts.colorClass = 2
+        var otherFacts = PhotoFacts(); otherFacts.label = "Winner"
+        check("T-PHOTO-101", "colour classes as Photo Mechanic 6's default (names = xmp:Label words, matched back by name); Classic and Bridge sets offered; an untouched old default reads as the new one, a chosen one stays",
+              MetaPlan.classNames == pm6 && MetaPlan.labelName(7) == "Brown" && MetaPlan.labelName(8) == "Trash" && MetaPlan.labelName(0) == nil
+                && MetaPlan.colorClass(forLabel: " blue ") == 4 && MetaPlan.colorClass(forLabel: "Winner") == nil && MetaPlan.colorClass(forLabel: "") == nil
+                && lrFacts.shownColorClass == 6 && bothFacts.shownColorClass == 2 && otherFacts.shownColorClass == nil
+                && ColorClassNames.resolved(saved: pmNames, chosen: false) == pm6
+                && ColorClassNames.resolved(saved: pmNames, chosen: true) == pmNames
+                && ColorClassNames.resolved(saved: [], chosen: true) == pm6
+                && mine == ["Keep", "Winner alt", "Green", "Second", "Purple", "Cyan", "Brown", "Trash"]
+                && ColorClassNames.preset(of: pm6) == 0 && ColorClassNames.preset(of: pmNames) == 1
+                && ColorClassNames.preset(of: ColorClassNames.adobeBridge) == 2 && ColorClassNames.preset(of: mine) == nil
+                && ColorClassNames.adobeBridge[0] == "Select" && ColorClassNames.adobeBridge[4] == "To Do"
+                && ColorClassNames.sameColours(["#E5413B", "#F08A24"], ["#E6403B", "#F08A24"]) && !ColorClassNames.sameColours(["#E5413B"], ["#F2CB2C"]),
+              "\(mine)")
+        var pmc = MetaChange(); pmc.colorClass = 5
+        let pmWith = InPlaceValues(pmc, current: [PMPrefs.key: "1:3:2:000123"]).xmpChanges()
+        let pmWithout = InPlaceValues(pmc, current: [:]).xmpChanges()
+        check("T-PHOTO-103", "Photo Mechanic's Prefs field: class and rating parts changed, tag and frame kept, never added; an unreadable one left alone",
+              PMPrefs.updated("1:3:2:000123", colorClass: 5, rating: nil) == "1:5:2:000123"
+                && PMPrefs.updated("0:0:5:-00001", colorClass: nil, rating: 0) == "0:0:0:-00001"
+                && PMPrefs.updated("0:0:5:-00001", colorClass: 9, rating: 7) == "0:8:5:-00001"
+                && PMPrefs.updated("Tagged:0, ColorClass:1", colorClass: 2, rating: nil) == nil
+                && PMPrefs.updated("1:3:2:000123", colorClass: nil, rating: nil) == nil
+                && pmWith.contains { $0.0.local == "Prefs" && $0.1 == ["1:5:2:000123"] } && !pmWithout.contains { $0.0.local == "Prefs" }
+                && (PMPrefs.exifToolArg(colorClass: 5, rating: nil) ?? "").hasPrefix("-XMP-photomech:Prefs#<${XMP-photomech:Prefs#;"),
+              "\(pmWith.map { "\($0.0.local)=\($0.1)" })")
+        let lk = LockdownRules([.delete, .move])
+        let lkBack = LockdownRules(saved: lk.saved + ["nonsense"])
+        let base = ["copy", "move", "generic"]
+        check("T-PHOTO-102", "Lockdown: blocks only what is ticked, survives saving, drags out offer only what is allowed (Trash only without No Delete)",
+              lk.blocks(.delete) && lk.blocks(move: true) && !lk.blocks(move: false) && !lk.blocks(.rename)
+                && lkBack == lk && lk.saved == ["delete", "move"] && !LockdownRules().isOn && LockdownRules().reportLine == "LOCKDOWN off"
+                && lk.reportLine == "LOCKDOWN delete,move"
+                && LockdownRules().dragMask(base: base, trash: true) == ["copy", "move", "generic", "delete"]
+                && lk.dragMask(base: base, trash: true) == ["copy"]
+                && LockdownRules([.copy]).dragMask(base: base, trash: false) == ["move", "generic"]
+                && LockdownRules([.copy, .move]).dragMask(base: base, trash: true) == ["delete"]
+                && LockdownRules.refusal(.rename).text.contains("Nothing was changed"),
+              "\(lk.saved) \(lk.dragMask(base: base, trash: true))")
         let ownJPEG = ImageMeta.preview(path: jpg, maxPixels: 64, way: .own) != nil
         let ownText = ImageMeta.preview(path: txt, maxPixels: 64, way: .own)
         check("T-PHOTO-93", "thumbnail lanes: pictures/PDF fast, Quick Look types slow, no Quick Look for big Photoshop files or on the fast lane; background order from the screen; failures remembered",
@@ -348,8 +404,8 @@ final class PhotoSelfTest {
         var lc0 = MetaChange()
         lc0.colorClass = 0
         let lv0 = InPlaceValues(lc0, current: [:]).xmpChanges()
-        check("T-PHOTO-45", "colour class 4 writes xmp:Label Green; class 0 removes it",
-              lv.contains { $0.0.local == "Label" && $0.1 == ["Green"] } && lv0.contains { $0.0.local == "Label" && $0.1.isEmpty },
+        check("T-PHOTO-45", "colour class 4 writes its name as xmp:Label (Photo Mechanic 6 default: Blue); class 0 removes it",
+              lv.contains { $0.0.local == "Label" && $0.1 == ["Blue"] } && lv0.contains { $0.0.local == "Label" && $0.1.isEmpty },
               "\(lv.map { "\($0.0.local)=\($0.1)" }) / \(lv0.map { "\($0.0.local)=\($0.1)" })")
 
         // 46 Opening a selection: one request per application (one Camera Raw session for many RAWs)
@@ -577,6 +633,40 @@ final class PhotoSelfTest {
                   "\(back) native=\(String(describing: native))")
             check("T-PHOTO-26", "the picture data is bit-for-bit unchanged after writing metadata",
                   hashBefore != nil && tool.imageHashes([rate])[rate] == hashBefore, safety: true)
+            // alpha.90: a picture Photo Mechanic has marked (its Prefs field) keeps that field in step - by
+            // ExifTool and by PhotoLab's own writer; a picture without one gets none. Label = the class name.
+            let pmj = p("pm.jpg"), plain = p("plain.jpg")
+            // The JPEG with Photo Mechanic's fields already inside (an XMP APP1 segment after SOI), as PM leaves it.
+            var pmData = Data()
+            if let pkt = XMPEditor.edit(nil, [(XMPEditor.pmPrefs, ["1:3:2:000123"]), (XMPEditor.colorClass, ["3"])]), jpeg.count > 2 {
+                let body = Data("http://ns.adobe.com/xap/1.0/".utf8) + Data([0]) + pkt
+                let len = body.count + 2
+                pmData = jpeg.prefix(2) + Data([0xFF, 0xE1, UInt8(len >> 8), UInt8(len & 0xFF)]) + body + jpeg.dropFirst(2)
+            }
+            files.writeData(pmData, to: pmj)
+            files.writeData(jpeg, to: plain)
+            let pmTags = ["-" + PMPrefs.key + "#", "-XMP-xmp:Label", "-XMP-photomech:ColorClass", "-XMP-xmp:Rating"]
+            let setupBack = MetaPlan.values((tool.read(pmTags, files: [pmj])[pmj] ?? [:])[PMPrefs.key])
+            let pmDiag = "setup \(pmData.count) bytes, Prefs read back \(setupBack)"
+            let wasInPlace = MetaPlan.inPlace
+            var pmResults: [String] = []
+            for (k, native) in [(0, false), (1, true)] {
+                MetaPlan.inPlace = native
+                var pc = MetaChange()
+                pc.colorClass = k == 0 ? 5 : 2
+                if k == 1 { pc.rating = 4 }
+                let pr = ops.writeMetadata([pmj] + (k == 0 ? [plain] : []), change: pc)
+                let rb = tool.read(pmTags, files: [pmj, plain])
+                let got = rb[pmj] ?? [:], gotPlain = rb[plain] ?? [:]
+                let want = k == 0 ? "1:5:2:000123" : "1:2:4:000123"
+                let ok = pr.failed.isEmpty && MetaPlan.values(got[PMPrefs.key]).first == want
+                    && MetaPlan.values(got["XMP-xmp:Label"]).first == (k == 0 ? "Purple" : "Yellow")
+                    && (k == 1 || (gotPlain[PMPrefs.key] == nil && MetaPlan.values(gotPlain["XMP-xmp:Label"]).first == "Purple"))
+                pmResults.append("\(native ? "own" : "ExifTool") \(ok ? "ok" : "BAD") prefs=\(MetaPlan.values(got[PMPrefs.key])) label=\(MetaPlan.values(got["XMP-xmp:Label"])) plain=\(MetaPlan.values(gotPlain[PMPrefs.key])) \(pr.summaryLines.joined(separator: " "))")
+            }
+            MetaPlan.inPlace = wasInPlace
+            check("T-PHOTO-104", "a Photo Mechanic picture: class (and rating) also changed in its Prefs field, tag and frame kept, Label = class name - ExifTool and PhotoLab's own writer; none added to a picture without one",
+                  !pmResults.isEmpty && pmResults.allSatisfyCompat { $0.contains(" ok ") }, Ascii.clean(pmDiag + " | " + pmResults.joined(separator: " | ")))
             // alpha.60 (user): a PSD's metadata is written; its picture and other resources are proven unchanged.
             let psd = p("layered.psd"), psb = p("large.psb")
             // alpha.64: EXIF laid out as another program writes it (values before the IFD, padding after) -

@@ -555,7 +555,8 @@ enum MetaPlan {
     }
 
     /// ExifTool arguments for a change (the file names are added by the caller).
-    static func writeArgs(_ c: MetaChange, for t: MetaTarget) -> [String] {
+    /// `pmPrefs`: the file has Photo Mechanic's combined field (photomechanic:Prefs), kept in step.
+    static func writeArgs(_ c: MetaChange, for t: MetaTarget, pmPrefs: Bool = false) -> [String] {
         // 0.18.6: XMP and IPTC as the Settings say (a RAW's IPTC where its type has it - ExifTool skips it where not).
         let (xmp, iptc) = places(for: t)
         // A new sidecar is created from nothing (ExifTool makes a new .xmp); otherwise the copy is
@@ -569,8 +570,12 @@ enum MetaPlan {
         if xmp, let cc = c.colorClass {
             // Photo Mechanic's own field (its XMP namespace), as Photo Mechanic writes it.
             a.append(cc <= 0 ? "-XMP-photomech:ColorClass=" : "-XMP-photomech:ColorClass=\(min(8, cc))")
-            // PhotoLab: ColorClass is the master; xmp:Label follows it (Bridge, Lightroom).
+            // PhotoLab: ColorClass is the master; xmp:Label follows it - the class's name, as Photo
+            // Mechanic writes it with its Label sync on (alpha.90).
             a.append("-XMP-xmp:Label=" + (MetaPlan.labelName(cc) ?? ""))
+        }
+        if xmp && pmPrefs && t.kind != .sidecarNew, let arg = PMPrefs.exifToolArg(colorClass: c.colorClass, rating: c.rating) {
+            a.append(arg)
         }
         if let o = c.orientation, o >= 1 && o <= 8 {
             if xmp { a.append("-XMP-tiff:Orientation#=\(o)") }
@@ -605,7 +610,8 @@ enum MetaPlan {
     static func readTags(for t: MetaTarget) -> [String] {
         var iptc = false
         if case .embedded(let i) = t.kind { iptc = i }
-        var tags = ["-XMP-xmp:Rating", "-XMP-photomech:ColorClass", "-XMP-xmp:Label", "-XMP-tiff:Orientation#", "-EXIF:Orientation#"]
+        var tags = ["-XMP-xmp:Rating", "-XMP-photomech:ColorClass", "-XMP-xmp:Label", "-XMP-tiff:Orientation#", "-EXIF:Orientation#",
+                    "-" + PMPrefs.key + "#"]
         for f in MetaField.all {
             tags.append("-" + f.xmp)
             if iptc, let i = f.iptc { tags.append("-" + i) }
@@ -678,10 +684,26 @@ enum MetaPlan {
         return Int(values(rec["XMP-xmp:Rating"]).first ?? "") ?? 0
     }
 
-    /// PhotoLab: the xmp:Label written with colour class 1-8 (the colours of Photo Mechanic's default
-    /// classes, as Settings shows them); nil for 0 (Label removed).
-    static let labelNames = ["Red", "Orange", "Yellow", "Green", "Blue", "Purple", "Cyan", "Gray"]
-    static func labelName(_ cc: Int) -> String? { return cc >= 1 && cc <= 8 ? labelNames[cc - 1] : nil }
+    /// alpha.90 (user: PhotoLab and Photo Mechanic fully compatible): Photo Mechanic, with "Synchronize
+    /// Color Class with IPTC/XMP Label" on, writes the class's NAME (as set in its Preferences) as
+    /// xmp:Label, and gives a picture the class whose name its Label matches. PhotoLab does the same with
+    /// its own eight names (Settings > Contact Sheet, which must match Photo Mechanic's). Set by the app at
+    /// launch and when the names change; Photo Mechanic 6's defaults until then.
+    static var classNames: [String] = ColorClassNames.pm6
+    /// The xmp:Label written with colour class 1-8; nil for 0 (Label removed).
+    static func labelName(_ cc: Int) -> String? {
+        let n = classNames
+        guard cc >= 1 && cc <= 8 && cc <= n.count else { return nil }
+        let s = n[cc - 1].trimmingCharacters(in: .whitespaces)
+        return s.isEmpty ? nil : s
+    }
+    /// The class whose name a Label is (case and spaces ignored), as Photo Mechanic reads it; nil: none.
+    static func colorClass(forLabel label: String?) -> Int? {
+        guard let l = label?.trimmingCharacters(in: .whitespaces).lowercased(), !l.isEmpty else { return nil }
+        let n = classNames
+        for i in 0..<min(8, n.count) where n[i].trimmingCharacters(in: .whitespaces).lowercased() == l { return i + 1 }
+        return nil
+    }
 
     /// Colour class 0-8 (ExifTool may print "1 (Winner)": the number is what counts).
     static func currentColorClass(in rec: [String: Any]) -> Int {
@@ -697,6 +719,11 @@ enum MetaPlan {
             let want = labelName(max(0, min(8, cc))) ?? ""
             if (values(rec["XMP-xmp:Label"]).first ?? "") != want { return false }
         }
+        // alpha.90: Photo Mechanic's combined field, where the file has one, in step too.
+        if places(for: t).xmp, let p = PMPrefs.parse(values(rec[PMPrefs.key]).first ?? "") {
+            if let cc = c.colorClass, p.colorClass != max(0, min(8, cc)) { return false }
+            if let r = c.rating, p.rating != max(0, min(5, r)) { return false }
+        }
         return true
     }
 
@@ -710,6 +737,10 @@ enum MetaPlan {
         if xmp, let cc = c.colorClass {
             let got = currentColorClass(in: rec)
             if got != max(0, min(8, cc)) { return "colour class is \(got), expected \(cc)" }
+        }
+        if xmp, let p = PMPrefs.parse(values(rec[PMPrefs.key]).first ?? "") {
+            if let cc = c.colorClass, p.colorClass != max(0, min(8, cc)) { return "Photo Mechanic's Prefs say class \(p.colorClass), expected \(cc)" }
+            if let r = c.rating, p.rating != max(0, min(5, r)) { return "Photo Mechanic's Prefs say rating \(p.rating), expected \(r)" }
         }
         if let o = c.orientation {
             if xmp, currentOrientation(rec["XMP-tiff:Orientation"]) != o { return "orientation (XMP) is \(values(rec["XMP-tiff:Orientation"]).first ?? "none"), expected \(o)" }
@@ -788,4 +819,84 @@ protocol MetadataTool: class {
     func write(_ args: [String], files: [String]) -> String?
     /// Read tags (-G1 JSON), keyed by file path.
     func read(_ tags: [String], files: [String]) -> [String: [String: Any]]
+}
+
+/// alpha.90: the colour class names (Settings > Contact Sheet) and the sets Settings offers - the same
+/// as Photo Mechanic's snapshots, so PhotoLab can be set to what Photo Mechanic on the lab Macs uses.
+/// Photo Mechanic 6's default (the lab's): 1 Red, 2 Yellow, 3 Green, 4 Blue, 5 Purple, 6 Cyan, 7 Brown,
+/// 8 Trash. Adobe Bridge's default labels (Select, Second, Approved, Review, To Do) are its red, yellow,
+/// green, blue and purple - classes 1-5 here; Bridge has nothing for 6-8.
+enum ColorClassNames {
+    static let pm6 = ["Red", "Yellow", "Green", "Blue", "Purple", "Cyan", "Brown", "Trash"]
+    static let pmClassic = ["Winner", "Winner alt", "Superior", "Superior alt", "Typical", "Typical alt", "Extras", "Trash"]
+    static let adobeBridge = ["Select", "Second", "Approved", "Review", "To Do", "Cyan", "Brown", "Trash"]
+
+    /// The sets in the Settings menu, in its order (the first is the default).
+    static let presets: [(title: String, names: [String])] = [
+        ("Photo Mechanic 6 default", pm6), ("Photo Mechanic Classic", pmClassic), ("Adobe Bridge", adobeBridge),
+    ]
+
+    /// Two lists of eight "#RRGGBB" colours the same, give or take a little (a colour well's round trip).
+    static func sameColours(_ a: [String], _ b: [String]) -> Bool {
+        guard a.count == b.count, !a.isEmpty else { return false }
+        for (x, y) in zip(a, b) {
+            guard let p = Theme.rgb(x), let q = Theme.rgb(y) else { return false }
+            if abs(p.0 - q.0) > 0.02 || abs(p.1 - q.1) > 0.02 || abs(p.2 - q.2) > 0.02 { return false }
+        }
+        return true
+    }
+
+    /// Which set these names are (index into presets), or nil: names of your own.
+    static func preset(of names: [String]) -> Int? {
+        return presets.index { $0.names == names }
+    }
+
+    /// The eight names to use. An empty name gets the default's. `chosen`: names saved by alpha.90 or
+    /// later; before, Settings saved Photo Mechanic Classic's names as PhotoLab's defaults, so an
+    /// untouched copy of them reads as the new default (Photo Mechanic 6's).
+    static func resolved(saved: [String], chosen: Bool) -> [String] {
+        let s = (0..<8).map { (i: Int) -> String in i < saved.count ? saved[i].trimmingCharacters(in: .whitespaces) : "" }
+        if !chosen && s == pmClassic { return pm6 }
+        return (0..<8).map { (i: Int) -> String in s[i].isEmpty ? pm6[i] : s[i] }
+    }
+}
+
+/// alpha.90: Photo Mechanic's combined field photomechanic:Prefs, stored as "tagged:class:rating:frame"
+/// ("0:3:2:-00001"). Photo Mechanic can show what this field says rather than ColorClass / Rating, so
+/// where a file has it, PhotoLab keeps its class and rating parts in step (tag and frame untouched). It is
+/// never added to a file that has none.
+enum PMPrefs {
+    /// The key in a read record (ExifTool -G1 with '#', and PhotoLab's own reader: the stored value).
+    static let key = "XMP-photomech:Prefs"
+
+    static func parse(_ raw: String) -> (tagged: String, colorClass: Int, rating: Int, frame: String)? {
+        let p = raw.split(separator: ":", maxSplits: 3, omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespaces) }
+        guard p.count == 4, let c = Int(p[1]), let r = Int(p[2]) else { return nil }
+        return (p[0], c, r, p[3])
+    }
+
+    /// The field with this class and/or rating; nil when it can't be read (then it is left alone).
+    static func updated(_ raw: String, colorClass: Int?, rating: Int?) -> String? {
+        guard let p = parse(raw), colorClass != nil || rating != nil else { return nil }
+        let c = colorClass.map { max(0, min(8, $0)) } ?? p.colorClass
+        let r = rating.map { max(0, min(5, $0)) } ?? p.rating
+        return "\(p.tagged):\(c):\(r):\(p.frame)"
+    }
+
+    /// For ExifTool: set the field from its own stored value, changed (a file without it: nothing set).
+    static func exifToolArg(colorClass: Int?, rating: Int?) -> String? {
+        guard colorClass != nil || rating != nil else { return nil }
+        let c = colorClass.map { "\(max(0, min(8, $0)))" } ?? "$p[1]"
+        let r = rating.map { "\(max(0, min(5, $0)))" } ?? "$p[2]"
+        return "-" + key + "#<${" + key + "#;my @p=split(/:/,$_,4);$_=join(':',$p[0]," + c + "," + r + ",$p[3]) if @p==4}"
+    }
+}
+
+extension PhotoFacts {
+    /// alpha.90: the class shown - the picture's Photo Mechanic class, or else the class its Label names
+    /// (Photo Mechanic does the same with its Label sync on; Lightroom and Bridge write only the Label).
+    var shownColorClass: Int? {
+        if let c = colorClass, c > 0 { return c }
+        return MetaPlan.colorClass(forLabel: label)
+    }
 }

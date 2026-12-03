@@ -279,8 +279,11 @@ enum XMPEditor {
     }
     static let rating = Prop(ns: "http://ns.adobe.com/xap/1.0/", prefix: "xmp", local: "Rating", kind: .simple)
     static let colorClass = Prop(ns: "http://ns.camerabits.com/photomechanic/1.0/", prefix: "photomechanic", local: "ColorClass", kind: .simple)
-    /// PhotoLab (decision 2026-11-26): xmp:Label kept in step with the colour class, for Bridge/Lightroom.
+    /// PhotoLab (decision 2026-11-26): xmp:Label kept in step with the colour class (alpha.90: the class's
+    /// name, as Photo Mechanic writes it).
     static let label = Prop(ns: "http://ns.adobe.com/xap/1.0/", prefix: "xmp", local: "Label", kind: .simple)
+    /// alpha.90: Photo Mechanic's combined field (PMPrefs), kept in step where a file has it.
+    static let pmPrefs = Prop(ns: "http://ns.camerabits.com/photomechanic/1.0/", prefix: "photomechanic", local: "Prefs", kind: .simple)
 
     static let packetID = "W5M0MpCehiHzreSzNTczkc9d"
 
@@ -489,7 +492,7 @@ enum XMPEditor {
             if f == .dateCreated || f == .copyrightMarked { vals = vals.map { f.canonical($0) } }
             if f.isList { out[f.xmp] = vals as Any } else if let v = vals.first { out[f.xmp] = v as Any }
         }
-        for (p, k) in [(rating, "XMP-xmp:Rating"), (colorClass, "XMP-photomech:ColorClass"), (label, "XMP-xmp:Label")] {
+        for (p, k) in [(rating, "XMP-xmp:Rating"), (colorClass, "XMP-photomech:ColorClass"), (label, "XMP-xmp:Label"), (pmPrefs, PMPrefs.key)] {
             guard let occ = clean(p.ns, p.local) else { return nil }
             if let o = occ.first {
                 guard let v = values(o) else { return nil }
@@ -853,6 +856,8 @@ struct InPlaceValues {
     var fields: [(MetaField, [String])] = []    // [] = remove
     var rating: Int? = nil                      // 0 = remove
     var colorClass: Int? = nil
+    /// alpha.90: Photo Mechanic's combined field as the file has it now (nil: none - none is added).
+    var pmPrefs: String? = nil
 
     init(_ c: MetaChange, current rec: [String: Any]) {
         for f in MetaField.all {
@@ -867,6 +872,7 @@ struct InPlaceValues {
         }
         rating = c.rating
         colorClass = c.colorClass
+        pmPrefs = MetaPlan.values(rec[PMPrefs.key]).first
     }
 
     func xmpChanges() -> [(XMPEditor.Prop, [String])] {
@@ -888,6 +894,9 @@ struct InPlaceValues {
         if let c = colorClass {
             o.append((XMPEditor.colorClass, c <= 0 ? [] : ["\(min(8, c))"]))
             o.append((XMPEditor.label, MetaPlan.labelName(c).map { [$0] } ?? []))
+        }
+        if let old = pmPrefs, let new = PMPrefs.updated(old, colorClass: colorClass, rating: rating), new != old {
+            o.append((XMPEditor.pmPrefs, [new]))
         }
         return o
     }

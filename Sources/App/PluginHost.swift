@@ -418,7 +418,16 @@ final class PluginProcess {
 
     private func strings(_ v: Any?) -> [String]? { return v as? [String] }
 
+    /// alpha.90: the file changes Settings > Lockdown can refuse, by method.
+    static let lockdownOps: [String: LockdownOp] = [
+        "host.files.rename": .rename, "host.files.trash": .delete, "host.files.deletePermanently": .delete,
+        "host.files.moveTo": .move, "host.files.copy": .copy,
+    ]
+
     private func serve(_ method: String, id: Int?, params: [String: Any]) {
+        if let op = PluginProcess.lockdownOps[method], Lockdown.refuses(op, quiet: true) {
+            fail(id, PluginProtocol.Code.refused, LockdownRules.refusal(op).text); return
+        }
         switch method {
         case "host.log":
             let t = ascii(params["text"] as? String ?? "")

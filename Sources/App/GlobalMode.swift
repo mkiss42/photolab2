@@ -428,6 +428,7 @@ final class GlobalMode: NSObject {
     /// Copy or move items into a folder (off the main thread; a name clash keeps both). `done` gets the
     /// new paths, on the main thread.
     func transfer(_ sources: [String], into dest: String, move: Bool, done: (([String]) -> Void)? = nil) {
+        if Lockdown.refuses(move: move) { return }
         App.log.info("GLOBAL \(move ? "move" : "copy") \(sources.count) item(s) into a folder")
         DispatchQueue.global(qos: .userInitiated).async {
             let r = move ? App.ops.move(sources, into: dest, choose: { _ in .keepBoth })
@@ -444,6 +445,7 @@ final class GlobalMode: NSObject {
 
     func trash(_ paths: [String]) {
         guard !paths.isEmpty else { return }
+        if Lockdown.refuses(.delete) { return }
         App.log.info("GLOBAL trash \(paths.count) item(s)")
         DispatchQueue.global(qos: .userInitiated).async {
             let r = App.ops.trash(paths)
@@ -1118,6 +1120,7 @@ final class GlobalDesktopView: NSView, NSDraggingSource, NSTextFieldDelegate {
         window?.makeFirstResponder(self)
         needsDisplay = true
         guard commit, !newName.isEmpty, newName != it.name else { return }
+        if Lockdown.refuses(.rename) { return }
         if let why = FileOperations.nameProblem(newName) { GlobalMode.message("\u{201C}\(newName)\u{201D} can\u{2019}t be used", why); return }
         let old = it
         DispatchQueue.global(qos: .userInitiated).async {
@@ -1155,7 +1158,7 @@ final class GlobalDesktopView: NSView, NSDraggingSource, NSTextFieldDelegate {
     }
 
     func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
-        return context == .withinApplication ? [.copy, .move, .generic] : FileDrag.toOtherApps
+        return context == .withinApplication ? [.copy, .move, .generic] : Lockdown.dragMask(trash: false)   // alpha.90
     }
 
     func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {

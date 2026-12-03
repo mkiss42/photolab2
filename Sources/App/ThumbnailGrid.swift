@@ -80,6 +80,8 @@ final class ThumbnailGrid: NSView {
     /// before; a drag from this sheet itself (onto a folder in it) too. Folders dragged from the combo
     /// window's tree just open. `openOnly`: the sheet shows nothing to copy into (the empty combo sheet).
     var onOpenDrop: (([String]) -> Void)?
+    /// alpha.90: pictures dragged onto the Dock's Trash (the pane moves them to the Trash, as Finder does).
+    var onDraggedToTrash: (([String]) -> Void)?
     var offersOpen: (() -> Bool)?
     var openOnly: (() -> Bool)?
     private var chooser = false
@@ -728,7 +730,7 @@ final class ThumbnailGrid: NSView {
                 }
                 // The picture (or the file's icon).
                 let box = NSRect(x: 8, y: 6, width: thumbSize, height: thumbSize)
-                let trash = Finish.depth > 0 && facts[e.path]?.colorClass == 8
+                let trash = Finish.depth > 0 && facts[e.path]?.shownColorClass == 8
                 let pk = (thumb != nil ? k : "icon|" + e.path) + "|\(thumbSize)|\(trash)|\(Finish.depth)"
                 if t.pictureKey != pk {
                     if let img = thumb {
@@ -825,7 +827,7 @@ final class ThumbnailGrid: NSView {
             // 0.16 Depth: a soft shadow under the picture; colour class 8 (Trash) faded.
             let shadow = Finish.thumbShadow(flipped: true)
             if let sh = shadow { NSGraphicsContext.saveGraphicsState(); sh.set() }
-            let trash = Finish.depth > 0 && facts[e.path]?.colorClass == 8
+            let trash = Finish.depth > 0 && facts[e.path]?.shownColorClass == 8
             NSGraphicsContext.current?.imageInterpolation = .high
             img.draw(in: fit(img.size, in: box), from: .zero, operation: .sourceOver, fraction: trash ? 1 - 0.45 * Finish.depth : 1, respectFlipped: true, hints: nil)
             if shadow != nil { NSGraphicsContext.restoreGraphicsState() }
@@ -846,9 +848,10 @@ final class ThumbnailGrid: NSView {
         if let t = twinBadges[e.path] { badges.append(t) }
         if let f = facts[e.path] {
             if let rt = f.rating, rt != 0 { badges.append(rt < 0 ? "Rejected" : String(repeating: "\u{2605}", count: min(rt, 5))) }
-            if let l = f.label, !l.isEmpty { badges.append(l) }
+            // alpha.90: the Label only when it is not just the class's name (Photo Mechanic writes that).
+            if let l = f.label, !l.isEmpty, MetaPlan.colorClass(forLabel: l) == nil { badges.append(l) }
             // Photo Mechanic colour class: a coloured square at the top left, and its name.
-            if let cc = f.colorClass, let col = Prefs.colorClassColor(cc) {
+            if let cc = f.shownColorClass, let col = Prefs.colorClassColor(cc) {
                 col.setFill()
                 let glow = Finish.glowShadow(col)
                 if let g = glow { NSGraphicsContext.saveGraphicsState(); g.set() }
@@ -890,7 +893,7 @@ final class ThumbnailGrid: NSView {
         }
         var badges: [String] = []
         if let t = twinBadges[e.path] { badges.append(t) }
-        if let l = f?.label, !l.isEmpty, f?.colorClass == nil { badges.append(l) }
+        if let l = f?.label, !l.isEmpty, f?.shownColorClass == nil { badges.append(l) }
         if sidecarPaths.contains(e.path) { badges.append("XMP") }
         if let root = folderRoot {
             let parent = Paths.parent(e.path)
@@ -909,7 +912,7 @@ final class ThumbnailGrid: NSView {
         // The star row: on the colour class's colour (the whole band - easy to see), its name at the right.
         let sr = starRect(cell: r)
         var textColor = tm.text
-        if let cc = f?.colorClass, let col = Prefs.colorClassColor(cc) {
+        if let cc = f?.shownColorClass, let col = Prefs.colorClassColor(cc) {
             col.setFill()
             NSBezierPath(roundedRect: sr, xRadius: 4, yRadius: 4).fill()
             textColor = col.brightnessComponentSafe > 0.62 ? NSColor.black : NSColor.white
@@ -1604,9 +1607,19 @@ final class ThumbnailGrid: NSView {
 }
 
 extension ThumbnailGrid: NSDraggingSource {
-    /// Inside Find: copy or move. To other apps (Finder, Photoshop...): copy only.
+    /// Inside PhotoLab: copy or move. To other apps (Finder, Photoshop...): copy or move, and the Dock's
+    /// Trash (alpha.90) - as Settings > Lockdown allows.
     func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
-        return context == .withinApplication ? [.copy, .move, .generic] : FileDrag.toOtherApps
+        return context == .withinApplication ? [.copy, .move, .generic] : Lockdown.dragMask(trash: true)
+    }
+
+    /// alpha.90 (user: dragging to the Trash from the contact sheet did nothing): the Dock's Trash answers
+    /// "delete" and leaves the work to the app the drag came from.
+    func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+        guard operation == .delete else { return }
+        let dragged = FileDrag.pathsOnPasteboard(session.draggingPasteboard)
+        App.log.info("DRAG \(dragged.count) item(s) from the contact sheet to the Trash")
+        if !dragged.isEmpty { onDraggedToTrash?(dragged) }
     }
 }
 

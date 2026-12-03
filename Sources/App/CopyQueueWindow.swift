@@ -466,6 +466,7 @@ extension BrowserPane {
             showMessage("Select what to copy", "Select files or folders in a local pane, then Add to Copy Queue.", style: .informational)
             return
         }
+        if Lockdown.refuses(.copy) { return }
         // 0.17: the destination is shown and can be changed (Choose...); it starts as the other pane's folder.
         let picker = QueueDestinationPicker(host?.panes.first(where: { $0 !== self && !$0.isFTP })?.currentPath)
         let a = ThemedAlert()

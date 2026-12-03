@@ -392,8 +392,9 @@ struct NetworkAddress: Equatable {
         guard !hostOnly.isEmpty, !hostOnly.unicodeScalars.contains(where: { !allowed.contains($0) }) else { return nil }
         let below = parts.dropFirst().map { $0.removingPercentEncoding ?? $0 }
         if scheme == "ftp" {
-            // FTP has no shared folders: the whole server is connected, and folders follow.
-            return NetworkAddress(scheme: scheme, user: user, host: authority, share: "", subpath: Array(below))
+            // FTP has no shared folders: the whole server is connected, and folders follow. alpha.90: no
+            // port (or an empty one, "host:") means 21; the host is kept as "host" or "host:port".
+            return NetworkAddress(scheme: scheme, user: user, host: FTPServer.normalizedHost(authority), share: "", subpath: Array(below))
         }
         if scheme == "nfs" {
             // NFS exports are whole paths; the export is mounted as given.

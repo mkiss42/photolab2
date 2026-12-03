@@ -10,7 +10,7 @@ enum ServerEditor {
         let base = existing ?? prefill
         let a = ThemedAlert()
         a.messageText = existing == nil ? "Add a Server" : "Edit \u{201C}\(existing!.name)\u{201D}"
-        a.informativeText = "The server stays in the sidebar when it isn't connected. Click it to connect. The password is kept in the macOS Keychain (the same place Finder keeps server passwords)."
+        a.informativeText = "The server stays in the sidebar when it isn't connected. Click it to connect. The password is kept in the macOS Keychain (the same place Finder keeps server passwords). FTP uses port 21 unless the address gives another (ftp://server:2121)."
         a.addButton(withTitle: existing == nil ? "Add" : "Save")
         a.addButton(withTitle: "Cancel")
 

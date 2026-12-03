@@ -73,6 +73,7 @@ extension BrowserPane {
         grid.offersOpen = { [weak self] in return self.map { $0.isContactSheet && $0.viewMode == "photo" && $0.ftpBrowser == nil } ?? false }
         grid.openOnly = { [weak self] in return self?.isEmptySheet ?? false }
         grid.onOpenDrop = { [weak self] paths in self?.openDropped(paths) }
+        grid.onDraggedToTrash = { [weak self] paths in self?.trashDragged(paths) }
         photoBar.onSizeChanged = { [weak self] v in
             Prefs.thumbSize = Double(v)
             self?.grid.thumbSize = v

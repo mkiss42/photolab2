@@ -211,6 +211,7 @@ final class DuplicatesWindow: NSWindowController, NSWindowDelegate, NSOutlineVie
     @objc private func trashSelected(_ sender: Any?) {
         let picked = outline.selectedRowIndexes.compactMap { (outline.item(atRow: $0) as? DupFile)?.entry }
         if picked.isEmpty { NSSound.beep(); return }
+        if Lockdown.refuses(.delete) { return }
         let paths = Set(picked.map { $0.path })
         let emptied = Duplicates.groupsLeftEmpty(result.groups, removing: paths)
         if !emptied.isEmpty {

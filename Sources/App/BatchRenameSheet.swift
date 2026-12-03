@@ -98,6 +98,7 @@ final class BatchRenameSheet: NSResponder, NSTableViewDataSource, NSTableViewDel
 
     static func show(_ entries: [FileEntry], from pane: BrowserPane) {
         guard let w = pane.window else { return }
+        if Lockdown.refuses(.rename) { return }
         let s = BatchRenameSheet(entries: entries, pane: pane)
         current = s
         w.beginSheet(s.panel) { _ in BatchRenameSheet.current = nil }

@@ -24,6 +24,9 @@ enum WindowLevels {
     /// full-screen windows and the browser windows themselves are left alone.
     static func floats(_ w: NSWindow) -> Bool {
         if w.windowController is BrowserWindowController { return false }
+        // alpha.90 (user): the Comm window is an ordinary window - other windows can go in front of it.
+        // (New messages still show the Comm toast, which stays on top.)
+        if w.windowController is CommWindow { if w.level == .floating { w.level = .normal }; return false }
         if w.sheetParent != nil || w.styleMask.contains(.fullScreen) || !w.styleMask.contains(.titled) { return false }
         return w.level == .normal || w.level == .floating
     }
