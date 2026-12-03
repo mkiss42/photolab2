@@ -678,9 +678,10 @@ enum MetaPlan {
         return Int(values(rec["XMP-xmp:Rating"]).first ?? "") ?? 0
     }
 
-    /// PhotoLab: the xmp:Label written with colour class 1-8 (the colours of Photo Mechanic's default
-    /// classes, as Settings shows them); nil for 0 (Label removed).
-    static let labelNames = ["Red", "Orange", "Yellow", "Green", "Blue", "Purple", "Cyan", "Gray"]
+    /// PhotoLab: the xmp:Label written with colour class 1-8 (the colours of the classes, as Settings
+    /// shows them; alpha.90 also their default names); nil for 0 (Label removed). XMP has no fixed list:
+    /// Adobe's apps write Red, Yellow, Green, Blue, Purple; Finder spells its grey "Gray".
+    static let labelNames = ["Red", "Orange", "Yellow", "Green", "Blue", "Purple", "Teal", "Gray"]
     static func labelName(_ cc: Int) -> String? { return cc >= 1 && cc <= 8 ? labelNames[cc - 1] : nil }
 
     /// Colour class 0-8 (ExifTool may print "1 (Winner)": the number is what counts).
@@ -788,4 +789,16 @@ protocol MetadataTool: class {
     func write(_ args: [String], files: [String]) -> String?
     /// Read tags (-G1 JSON), keyed by file path.
     func read(_ tags: [String], files: [String]) -> [String: [String: Any]]
+}
+
+/// alpha.90: the colour class names shown (Settings > Contact Sheet). A name left empty, or still the old
+/// default for that class (from before alpha.90, when Settings saved all eight), shows the new default.
+enum ColorClassNames {
+    static func resolved(saved: [String], defaults: [String], oldDefaults: [String]) -> [String] {
+        return (0..<8).map { (i: Int) -> String in
+            let s = i < saved.count ? saved[i].trimmingCharacters(in: .whitespaces) : ""
+            if s.isEmpty || (i < oldDefaults.count && s == oldDefaults[i]) { return i < defaults.count ? defaults[i] : "" }
+            return s
+        }
+    }
 }

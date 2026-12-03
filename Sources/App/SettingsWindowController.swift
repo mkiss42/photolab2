@@ -36,6 +36,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     private let startPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     private let startPathLabel = NSTextField(labelWithString: "")
     private let hiddenCheck = NSButton(checkboxWithTitle: "Show hidden files", target: nil, action: nil)
+    /// alpha.90: Settings > Lockdown, one box per kind of file change (LockdownOp.all order).
+    private let lockdownChecks: [NSButton] = LockdownOp.all.map { NSButton(checkboxWithTitle: "No " + $0.title, target: nil, action: nil) }
     private let foldersCheck = NSButton(checkboxWithTitle: "Keep folders on top when sorting by name or kind", target: nil, action: nil)
     // alpha.78 (user): folder sizes in lists, by kind of place (counted in the background after the list appears)
     private let sizesCheck = NSButton(checkboxWithTitle: "Calculate sizes for local folders (this Mac's startup disk)", target: nil, action: nil)
@@ -115,6 +117,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         networkTab.label = "Network"
         networkTab.view = scrollWrap(networkSettings.view)
         tabs.addTabViewItem(networkTab)
+        let lockdownTab = NSTabViewItem(identifier: "lockdown")
+        lockdownTab.label = "Lockdown"
+        lockdownTab.view = scrollWrap(buildLockdown())
+        tabs.addTabViewItem(lockdownTab)
         let advancedTab = NSTabViewItem(identifier: "advanced")
         advancedTab.label = "Advanced"
         advancedTab.view = scrollWrap(advancedSettings.view)
@@ -236,6 +242,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         working = ThemeManager.shared.theme
         refreshAppearance()
         refreshGeneral()
+        refreshLockdown()
         indexSettings.refresh()
         storageSettings.refresh()
         networkSettings.refresh()
@@ -943,6 +950,63 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
 
     func showSidebarTab() {
         tabs.selectTabViewItem(withIdentifier: "sidebar")
+    }
+
+    // MARK: Lockdown (alpha.90)
+
+    private func buildLockdown() -> NSView {
+        let v = NSView(frame: NSRect(x: 0, y: 0, width: 580, height: 360))
+        let what: [LockdownOp: String] = [
+            .delete: "Move to Trash, Delete Immediately, dragging to the Trash, deleting on an FTP server.",
+            .copy: "Paste, Copy To, Duplicate, the Copy Queue, copying by drag and drop, FTP upload and download.",
+            .move: "Move To, Move Here, New Folder with Selection, moving by drag and drop, moving on an FTP server.",
+            .rename: "Renaming in place, Batch Rename, Find & Replace names, renaming on an FTP server.",
+        ]
+        var views: [NSView] = []
+        let intro = NSTextField(wrappingLabelWithString: "Turn off kinds of file change on this Mac - for a Mac with one job, so nothing is changed by accident. Example: the ingest Mac at an event gets No Delete, No Move and No Rename; ingest and card handling still work.")
+        intro.widthAnchor.constraint(equalToConstant: 520).isActive = true
+        views.append(intro)
+        for (i, op) in LockdownOp.all.enumerated() {
+            let c = lockdownChecks[i]
+            c.target = self
+            c.action = #selector(lockdownChanged(_:))
+            let d = NSTextField(wrappingLabelWithString: what[op] ?? "")
+            d.textColor = NSColor.secondaryLabelColor
+            d.font = NSFont.systemFont(ofSize: 11)
+            d.widthAnchor.constraint(equalToConstant: 500).isActive = true
+            let pair = NSStackView(views: [c, d])
+            pair.orientation = .vertical
+            pair.alignment = .leading
+            pair.spacing = 2
+            views.append(pair)
+        }
+        let note = NSTextField(wrappingLabelWithString: "A safety catch, not a lock: anyone can untick a box here. Ingest (its copies, and erasing a card after a checked ingest when you chose that), metadata, colour classes, ratings and Finder tags are never blocked. Dragging to other apps offers only what is allowed. Plugins are told no when they ask for a blocked change. Each Mac keeps its own setting.")
+        note.textColor = NSColor.secondaryLabelColor
+        note.widthAnchor.constraint(equalToConstant: 520).isActive = true
+        views.append(note)
+        let stack = NSStackView(views: views)
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 14
+        v.addSubview(stack)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: v.topAnchor, constant: 24),
+            stack.leadingAnchor.constraint(equalTo: v.leadingAnchor, constant: 24),
+            stack.trailingAnchor.constraint(lessThanOrEqualTo: v.trailingAnchor, constant: -24),
+        ])
+        return v
+    }
+
+    private func refreshLockdown() {
+        let rules = Prefs.lockdown
+        for (i, op) in LockdownOp.all.enumerated() { lockdownChecks[i].state = rules.blocks(op) ? .on : .off }
+    }
+
+    @objc private func lockdownChanged(_ sender: NSButton) {
+        var blocked = Set<LockdownOp>()
+        for (i, op) in LockdownOp.all.enumerated() where lockdownChecks[i].state == .on { blocked.insert(op) }
+        Prefs.lockdown = LockdownRules(blocked)
     }
 
     private func buildSidebar() -> NSView {

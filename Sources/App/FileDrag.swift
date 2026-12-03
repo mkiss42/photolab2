@@ -22,6 +22,14 @@ enum FileDrag {
     /// or a share and moves on the same volume (as its own drags do); never an alias by default.
     static let toOtherApps: NSDragOperation = [.copy, .move, .generic]
 
+    /// alpha.90: the files on a drag's pasteboard (after it ended - e.g. on the Dock's Trash).
+    static func pathsOnPasteboard(_ pb: NSPasteboard) -> [String] {
+        let opts: [NSPasteboard.ReadingOptionKey: Any] = [.urlReadingFileURLsOnly: true]
+        var out: [String] = []
+        for u in (pb.readObjects(forClasses: [NSURL.self], options: opts) as? [URL]) ?? [] where !out.contains(u.path) { out.append(u.path) }
+        return out
+    }
+
     /// The older "list of file paths" form some apps still read (VLC and other long-lived apps; Finder
     /// puts it on every drag too). 0.17.3: added next to the file URLs. `paths` nil: taken from the URLs.
     static let filenamesType = NSPasteboard.PasteboardType("NSFilenamesPboardType")

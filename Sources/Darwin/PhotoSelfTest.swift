@@ -148,6 +148,38 @@ final class PhotoSelfTest {
                 && p4.stop == ["/c"] && p4.next == t0.addingTimeInterval(21)
                 && p5.stop.isEmpty && p6.stop == ["/b"] && p6.next == nil,
               "\(b1) \(b2) \(b3) \(b4) \(b5) \(b6) live \(wb.live) p1 \(p1.start) \(p1.stop) p4 \(p4.stop) p6 \(p6.stop)")
+        // alpha.90: FTP without a port is port 21; the colour classes are named by their colour; Lockdown.
+        let hp = ["192.168.1.20", "192.168.1.20:", "server.local:2121", "server.local:0", "server.local:x", "[::1]:2121", "[::1]", "::1"]
+            .map { FTPServer.hostPort($0) }
+        let ftpAddr = NetworkAddress.parse("ftp://192.168.1.20:/Jobs")
+        check("T-PHOTO-100", "FTP: no port (or an empty or impossible one) is port 21; the host keeps no stray ':'",
+              hp.map { $0.1 } == [21, 21, 2121, 21, 21, 2121, 21, 21]
+                && hp.map { $0.0 } == ["192.168.1.20", "192.168.1.20", "server.local", "server.local", "server.local", "::1", "::1", "::1"]
+                && FTPServer.normalizedHost("server.local:21") == "server.local" && FTPServer.normalizedHost("server.local:2121") == "server.local:2121"
+                && ftpAddr?.host == "192.168.1.20" && ftpAddr?.subpath == ["Jobs"]
+                && NetworkAddress.parse("ftp://user@server.local:2121")?.host == "server.local:2121",
+              "\(hp) \(String(describing: ftpAddr))")
+        let colours = ["Red", "Orange", "Yellow", "Green", "Blue", "Purple", "Teal", "Gray"]
+        let pm = ["Winner", "Winner alt", "Superior", "Superior alt", "Typical", "Typical alt", "Extras", "Trash"]
+        let mine = ColorClassNames.resolved(saved: ["Keep", "Winner alt", "", "Second"], defaults: colours, oldDefaults: pm)
+        check("T-PHOTO-101", "colour classes: named by colour (also the xmp:Label words); old default names read as the new ones, own names kept",
+              MetaPlan.labelNames == colours && MetaPlan.labelName(7) == "Teal" && MetaPlan.labelName(0) == nil
+                && ColorClassNames.resolved(saved: pm, defaults: colours, oldDefaults: pm) == colours
+                && mine == ["Keep", "Orange", "Yellow", "Second", "Blue", "Purple", "Teal", "Gray"],
+              "\(mine)")
+        let lk = LockdownRules([.delete, .move])
+        let back = LockdownRules(saved: lk.saved + ["nonsense"])
+        let base = ["copy", "move", "generic"]
+        check("T-PHOTO-102", "Lockdown: blocks only what is ticked, survives saving, drags out offer only what is allowed (Trash only without No Delete)",
+              lk.blocks(.delete) && lk.blocks(move: true) && !lk.blocks(move: false) && !lk.blocks(.rename)
+                && back == lk && lk.saved == ["delete", "move"] && !LockdownRules().isOn && LockdownRules().reportLine == "LOCKDOWN off"
+                && lk.reportLine == "LOCKDOWN delete,move"
+                && LockdownRules().dragMask(base: base, trash: true) == ["copy", "move", "generic", "delete"]
+                && lk.dragMask(base: base, trash: true) == ["copy"]
+                && LockdownRules([.copy]).dragMask(base: base, trash: false) == ["move", "generic"]
+                && LockdownRules([.copy, .move]).dragMask(base: base, trash: true) == ["delete"]
+                && LockdownRules.refusal(.rename).text.contains("Nothing was changed"),
+              "\(lk.saved) \(lk.dragMask(base: base, trash: true))")
         let ownJPEG = ImageMeta.preview(path: jpg, maxPixels: 64, way: .own) != nil
         let ownText = ImageMeta.preview(path: txt, maxPixels: 64, way: .own)
         check("T-PHOTO-93", "thumbnail lanes: pictures/PDF fast, Quick Look types slow, no Quick Look for big Photoshop files or on the fast lane; background order from the screen; failures remembered",

@@ -439,6 +439,7 @@ final class FTPBrowser: NSObject, NSTableViewDataSource, NSTableViewDelegate {
 
     /// Upload in the background: progress, Stop and diagnostics are in the Copies window.
     func upload(_ locals: [String], into dir: [String]) {
+        if Lockdown.refuses(.copy) { return }
         let where_ = (dir.isEmpty ? [serverName] : dir).joined(separator: "/")
         let c = client, name = serverName
         let what = locals.count == 1 ? "\u{201C}\(Paths.lastComponent(locals[0]))\u{201D}" : "\(locals.count) items"
@@ -519,6 +520,7 @@ final class FTPBrowser: NSObject, NSTableViewDataSource, NSTableViewDelegate {
     /// Put items into another folder on this server (drag onto a folder row). The server decides where
     /// that is allowed; a name already there is never replaced.
     func moveOnServer(_ items: [[String]], into dest: [String]) {
+        if Lockdown.refuses(.move) { return }
         let c = client, name = serverName
         let from = path
         setStatus("Moving \(items.count) item\(items.count == 1 ? "" : "s") into \(dest.last ?? name)\u{2026}")
@@ -577,6 +579,7 @@ final class FTPBrowser: NSObject, NSTableViewDataSource, NSTableViewDelegate {
 
     @objc func deleteSelected(_ sender: Any?) {
         guard !busy else { return }
+        if Lockdown.refuses(.delete) { return }
         cancelInlineEdit()
         let picked = selectedEntries
         if picked.isEmpty { NSSound.beep(); return }
@@ -649,6 +652,7 @@ final class FTPBrowser: NSObject, NSTableViewDataSource, NSTableViewDelegate {
     /// Return, or Rename in the menu: edit the name right in the list.
     @objc func renameSelected(_ sender: Any?) {
         guard !busy else { return }
+        if Lockdown.refuses(.rename) { return }
         let rows = table.selectedRowIndexes
         guard rows.count == 1, let r = rows.first, r < entries.count else { NSSound.beep(); return }
         beginInlineEdit(r)
@@ -730,6 +734,7 @@ final class FTPBrowser: NSObject, NSTableViewDataSource, NSTableViewDelegate {
         let e = entries[r]
         let newName = f.stringValue.trimmingCharacters(in: .whitespaces)
         if newName.isEmpty || newName == e.name { f.stringValue = e.name; return }
+        if Lockdown.refuses(.rename) { f.stringValue = e.name; return }
         guard FTPNames.isSafe(newName) else {
             f.stringValue = e.name
             message("That name can't be used", "Names can't contain / or line breaks.")
@@ -1001,6 +1006,7 @@ extension BrowserPane {
     /// file's size checked, then Find's usual checked copy into place (a name clash asks).
     /// 0.17: runs in the background with progress in the Copies window.
     func downloadFTP(_ payload: FTPDragPayload, into dest: String) {
+        if Lockdown.refuses(.copy) { return }
         guard let c = FTPSessions.client(payload.key) else {
             showMessage("The FTP server isn't open any more", "Open it again, then drag again.")
             return
@@ -1200,7 +1206,7 @@ enum FTPFavorite {
     static func savedServer(for c: FTPClient) -> SavedServer? {
         return Prefs.savedServers.first { s in
             guard let a = s.parsed, a.scheme == "ftp" else { return false }
-            return a.host.lowercased() == c.server.host.lowercased() && (s.user == c.server.user || (s.user.isEmpty && c.server.user.isEmpty))
+            return FTPServer.normalizedHost(a.host).lowercased() == FTPServer.normalizedHost(c.server.host).lowercased() && (s.user == c.server.user || (s.user.isEmpty && c.server.user.isEmpty))
         }
     }
 }

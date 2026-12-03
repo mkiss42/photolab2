@@ -107,6 +107,7 @@ extension BrowserPane {
     /// Start renaming `e` in place (list or grid). Falls back to the dialog only if the item isn't shown.
     func beginInlineRename(_ e: FileEntry, text: String? = nil) {
         if ArchiveCatalog.isArchive(e.path) { NSSound.beep(); return }   // 1.0.0-alpha.22: Archives are read-only
+        if Lockdown.refuses(.rename) { return }
         inlineEditor?.finish(commit: true)
         let host: NSView
         var rect: NSRect

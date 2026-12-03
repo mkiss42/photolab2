@@ -642,6 +642,7 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
         list.onDrop = { [weak self] paths, dest, move in self?.dropFiles(paths, into: dest, move: move) }
         list.onGoTo = { [weak self] path, isDir in self?.goToShared(path, isDir: isDir) }
         list.onMovedAway = { [weak self] in guard let s = self else { return }; s.refreshList(select: []) }
+        list.onDraggedToTrash = { [weak self] paths in self?.trashDragged(paths) }
         // Files were dropped somewhere: panes showing a folder that changed reload it (the watcher would
         // too, but it is paused on some network shares).
         // alpha.57: pictures written by a plugin or a face tool - if they are here, just their details are read again.

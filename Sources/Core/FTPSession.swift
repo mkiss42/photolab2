@@ -35,18 +35,7 @@ final class FTPSession {
 
     private func say(_ s: String) { traffic?(s) }
 
-    private static func hostPort(_ h: String) -> (String, Int) {
-        // "host:2121" or "[::1]:2121"
-        if h.hasPrefix("["), let close = h.range(of: "]") {
-            let host = String(h[h.index(after: h.startIndex)..<close.lowerBound])
-            let rest = h[close.upperBound...]
-            if rest.hasPrefix(":"), let p = Int(rest.dropFirst()) { return (host, p) }
-            return (host, 21)
-        }
-        let parts = h.split(separator: ":")
-        if parts.count == 2, let p = Int(parts[1]) { return (String(parts[0]), p) }
-        return (h, 21)
-    }
+    private static func hostPort(_ h: String) -> (String, Int) { return FTPServer.hostPort(h) }
 
     /// A connected TCP socket, or -1 (with a reason).
     static func connectTCP(_ host: String, _ port: Int, timeout: Double) -> (fd: Int32, error: String?) {

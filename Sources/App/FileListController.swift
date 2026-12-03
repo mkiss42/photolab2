@@ -190,6 +190,8 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
     var onGoTo: ((String, Bool) -> Void)?
     /// alpha.76: items dragged out were moved by another app (Finder, same volume): the list is read again.
     var onMovedAway: (() -> Void)?
+    /// alpha.90: files dragged onto the Dock's Trash (the pane moves them to the Trash, as Finder does).
+    var onDraggedToTrash: (([String]) -> Void)?
 
     /// Set before loading a folder to restore its earlier scroll position.
     var pendingScrollY: CGFloat?
@@ -1787,8 +1789,20 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
         return (item as? FileNode)?.entry.name
     }
 
+    /// alpha.90: what other apps are offered follows Settings > Lockdown, and the Dock's Trash may take
+    /// the drag (it answers "delete": the source does the work - here, Move to Trash).
+    func outlineView(_ outlineView: NSOutlineView, draggingSession session: NSDraggingSession, willBeginAt screenPoint: NSPoint, forItems draggedItems: [Any]) {
+        table.setDraggingSourceOperationMask(Lockdown.dragMask(trash: true), forLocal: false)
+    }
+
     /// Dragging files (to folders in Find, to other panes, the sidebar, or other apps).
     func outlineView(_ outlineView: NSOutlineView, draggingSession session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+        if operation == .delete {
+            let dragged = FileDrag.pathsOnPasteboard(session.draggingPasteboard)
+            App.log.info("DRAG \(dragged.count) item(s) to the Trash")
+            if !dragged.isEmpty { onDraggedToTrash?(dragged) }
+            return
+        }
         if operation.contains(.move) || operation.contains(.delete) {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in self?.onMovedAway?() }
         }

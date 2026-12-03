@@ -80,6 +80,8 @@ final class ThumbnailGrid: NSView {
     /// before; a drag from this sheet itself (onto a folder in it) too. Folders dragged from the combo
     /// window's tree just open. `openOnly`: the sheet shows nothing to copy into (the empty combo sheet).
     var onOpenDrop: (([String]) -> Void)?
+    /// alpha.90: pictures dragged onto the Dock's Trash (the pane moves them to the Trash, as Finder does).
+    var onDraggedToTrash: (([String]) -> Void)?
     var offersOpen: (() -> Bool)?
     var openOnly: (() -> Bool)?
     private var chooser = false
@@ -1604,9 +1606,19 @@ final class ThumbnailGrid: NSView {
 }
 
 extension ThumbnailGrid: NSDraggingSource {
-    /// Inside Find: copy or move. To other apps (Finder, Photoshop...): copy only.
+    /// Inside PhotoLab: copy or move. To other apps (Finder, Photoshop...): copy or move, and the Dock's
+    /// Trash (alpha.90) - as Settings > Lockdown allows.
     func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
-        return context == .withinApplication ? [.copy, .move, .generic] : FileDrag.toOtherApps
+        return context == .withinApplication ? [.copy, .move, .generic] : Lockdown.dragMask(trash: true)
+    }
+
+    /// alpha.90 (user: dragging to the Trash from the contact sheet did nothing): the Dock's Trash answers
+    /// "delete" and leaves the work to the app the drag came from.
+    func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+        guard operation == .delete else { return }
+        let dragged = FileDrag.pathsOnPasteboard(session.draggingPasteboard)
+        App.log.info("DRAG \(dragged.count) item(s) from the contact sheet to the Trash")
+        if !dragged.isEmpty { onDraggedToTrash?(dragged) }
     }
 }
 

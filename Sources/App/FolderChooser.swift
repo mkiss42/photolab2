@@ -141,6 +141,10 @@ final class FolderChooser: NSObject, NSTableViewDataSource, NSTableViewDelegate,
         else { rootPath = start == "/" ? "/" : Paths.parent(start) }
         root = Node(rootPath.isEmpty ? "/" : rootPath, folder: true)
         super.init()
+        // alpha.90 (user: cancelling Add Plugin crashed PhotoLab): closing the window with its close button
+        // released it once more than it was held (an NSWindow made in code is released when closed by
+        // default), so it was freed twice. The chooser owns its window: closing never releases it.
+        window.isReleasedWhenClosed = false
         window.title = o.title
         window.minSize = NSSize(width: 580, height: 380)
         window.appearance = ThemeManager.shared.appearance
@@ -170,6 +174,11 @@ final class FolderChooser: NSObject, NSTableViewDataSource, NSTableViewDelegate,
         }
         let r = NSApp.runModal(for: window)
         window.orderOut(nil)
+        // Nothing may call back into the chooser once it is gone (on 10.13 these links are not weak).
+        window.delegate = nil
+        nameField.delegate = nil
+        outline.dataSource = nil; outline.delegate = nil
+        placesTable.dataSource = nil; placesTable.delegate = nil
         guard r == .OK else { return [] }
         if let f = chosen.first { UserDefaults.standard.set(o.saveName != nil || isFolder(f) ? (o.saveName != nil ? Paths.parent(f) : f) : Paths.parent(f), forKey: "chooserLastFolder") }
         return chosen

@@ -1,5 +1,43 @@
 # Changes
 
+## 1.0.0-alpha.90 — Lockdown; drag to the Trash; small fixes
+
+- New: Settings > Lockdown. Tick No Delete, No Copy, No Move or No Rename and PhotoLab refuses that kind of
+  file change on this Mac - menus, keys, drag and drop, the FTP pane, the PhotoLab Desktop, Batch Rename,
+  Find & Replace, the Copy Queue, and plugins asking for it. You get "<Op> is turned off on this Mac ...
+  Nothing was changed." It is a safety catch for a role, not a lock (anyone can untick it). Ingest and card
+  handling, metadata, ratings, colour classes and Finder tags are never blocked. Drags out to Finder or
+  other apps only offer what is allowed (with No Copy and No Move both ticked, files can't be dragged out).
+  Each Mac keeps its own setting; Help > Short Report has a LOCKDOWN line.
+- Dragging pictures from the contact sheet (or files from the list) onto the Dock's Trash now moves them to
+  the Trash, as Cmd-Backspace does (Edit > Undo puts them back). On a share without a Trash you are asked
+  about deleting immediately, as before.
+- Colour classes are now called by their colour by default: Red, Orange, Yellow, Green, Blue, Purple,
+  Teal, Gray (the same words PhotoLab writes as the XMP Label; "Gray" as Finder and Adobe spell it). Names
+  you typed yourself are kept; the old Photo Mechanic defaults (Winner, Superior ...) show as the new names.
+  The XMP Label of class 7 is now "Teal" (was "Cyan").
+- FTP: an address without a port uses port 21, also when it ends in ":" (ftp://192.168.1.20:/Jobs).
+- Add Plugin: closing the chooser window with its close button no longer crashes PhotoLab (the same fix
+  applies to every PhotoLab choose window).
+- Right-click a folder > Open in Contact Sheet (and ... with All Subfolders) always opens a new tab; it no
+  longer replaces the tab that is showing. A folder already open in a tab goes to that tab.
+- The Comm window is an ordinary window: other windows can go in front of it. The toast for a new message
+  still stays on top.
+
+Test checklist (5 minutes):
+[ ] 1  Settings > Lockdown: tick No Delete and No Rename. Cmd-Backspace, a drag to the Dock's Trash and
+       renaming a file each say "... is turned off on this Mac"; nothing changes. Copy/paste still works.
+       Untick: all work again.
+[ ] 2  Tick No Move: dragging a picture onto a folder in the same share is refused; dragging it to a Finder
+       window on the same volume does nothing. Short Report shows "LOCKDOWN move".
+[ ] 3  With Lockdown on, run an auto ingest of a card: it copies as usual.
+[ ] 4  Contact sheet: drag two pictures onto the Dock's Trash - they leave the sheet and are in the Trash;
+       Edit > Undo brings them back.
+[ ] 5  Settings > Contact Sheet: colour class names read Red ... Gray (unless you had your own).
+[ ] 6  Add a server ftp://<an FTP server> with no port: it connects. Plugins > Add Plugin, then the red
+       close button: no crash. Right-click a folder in the list > Open in Contact Sheet: a new tab.
+       Open Comm, click a browser window: it comes in front of Comm.
+
 ## 1.0.0-alpha.89 — watches only where you look; a limit per share; Subfolders views update live
 
 - Apple's SMB client allows only so many change watches per share, for all apps on the Mac together. Past

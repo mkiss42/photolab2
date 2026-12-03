@@ -62,6 +62,36 @@ struct FTPServer {
     var host: String
     var user: String
     var password: String?
+
+    static let defaultPort = 21
+
+    /// "host", "host:2121", "[::1]:2121" -> (host, port). alpha.90 (user: no port given should mean 21):
+    /// no port, an empty one ("host:") or one that isn't a port number (1-65535) means port 21, and the
+    /// host never keeps a stray ":".
+    static func hostPort(_ typed: String) -> (String, Int) {
+        let h = typed.trimmingCharacters(in: .whitespaces)
+        func port(_ s: Substring) -> Int {
+            guard let p = Int(s), p >= 1, p <= 65535 else { return defaultPort }
+            return p
+        }
+        if h.hasPrefix("["), let close = h.range(of: "]") {
+            let host = String(h[h.index(after: h.startIndex)..<close.lowerBound])
+            let rest = h[close.upperBound...]
+            return (host, rest.hasPrefix(":") ? port(rest.dropFirst()) : defaultPort)
+        }
+        guard let colon = h.index(of: ":") else { return (h, defaultPort) }
+        let rest = h[h.index(after: colon)...]
+        if rest.contains(":") { return (h, defaultPort) }      // a bare IPv6 address: no port in it
+        return (String(h[..<colon]), port(rest))
+    }
+
+    /// The host as kept with a server: "host" for port 21, "host:2121" otherwise (curl and the session
+    /// both read it so; an empty or default port is dropped).
+    static func normalizedHost(_ typed: String) -> String {
+        let (host, p) = hostPort(typed)
+        let h = host.contains(":") ? "[" + host + "]" : host
+        return p == defaultPort ? h : h + ":\(p)"
+    }
 }
 
 // MARK: - Listings

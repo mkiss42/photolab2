@@ -433,6 +433,11 @@ final class FindReplaceWindow: NSWindowController, NSWindowDelegate, NSTableView
                 finished(renamed: 0, meta: metaReport, failure: nil)
                 return
             }
+            if Lockdown.refuses(.rename) {
+                if let u = metaUndo { pane.registerUndo(u) }
+                finished(renamed: 0, meta: metaReport, failure: nil)
+                return
+            }
             status.stringValue = "Renaming \(p.names.count) items\u{2026}"
             let work = p.names
             DispatchQueue.global(qos: .userInitiated).async { [weak self] in
