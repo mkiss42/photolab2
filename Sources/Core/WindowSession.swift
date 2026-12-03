@@ -39,6 +39,9 @@ struct SavedWindow: Codable, Equatable {
     var shares: [String: String]? = nil
     /// alpha.81 (user): a combo window - reopened as one (its columns keep their own sizes); nil = ordinary.
     var combo: Bool? = nil
+    /// alpha.101 (docs/LAYOUT.md 4): how the panes are split, panes numbered as in `panes`; nil = saved before
+    /// the tree (one row, or one column when `stacked`).
+    var layout: PaneLayout? = nil
 }
 
 struct WindowSessionFile: Codable {

@@ -1,5 +1,52 @@
 # Changes
 
+## 1.0.0-alpha.101 — Panes split any way; drag and dock windows, Contact Sheets, panes and tabs
+
+Releases 2 to 4 of the layout rework (docs/LAYOUT.md), in one.
+
+- **Panes split any way.** Each pane's two split buttons: **Split Right** (a pane to its right) and **Split
+  Down** (a pane under it). Only that pane is split; the others keep their places, so a window can hold, say,
+  two panes side by side with the right one split in two. A window no longer switches between side by side
+  and stacked by itself when it gets narrow (it grows instead, within the screen). Window > Arrange Panes
+  Side by Side / Stacked turns the row (or column) of the focused pane. The arrows at the bottom right swap a
+  pane with its neighbour in its row or column. Up to 6 panes, as before. Windows are reopened with their
+  splits; windows saved by earlier versions come back as they were (one row or one column).
+- **Drag and dock.** While you drag, the place it would go lights up:
+  - onto the outer part of a pane: a new pane on that side of it (half of its room);
+  - onto the very edge of a window's pane area: a new pane along that whole side;
+  - onto a pane's bar (its tabs and the row under them) or a window's title bar: added as tabs;
+  - onto a floating Contact Sheet: added to its tabs.
+  What can be dragged:
+  - a **floating Contact Sheet** by its title bar: docked as a Contact Sheet pane with all its tabs, or
+    joined to another floating sheet (the dragged one closes). Hold over the place a moment (as before);
+  - an **ordinary window** by its title bar: its panes, keeping their arrangement and views. Onto another
+    window's title bar or a pane's bar its tabs join that pane (before: panes were added);
+  - a **pane** by an empty part of its bar: to another place in its window, into another window, or out of
+    every window (a Contact Sheet becomes a floating sheet, a list or thumbnails a new window there);
+  - a **tab**: along its own bar to reorder; onto another pane's bar to join it (in that pane's view: a
+    Subfolders sheet tab joining a list shows its top folder); onto an edge for a pane of its own (in the
+    view of the pane it came from); out of every window for a window or floating sheet of its own.
+  Pane and tab drags light up at once; Esc cancels them. A click on a tab still selects it.
+- The combo window is left as it is (nothing docks into it or out of it).
+
+Test checklist (about 5 minutes):
+[ ] 1  New window. Split Right, then in the right pane Split Down: three panes, the left one full height.
+       Close the bottom right one: two panes side by side again.
+[ ] 2  Make the window narrow: the panes stay side by side (the window won't go smaller than they need).
+       Window > Arrange Panes Stacked: the row becomes a column.
+[ ] 3  Quit with three panes split as in 1 and start again: the same arrangement.
+[ ] 4  Space on a folder (floating Contact Sheet opens). Drag the sheet by its title bar over the right half
+       of a pane in another window and hold: the right half lights up; let go - a docked sheet with its tabs.
+[ ] 5  Drag that docked sheet by the empty part of its bar to the left edge of the window's pane area: it moves
+       there. Drag it out onto the Desktop: a floating sheet again. Open a second floating sheet (Window > Move
+       Pane to New Window from a docked one), drag it onto the first: one sheet with all the tabs.
+[ ] 6  A pane with three tabs: drag the third tab to the first place: reordered. Drag one onto another pane's
+       bar: it joins there. Drag one onto the lower part of a pane: a new pane with it. Drag one onto the Desktop:
+       a new window. Start a tab drag and press Esc: nothing changes. Click a tab: it is selected as before.
+[ ] 7  Drag a two-pane window by its title bar onto the right edge of another window: both panes come along,
+       side by side as they were; the first window closes. Drag a window onto another's title bar: its tabs join.
+[ ] 8  On the 10.13 Mac: steps 1, 4 and 6.
+
 ## 1.0.0-alpha.100 — Thumbnails; Contact Sheet as a third view; where "Open in Contact Sheet" goes
 
 First of four releases of the layout rework (docs/LAYOUT.md).

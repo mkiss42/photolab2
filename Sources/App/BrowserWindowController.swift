@@ -19,14 +19,21 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSSpl
     private let outer = ThemedSplitView()
     private let sidebarPane = FillView()
     private let workArea = FillView()
-    private let paneSplit = ThemedSplitView()
+    /// alpha.101 (docs/LAYOUT.md 4): the panes' area. It holds one pane, or nested split views built from
+    /// `layout` (PaneLayout); the split views are made again whenever the tree changes.
+    private let paneArea = NSView()
+    private var layout = PaneLayout.leaf(0)
+    private var byID: [Int: BrowserPane] = [:]
+    private var nextPaneID = 1
+    private var splitViews: [ThemedSplitView] = []
+    private var rootView: NSView?
     private var inspectorWidth: NSLayoutConstraint!
     private var observers: [NSObjectProtocol] = []
     private var lastSidebarWidth: CGFloat = 190
     /// 0.16 Glass under the sidebar.
     private var sidebarGlass: GlassBacking?
-    /// The chosen pane layout: side by side (stacks by itself when too narrow) or always stacked.
-    private(set) var preferStacked = false
+    /// The outermost split runs top to bottom (kept in saved windows for older PhotoLabs).
+    var preferStacked: Bool { return !layout.isLeaf && !layout.vertical }
     static let maxPanes = 6
 
     var onClose: ((BrowserWindowController) -> Void)?
@@ -62,8 +69,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSSpl
         w.delegate = self
         buildUI()
         let first = BrowserPane(path: path, host: self)
-        panes = [first]
-        paneSplit.addSubview(first.view)
+        first.layoutID = 0
+        byID[0] = first
+        layout = .leaf(0)
+        applyLayout(grow: false)
         focus(first)
         observe()
         applyTheme()
@@ -107,20 +116,17 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSSpl
         sidebarGlass = GlassBacking(in: sidebarPane)
         sidebar.delegate = self
 
-        paneSplit.isVertical = true
-        paneSplit.dividerStyle = .thin
-        paneSplit.delegate = self
-        for v in [paneSplit, inspector.view] as [NSView] {
+        for v in [paneArea, inspector.view] as [NSView] {
             workArea.addSubview(v)
             v.translatesAutoresizingMaskIntoConstraints = false
         }
         inspectorWidth = inspector.view.widthAnchor.constraint(equalToConstant: Prefs.showInspector ? InspectorController.width : 0)
         inspector.view.isHidden = !Prefs.showInspector
         NSLayoutConstraint.activate([
-            paneSplit.topAnchor.constraint(equalTo: workArea.topAnchor),
-            paneSplit.bottomAnchor.constraint(equalTo: workArea.bottomAnchor),
-            paneSplit.leadingAnchor.constraint(equalTo: workArea.leadingAnchor),
-            paneSplit.trailingAnchor.constraint(equalTo: inspector.view.leadingAnchor),
+            paneArea.topAnchor.constraint(equalTo: workArea.topAnchor),
+            paneArea.bottomAnchor.constraint(equalTo: workArea.bottomAnchor),
+            paneArea.leadingAnchor.constraint(equalTo: workArea.leadingAnchor),
+            paneArea.trailingAnchor.constraint(equalTo: inspector.view.leadingAnchor),
             inspector.view.topAnchor.constraint(equalTo: workArea.topAnchor),
             inspector.view.bottomAnchor.constraint(equalTo: workArea.bottomAnchor),
             inspector.view.trailingAnchor.constraint(equalTo: workArea.trailingAnchor),
@@ -144,11 +150,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSSpl
         outer.addSubview(rightPanel)
         cs.onOpen = { [weak self] path, recursive in self?.comboOpen(path, recursive: recursive) }
 
-        paneSplit.isVertical = true
-        paneSplit.dividerStyle = .thin
-        paneSplit.delegate = self
-        workArea.addSubview(paneSplit)
-        paneSplit.pinEdges(to: workArea)
+        workArea.addSubview(paneArea)
+        paneArea.pinEdges(to: workArea)
 
         // Right: the inspector (metadata + file) over a tools area, collapsed until there are tools.
         rightPanel.isVertical = false
@@ -194,7 +197,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSSpl
             for p in panes { p.finishLayout() }
             return
         }
-        if isContactSheet { for p in panes { p.finishLayout() }; return }
+        if isContactSheet { placeAllDividers(); for p in panes { p.finishLayout() }; return }
         let sw = CGFloat(UserDefaults.standard.double(forKey: Prefs.Key.sidebarWidth))
         lastSidebarWidth = sw >= 120 ? sw : 190
         if UserDefaults.standard.bool(forKey: "sidebarCollapsed") {
@@ -202,6 +205,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSSpl
         } else {
             outer.setPosition(lastSidebarWidth, ofDividerAt: 0)
         }
+        placeAllDividers()
         for p in panes { p.finishLayout() }
     }
 
@@ -239,8 +243,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSSpl
         window?.backgroundColor = tm.sidebar
         outer.dividerTint = tm.separator
         outer.needsDisplay = true
-        paneSplit.dividerTint = tm.separator
-        paneSplit.needsDisplay = true
+        for sv in splitViews { sv.dividerTint = tm.separator; sv.needsDisplay = true }
         sidebarPane.fillColor = tm.sidebar
         sidebarGlass?.apply(base: tm.sidebar)
         workArea.fillColor = tm.background
@@ -282,10 +285,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSSpl
         if splitView === rightPanel { return 120 }
         if splitView === outer { return 120 }
         // alpha.76 (user): stacked panes are resized by their dividers too, like side-by-side ones.
-        // Pane dividers: keep the pane before the divider at its minimum size.
-        let before = paneSplit.subviews[dividerIndex]
-        let start = paneSplit.isVertical ? before.frame.minX : before.frame.minY
-        return start + minimumExtent(of: dividerIndex)
+        // Pane dividers (alpha.101: any split of the tree): keep what is before the divider at its minimum size.
+        guard dividerIndex < splitView.subviews.count else { return proposedMinimumPosition }
+        let before = splitView.subviews[dividerIndex]
+        let start = splitView.isVertical ? before.frame.minX : before.frame.minY
+        return start + minExtent(before, vertical: splitView.isVertical)
     }
 
     /// PhotoLab (from PhotoLab 2): the sidebar divider snaps to 160 px within 10 px of it.
@@ -303,9 +307,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSSpl
             if splitView.bounds.width < 600 { return max(120, proposedMaximumPosition) }
             return min(420, splitView.bounds.width - 300)
         }
-        let after = paneSplit.subviews[dividerIndex + 1]
-        let end = paneSplit.isVertical ? after.frame.maxX : after.frame.maxY
-        return end - minimumExtent(of: dividerIndex + 1)
+        guard dividerIndex + 1 < splitView.subviews.count else { return proposedMaximumPosition }
+        let after = splitView.subviews[dividerIndex + 1]
+        let end = splitView.isVertical ? after.frame.maxX : after.frame.maxY
+        return end - minExtent(after, vertical: splitView.isVertical)
     }
 
     /// alpha.75 (user): with the sidebar collapsed its divider sits on the window's left edge and took the
@@ -343,9 +348,13 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSSpl
         for p in panes { p.list.fitColumns() }
     }
 
-    private func minimumExtent(of index: Int) -> CGFloat {
-        guard index < panes.count else { return 200 }
-        return paneSplit.isVertical ? panes[index].minimumWidth : BrowserWindowController.minPaneHeight
+    /// The least room a pane or a split of panes needs along one direction (widths: side by side).
+    private func minExtent(_ v: NSView, vertical: Bool) -> CGFloat {
+        if let p = panes.first(where: { $0.view === v }) { return vertical ? p.minimumWidth : BrowserWindowController.minPaneHeight }
+        guard let sv = v as? NSSplitView else { return 0 }
+        let kids = sv.subviews.map { minExtent($0, vertical: vertical) }
+        if sv.isVertical == vertical { return kids.reduce(0, +) + sv.dividerThickness * CGFloat(max(0, kids.count - 1)) }
+        return kids.max() ?? 0
     }
 
     static let minPaneHeight: CGFloat = 240
@@ -372,37 +381,160 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSSpl
         window?.title = p.list.resultsMode ? (window?.title ?? p.folderTitle) : p.folderTitle
     }
 
-    /// Open a new pane after `after` (or at the end) showing `path`.
+    // MARK: The pane tree (alpha.101, docs/LAYOUT.md 4)
+
+    private func makePane(_ path: String) -> BrowserPane {
+        let p = BrowserPane(path: path, host: self)
+        p.layoutID = nextPaneID
+        nextPaneID += 1
+        byID[p.layoutID] = p
+        return p
+    }
+
+    /// The split views made again from `layout`: the panes in reading order, their sizes from the tree's
+    /// fractions. `grow`: the window grows (within its screen) if the panes can't fit at their minimum.
+    private func applyLayout(grow: Bool) {
+        let keep = window?.firstResponder as? NSView
+        let old = panes
+        panes = layout.leaves.compactMap { byID[$0] }
+        for p in old { p.view.removeFromSuperview() }
+        for sv in splitViews { sv.delegate = nil; sv.removeFromSuperview() }
+        splitViews = []
+        rootView?.removeFromSuperview()
+        let root = buildView(layout)
+        root.frame = paneArea.bounds
+        root.autoresizingMask = [.width, .height]
+        paneArea.addSubview(root)
+        rootView = root
+        if grow { growWindowIfNeeded() }
+        window?.contentView?.layoutSubtreeIfNeeded()
+        root.frame = paneArea.bounds
+        placeDividers(layout, root)
+        for q in panes { q.panesChanged(); q.list.fitColumns(); q.refreshGridLayout() }
+        updateMinSize()
+        if let k = keep, let w = window, k.window === w { w.makeFirstResponder(k) }
+    }
+
+    private func buildView(_ n: PaneLayout) -> NSView {
+        if let id = n.pane { return byID[id]?.view ?? NSView() }
+        let sv = ThemedSplitView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+        sv.isVertical = n.vertical
+        sv.dividerStyle = .thin
+        sv.dividerTint = ThemeManager.shared.separator
+        for c in n.children { sv.addSubview(buildView(c)) }
+        sv.delegate = self
+        splitViews.append(sv)
+        return sv
+    }
+
+    /// Each split's dividers where the tree's fractions put them (outermost first: inner splits get their
+    /// size from it).
+    private func placeDividers(_ n: PaneLayout, _ v: NSView) {
+        guard !n.isLeaf, let sv = v as? NSSplitView, sv.subviews.count == n.children.count, n.fractions.count == n.children.count else { return }
+        sv.adjustSubviews()
+        let t = sv.dividerThickness
+        let k = n.children.count
+        let total = (sv.isVertical ? sv.bounds.width : sv.bounds.height) - t * CGFloat(k - 1)
+        var pos: CGFloat = 0
+        for i in 0..<(k - 1) {
+            pos += (total * CGFloat(n.fractions[i])).rounded()
+            sv.setPosition(pos, ofDividerAt: i)
+            pos += t
+        }
+        for (c, cv) in zip(n.children, sv.subviews) { placeDividers(c, cv) }
+    }
+
+    private func placeAllDividers() {
+        guard let r = rootView else { return }
+        r.frame = paneArea.bounds
+        placeDividers(layout, r)
+        for p in panes { p.list.fitColumns(); p.refreshGridLayout() }
+    }
+
+    /// The sizes the user gave the panes (by dragging dividers or resizing the window) into the tree, before
+    /// it changes or is saved.
+    private func syncFractions() {
+        guard let r = rootView else { return }
+        layout = readFractions(layout, r)
+    }
+
+    private func readFractions(_ n: PaneLayout, _ v: NSView) -> PaneLayout {
+        guard !n.isLeaf, let sv = v as? NSSplitView, sv.subviews.count == n.children.count else { return n }
+        var m = n
+        let sizes = sv.subviews.map { Double(sv.isVertical ? $0.frame.width : $0.frame.height) }
+        let total = sizes.reduce(0, +)
+        if total > 10 && sizes.allSatisfy({ $0 > 0 }) { m.fractions = sizes.map { $0 / total } }
+        m.children = zip(n.children, sv.subviews).map { readFractions($0.0, $0.1) }
+        return m
+    }
+
+    /// The least size the whole tree needs.
+    private func minSize(_ n: PaneLayout) -> NSSize {
+        if let id = n.pane { return NSSize(width: byID[id]?.minimumWidth ?? 360, height: BrowserWindowController.minPaneHeight) }
+        let kids = n.children.map { minSize($0) }
+        let gaps = CGFloat(max(0, kids.count - 1))   // thin dividers: 1 point
+        if n.vertical {
+            return NSSize(width: kids.reduce(0) { $0 + $1.width } + gaps, height: kids.map { $0.height }.max() ?? 0)
+        }
+        return NSSize(width: kids.map { $0.width }.max() ?? 0, height: kids.reduce(0) { $0 + $1.height } + gaps)
+    }
+
+    private func growWindowIfNeeded() {
+        guard let w = window, let screen = w.screen ?? NSScreen.main else { return }
+        w.contentView?.layoutSubtreeIfNeeded()
+        let need = minSize(layout)
+        let have = paneArea.frame.size
+        let vis = screen.visibleFrame
+        var f = w.frame
+        if need.width > have.width + 0.5 {
+            let newW = min(vis.width, f.width + need.width - have.width)
+            f.origin.x = max(vis.minX, min(f.origin.x, vis.maxX - newW))
+            f.size.width = newW
+        }
+        if need.height > have.height + 0.5 {
+            let newH = min(vis.height, f.height + need.height - have.height)
+            f.origin.y = max(vis.minY, f.maxY - newH)
+            f.size.height = newH
+        }
+        if f != w.frame {
+            w.setFrame(f, display: true)
+            w.contentView?.layoutSubtreeIfNeeded()
+        }
+    }
+
+    /// Open a new pane beside `after` (or the last pane) showing `path`: to its right, or under it when
+    /// `stacked`; with `stacked` nil, the way the split holding `after` runs (right when it is alone).
     @discardableResult
     func addPane(path: String, after: BrowserPane? = nil, stacked: Bool? = nil) -> BrowserPane? {
-        if let st = stacked { preferStacked = st }
         if panes.count >= BrowserWindowController.maxPanes {
             pane.showMessage("Up to \(BrowserWindowController.maxPanes) panes", "Close a pane (the circled x at its top right) to open another.", style: .informational)
             return nil
         }
-        let p = BrowserPane(path: path, host: self)
-        let index = after.flatMap { a in panes.index(where: { $0 === a }) }.map { $0 + 1 } ?? panes.count
-        panes.insert(p, at: index)
-        if index >= paneSplit.subviews.count {
-            paneSplit.addSubview(p.view)
+        let target = after ?? panes.last
+        let p = makePane(path)
+        var vertical = true
+        if let st = stacked { vertical = !st } else if let t = target { vertical = layout.parentVertical(of: t.layoutID) ?? true }
+        syncFractions()
+        if let t = target, layout.contains(t.layoutID) {
+            layout.insert(p.layoutID, beside: t.layoutID, edge: vertical ? .right : .bottom)
         } else {
-            paneSplit.addSubview(p.view, positioned: .below, relativeTo: paneSplit.subviews[index])
+            layout.insertAtWindowEdge(p.layoutID, edge: vertical ? .right : .bottom)
         }
-        for q in panes { q.panesChanged() }
-        arrangePanes(growIfNeeded: true, equalize: true)
+        applyLayout(grow: true)
         focus(p)
         window?.makeFirstResponder(p.focusView)
-        App.log.info("Pane opened (\(panes.count) panes): \(path)")
+        App.log.info("Pane opened (\(panes.count) panes, \(vertical ? "right" : "below")): \(path)")
         return p
     }
 
     func closePane(_ p: BrowserPane) {
-        guard panes.count > 1, let i = panes.index(where: { $0 === p }) else { return }
+        guard panes.count > 1, let i = panes.firstIndex(where: { $0 === p }) else { return }
+        syncFractions()
+        layout.remove(p.layoutID)
+        byID[p.layoutID] = nil
         p.teardown()
         p.view.removeFromSuperview()
-        panes.remove(at: i)
-        for q in panes { q.panesChanged() }
-        arrangePanes(growIfNeeded: false, equalize: true)
+        applyLayout(grow: false)
         let next = panes[min(i, panes.count - 1)]
         focusedPane = nil
         focus(next)
@@ -410,96 +542,157 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSSpl
         App.log.info("Pane closed (\(panes.count) left)")
     }
 
-    /// Side by side when every pane gets its minimum width; otherwise stacked. If even stacking
-    /// doesn't fit and `growIfNeeded`, the window grows (within the screen).
-    func arrangePanes(growIfNeeded: Bool, equalize: Bool) {
-        guard let w = window else { return }
-        let n = CGFloat(panes.count)
-        let divider = paneSplit.dividerThickness
-        let needW = panes.reduce(CGFloat(0)) { $0 + $1.minimumWidth } + divider * (n - 1)
-        let needH = BrowserWindowController.minPaneHeight * n + divider * (n - 1)
-        var avail = paneSplit.frame.size
-        if avail.width < 1 { w.contentView?.layoutSubtreeIfNeeded(); avail = paneSplit.frame.size }
-        var vertical = !preferStacked && avail.width >= needW
-        if preferStacked && avail.height < needH && growIfNeeded, let screen = w.screen ?? NSScreen.main {
-            // Stacked by choice but too short: make the window taller, as far as the screen allows.
-            let vis = screen.visibleFrame
-            var f = w.frame
-            let newH = min(vis.height, f.height + (needH - avail.height))
-            f.origin.y = max(vis.minY, f.maxY - newH)
-            f.size.height = newH
-            w.setFrame(f, display: true)
-            w.contentView?.layoutSubtreeIfNeeded()
-            avail = paneSplit.frame.size
+    // MARK: Drag and dock (alpha.101, docs/LAYOUT.md 5)
+
+    /// What would take a drop at screen point `m`: the title bar or a pane's bar (join as tabs), the pane
+    /// area's outer edges (a new pane along that side), or the outer part of a pane (beside it). With the
+    /// rectangle to light up (screen coordinates) and what letting go does. nil: nothing here.
+    func dockTarget(at m: NSPoint) -> (target: DockTarget, rect: NSRect, label: String)? {
+        guard let w = window, !isContactSheet else { return nil }
+        let wp = w.convertFromScreen(NSRect(origin: m, size: .zero)).origin
+        func toScreen(_ v: NSView, _ r: NSRect) -> NSRect { return w.convertToScreen(v.convert(r, to: nil)) }
+        let paneFrames = panes.map { ($0, $0.view.convert($0.view.bounds, to: nil)) }
+        // The title bar: the tabs of the pane under the pointer (the top one).
+        if wp.y > w.contentLayoutRect.maxY {
+            let under = paneFrames.filter { wp.x >= $0.1.minX && wp.x <= $0.1.maxX }.max { $0.1.maxY < $1.1.maxY }
+            guard let p = under?.0 else { return nil }
+            return (.tabs(p, nil), toScreen(p.view, p.barRect), "Let go to add as tabs")
         }
-        if !preferStacked && !vertical && avail.height < needH && growIfNeeded, let screen = w.screen ?? NSScreen.main {
-            // Too small either way: widen the window (side by side), as far as the screen allows.
-            let vis = screen.visibleFrame
-            var f = w.frame
-            let extra = needW - avail.width
-            let newW = min(vis.width, f.width + extra)
-            f.origin.x = max(vis.minX, min(f.origin.x, vis.maxX - newW))
-            f.size.width = newW
-            w.setFrame(f, display: true)
-            w.contentView?.layoutSubtreeIfNeeded()
-            avail = paneSplit.frame.size
-            vertical = avail.width >= needW - 1
-        }
-        let changed = paneSplit.isVertical != vertical
-        paneSplit.isVertical = vertical
-        paneSplit.adjustSubviews()
-        // alpha.76: a new pane gets an equal share (half of a window with two); a window resize keeps the
-        // sizes the user gave stacked panes, as it does side by side.
-        if equalize || changed {
-            let total = (vertical ? avail.width : avail.height) - divider * (n - 1)
-            let each = total / n
-            for i in 0..<(panes.count - 1) {
-                paneSplit.setPosition(CGFloat(i + 1) * each + CGFloat(i) * divider, ofDividerAt: i)
+        let area = paneArea.convert(paneArea.bounds, to: nil)
+        guard area.contains(wp) else { return nil }
+        // The pane area's outer edges: a pane along that whole side (a third of it).
+        let band: CGFloat = 12
+        let sides: [(PaneLayout.Edge, CGFloat)] = [(.left, wp.x - area.minX), (.right, area.maxX - wp.x),
+                                                  (.bottom, wp.y - area.minY), (.top, area.maxY - wp.y)]
+        if panes.count > 0, let near = sides.filter({ $0.1 < band }).min(by: { $0.1 < $1.1 }) {
+            var r = area
+            switch near.0 {
+            case .left: r.size.width = area.width / 3
+            case .right: r.origin.x = area.maxX - area.width / 3; r.size.width = area.width / 3
+            case .bottom: r.size.height = area.height / 3
+            case .top: r.origin.y = area.maxY - area.height / 3; r.size.height = area.height / 3
             }
+            return (.windowEdge(self, near.0), w.convertToScreen(r), "Let go: a new pane along this side of the window")
         }
+        for (p, f) in paneFrames where f.contains(wp) {
+            let bar = p.view.convert(p.barRect, to: nil)
+            if bar.contains(wp) {
+                return (.tabs(p, p.tabGap(atWindowPoint: wp)), w.convertToScreen(bar), "Let go to add as tabs")
+            }
+            // Below the bar: the nearest side, within the outer 30 % of the pane.
+            let body = NSRect(x: f.minX, y: f.minY, width: f.width, height: max(1, bar.minY - f.minY))
+            let rx = (wp.x - body.minX) / max(1, body.width), ry = (wp.y - body.minY) / max(1, body.height)
+            let edges: [(PaneLayout.Edge, CGFloat)] = [(.left, rx), (.right, 1 - rx), (.bottom, ry), (.top, 1 - ry)]
+            guard let e = edges.min(by: { $0.1 < $1.1 }), e.1 < 0.3 else { return nil }
+            var r = f
+            switch e.0 {
+            case .left: r.size.width = f.width / 2
+            case .right: r.origin.x = f.midX; r.size.width = f.width / 2
+            case .bottom: r.size.height = f.height / 2
+            case .top: r.origin.y = f.midY; r.size.height = f.height / 2
+            }
+            return (.paneEdge(self, p, e.0), w.convertToScreen(r), "Let go: a new pane here")
+        }
+        return nil
+    }
+
+    /// These panes as cargo, with the part of the tree they make (numbered as the cargo).
+    func cargoTree(of moving: [BrowserPane]) -> ([PaneCargo], PaneLayout) {
+        syncFractions()
+        var tree = layout
+        for p in panes where !moving.contains(where: { $0 === p }) { tree.remove(p.layoutID) }
+        let kept = tree.leaves.compactMap { id in moving.first { $0.layoutID == id } }
+        var number: [Int: Int] = [:]
+        for (i, p) in kept.enumerated() { number[p.layoutID] = i }
+        return (kept.map { $0.cargo() }, tree.renumbered(number))
+    }
+
+    /// Panes from elsewhere, arranged as `tree` (numbered as `cargo`), beside pane `q` on edge `e` (no pane:
+    /// along that side of the window). False (and a message) when the window would hold too many panes.
+    @discardableResult
+    func dropPanes(_ cargo: [PaneCargo], tree: PaneLayout, beside q: BrowserPane?, edge e: PaneLayout.Edge) -> Bool {
+        guard !cargo.isEmpty, !isContactSheet else { NSSound.beep(); return false }
+        if panes.count + cargo.count > BrowserWindowController.maxPanes {
+            pane.showMessage("Up to \(BrowserWindowController.maxPanes) panes", "Close a pane here to dock more. Nothing was moved.", style: .informational)
+            return false
+        }
+        syncFractions()
+        var number: [Int: Int] = [:]
+        var made: [BrowserPane] = []
+        for (i, c) in cargo.enumerated() {
+            let p = makePane(c.tabs[max(0, min(c.active, c.tabs.count - 1))])
+            number[i] = p.layoutID
+            made.append(p)
+        }
+        let node = tree.leaves.sorted() == Array(0..<cargo.count) ? tree.renumbered(number)
+            : PaneLayout.flat(made.map { $0.layoutID }, stacked: !e.vertical)
+        if let q = q, layout.contains(q.layoutID) {
+            layout.insert(node: node, beside: q.layoutID, edge: e)
+        } else {
+            layout.insertAtWindowEdge(node: node, edge: e)
+        }
+        applyLayout(grow: true)
+        for (p, c) in zip(made, cargo) { p.apply(c) }
+        focus(made[0])
+        window?.makeKeyAndOrderFront(nil)
+        window?.makeFirstResponder(made[0].focusView)
+        App.log.info("Docked: \(made.count) pane\(made.count == 1 ? "" : "s") at the \(e.rawValue) of " + (q == nil ? "the window" : "a pane"))
+        return true
+    }
+
+    /// One of this window's panes moved to another place in it (beside `q`, or along a side of the window).
+    func movePaneInside(_ p: BrowserPane, beside q: BrowserPane?, edge e: PaneLayout.Edge) {
+        guard panes.count > 1, q !== p, layout.contains(p.layoutID) else { NSSound.beep(); return }
+        syncFractions()
+        layout.remove(p.layoutID)
+        if let q = q, layout.contains(q.layoutID) {
+            layout.insert(p.layoutID, beside: q.layoutID, edge: e)
+        } else {
+            layout.insertAtWindowEdge(p.layoutID, edge: e)
+        }
+        applyLayout(grow: true)
+        focus(p)
+        window?.makeFirstResponder(p.focusView)
+        App.log.info("Pane moved to the \(e.rawValue) of " + (q == nil ? "the window" : "another pane"))
+    }
+
+    /// The panes after the window was resized (their split views follow by themselves).
+    private func panesResized() {
         for p in panes { p.list.fitColumns(); p.refreshGridLayout() }
         updateMinSize()
     }
 
-    /// Move a pane one place earlier (-1) or later (+1); the panes keep their sizes.
+    /// Move a pane one place earlier (-1) or later (+1) in its split; the panes keep their sizes.
     func movePane(_ p: BrowserPane, by d: Int) {
-        guard let i = panes.index(where: { $0 === p }) else { return }
-        let j = i + d
-        guard j >= 0 && j < panes.count else { NSSound.beep(); return }
-        let vertical = paneSplit.isVertical
-        var sizes = panes.map { vertical ? $0.view.frame.width : $0.view.frame.height }
-        panes.swapAt(i, j)
-        sizes.swapAt(i, j)
-        for v in paneSplit.subviews { v.removeFromSuperview() }
-        for q in panes { paneSplit.addSubview(q.view) }
-        paneSplit.adjustSubviews()
-        var pos: CGFloat = 0
-        for k in 0..<(panes.count - 1) {
-            pos += sizes[k]
-            paneSplit.setPosition(pos, ofDividerAt: k)
-            pos += paneSplit.dividerThickness
-        }
-        for q in panes { q.panesChanged(); q.list.fitColumns(); q.refreshGridLayout() }
+        syncFractions()
+        guard layout.move(p.layoutID, by: d) else { NSSound.beep(); return }
+        applyLayout(grow: false)
         window?.makeFirstResponder(p.focusView)
     }
 
-    /// Window menu: arrange the existing panes without opening a new one.
-    @objc func arrangePanesSideBySide(_ sender: Any?) {
-        preferStacked = false
-        arrangePanes(growIfNeeded: true, equalize: true)
+    /// Whether pane `p` can move earlier / later in its split (its arrow buttons).
+    func canMove(_ p: BrowserPane) -> (earlier: Bool, later: Bool) {
+        return layout.canMove(p.layoutID)
     }
 
-    @objc func arrangePanesStacked(_ sender: Any?) {
-        preferStacked = true
-        arrangePanes(growIfNeeded: true, equalize: true)
+    /// Window menu: the split holding the focused pane turned side by side or stacked, its panes made equal.
+    @objc func arrangePanesSideBySide(_ sender: Any?) { arrangeFocusedSplit(vertical: true) }
+    @objc func arrangePanesStacked(_ sender: Any?) { arrangeFocusedSplit(vertical: false) }
+
+    private func arrangeFocusedSplit(vertical v: Bool) {
+        guard let f = focusedPane ?? panes.first else { return }
+        syncFractions()
+        guard layout.arrange(around: f.layoutID, vertical: v) else { NSSound.beep(); return }
+        applyLayout(grow: true)
+        App.log.info("Panes arranged " + (v ? "side by side" : "stacked") + " around the focused pane")
     }
 
     private func updateMinSize() {
         guard let w = window else { return }
         let side = sidebarCollapsed ? 0 : sidebarPane.frame.width
         let insp = inspector.view.isHidden ? 0 : InspectorController.width
-        let widest = panes.map { $0.minimumWidth }.max() ?? 360
-        w.minSize = NSSize(width: max(520, side + insp + widest), height: paneSplit.isVertical ? 300 : BrowserWindowController.minPaneHeight * CGFloat(panes.count))
+        let m = minSize(layout)
+        w.minSize = NSSize(width: max(520, side + insp + m.width), height: max(300, m.height))
     }
 
     /// The pane after `p` (wrapping), for Tab and F5 / F6.
@@ -539,7 +732,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSSpl
         inspectorWidth.constant = show ? iw : 0
         w.setFrame(f, display: true)
         w.contentView?.layoutSubtreeIfNeeded()
-        arrangePanes(growIfNeeded: false, equalize: false)
+        panesResized()
         if show { updateInspector() } else { inspector.clear() }
         Log.shared?.info("Inspector \(show ? "shown" : "hidden")")
     }
@@ -551,15 +744,22 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSSpl
     func savedState() -> SavedWindow? {
         // Contact sheet windows keep only their size; alpha.81 (user): combo windows are reopened.
         guard let w = window, !isContactSheet || isCombo else { return nil }
-        let vertical = paneSplit.isVertical
-        let ps = panes.map { $0.savedState(size: Double(vertical ? $0.view.frame.width : $0.view.frame.height)) }
+        syncFractions()
+        // alpha.101: the tree, its panes numbered 0, 1, 2 ... in reading order (the order of `panes`); each
+        // pane's size along its split stays in SavedPane for older PhotoLabs.
+        var number: [Int: Int] = [:]
+        for (i, p) in panes.enumerated() { number[p.layoutID] = i }
+        let ps = panes.map { p -> SavedPane in
+            let vertical = layout.parentVertical(of: p.layoutID) ?? true
+            return p.savedState(size: Double(vertical ? p.view.frame.width : p.view.frame.height))
+        }
         let f = w.frame
         return SavedWindow(frame: [Double(f.origin.x), Double(f.origin.y), Double(f.width), Double(f.height)],
                            display: nil, displayFrame: nil, space: nil,
                            sidebarCollapsed: sidebarCollapsed, sidebarWidth: Double(sidebarCollapsed ? lastSidebarWidth : sidebarPane.frame.width),
                            inspector: inspectorShown, stacked: preferStacked, panes: ps,
                            focused: panes.index(where: { $0 === focusedPane }) ?? 0, minimized: w.isMiniaturized, shares: nil,
-                           combo: isCombo ? true : nil)
+                           combo: isCombo ? true : nil, layout: isCombo ? nil : layout.renumbered(number))
     }
 
     /// Show or hide the Info panel without changing the window size (used when reopening: the saved
@@ -594,45 +794,35 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSSpl
             lastSidebarWidth = sw
             outer.setPosition(sw, ofDividerAt: 0)
         }
-        // Panes and tabs
+        // Panes and tabs. alpha.101: first every pane, then the tree (the saved one, or for windows saved
+        // before it one row / column with the saved sizes), then each pane's tabs and view.
         let count = min(s.panes.count, BrowserWindowController.maxPanes)
-        preferStacked = s.stacked
+        var made: [Int: BrowserPane] = [:]           // saved number -> pane
+        var usable: [Int: [String]] = [:]
+        made[0] = panes[0]                              // the window's first pane stays, whatever happens
         for i in 0..<count {
-            let sp = s.panes[i]
             let ps = paths(i)
             guard !ps.isEmpty else { continue }
-            let a = max(0, min(sp.active, ps.count - 1))
-            let p: BrowserPane
-            if i == 0 {
-                p = panes[0]
-            } else {
-                guard let np = addPane(path: ps[a], after: panes.last, stacked: s.stacked) else { break }
-                p = np
-            }
-            p.restoreTabs(ps, active: a)
+            let a = max(0, min(s.panes[i].active, ps.count - 1))
+            if i > 0 { made[i] = makePane(ps[a]) }
+            usable[i] = ps
+        }
+        let numbers = made.keys.sorted()
+        if let saved = s.layout, saved.leaves.sorted() == numbers {
+            layout = saved.renumbered(made.mapValues { $0.layoutID })
+            layout.tidy()
+        } else {
+            layout = PaneLayout.flat(numbers.compactMap { made[$0]?.layoutID }, stacked: s.stacked,
+                                     sizes: numbers.map { $0 < s.panes.count ? s.panes[$0].size : 0 })
+        }
+        applyLayout(grow: false)
+        for i in numbers {
+            guard let p = made[i], let ps = usable[i] else { continue }
+            let sp = s.panes[i]
+            p.restoreTabs(ps, active: max(0, min(sp.active, ps.count - 1)))
             p.restoreViewMode(sp.viewMode)
             // alpha.100: a docked Contact Sheet's tabs get their Subfolders back.
             if sp.viewMode == "sheet" && sp.tabs.count == ps.count { p.restoreRecursive(sp.tabs.map { $0.recursive == true }) }
-        }
-        arrangePanes(growIfNeeded: false, equalize: true)
-        // Side by side: the saved widths, if they still fit.
-        // alpha.76: stacked, the saved heights too.
-        if panes.count > 1 && s.panes.count >= panes.count {
-            let sizes = s.panes.prefix(panes.count).map { CGFloat($0.size) }
-            let divider = paneSplit.dividerThickness
-            let vert = paneSplit.isVertical
-            let total = (vert ? paneSplit.frame.width : paneSplit.frame.height) - divider * CGFloat(panes.count - 1)
-            var fits = sizes.reduce(0, +) <= total + 2
-            for (i, p) in panes.enumerated() where sizes[i] < (vert ? p.minimumWidth : BrowserWindowController.minPaneHeight) - 1 { fits = false }
-            if fits {
-                var pos: CGFloat = 0
-                for k in 0..<(panes.count - 1) {
-                    pos += sizes[k]
-                    paneSplit.setPosition(pos, ofDividerAt: k)
-                    pos += divider
-                }
-                for p in panes { p.list.fitColumns(); p.refreshGridLayout() }
-            }
         }
         let f = max(0, min(s.focused, panes.count - 1))
         focus(panes[f])
@@ -732,7 +922,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSSpl
     }
 
     func windowDidResize(_ notification: Notification) {
-        arrangePanes(growIfNeeded: false, equalize: false)
+        panesResized()
     }
 
     /// 1.0.0-alpha.24: dragging this window over another one's top bar docks it there as panes.
@@ -808,7 +998,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSSpl
         sidebar.table.delegate = nil
         sidebar.table.dataSource = nil
         outer.delegate = nil
-        paneSplit.delegate = nil
+        for sv in splitViews { sv.delegate = nil }
         window?.delegate = nil
         DispatchQueue.main.async {
             self.onClose?(self)

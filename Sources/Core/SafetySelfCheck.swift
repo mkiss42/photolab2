@@ -279,6 +279,41 @@ final class SafetySelfCheck {
                   "\(String(describing: a)) \(String(describing: b)) \(String(describing: c)) \(String(describing: f1)) \(String(describing: f2)) \(String(describing: f3)) \(String(describing: f4))")
         }
 
+        // T-SAFE-104 (alpha.101, LAYOUT.md 4): the pane tree - split right / down, a window edge, close, move,
+        // arrange, reopening (old flat windows, saved trees)
+        do {
+            var l = PaneLayout.leaf(1)
+            l.insert(2, beside: 1, edge: .right)
+            l.insert(3, beside: 2, edge: .bottom)
+            l.insert(4, beside: 1, edge: .right)
+            let a = l.leaves == [1, 4, 2, 3] && l.vertical && l.fractions == [0.25, 0.25, 0.5] && l.children[2].vertical == false
+            l.insertAtWindowEdge(5, edge: .bottom)
+            let b = l.leaves == [1, 4, 2, 3, 5] && !l.vertical && l.children.count == 2 && l.children[0].vertical
+            l.remove(2)
+            let c = l.leaves == [1, 4, 3, 5] && l.children[0].children.count == 3 && l.children[0].children[2].pane == 3
+            let d = !l.move(1, by: -1) && l.move(1, by: 1) && l.leaves == [4, 1, 3, 5] && !l.canMove(4).earlier && l.canMove(4).later
+            l.arrange(around: 4, vertical: false)
+            let sum = l.fractions.reduce(0, +)
+            let e = !l.vertical && l.children.count == 4 && l.leaves == [4, 1, 3, 5] && abs(sum - 1) < 1e-9 && l.parentVertical(of: 5) == false
+            let back = (try? JSONEncoder().encode(l)).flatMap { try? JSONDecoder().decode(PaneLayout.self, from: $0) }
+            let f = back?.leaves == l.leaves && back?.children.count == 4
+                && l.renumbered([4: 0, 1: 1, 3: 2, 5: 3]).leaves == [0, 1, 2, 3]
+            let flat = PaneLayout.flat([0, 1, 2], stacked: true, sizes: [100, 100, 200])
+            var one = PaneLayout.leaf(7)
+            let g = !flat.vertical && flat.fractions == [0.25, 0.25, 0.5] && PaneLayout.flat([0], stacked: false) == .leaf(0)
+                && !one.remove(7) && one == .leaf(7) && one.parentVertical(of: 7) == nil
+            // alpha.101: a whole window's panes docked at once, keeping their arrangement
+            var m = PaneLayout.split(true, [.leaf(1), .leaf(2)])
+            m.insert(node: .split(true, [.leaf(8), .leaf(9)]), beside: 2, edge: .right)
+            let h = m.leaves == [1, 2, 8, 9] && m.children.count == 4 && m.fractions == [0.5, 0.25, 0.125, 0.125]
+            m.insertAtWindowEdge(node: .split(false, [.leaf(5), .leaf(6)]), edge: .top)
+            let i = m.leaves == [5, 6, 1, 2, 8, 9] && !m.vertical && m.children.count == 3 && m.children[2].vertical
+            m.insert(node: .leaf(1), beside: 2, edge: .left)            // already there: nothing changes
+            let j = m.leaves == [5, 6, 1, 2, 8, 9]
+            check("T-SAFE-104", "Pane tree: split right and down, a window edge, close (its room to the neighbours), move, arrange (same-way splits merge), saved and read back, old flat windows, a window's panes docked at once",
+                  a && b && c && d && e && f && g && h && i && j, "\(a) \(b) \(c) \(d) \(e) \(f) \(g) \(h) \(i) \(j) \(l.leaves) \(m.leaves)")
+        }
+
         // 1-2 New folder, and a second one gets a unique name
         do {
             let (f1, _) = try ops.createFolder(in: root, name: "untitled folder")

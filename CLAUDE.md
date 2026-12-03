@@ -9,9 +9,11 @@ verdicts, the phases and the Decision Log. `docs/PROTOCOL.md` holds the peer (Ph
 
 - **Layout rework** (since 2026-12-03, the PhotoLab owner's Claude): see `docs/LAYOUT.md`. The pane /
   window / tab / contact-sheet code (`BrowserWindowController`, `BrowserPane`, `BrowserPhoto`,
-  `WindowDocking`, `PathAndTabBars`, `AppDelegate.openContactSheet`, `SavedWindow`) is being rewritten
-  over four releases. Pull first, read LAYOUT.md and the newest CHANGES section, and keep changes in
-  those files small until LAYOUT.md says it is finished. "Photo Mode" is now called **Thumbnails**.
+  `WindowDocking`, `PathAndTabBars`, `AppDelegate.openContactSheet`, `SavedWindow`) was rewritten in
+  alpha.100-101 and is waiting for the user's test. Pull first, read LAYOUT.md and the newest CHANGES
+  sections, and keep changes in those files small until the user has tested alpha.101. Panes are now a
+  tree (`PaneLayout`, `BrowserWindowController.layout`), Contact Sheet is a pane view mode
+  (`BrowserPane.sheetMode`), and "Photo Mode" is called **Thumbnails**.
 
 ## Ground rules
 

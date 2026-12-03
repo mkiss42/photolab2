@@ -389,9 +389,11 @@ protocol TabBarDelegate: class {
     func tabBarSelect(_ index: Int)
     func tabBarClose(_ index: Int)
     func tabBarNew()
+    /// alpha.101: the tab was dragged (past a few points) - it can be dropped on a bar, an edge or outside.
+    func tabBarDrag(_ index: Int, event: NSEvent)
 }
 
-/// One tab: click to select, x to close.
+/// One tab: click to select, x to close; alpha.101: drag to move it (docs/LAYOUT.md 5).
 final class TabChip: NSView {
     var index = 0
     var active = false
@@ -426,7 +428,16 @@ final class TabChip: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
-        bar?.delegate?.tabBarSelect(index)
+        guard let w = window else { bar?.delegate?.tabBarSelect(index); return }
+        let start = event.locationInWindow
+        while let e = w.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) {
+            if e.type == .leftMouseUp { bar?.delegate?.tabBarSelect(index); return }
+            let p = e.locationInWindow
+            if abs(p.x - start.x) > 5 || abs(p.y - start.y) > 5 {
+                bar?.delegate?.tabBarDrag(index, event: e)
+                return
+            }
+        }
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -483,6 +494,16 @@ final class TabBarView: FillView {
 
     @objc private func newClicked(_ sender: Any?) {
         delegate?.tabBarNew()
+    }
+
+    /// alpha.101: the gap between tabs nearest `p` (in this bar's coordinates): 0 = before the first tab.
+    func gap(at p: NSPoint) -> Int {
+        let chips = stack.arrangedSubviews
+        for (i, c) in chips.enumerated() {
+            let f = c.convert(c.bounds, to: self)
+            if p.x < f.midX { return i }
+        }
+        return chips.count
     }
 
     func setTabs(_ titles: [String], active: Int) {

@@ -45,6 +45,14 @@ class FillView: NSView {
     var fillColor: NSColor = .clear {
         didSet { needsDisplay = true }
     }
+    /// alpha.101: a press on the view itself (not on a control in it) - a pane's bar moves the pane when
+    /// dragged. True = handled.
+    var onMouseDownInEmptyPart: ((NSEvent) -> Bool)?
+
+    override func mouseDown(with event: NSEvent) {
+        if let h = onMouseDownInEmptyPart, h(event) { return }
+        super.mouseDown(with: event)
+    }
     /// Optional 1-point line along the bottom (or top) edge.
     var bottomLine: NSColor? = nil {
         didSet { needsDisplay = true }

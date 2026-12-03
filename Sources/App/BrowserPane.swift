@@ -40,6 +40,8 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
 
     /// The window this pane lives in.
     weak var host: BrowserWindowController?
+    /// alpha.101: this pane's number in its window's pane tree (PaneLayout).
+    var layoutID = 0
     private let fallbackUndo = UndoManager()
     /// One undo history per window, shared by its panes.
     var undoStack: UndoManager { return host?.undoStack ?? fallbackUndo }
@@ -396,14 +398,14 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
         stackButton.action = #selector(openNewPaneStacked(_:))
         stackButton.isBordered = false
         stackButton.imageScaling = .scaleNone
-        stackButton.toolTip = "Open another pane, panes stacked top to bottom"
+        stackButton.toolTip = "Split Down: another pane under this one"
         stackButton.translatesAutoresizingMaskIntoConstraints = false
         navRow.addSubview(closeButton)
         splitButton.target = self
         splitButton.action = #selector(openNewPane(_:))
         splitButton.isBordered = false
         splitButton.imageScaling = .scaleNone
-        splitButton.toolTip = "Open another pane, panes side by side (Option-click a sidebar item to open it in a new pane)"
+        splitButton.toolTip = "Split Right: another pane to the right of this one (Option-click a sidebar item to open it in a new pane)"
         splitButton.translatesAutoresizingMaskIntoConstraints = false
         closeButton.target = self
         closeButton.action = #selector(closePaneCommand(_:))
@@ -482,8 +484,8 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
             thumbSpinner.widthAnchor.constraint(equalToConstant: 14),
             thumbSpinner.heightAnchor.constraint(equalToConstant: 14),
         ])
-        moveEarlier = makeButton("\u{25C0}", self, #selector(movePaneEarlier(_:)), tip: "Move this pane one place to the left (up when stacked)")
-        moveLater = makeButton("\u{25B6}", self, #selector(movePaneLater(_:)), tip: "Move this pane one place to the right (down when stacked)")
+        moveEarlier = makeButton("\u{25C0}", self, #selector(movePaneEarlier(_:)), tip: "Swap this pane with the one before it in its row (above it in a column)")
+        moveLater = makeButton("\u{25B6}", self, #selector(movePaneLater(_:)), tip: "Swap this pane with the one after it in its row (below it in a column)")
         statusBar.addSubview(moveEarlier)
         statusBar.addSubview(moveLater)
         includeLabel.font = NSFont.systemFont(ofSize: 11)
@@ -661,6 +663,8 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
 
         list.table.actions = self
         list.sheetSource = { [weak self] in self }
+        navRow.onMouseDownInEmptyPart = { [weak self] e in self?.barMouseDown(e) ?? false }
+        tabBar.onMouseDownInEmptyPart = navRow.onMouseDownInEmptyPart
         list.table.onFocus = { [weak self] in self?.tookFocus() }
         list.table.onOptionClick = { [weak self] row in
             guard let s = self, let n = s.list.table.item(atRow: row) as? FileNode, n.entry.isFolderLike else { return false }
@@ -952,7 +956,7 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
         updateTitle()
     }
 
-    private func updateTabBar() {
+    func updateTabBar() {
         let titles = tabs.map { $0.path == BrowserPane.emptySheet ? "" : ArchiveCatalog.isArchive($0.path) ? ArchiveCatalog.shared.title($0.path)
             : (Paths.lastComponent($0.path) == "/" ? "Computer" : Paths.lastComponent($0.path)) }
         tabBar.setTabs(titles, active: active)
@@ -1045,6 +1049,101 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
         guard ["list", "photo"].contains(m), m != viewMode else { return }
         viewMode = m
         applyViewMode(focus: false)
+    }
+
+    // MARK: Drag and dock (alpha.101, docs/LAYOUT.md 5)
+
+    /// What this pane carries to another place: its tabs (Subfolders as a sheet), the front one, its view.
+    func cargo() -> PaneCargo {
+        saveTabState()
+        return PaneCargo(tabs: tabs.map { $0.path }, recursive: tabs.map { isContactSheet && $0.recursive },
+                         active: active, mode: sheetMode ? "sheet" : viewMode)
+    }
+
+    /// One tab, with this pane's view.
+    func cargo(tab i: Int) -> PaneCargo? {
+        guard i >= 0 && i < tabs.count else { return nil }
+        if i == active { saveTabState() }
+        return PaneCargo(tabs: [tabs[i].path], recursive: [isContactSheet && tabs[i].recursive], active: 0,
+                         mode: sheetMode ? "sheet" : viewMode)
+    }
+
+    /// A new pane takes what another one carried.
+    func apply(_ c: PaneCargo) {
+        guard !c.tabs.isEmpty else { return }
+        restoreTabs(c.tabs, active: max(0, min(c.active, c.tabs.count - 1)))
+        restoreViewMode(c.mode)
+        if c.mode == "sheet" || sheetFixed { restoreRecursive(c.recursive) }
+    }
+
+    /// Tabs dropped on this pane's bar join it at `index` (nil: after the front tab), in this pane's view: a
+    /// Subfolders sheet tab joining a list shows its top folder. The dropped front tab is shown.
+    func acceptTabs(_ c: PaneCargo, at index: Int?) {
+        guard ftpBrowser == nil, !c.tabs.isEmpty else { NSSound.beep(); return }
+        saveTabState()
+        let new = c.tabs.enumerated().map { i, path -> BrowserTab in
+            let t = BrowserTab(path: path)
+            t.recursive = isContactSheet && i < c.recursive.count && c.recursive[i]
+            return t
+        }
+        if tabs.count == 1 && isEmptySheet {
+            tabs[0].forgetKept()
+            tabs = new
+            showTab(max(0, min(c.active, new.count - 1)), select: [])
+        } else {
+            let at = max(0, min(index ?? active + 1, tabs.count))
+            tabs.insert(contentsOf: new, at: at)
+            showTab(at + max(0, min(c.active, new.count - 1)), select: [])
+        }
+        window?.makeKeyAndOrderFront(nil)
+        host?.focus(self)
+        window?.makeFirstResponder(focusView)
+        App.log.info("Tabs joined a pane: \(new.count)")
+    }
+
+    /// A tab dragged along its own bar: from `i` to the gap `gap` (0 = before the first tab).
+    func moveTab(_ i: Int, toGap gap: Int) {
+        guard i >= 0 && i < tabs.count else { return }
+        let j = max(0, min(gap > i ? gap - 1 : gap, tabs.count - 1))
+        if j == i { return }
+        let shown = tabs[active]
+        let t = tabs.remove(at: i)
+        tabs.insert(t, at: j)
+        active = tabs.firstIndex(where: { $0 === shown }) ?? active
+        updateTabBar()
+    }
+
+    /// The pane's bar (tabs and the row under them), where tabs dropped on it join it.
+    var barRect: NSRect {
+        return tabBar.isHidden ? navRow.frame : navRow.frame.union(tabBar.frame)
+    }
+
+    /// The gap in the tab bar nearest a point in the window (nil: no tab bar shown).
+    func tabGap(atWindowPoint p: NSPoint) -> Int? {
+        guard !tabBar.isHidden else { return nil }
+        return tabBar.gap(at: tabBar.convert(p, from: nil))
+    }
+
+    func tabBarDrag(_ index: Int, event: NSEvent) {
+        guard ftpBrowser == nil, index < tabs.count else { return }
+        let title = Paths.lastComponent(tabs[index].path)
+        WindowDocking.shared.track(.tab(self, index), title: title.isEmpty ? "Tab" : title)
+    }
+
+    /// The pane's bar pressed where there is no control: a click focuses the pane, a drag moves it
+    /// (docs/LAYOUT.md 5). A floating sheet's bar is not a handle: the window's title bar moves it.
+    private func barMouseDown(_ event: NSEvent) -> Bool {
+        guard let w = window, ftpBrowser == nil, !sheetFixed else { return false }
+        let start = event.locationInWindow
+        while let e = w.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) {
+            if e.type == .leftMouseUp { tookFocus(); return true }
+            let p = e.locationInWindow
+            if abs(p.x - start.x) > 5 || abs(p.y - start.y) > 5 {
+                WindowDocking.shared.track(.pane(self), title: folderTitle)
+                return true
+            }
+        }
+        return true
     }
 
     // MARK: Undocking (alpha.93, user)
@@ -1713,18 +1812,18 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
         paneOverlay.several = (host?.panes.count ?? 1) > 1
         paneOverlay.focused = isFocused
         closeButton.isHidden = (host?.panes.count ?? 1) < 2
-        let i = host?.panes.index(where: { $0 === self }) ?? 0
         let n = host?.panes.count ?? 1
+        let can = host?.canMove(self) ?? (earlier: false, later: false)   // alpha.101: within its own split
         moveEarlier.isHidden = n < 2
         moveLater.isHidden = n < 2
-        moveEarlier.isEnabled = i > 0
-        moveLater.isEnabled = i < n - 1
+        moveEarlier.isEnabled = can.earlier
+        moveLater.isEnabled = can.later
         navRow.bottomLine = isFocused && (host?.panes.count ?? 1) > 1 ? tm.accent : tm.separator
         navRow.needsDisplay = true
     }
 
-    /// The split-box buttons: a new pane at the start folder (Option-click: at this pane's folder),
-    /// side by side or stacked (that becomes the window's layout).
+    /// The split-box buttons: a new pane at the start folder (Option-click: at this pane's folder), to the
+    /// right of this one or under it (alpha.101: only this pane is split; the others keep their places).
     @objc func openNewPane(_ sender: Any?) {
         let alt = NSApp.currentEvent?.modifierFlags.contains(.option) == true
         host?.addPane(path: alt ? currentPath : Prefs.startPath, after: self, stacked: false)

@@ -1,6 +1,6 @@
 # Layout rework: Thumbnails, docked Contact Sheets, a pane tree, drag-and-dock for everything
 
-Agreed with the user on 2026-12-03. **Work in progress** - built in four releases (below). Until the
+Agreed with the user on 2026-12-03. Built in four releases (below; 1 in alpha.100, 2-4 in alpha.101). Until the
 last one is on main, anyone changing `BrowserWindowController`, `BrowserPane`, `BrowserPhoto`,
 `WindowDocking`, `PathAndTabBars` (tabs), `AppDelegate.openContactSheet` or the saved-window format
 (`SavedWindow` / `SavedPane`) should pull first, read this file and the newest CHANGES section, and
@@ -69,8 +69,8 @@ One drop engine for everything dragged. Drop targets inside a PhotoLab window (n
 - **the four edges of the window's pane area** - a new pane across that whole side;
 - **a tab bar** (or a window's top bar) - join as tabs.
 
-Targets light up after a short hold (0.35 s, as window docking today), with a preview of where the pane
-will go. What can be dragged:
+A window dragged by its title bar must hold over a target a moment (0.35 s, as window docking before);
+pane and tab drags light their target at once (Esc cancels). The lit area shows where the pane will go. What can be dragged:
 
 | Dragged | Onto an edge | Onto a tab bar / top bar | Outside every window |
 |---|---|---|---|
@@ -87,6 +87,9 @@ window, if it was its only pane). Esc in a docked sheet does nothing (Esc hides 
 
 1. (alpha.100) Thumbnails rename; the third view button with the per-pane sheet mode; routing (section 3) with
    several floating sheets.
-2. The pane tree (section 4), Split Right / Split Down buttons, saved layouts converted.
-3. Drop targets for windows, floating sheets and panes (section 5, first three rows); joining sheets.
-4. Dragging tabs (section 5, last row).
+2. (alpha.101) The pane tree (section 4), Split Right / Split Down buttons, saved layouts converted.
+3. (alpha.101) Drop targets for windows, floating sheets and panes (section 5, first three rows); joining sheets.
+4. (alpha.101) Dragging tabs (section 5, last row).
+
+All four are in (alpha.101): the files named at the top can be changed normally again once the user has
+tested alpha.101 - check docs/CHANGES.md for fixes after it first.
