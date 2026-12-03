@@ -245,3 +245,46 @@ extension ExifSummary {
         return m.lowercased().contains(first.lowercased()) ? m : mk + " " + m
     }
 }
+
+/// alpha.90 (user): the Contact Sheet's "Include:" menu (bottom right of the pane) - what kinds of
+/// things it shows: folders, photos (every picture type at once) and each file type present in the folder
+/// (and its subfolders when they are included), each on or off. Pictures start on, everything else off
+/// (as before); a type's choice stays while you move between folders.
+struct SheetInclude: Equatable {
+    var folders = true
+    /// lower-case extension ("" = none) -> shown; types not here follow `defaultShown`
+    var overrides: [String: Bool] = [:]
+
+    static func isPicture(_ ext: String) -> Bool { return !ext.isEmpty && PhotoFormats.isImage("x." + ext) }
+    static func defaultShown(_ ext: String) -> Bool { return isPicture(ext) }
+
+    func shows(ext: String) -> Bool { return overrides[ext] ?? SheetInclude.defaultShown(ext) }
+    func shows(name: String) -> Bool { return shows(ext: Paths.fileExtension(name).lowercased()) }
+
+    var isDefault: Bool { return folders && overrides.allSatisfyCompat { $0.value == SheetInclude.defaultShown($0.key) } }
+
+    /// 1 = every picture type present is on, 0 = none, -1 = some.
+    func photosState(_ present: [String]) -> Int {
+        let pics = present.filter { SheetInclude.isPicture($0) }
+        let on = pics.filter { shows(ext: $0) }.count
+        if pics.isEmpty || on == pics.count { return pics.isEmpty ? (overrides.values.contains(false) ? 0 : 1) : 1 }
+        return on == 0 ? 0 : -1
+    }
+
+    /// Every picture type on or off (those present and any chosen before).
+    mutating func setPhotos(_ on: Bool, present: [String]) {
+        for e in Set(present + Array(overrides.keys)) where SheetInclude.isPicture(e) { overrides[e] = on }
+    }
+
+    mutating func toggle(_ ext: String) { overrides[ext] = !shows(ext: ext) }
+
+    /// The file types among `names`: lower-case extension -> count, pictures first, then by name.
+    static func typesPresent(_ names: [String]) -> [(ext: String, count: Int)] {
+        var counts: [String: Int] = [:]
+        for n in names { counts[Paths.fileExtension(n).lowercased(), default: 0] += 1 }
+        return counts.map { (ext: $0.key, count: $0.value) }.sorted {
+            let a = isPicture($0.ext), b = isPicture($1.ext)
+            return a != b ? a : $0.ext < $1.ext
+        }
+    }
+}

@@ -126,6 +126,8 @@ extension BrowserPane {
         list.viewportChanged()       // alpha.89: the list's open folders are watched only while it shows
         gridScroll.isHidden = !gridOn
         photoBar.isHidden = !gridOn
+        includeLabel.isHidden = viewMode != "photo"      // alpha.90: Include menu in the Contact Sheet only
+        includePopup.isHidden = viewMode != "photo"
         photoBar.setPhotoMode(viewMode == "photo")
         photoBar.layoutSubtreeIfNeeded()
         photoBarHeight.constant = gridOn ? photoBar.neededHeight : 0
@@ -219,15 +221,23 @@ extension BrowserPane {
         if viewMode == "photo" {
             loadFactsIfNeeded(all)
             photoBar.updateFormats(all.filter { !$0.isFolderLike }.map { $0.name })
+            rebuildIncludeMenu(all)
             for e in all {
-                if e.isFolderLike { if !isContactSheet { shown.append(e) }; continue }   // contact sheets: pictures only
+                if e.isFolderLike { if !isContactSheet && include.folders { shown.append(e) }; continue }   // contact sheets: pictures only
                 if hiddenTwins.contains(e.path) { continue }
-                // Contact sheets made by Find belong with the pictures.
-                if e.kind == .file && Paths.fileExtension(e.name).lowercased() == "pdf" && e.name.contains("Contact Sheet") {
+                let ext = Paths.fileExtension(e.name).lowercased()
+                // Contact sheets made by Find belong with the pictures (unless PDFs are switched off).
+                if e.kind == .file && ext == "pdf" && e.name.contains("Contact Sheet") && include.overrides["pdf"] != false {
                     shown.append(e)
                     continue
                 }
-                guard PhotoFormats.isImage(e.name) else { continue }
+                // alpha.90 (user): Include - other file types when switched on (not while the pictures are
+                // filtered by stars, labels or type: those filters are about pictures)
+                guard PhotoFormats.isImage(e.name) else {
+                    if include.shows(ext: ext) && !photoFilter.isActive { shown.append(e) }
+                    continue
+                }
+                if !include.shows(ext: ext) { continue }
                 photosTotal += 1
                 switch photoFilter.verdict(name: e.name, hasSidecar: withSidecar.contains(e.path), facts: photoFacts[e.path]) {
                 case .show: shown.append(e)
@@ -271,6 +281,75 @@ extension BrowserPane {
         } else {
             photoBar.status.stringValue = ""
         }
+    }
+
+    // MARK: Include (alpha.90)
+
+    /// The Include menu: Folders, Photos (every picture type), then each file type present, with counts.
+    func rebuildIncludeMenu(_ all: [FileEntry]) {
+        let files = all.filter { !$0.isFolderLike }
+        let folders = isContactSheet ? 0 : all.filter { $0.isFolderLike }.count
+        let types = SheetInclude.typesPresent(files.map { $0.name })
+        let present = types.map { $0.ext }
+        let m = NSMenu()
+        m.autoenablesItems = false
+        // the title shows what is on
+        var on: [String] = []
+        if folders > 0 && include.folders { on.append("Folders") }
+        let ps = include.photosState(present)
+        if ps == 1 { on.append("Photos") } else if ps == -1 { on.append("Some photos") }
+        let others = types.filter { !SheetInclude.isPicture($0.ext) && include.shows(ext: $0.ext) }.count
+        if others > 0 { on.append("\(others) other type\(others == 1 ? "" : "s")") }
+        m.addItem(withTitle: on.isEmpty ? "Nothing" : on.joined(separator: ", "), action: nil, keyEquivalent: "")
+        func add(_ title: String, _ state: NSControl.StateValue, _ sel: Selector, _ rep: Any? = nil, indent: Int = 0) {
+            let i = NSMenuItem(title: title, action: sel, keyEquivalent: "")
+            i.target = self
+            i.state = state
+            i.representedObject = rep
+            i.indentationLevel = indent
+            m.addItem(i)
+        }
+        if !isContactSheet { add("Folders  (\(folders))", include.folders ? .on : .off, #selector(includeToggleFolders(_:))) }
+        let picCount = types.filter { SheetInclude.isPicture($0.ext) }.reduce(0) { $0 + $1.count }
+        add("Photos  (\(picCount))", ps == 1 ? .on : (ps == 0 ? .off : .mixed), #selector(includeTogglePhotos(_:)))
+        for t in types where SheetInclude.isPicture(t.ext) {
+            add("\(t.ext.uppercased())  (\(t.count))", include.shows(ext: t.ext) ? .on : .off, #selector(includeToggleType(_:)), t.ext, indent: 1)
+        }
+        let rest = types.filter { !SheetInclude.isPicture($0.ext) }
+        if !rest.isEmpty {
+            m.addItem(NSMenuItem.separator())
+            for t in rest {
+                let name = t.ext.isEmpty ? "No extension" : t.ext.uppercased()
+                add("\(name)  (\(t.count))", include.shows(ext: t.ext) ? .on : .off, #selector(includeToggleType(_:)), t.ext)
+            }
+        }
+        m.addItem(NSMenuItem.separator())
+        add("Include Everything", .off, #selector(includeAll(_:)), present)
+        add("Photos and Folders Only", .off, #selector(includeReset(_:)))
+        includePopup.menu = m
+        includePopup.synchronizeTitleAndSelectedItem()
+    }
+
+    @objc func includeToggleFolders(_ s: Any?) { include.folders = !include.folders; includeChanged() }
+    @objc func includeTogglePhotos(_ s: Any?) {
+        let present = SheetInclude.typesPresent(list.shownRootEntries.filter { !$0.isFolderLike }.map { $0.name }).map { $0.ext }
+        include.setPhotos(include.photosState(present) != 1, present: present)
+        includeChanged()
+    }
+    @objc func includeToggleType(_ s: NSMenuItem) {
+        if let e = s.representedObject as? String { include.toggle(e) }
+        includeChanged()
+    }
+    @objc func includeAll(_ s: NSMenuItem) {
+        include.folders = true
+        for e in (s.representedObject as? [String]) ?? [] { include.overrides[e] = true }
+        includeChanged()
+    }
+    @objc func includeReset(_ s: Any?) { include = SheetInclude(); includeChanged() }
+
+    private func includeChanged() {
+        App.log.info("Contact Sheet include: folders \(include.folders), \(include.overrides.filter { $0.value }.count) type(s) on, \(include.overrides.filter { !$0.value }.count) off")
+        refreshGrid()
     }
 
     /// Photography mode reads rating/label/camera/lens for the folder once (remembered per file).

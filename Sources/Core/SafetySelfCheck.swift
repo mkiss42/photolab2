@@ -109,6 +109,22 @@ final class SafetySelfCheck {
                     && DSStore.iconPositions(Data([0, 0, 0, 1, 66, 117, 100])).isEmpty, "\(pos.mapValues { "\($0.x),\($0.y)" })")
         }
 
+        // T-SAFE-96 (alpha.90): the Contact Sheet's Include menu
+        do {
+            var inc = SheetInclude()
+            let types = SheetInclude.typesPresent(["a.NEF", "b.nef", "c.jpg", "d.mov", "e.xmp", "README"]).map { $0.ext }
+            let start = inc.shows(name: "a.NEF") && inc.shows(name: "c.jpg") && !inc.shows(name: "d.mov") && !inc.shows(name: "e.xmp") && inc.isDefault
+            inc.toggle("mov")
+            inc.toggle("nef")
+            let mixed = inc.photosState(types) == -1 && inc.shows(name: "d.MOV") && !inc.shows(name: "x.nef")
+            inc.setPhotos(false, present: types)
+            let off = inc.photosState(types) == 0 && !inc.shows(name: "c.jpg") && inc.shows(name: "d.mov")
+            inc.setPhotos(true, present: types)
+            check("T-SAFE-96", "Contact Sheet Include: pictures on and other types off at first; each type and all photos switch on and off",
+                  start && mixed && off && inc.photosState(types) == 1 && types == ["jpg", "nef", "", "mov", "xmp"] && !inc.isDefault,
+                  "\(types) \(inc.overrides)")
+        }
+
         // 1-2 New folder, and a second one gets a unique name
         do {
             let (f1, _) = try ops.createFolder(in: root, name: "untitled folder")

@@ -110,6 +110,11 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
     private var contentGlass: GlassBacking?
     private let navRow = FillView()
     private let statusBar = FillView()
+    /// alpha.90 (user): the Contact Sheet's "Include:" menu, bottom right of the pane
+    let includeLabel = NSTextField(labelWithString: "Include:")
+    let includePopup = NSPopUpButton(frame: .zero, pullsDown: true)
+    var includeStack: NSStackView!
+    var include = SheetInclude()
     /// 0.16: dim veil / focus glow over the whole pane (several panes only).
     let paneOverlay = PaneOverlay()
     private let statusLabel = makeLabel("")
@@ -424,6 +429,18 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
         moveLater = makeButton("\u{25B6}", self, #selector(movePaneLater(_:)), tip: "Move this pane one place to the right (down when stacked)")
         statusBar.addSubview(moveEarlier)
         statusBar.addSubview(moveLater)
+        includeLabel.font = NSFont.systemFont(ofSize: 11)
+        includePopup.controlSize = .small
+        includePopup.font = NSFont.systemFont(ofSize: 11)
+        includePopup.isBordered = false
+        includePopup.toolTip = "What the Contact Sheet shows: folders, photos and each file type here"
+        includeStack = NSStackView(views: [includeLabel, includePopup])
+        includeStack.orientation = .horizontal
+        includeStack.spacing = 2
+        includeStack.translatesAutoresizingMaskIntoConstraints = false
+        includeLabel.isHidden = true
+        includePopup.isHidden = true
+        statusBar.addSubview(includeStack)
         problemButton.target = self
         problemButton.isHidden = true
         statusLabel.translatesAutoresizingMaskIntoConstraints = false
@@ -438,7 +455,9 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
             statusLabel.leadingAnchor.constraint(equalTo: activityLight.trailingAnchor, constant: 6),
             statusLabel.centerYAnchor.constraint(equalTo: statusBar.centerYAnchor),
             problemButton.leadingAnchor.constraint(greaterThanOrEqualTo: statusLabel.trailingAnchor, constant: 12),
-            problemButton.trailingAnchor.constraint(equalTo: backgroundSpinner.leadingAnchor, constant: -8),
+            problemButton.trailingAnchor.constraint(equalTo: includeStack.leadingAnchor, constant: -8),
+            includeStack.trailingAnchor.constraint(equalTo: backgroundSpinner.leadingAnchor, constant: -8),
+            includeStack.centerYAnchor.constraint(equalTo: statusBar.centerYAnchor),
             backgroundSpinner.trailingAnchor.constraint(equalTo: moveEarlier.leadingAnchor, constant: -8),
             backgroundSpinner.centerYAnchor.constraint(equalTo: statusBar.centerYAnchor),
             backgroundSpinner.widthAnchor.constraint(equalToConstant: 14),
@@ -726,6 +745,8 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
         statusBar.topLine = tm.separator
         statusLabel.font = tm.smallFont
         statusLabel.textColor = tm.secondaryText
+        includeLabel.textColor = tm.secondaryText
+        includeLabel.font = tm.smallFont
         overlay.font = tm.font
         overlay.textColor = tm.secondaryText
         backButton.applyTheme("\u{2190}")

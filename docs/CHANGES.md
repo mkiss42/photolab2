@@ -1,5 +1,24 @@
 # Changes
 
+## 1.0.0-alpha.91 — Contact Sheet: Include menu
+
+(alpha.90 is taken by the alpha90-lockdown-fixes branch, not yet in main.)
+
+- Contact Sheet, bottom right of the pane: "Include:" and a menu of what the sheet shows - Folders,
+  Photos (every picture type at once, with each picture type under it), and every other file type in
+  the folder (and its subfolders when Include subfolders is on), each with its count and a tick. Click
+  one to switch it on or off. Include Everything, or Photos and Folders Only (as before). The menu's
+  title says what is on. Pictures start on and other types off (as before); your choices stay while you
+  move between folders in that pane. Other file types are left out while the pictures are filtered by
+  stars, labels or type in the bar (those filters are about pictures). PhotoLab's own contact sheet
+  PDFs still show unless PDF is switched off.
+
+Test checklist (3 minutes):
+[ ] 1  Contact Sheet on a folder with RAW + JPG, a video and a text file: bottom right "Include: Folders,
+       Photos". Open it: Folders, Photos (NEF, JPG under it), MOV, TXT with counts.
+[ ] 2  Untick JPG: only the RAWs show, Photos shows a dash. Tick MOV: the video shows. Untick Folders.
+[ ] 3  Move to another folder: the same choices apply. Photos and Folders Only: back as before.
+
 ## 1.0.0-alpha.89 — watches only where you look; a limit per share; Subfolders views update live
 
 - Apple's SMB client allows only so many change watches per share, for all apps on the Mac together. Past
