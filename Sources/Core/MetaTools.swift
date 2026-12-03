@@ -199,6 +199,8 @@ struct CaptureValues {
     var values: [String: String]
     /// The file's creation date (seconds since 1970) to give it, or nil to keep it.
     var created: Double?
+    /// alpha.99: no file there yet - a new XMP sidecar is made (a RAW not written inside).
+    var isNew = false
 }
 
 enum CaptureTimes {
@@ -289,6 +291,79 @@ enum CaptureTimes {
         return nil
     }
 
+    // alpha.99: the same values in the forms PhotoLab's own writers take (in place: Exif entries, XMP,
+    // IPTC; sidecars written by PhotoLab itself).
+
+    static func exifTag(_ tag: String) -> UInt16? {
+        switch tag {
+        case "ExifIFD:DateTimeOriginal": return 0x9003
+        case "ExifIFD:CreateDate": return 0x9004
+        default: return nil
+        }
+    }
+
+    static func xmpProp(_ tag: String) -> XMPEditor.Prop? {
+        let nsExif = "http://ns.adobe.com/exif/1.0/", nsXMP = "http://ns.adobe.com/xap/1.0/"
+        switch tag {
+        case "XMP-exif:DateTimeOriginal": return XMPEditor.Prop(ns: nsExif, prefix: "exif", local: "DateTimeOriginal", kind: .simple)
+        case "XMP-exif:DateTimeDigitized": return XMPEditor.Prop(ns: nsExif, prefix: "exif", local: "DateTimeDigitized", kind: .simple)
+        case "XMP-xmp:CreateDate": return XMPEditor.Prop(ns: nsXMP, prefix: "xmp", local: "CreateDate", kind: .simple)
+        case "XMP-photoshop:DateCreated": return XMPEditor.Prop(ns: XMPEditor.nsPS, prefix: "photoshop", local: "DateCreated", kind: .simple)
+        default: return nil
+        }
+    }
+
+    static func iimDataset(_ tag: String) -> UInt8? {
+        switch tag {
+        case "IPTC:DateCreated": return 55
+        case "IPTC:TimeCreated": return 60
+        case "IPTC:DigitalCreationDate": return 62
+        case "IPTC:DigitalCreationTime": return 63
+        default: return nil
+        }
+    }
+
+    /// XMP's form: "2026-11-21T10:30:00.12+02:00", "2026-11-21".
+    static func iso(_ v: String) -> String? {
+        guard let s = CaptureStamp.parse(v), s.hasDate else { return nil }
+        var t = String(format: "%04d-%02d-%02d", s.year, s.month, s.day)
+        if s.hasTime {
+            t += "T" + String(format: "%02d:%02d", s.hour, s.minute) + (s.hasSeconds ? String(format: ":%02d", s.second) : "") + s.tail
+        }
+        return t
+    }
+
+    /// IPTC's form: a date "20261121", a time "103000+0200" (no fraction of a second).
+    static func iim(_ v: String) -> String? {
+        guard let s = CaptureStamp.parse(v) else { return nil }
+        if s.hasDate && !s.hasTime { return String(format: "%04d%02d%02d", s.year, s.month, s.day) }
+        guard s.hasTime && !s.hasDate else { return nil }
+        var z = CaptureStamp.zoneOnly(s.tail)
+        if z == "Z" { z = "+00:00" }
+        let zone = z.replacingOccurrences(of: ":", with: "")
+        guard zone.isEmpty || (zone.count == 5 && (zone.hasPrefix("+") || zone.hasPrefix("-"))) else { return nil }
+        return String(format: "%02d%02d%02d", s.hour, s.minute, s.second) + zone
+    }
+
+    /// These values (an empty one = remove the field) for PhotoLab's own writers; nil = one of them they
+    /// can't write (then ExifTool writes the file).
+    static func ownForm(_ values: [String: String]) -> InPlaceDates? {
+        var d = InPlaceDates()
+        for (k, v) in values.sorted(by: { $0.key < $1.key }) {
+            if let t = exifTag(k) {
+                guard v.utf8.count == 19, CaptureStamp.parse(v)?.clockSeconds != nil else { return nil }
+                d.exif[t] = v
+            } else if let p = xmpProp(k) {
+                if v.isEmpty { d.xmp.append((p, [])) } else { guard let i = iso(v) else { return nil }; d.xmp.append((p, [i])) }
+            } else if let n = iimDataset(k) {
+                if v.isEmpty { d.iptc.append((n, [])) } else { guard let i = iim(v) else { return nil }; d.iptc.append((n, [i])) }
+            } else {
+                return nil
+            }
+        }
+        return d
+    }
+
     /// Days, hours, minutes and seconds as one offset.
     static func seconds(days: Int, hours: Int, minutes: Int, seconds: Int) -> Int {
         return ((days * 24 + hours) * 60 + minutes) * 60 + seconds
@@ -340,7 +415,9 @@ enum MetaStrip {
         var skip: String? = nil
     }
 
-    static func plan(_ file: String, _ c: StripChoice) -> Plan {
+    /// `rawInside` (Settings: metadata written inside RAW files): off - a RAW file itself is left as it is
+    /// (only its sidecar goes, with XMP chosen). A DNG is always written inside.
+    static func plan(_ file: String, _ c: StripChoice, rawInside: Bool = true) -> Plan {
         var p = Plan()
         let name = Paths.lastComponent(file)
         let ext = Paths.fileExtension(name).lowercased()
@@ -352,6 +429,10 @@ enum MetaStrip {
         let known = raw || ["jpg", "jpeg", "jpe", "tif", "tiff", "png", "heic", "heif", "psd"].contains(ext)
         guard known else {
             p.skip = "\(ext.isEmpty ? "files without an extension" : ext.uppercased() + " files") are not changed"
+            return p
+        }
+        if raw && !rawInside && !Sidecars.isDNG(name) {
+            p.skip = "RAW files are not changed (Settings: RAW metadata goes to the sidecar only)"
             return p
         }
         var a = p.applied

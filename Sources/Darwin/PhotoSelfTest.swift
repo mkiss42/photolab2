@@ -806,6 +806,51 @@ final class PhotoSelfTest {
                         && dr.undo == nil && left.isEmpty,
                       "had \(had) still \(still) left \(left) " + dr.summaryLines.joined(separator: " | "), safety: true)
             }
+            // alpha.99: both tools follow Settings. (a) In place: a TIFF-type RAW's Exif time rewritten where it is
+            // (same file, same size, only those bytes), checked by ExifTool; Undo the same way. (b) RAW metadata
+            // to sidecars only: the RAW untouched, a new sidecar (PhotoLab's own writer) with exif:DateTimeOriginal;
+            // Undo sends it to the Trash. (c) Fast write mode: Delete Metadata on a JPEG; the RAW skipped.
+            do {
+                let keep = (MetaPlan.inPlace, MetaPlan.inPlaceExifToolCheck, MetaPlan.writeEmbeddedXMP, MetaPlan.writeEmbeddedIPTC, MetaPlan.writeMode)
+                defer { (MetaPlan.inPlace, MetaPlan.inPlaceExifToolCheck, MetaPlan.writeEmbeddedXMP, MetaPlan.writeEmbeddedIPTC, MetaPlan.writeMode) = keep }
+                let rawData = rawWithDate("2026:11:21 10:30:00", tail: jpeg)
+                let r1 = p("inplace.NEF")
+                files.writeData(rawData, to: r1)
+                var e: Int32 = 0
+                let ino0 = Sys.statInfo(r1, &e)?.inode
+                MetaPlan.inPlace = true
+                MetaPlan.inPlaceExifToolCheck = true
+                let a1 = ops.adjustCaptureTimes([r1], .shift(3600), setCreationDate: false)
+                let t1 = CaptureTimes.stamp((tool.read(CaptureTimes.readArgs, files: [r1])[r1] ?? [:])["ExifIFD:DateTimeOriginal"])?.text ?? "-"
+                let sameFile = Sys.statInfo(r1, &e)?.inode == ino0 && Sys.statInfo(r1, &e)?.size == Int64(rawData.count)
+                let now = fingerprint(r1) ?? Data()
+                let onlyDate = now.count == rawData.count && now.prefix(56) == rawData.prefix(56) && now.suffix(from: 76) == rawData.suffix(from: 76)
+                if let u = a1.undo { _ = try? ops.undo(u) }
+                let back1 = fingerprint(r1) == rawData
+                MetaPlan.inPlace = false
+                MetaPlan.writeEmbeddedXMP = false
+                MetaPlan.writeEmbeddedIPTC = false
+                let r2 = p("sideonly.NEF"), s2 = p("sideonly.xmp")
+                files.writeData(rawData, to: r2)
+                let a2 = ops.adjustCaptureTimes([r2], .shift(-7200), setCreationDate: false)
+                let t2 = CaptureTimes.stamp((tool.read(["-XMP-exif:DateTimeOriginal"], files: [s2])[s2] ?? [:])["XMP-exif:DateTimeOriginal"])?.text ?? "-"
+                let rawUntouched = fingerprint(r2) == rawData
+                if let u = a2.undo { _ = try? ops.undo(u) }
+                let sideGone = !Sys.exists(s2)
+                MetaPlan.writeMode = .fast
+                let fj = p("fast.jpg")
+                files.writeData(jpeg, to: fj)
+                let d3 = ops.deleteMetadata([fj, r2], StripChoice())
+                let left3 = (tool.read(["-EXIF:all", "-IPTC:all"], files: [fj])[fj] ?? [:]).keys.filter { $0 != "SourceFile" }
+                let rawSkipped = d3.skipped.contains { $0.hasPrefix("sideonly.NEF") } && fingerprint(r2) == rawData
+                let left = files.list(root).filter { $0.hasPrefix(".find-") }
+                check("T-PHOTO-108", "the tools follow Settings: Exif time in place (same file, only its bytes) and back; RAW to sidecars only - RAW untouched, new sidecar, Undo to the Trash; fast mode delete, RAW skipped",
+                      a1.done.count == 1 && t1 == "2026:11:21 11:30:00" && sameFile && onlyDate && back1
+                        && a2.done.count == 1 && t2 == "2026:11:21 08:30:00" && rawUntouched && sideGone
+                        && d3.done.count == 1 && left3.isEmpty && rawSkipped && left.isEmpty && (ops.journal?.pendingCount ?? 0) == 0,
+                      "a1 \(t1) same \(sameFile) only \(onlyDate) back \(back1) a2 \(t2) raw \(rawUntouched) gone \(sideGone) d3 \(left3) skipped \(rawSkipped) left \(left) "
+                        + (a1.summaryLines + a2.summaryLines + d3.summaryLines).joined(separator: " | "), safety: true)
+            }
             // 0.18.8: "change in place" with the real ExifTool checking: the RAW (TIFF-based) and the JPEG
             // (its XMP has room now) - values right, picture data identical, file only grown by a few KB.
             MetaPlan.inPlace = true
@@ -1044,6 +1089,19 @@ final class PhotoSelfTest {
         u16(2); entry(0x0112, 3, orientation); entry(0x014A, 4, sub); u32(0)
         u16(2); entry(0x0201, 4, data); entry(0x0202, 4, jpeg.count); u32(0)
         d.append(jpeg)
+        return d
+    }
+
+    /// alpha.99: a TIFF-type "RAW" whose Exif directory holds DateTimeOriginal (ASCII, 20 bytes at 56-75).
+    private func rawWithDate(_ date: String, tail: Data) -> Data {
+        var d = Data()
+        func u16(_ v: Int) { d.append(UInt8(v & 0xFF)); d.append(UInt8((v >> 8) & 0xFF)) }
+        func u32(_ v: Int) { u16(v & 0xFFFF); u16((v >> 16) & 0xFFFF) }
+        d.append(contentsOf: [0x49, 0x49, 0x2A, 0x00]); u32(8)
+        u16(2); u16(0x0112); u16(3); u32(1); u16(1); u16(0); u16(0x8769); u16(4); u32(1); u32(38); u32(0)
+        u16(1); u16(0x9003); u16(2); u32(20); u32(56); u32(0)
+        d.append(Data(date.utf8)); d.append(0)
+        d.append(tail)
         return d
     }
 

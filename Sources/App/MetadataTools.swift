@@ -66,7 +66,7 @@ extension BrowserPane {
         let a = ThemedAlert()
         a.alertStyle = .critical
         a.messageText = "Delete Metadata from \(all.count) Picture\(all.count == 1 ? "" : "s")"
-        a.informativeText = "The ticked kinds of metadata are taken out of the selected pictures. This cannot be undone (XMP sidecars go to the Trash). The pictures themselves are not changed: each new version is checked before it replaces the original."
+        a.informativeText = "The ticked kinds of metadata are taken out of the selected pictures. This cannot be undone (XMP sidecars go to the Trash). Written as Settings > Photo Mode say for metadata: RAW files only when RAW metadata is written inside them, each new version checked as the write mode asks before it replaces the original. The pictures themselves are not changed."
         a.accessoryView = stack
         a.addButton(withTitle: "Delete")
         a.addButton(withTitle: "Cancel")
@@ -250,7 +250,7 @@ final class CaptureTimeDialog: NSObject, NSTextFieldDelegate {
         createdCheck.target = self
         createdCheck.action = #selector(settingChanged(_:))
         container.addSubview(createdCheck)
-        let note = NSTextField(wrappingLabelWithString: "Changed: the camera date and time fields each picture has - Exif Date/Time Original and Digitized (in RAW files too), their XMP twins inside the picture and in a RAW\u{2019}s sidecar, and the IPTC dates. None is added. Only metadata is written; each new version is checked before it replaces the original. Edit > Undo puts the old times back.")
+        let note = NSTextField(wrappingLabelWithString: "Changed: the camera date and time fields each picture has - Exif Date/Time Original and Digitized, their XMP twins and the IPTC dates - where Settings > Photo Mode say metadata is written (in place or a checked new version, as set there). A RAW file is changed only when RAW metadata is written inside it; otherwise its sidecar holds the new time (added there if missing). Edit > Undo puts the old times back.")
         note.frame = NSRect(x: 0, y: 266, width: 640, height: 70)
         note.font = NSFont.systemFont(ofSize: 11)
         note.textColor = tm.secondaryText

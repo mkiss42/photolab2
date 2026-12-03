@@ -1,5 +1,40 @@
 # Changes
 
+## 1.0.0-alpha.99 — Adjust Camera Dates and Times and Delete Metadata follow the metadata settings
+
+Every metadata operation now follows Settings > Photo Mode, so you choose the balance between safety and
+network I/O for these two tools as for every other metadata write (alpha.97 always used the strictest checks).
+
+- **Write mode**: working copy / fingerprint / fingerprint on this Mac's disks only / fast is followed. Fast and
+  "this Mac's disks" on a share skip the picture fingerprints (about two reads per file less). Photoshop files
+  are always checked, as for every metadata write.
+- **Change the metadata in place** (Adjust Camera Dates and Times): JPEGs and TIFF-type RAWs (NEF, NRW, DNG,
+  ARW, PEF, TIFF) are changed where their metadata is: the Exif date entries are rewritten in their own 20
+  bytes (nothing moves), XMP and IPTC dates as any in-place change does. Checked as Settings say (ExifTool
+  reads every value back, or the fast check of the bytes written); anything not as asked is put back and the
+  file goes the normal way. With "Also set the files' creation date" ticked the normal way is used (the date
+  belongs to a new version). Delete Metadata takes blocks out, which changes a file's layout: never in place.
+- **PhotoLab's own sidecar writer** (and its ExifTool double check) writes the sidecar dates when it is on.
+- **Flush** as set (in place and PhotoLab's own sidecars).
+- **Where metadata goes**: a camera RAW is changed only when RAW metadata is written inside it (XMP and IPTC
+  dates as those are set; Exif with them); a DNG always inside. When RAWs are not written inside, the adjusted
+  time goes into the sidecar: its date fields are moved, and a sidecar without a capture time gets XMP
+  exif:DateTimeOriginal (a RAW without a sidecar gets a new one). Edit > Undo puts the times back and sends
+  sidecars it made to the Trash. JPEG / TIFF / PSD: IPTC dates only when IPTC is written inside. Delete
+  Metadata leaves RAW files alone when RAW metadata goes to sidecars only (their sidecar still goes, with XMP
+  ticked).
+
+Test checklist (about 5 minutes):
+[ ] 1  Settings > Photo Mode: in place ON, ExifTool check. Adjust Camera Dates and Times +1 hour on 3 NEFs and 3
+       JPEGs on the share: fast; Photo Mechanic shows the new times; the log has "TAGS IN PLACE" lines. Undo.
+[ ] 2  Same with write mode "fast", in place OFF: works; the log has "TAGS new version" lines and no fingerprints
+       in the timing.
+[ ] 3  Settings: RAW metadata to the sidecar only. Adjust -1 hour on a NEF with a sidecar and one without: the NEFs
+       are unchanged (date modified the same); Photo Mechanic shows the new time (from the sidecar); a new
+       .xmp appeared for the second. Undo: times back, the new .xmp in the Trash.
+[ ] 4  Same setting, Delete Metadata on a NEF + JPEG: the report says the RAW file was not changed; its .xmp
+       is in the Trash; the JPEG lost its metadata.
+
 ## 1.0.0-alpha.98 — Big drags start at once; faster old-value reads; Desktop: smooth, Space previews, Trash
 
 - Dragging 20 or more files (Photo Mode or a list) carries one picture: a small stack of grey sheets with the

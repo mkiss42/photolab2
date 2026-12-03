@@ -184,8 +184,16 @@ final class SafetySelfCheck {
                 && CaptureTimes.describe(-10800) == "-3 h" && CaptureTimes.describe(90061) == "+1 day 1 h 1 min 1 s"
                 && CaptureTimes.original(["IPTC:DateCreated": "2026:11:21", "IPTC:TimeCreated": "10:00:00"])?.text == "2026:11:21 10:00:00"
                 && CaptureTimes.writeArgs(["IPTC:DateCreated": "2026:11:20"]) == ["-IPTC:DateCreated=2026:11:20"]
+            // alpha.99: the forms PhotoLab's own writers take (in place, sidecars)
+            let own = CaptureTimes.ownForm(["ExifIFD:DateTimeOriginal": "2026:11:20 23:30:00", "XMP-xmp:CreateDate": "2026:11:20 23:30:00.5+01:00",
+                                            "IPTC:DateCreated": "2026:11:20", "IPTC:TimeCreated": "23:30:00+01:00", "XMP-exif:DateTimeOriginal": ""])
+            let ownOK = own?.exif == [0x9003: "2026:11:20 23:30:00"] && own?.xmp.count == 2
+                && own?.xmp.first(where: { $0.0.local == "CreateDate" })?.1 == ["2026-11-20T23:30:00.5+01:00"]
+                && own?.xmp.first(where: { $0.0.local == "DateTimeOriginal" })?.1 == []
+                && own?.iptc.first(where: { $0.0 == 55 })?.1 == ["20261120"] && own?.iptc.first(where: { $0.0 == 60 })?.1 == ["233000+0100"]
+                && CaptureTimes.iim("10:00:00Z") == "100000+0000" && CaptureTimes.ownForm(["IFD0:ModifyDate": "2026:11:20 23:30:00"]) == nil
             check("T-SAFE-100", "Adjust Camera Dates and Times: the clock moves across days, months, years and leap days; fraction and time zone kept; IPTC date + time together; set all; checked",
-                  clocksOK && planOK && allOK && checkOK && badOK && restOK, "\(clocks) \(plan) \(all)")
+                  clocksOK && planOK && allOK && checkOK && badOK && restOK && ownOK, "\(clocks) \(plan) \(all) own \(ownOK)")
         }
 
         // T-SAFE-101 (alpha.97): Delete Metadata - what each kind of file loses; Exif never from a RAW, the
@@ -205,6 +213,9 @@ final class SafetySelfCheck {
                 && psd.iccKept && !psd.args.contains("-ICC_Profile=") && psd.args.contains("-EXIF:all=") && tif.args.contains("-ICC_Profile=")
                 && MetaStrip.plan("/Volumes/Share/Job/A_0001.xmp", all).skip != nil && MetaStrip.plan("/Volumes/Share/Job/notes.txt", all).skip != nil
                 && !StripChoice().icc && StripChoice(exif: false, iptc: false, xmp: false, tiff: false, icc: false).isEmpty
+                && MetaStrip.plan("/Volumes/Share/Job/A_0001.NEF", all, rawInside: false).skip != nil
+                && MetaStrip.plan("/Volumes/Share/Job/A_0001.DNG", all, rawInside: false).skip == nil
+                && MetaStrip.plan("/Volumes/Share/Job/A_0001.jpg", all, rawInside: false).skip == nil
             let checks = MetaStrip.check(jpg, file: "/x/a.jpg", readBack: ["SourceFile": "/x/a.jpg"]) == nil
                 && MetaStrip.check(jpg, file: "/x/a.jpg", readBack: ["IPTC:Keywords": "a"]) != nil
                 && MetaStrip.check(jpg, file: "/x/a.jpg", readBack: ["IFD0:Make": "a"]) != nil
@@ -215,6 +226,30 @@ final class SafetySelfCheck {
                 && MetaStrip.check(nef, file: "/x/a.NEF", readBack: ["ExifIFD:ISO": 400]) == nil
             check("T-SAFE-101", "Delete Metadata: what each file type loses; never Exif from a RAW, never the colour profile of a RAW or PSD; the read-back check",
                   ok && checks, "\(jpg.args) \(nef.args) \(psd.args)")
+        }
+
+        // T-SAFE-102 (alpha.99): Exif dates changed in place - the 20 bytes of the entry where they are, in a
+        // TIFF-type file and in a JPEG's Exif segment; nothing else; refused when the entry is not there as asked
+        do {
+            var t = Data()
+            func u16(_ v: Int) { t.append(UInt8(v & 0xFF)); t.append(UInt8(v >> 8 & 0xFF)) }
+            func u32(_ v: Int) { u16(v & 0xFFFF); u16(v >> 16 & 0xFFFF) }
+            t.append(contentsOf: [0x49, 0x49, 0x2A, 0x00]); u32(8)
+            u16(2); u16(0x0112); u16(3); u32(1); u16(1); u16(0); u16(0x8769); u16(4); u32(1); u32(38); u32(0)
+            u16(1); u16(0x9003); u16(2); u32(20); u32(56); u32(0)
+            t.append(Data("2026:11:21 10:30:00".utf8)); t.append(0)
+            let new = "2026:11:21 11:30:00"
+            let tw = InPlaceMeta.exifTextWrites(ByteView(t), jpeg: false, [0x9003: new])
+            var j = Data([0xFF, 0xD8, 0xFF, 0xE1, UInt8((8 + t.count) >> 8), UInt8((8 + t.count) & 0xFF)])
+            j.append(Data("Exif".utf8)); j.append(contentsOf: [0, 0]); j.append(t); j.append(contentsOf: [0xFF, 0xD9])
+            let jw = InPlaceMeta.exifTextWrites(ByteView(j), jpeg: true, [0x9003: new])
+            let ok = tw?.count == 1 && tw?.first?.offset == 56 && tw?.first?.data == Data(new.utf8) + Data([0])
+                && jw?.count == 1 && jw?.first?.offset == 68 && jw?.first?.data == Data(new.utf8) + Data([0])
+                && InPlaceMeta.exifTextWrites(ByteView(t), jpeg: false, [0x9004: new]) == nil
+                && InPlaceMeta.exifTextWrites(ByteView(t), jpeg: false, [0x9003: "2026:11:21 11:30"]) == nil
+                && InPlaceMeta.exifTextWrites(ByteView(t), jpeg: true, [0x9003: new]) == nil
+            check("T-SAFE-102", "Exif dates in place: the entry's 20 bytes where they are (TIFF-type file and JPEG); refused when not there as asked",
+                  ok, "\(String(describing: tw?.first?.offset)) \(String(describing: jw?.first?.offset))")
         }
 
         // 1-2 New folder, and a second one gets a unique name

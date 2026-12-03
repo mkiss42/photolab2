@@ -751,7 +751,9 @@ enum IIMBlock {
 
     /// The block with our fields replaced (UTF-8, declared in 1:90). nil = can't do it safely
     /// (e.g. existing text in another character set).
-    static func edit(_ old: Data?, _ changes: [(MetaField, [String])]) -> Data? {
+    /// alpha.99: `raw` = datasets by number with values already in IIM form (the capture date / time
+    /// datasets 55, 60, 62, 63 of Adjust Camera Dates and Times).
+    static func edit(_ old: Data?, _ changes: [(MetaField, [String])], raw: [(UInt8, [String])] = []) -> Data? {
         var ds = old.flatMap { parse($0) } ?? []
         if old != nil && old!.count > 0 && ds.isEmpty { return nil }
         let utf8Mark = Data([0x1B, 0x25, 0x47])
@@ -779,6 +781,10 @@ enum IIMBlock {
                 // Cut to the field's size, as ExifTool does (0.18.13).
                 ds.append(DS(record: 2, dataset: n, data: Data(MetaPlan.iptcCut(v, f.iptcMaxBytes).utf8)))
             }
+        }
+        for (n, values) in raw {
+            ds = ds.filter { !($0.record == 2 && $0.dataset == n) }
+            for v in values where !v.isEmpty { ds.append(DS(record: 2, dataset: n, data: Data(v.utf8))) }
         }
         // Records in order, datasets in order (repeated ones keep their order).
         let indexed = ds.enumerated().map { ($0.offset, $0.element) }
@@ -851,6 +857,14 @@ struct InPlacePlan {
     var summary = ""
 }
 
+/// alpha.99: capture date/time values for PhotoLab's own writers (CaptureTimes.ownForm): Exif entries by
+/// tag (text as Exif holds it), XMP properties (ISO 8601) and IPTC datasets (IIM form). [] = remove.
+struct InPlaceDates {
+    var exif: [UInt16: String] = [:]
+    var xmp: [(XMPEditor.Prop, [String])] = []
+    var iptc: [(UInt8, [String])] = []
+}
+
 /// What a picture should end up with (from the change and its current values).
 struct InPlaceValues {
     var fields: [(MetaField, [String])] = []    // [] = remove
@@ -858,6 +872,9 @@ struct InPlaceValues {
     var colorClass: Int? = nil
     /// alpha.90: Photo Mechanic's combined field as the file has it now (nil: none - none is added).
     var pmPrefs: String? = nil
+    /// alpha.99: other XMP properties and IPTC datasets to write (Adjust Camera Dates and Times).
+    var extraXMP: [(XMPEditor.Prop, [String])] = []
+    var extraIPTC: [(UInt8, [String])] = []
 
     init(_ c: MetaChange, current rec: [String: Any]) {
         for f in MetaField.all {
@@ -898,7 +915,7 @@ struct InPlaceValues {
         if let old = pmPrefs, let new = PMPrefs.updated(old, colorClass: colorClass, rating: rating), new != old {
             o.append((XMPEditor.pmPrefs, [new]))
         }
-        return o
+        return o + extraXMP
     }
     func iptcChanges() -> [(MetaField, [String])] { return fields.filter { IIMBlock.dataset($0.0) != nil } }
 }
@@ -946,6 +963,97 @@ enum InPlaceMeta {
         let b = ByteView(file: fb)
         let p = JPEGImageCheck.isJPEG(path) ? planJPEG(b, v, xmp: xmp, iptc: iptc) : planTIFF(b, v, xmp: xmp, iptc: iptc)
         return b.failed ? nil : p          // a read failed: not planned from bytes that may be wrong
+    }
+
+    // MARK: alpha.99: capture dates and times in place (Adjust Camera Dates and Times)
+
+    /// Exif, XMP and IPTC date/time values changed in place: the XMP / IPTC as for any in-place change
+    /// (plan above), the Exif date/time entries rewritten where they are (exifTextWrites). nil = not this
+    /// file, or not all of it in place (the normal checked rewrite is used).
+    static func planDates(path: String, _ d: InPlaceDates) -> InPlacePlan? {
+        guard canTry(path), !(d.exif.isEmpty && d.xmp.isEmpty && d.iptc.isEmpty) else { return nil }
+        var out: InPlacePlan
+        if !d.xmp.isEmpty || !d.iptc.isEmpty {
+            var v = InPlaceValues(MetaChange(), current: [:])
+            v.extraXMP = d.xmp
+            v.extraIPTC = d.iptc
+            guard let p = InPlaceMeta.plan(path: path, values: v, xmp: !d.xmp.isEmpty, iptc: !d.iptc.isEmpty) else { return nil }
+            out = p
+        } else {
+            guard let fb = FileBytes(path: path) else { return nil }
+            out = InPlacePlan()
+            out.originalLength = Int64(fb.size)
+            out.newLength = Int64(fb.size)
+            out.summary = "in place"
+        }
+        if !d.exif.isEmpty {
+            guard let fb = FileBytes(path: path) else { return nil }
+            let b = ByteView(file: fb)
+            guard let writes = exifTextWrites(b, jpeg: JPEGImageCheck.isJPEG(path), d.exif) else { return nil }
+            for w in writes {
+                let lo = Int(w.offset), hi = Int(w.offset) + w.data.count
+                // Never under another write of the plan (that one would carry the old bytes back).
+                for o in out.blocks + out.pointers where Int(o.offset) < hi && lo < Int(o.offset) + o.data.count { return nil }
+                out.saved.append((w.offset, b[lo..<hi]))
+                out.blocks.append(w)
+            }
+            if b.failed { return nil }
+            out.summary += ", \(writes.count) Exif date\(writes.count == 1 ? "" : "s") rewritten where they are"
+        }
+        return out.blocks.isEmpty ? nil : out
+    }
+
+    /// The Exif date/time entries asked for (tag -> "YYYY:MM:DD HH:MM:SS"), each ASCII of exactly 20 bytes
+    /// in the Exif directory of a JPEG's Exif segment or of a TIFF-type file: the new text over the old,
+    /// the same 20 bytes in the same place - nothing moves, no pointer changes. nil = not every one is
+    /// there in that form.
+    static func exifTextWrites(_ b: ByteView, jpeg: Bool, _ tags: [UInt16: String]) -> [(offset: Int64, data: Data)]? {
+        var base = 0
+        if jpeg {
+            guard b.count > 4, b[0] == 0xFF, b[1] == 0xD8 else { return nil }
+            var i = 2
+            var found = -1
+            while i + 4 <= b.count {
+                guard b[i] == 0xFF else { return nil }
+                let m = b[i + 1]
+                if m == 0xDA || m == 0xD9 { break }
+                let len = Int(b[i + 2]) << 8 | Int(b[i + 3])
+                guard len >= 2, i + 2 + len <= b.count else { return nil }
+                if m == 0xE1 && len >= 16 && [UInt8](b[(i + 4)..<(i + 10)]) == [0x45, 0x78, 0x69, 0x66, 0, 0] {
+                    found = i + 10
+                    break
+                }
+                i += 2 + len
+            }
+            guard found > 0 else { return nil }
+            base = found
+        }
+        guard base + 8 <= b.count else { return nil }
+        let le: Bool
+        if b[base] == 0x49 && b[base + 1] == 0x49 { le = true } else if b[base] == 0x4D && b[base + 1] == 0x4D { le = false } else { return nil }
+        func u16(_ o: Int) -> Int { return le ? Int(b[o]) | Int(b[o + 1]) << 8 : Int(b[o]) << 8 | Int(b[o + 1]) }
+        func u32(_ o: Int) -> Int { return le ? u16(o) | u16(o + 2) << 16 : u16(o) << 16 | u16(o + 2) }
+        guard u16(base + 2) == 42 else { return nil }
+        func entries(_ ifd: Int) -> [(tag: Int, type: Int, count: Int, value: Int)]? {
+            guard ifd >= base + 8, ifd + 2 <= b.count else { return nil }
+            let n = u16(ifd)
+            guard n > 0, n < 1000, ifd + 2 + n * 12 <= b.count else { return nil }
+            return (0..<n).map { k -> (tag: Int, type: Int, count: Int, value: Int) in
+                let o = ifd + 2 + k * 12
+                return (u16(o), u16(o + 2), u32(o + 4), u32(o + 8))
+            }
+        }
+        guard let ifd0 = entries(base + u32(base + 4)), let ptr = ifd0.first(where: { $0.tag == 0x8769 }),
+              let exif = entries(base + ptr.value) else { return nil }
+        var out: [(offset: Int64, data: Data)] = []
+        for (tag, text) in tags.sorted(by: { $0.key < $1.key }) {
+            let bytes = Array(text.utf8)
+            guard bytes.count == 19, let e = exif.first(where: { $0.tag == Int(tag) }), e.type == 2, e.count == 20 else { return nil }
+            let at = base + e.value
+            guard at >= base + 8, at + 20 <= b.count, b[at + 19] == 0 else { return nil }
+            out.append((Int64(at), Data(bytes + [0])))
+        }
+        return b.failed ? nil : out
     }
 
     // MARK: TIFF
@@ -1013,7 +1121,7 @@ enum InPlaceMeta {
             let old = entries.first { $0.tag == 33723 }
             var cur: Data? = nil
             if let e = old, let bl = block(e) { cur = Data(b[bl.offset..<(bl.offset + bl.size)]) }
-            guard var x = IIMBlock.edit(cur, v.iptcChanges()) else { return nil }
+            guard var x = IIMBlock.edit(cur, v.iptcChanges(), raw: v.extraIPTC) else { return nil }
             // Tag 33723 is often LONG (4-byte units): pad with zeros to a multiple of 4.
             let t = old?.type ?? 4
             if typeSize(t) == 4 { while x.count % 4 != 0 { x.append(0) } }
@@ -1124,9 +1232,9 @@ enum InPlaceMeta {
         let oldPacket = String(data: body(segs[xi]).subdata(in: xmpSig.count..<(segs[xi].end - segs[xi].start - 4)), encoding: .utf8)
         guard let packet = oldPacket else { return nil }
         var newPS: Data? = nil
-        if wantIPTC && !v.iptcChanges().isEmpty {
+        if wantIPTC && (!v.iptcChanges().isEmpty || !v.extraIPTC.isEmpty) {
             guard let pi = psSegs.first else { return nil }          // no IPTC block yet: the normal way
-            guard let irb = rebuildIRB(body(segs[pi]).subdata(in: psSig.count..<(segs[pi].end - segs[pi].start - 4)), v.iptcChanges()) else { return nil }
+            guard let irb = rebuildIRB(body(segs[pi]).subdata(in: psSig.count..<(segs[pi].end - segs[pi].start - 4)), v.iptcChanges(), raw: v.extraIPTC) else { return nil }
             newPS = Data(psSig) + irb
             if newPS!.count + 2 > 65535 { return nil }
         }
@@ -1184,7 +1292,7 @@ enum InPlaceMeta {
     }
 
     /// The Photoshop resources of APP13 with the IPTC (0x0404) replaced and its digest (0x0425) kept current.
-    private static func rebuildIRB(_ d: Data, _ changes: [(MetaField, [String])]) -> Data? {
+    private static func rebuildIRB(_ d: Data, _ changes: [(MetaField, [String])], raw: [(UInt8, [String])] = []) -> Data? {
         let r = [UInt8](d)
         var out = Data()
         var k = 0
@@ -1203,7 +1311,7 @@ enum InPlaceMeta {
             guard dataAt + sz <= r.count else { return nil }
             let header = Data(r[k..<p])
             if id == 0x0404 {
-                guard !sawIIM, let n = IIMBlock.edit(Data(r[dataAt..<(dataAt + sz)]), changes) else { return nil }
+                guard !sawIIM, let n = IIMBlock.edit(Data(r[dataAt..<(dataAt + sz)]), changes, raw: raw) else { return nil }
                 sawIIM = true
                 iim = n
                 out.append(header)
