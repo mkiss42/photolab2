@@ -55,6 +55,33 @@ final class CommCenter {
         changed()
     }
 
+    /// alpha.95 (user): "/clear" sent from Comm - the history is cleared here and on every PhotoLab answering
+    /// ("comm.clear"; an older PhotoLab answers "unknown method" and keeps its history).
+    func clearEverywhere() {
+        clearHistory()
+        CommToast.shared.hide()
+        let targets = macs().filter { $0.ok }
+        let me = LabNetwork.shared.identity
+        App.log.info("COMM history cleared here and sent to \(targets.count) Mac(s)")
+        for target in targets {
+            DispatchQueue.global(qos: .userInitiated).async {
+                let r = LabClient.call(host: target.host, port: target.port, me: me, method: "comm.clear", params: [:], timeout: 5)
+                if case .ok = r { return }
+                App.log.info("W-COMM-2 a Mac did not clear its Comm history")
+            }
+        }
+    }
+
+    /// "comm.clear" from another PhotoLab that proved the lab code (worker thread).
+    static func clearReceived() -> [String: Any] {
+        DispatchQueue.main.async {
+            App.log.info("COMM history cleared by another PhotoLab")
+            CommToast.shared.hide()
+            CommCenter.shared.clearHistory()
+        }
+        return ["ok": true]
+    }
+
     func markRead() {
         if unread == 0 { return }
         unread = 0
@@ -157,9 +184,10 @@ final class CommCenter {
         App.log.info("COMM a message came in (\(m.items.count) path(s))")
         if let a = m.alert {
             CommAlert.shared.show(a, from: m.fromName, time: m.time)
-        } else if open {
-            if !NSApp.isActive { NSApp.requestUserAttention(.informationalRequest) }
+        } else if open && NSApp.isActive {
+            // The Comm window is there to read.
         } else {
+            // alpha.95 (user): over every app - also when the Comm window is open behind another app.
             CommToast.shared.show(m)
         }
     }
@@ -171,6 +199,7 @@ final class CommToast: NSObject {
     static let shared = CommToast()
     /// How long it stays (seconds) after the last message.
     static let showFor: TimeInterval = 45
+    static let level = NSWindow.Level.statusBar
 
     private var panel: NSPanel?
     private let title = NSTextField(labelWithString: "")
@@ -186,8 +215,10 @@ final class CommToast: NSObject {
         p.hidesOnDeactivate = false
         p.becomesKeyOnlyIfNeeded = true
         p.isReleasedWhenClosed = false
-        p.level = .floating
-        p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        // alpha.95 (user): over everything - every app's windows and floating palettes, full-screen apps and
+        // every desktop (the status-bar level; only menus and the screen saver are higher).
+        p.level = CommToast.level
+        p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         let v = p.contentView!
         title.font = NSFont.boldSystemFont(ofSize: 12)
         title.lineBreakMode = .byTruncatingTail
@@ -229,12 +260,13 @@ final class CommToast: NSObject {
         count = p.isVisible ? count + 1 : 1
         title.stringValue = count > 1 ? "\(count) new messages - latest from \(m.fromName)" : "From \(m.fromName)"
         var parts: [String] = []
-        if !m.text.isEmpty { parts.append(m.text) }
+        if !m.text.isEmpty { parts.append(CommText.shown(m.text)) }
         if m.items.count == 1 { parts.append(m.items[0].name) } else if m.items.count > 1 { parts.append("\(m.items.count) paths") }
         body.stringValue = parts.joined(separator: " - ")
         p.layoutIfNeeded()
         let screen = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
         p.setFrameOrigin(NSPoint(x: screen.maxX - p.frame.width - 16, y: screen.maxY - p.frame.height - 16))
+        p.level = CommToast.level
         p.orderFrontRegardless()
         hideTimer?.invalidate()
         hideTimer = Timer.scheduledTimer(withTimeInterval: CommToast.showFor, repeats: false) { [weak self] _ in self?.hide() }

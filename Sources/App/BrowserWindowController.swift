@@ -56,6 +56,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSSpl
         w.isReleasedWhenClosed = false
         w.minSize = NSSize(width: 520, height: 300)
         super.init(window: w)
+        if isCombo { inspector.enablePhotoInfo() }   // alpha.95: File Info in the info column
         // AppKit would otherwise offset ("cascade") each new window, knocking it out of its quarter.
         shouldCascadeWindows = false
         w.delegate = self

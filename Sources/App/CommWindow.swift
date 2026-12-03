@@ -343,7 +343,7 @@ final class CommMessageView: CommBox {
 
     private func fill() {
         fillHeader()
-        text.stringValue = message.text
+        text.stringValue = CommText.shown(message.text)     // alpha.95: a message-box message without its brackets
         text.isHidden = message.text.isEmpty
         for v in chips.arrangedSubviews { chips.removeArrangedSubview(v); v.removeFromSuperview() }
         let vols = VolumeRegistry.shared.volumes
@@ -811,6 +811,12 @@ final class CommWindow: NSWindowController, NSWindowDelegate, NSTableViewDataSou
 
     @objc private func sendNow(_ sender: Any?) {
         let text = field.stringValue
+        // alpha.95 (user): "/clear" clears the history on every PhotoLab (whoever is picked on the left).
+        if CommText.isClear(text) && pending.isEmpty {
+            CommCenter.shared.clearEverywhere()
+            field.stringValue = ""
+            return
+        }
         let to: CommMac? = toID.isEmpty ? nil : macs.first { $0.id == toID }
         if !toID.isEmpty && to == nil { NSSound.beep(); return }
         guard CommCenter.shared.send(text: text, items: pending, to: to) else { NSSound.beep(); return }

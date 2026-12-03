@@ -1,5 +1,52 @@
 # Changes
 
+## 1.0.0-alpha.95 — File Info beside the preview; Find a Person in use; Comm /clear; the Contact Sheet Dock icon
+
+- New: File Info beside the preview, as Photo Mechanic's Info panel. The preview window has a column on its
+  right with the picture's details worked out from a preset with {variables} (Photo Mechanic's names and
+  short forms). The default preset is the lab's: shutter count, unique ID, folder, date | time, camera |
+  serial, frame #, lens (mm), ISO | f | shutter, exposure and flash compensation, program, focus mode,
+  white balance, colour profile, then Persons Shown, caption and keywords. A line whose variables are all
+  empty is left out. Under it: a menu to pick the preset, and Customize... (add, duplicate, rename, remove
+  presets; Insert Variable; a preview with the picture shown last). View > File Info in Preview hides it.
+  The combo window's info column shows the same (its own preset choice); its menu's "All Details" brings
+  back the old sections.
+  - IO: nothing is read until you stop on a picture for 150 ms (arrowing through a shoot reads nothing for
+    the pictures you pass), one read at a time, only what the preset needs (description fields with
+    PhotoLab's own reader; camera details with one ExifTool request), remembered for 400 pictures. A
+    metadata write by PhotoLab forgets just those pictures. In the combo window the old details are no
+    longer read for a picture while a preset is shown.
+- Find a Person: click a found picture and it is selected in the PhotoLab window already showing its folder
+  (that window comes forward; the list keeps the keys, so you can click on down the list), else it opens
+  in a new window, selected. Drag one onto any PhotoLab window: it goes there. Select several (Shift/Cmd)
+  and press Add to Metadata: the person's name goes into Persons Shown and Keywords of those pictures (with
+  their RAW / JPEG; names already there are kept, a picture that has both is not written).
+- Comm: type /clear and send: the history is cleared on this Mac and on every PhotoLab answering. Messages
+  in [square brackets] (the message box) read without the brackets in the history and the toast. The toast
+  now stays on top of everything, other apps' windows and full-screen apps included, and it also comes when
+  the Comm window is open but another app is in front.
+- New: a second Dock icon, "PhotoLab Contact Sheet" (a contact sheet picture). It comes and goes with
+  PhotoLab. Drop a folder on it: the folder opens in a contact sheet tab; drop a file: its folder, with the
+  file selected (a folder already open in a tab goes to that tab). Clicking it brings PhotoLab forward.
+  Settings > General can turn it off (on by default). PhotoLab's own icon keeps opening windows as before.
+
+Test checklist (5 minutes):
+[ ] 1  Space on a NEF: the File Info column shows the shutter count, date, camera, lens, exposure ... and the
+       Persons Shown / caption / keywords. Hold the right arrow through 30 pictures: the text dims while
+       moving and fills in once you stop.
+[ ] 2  Customize...: duplicate the preset, delete the "Program" line - the column follows; the menu under
+       the column switches between presets. View > File Info in Preview hides and shows it.
+[ ] 3  Combo window: a picture shows its File Info; the menu's All Details shows the old sections. Change a
+       picture's caption in Edit Metadata: its File Info shows the new caption.
+[ ] 4  Find a Person on a folder: click a result while a window shows that folder - selected there; click
+       one in another folder - a new window. Drag a result onto a window. Select three, Add to Metadata:
+       the name is in Persons Shown and Keywords (Edit Metadata); press it again: "had the name already".
+[ ] 5  Comm: send "[Test] hello" - the history reads "Test hello". Send /clear: the history is empty on both
+       Macs. A message comes in while Photoshop is in front (or full screen): the toast is on top.
+[ ] 6  A second Dock icon (contact sheet picture) appears with PhotoLab. Drop a folder from Finder on it: a
+       contact sheet tab; drop a file: its folder, the file selected. Quit PhotoLab: the icon goes too.
+       Settings > General, untick the second Dock icon: it goes; tick: it comes back.
+       Test on the 10.13 Mac too (the icon must start there).
 ## 1.0.0-alpha.94 — Return as a comma in the template; steadier metadata writes; Esc closes Find and Replace
 
 - Metadata template: Return in Keywords and Persons Shown adds a comma divider and the next value starts

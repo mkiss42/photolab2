@@ -1551,6 +1551,14 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
         wantSelectedUntil = missing.isEmpty ? Date.distantPast : Date().addingTimeInterval(6)
     }
 
+    /// alpha.95: `path` is a row of this list (or a member of a set row) - nothing read.
+    func lists(path: String) -> Bool {
+        for i in 0..<table.numberOfRows {
+            if let n = table.item(atRow: i) as? FileNode, n.path == path || n.members.contains(where: { $0.path == path }) { return true }
+        }
+        return false
+    }
+
     func select(paths: [String], scroll: Bool) {
         if paths.isEmpty {
             table.deselectAll(nil)

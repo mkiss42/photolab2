@@ -33,6 +33,11 @@ final class FastPreview: NSObject, NSWindowDelegate {
     private var currentEntry: FileEntry?
     private let caption = makeLabel("")
     private let note = makeLabel("")
+    /// alpha.95 (user): File Info beside the picture, as Photo Mechanic's Info panel (PhotoInfoPanel).
+    private let info = PhotoInfoView(place: "preview", offersDetails: false)
+    private var infoWidth: NSLayoutConstraint!
+    static let infoPanelWidth: CGFloat = 250
+    private var infoShownWidth: CGFloat { return InfoPresets.previewShowsInfo ? FastPreview.infoPanelWidth + 6 : 0 }
     private var pdfView: PDFView?
     private var textScroll: NSScrollView?
     private var playerView: AVPlayerView?
@@ -65,7 +70,7 @@ final class FastPreview: NSObject, NSWindowDelegate {
         guard normalFrame == nil, let screen = panel.screen ?? NSScreen.main, let cv = panel.contentView else { return }
         let vis = screen.visibleFrame
         let chromeH = panel.frame.height - cv.bounds.height + 40    // title bar + caption + insets
-        let chromeW: CGFloat = 12 + 16                               // insets + scroll bar
+        let chromeW: CGFloat = 12 + 16 + infoShownWidth              // insets + scroll bar + File Info
         var h = vis.height * 0.9
         var w = (h - chromeH) * aspect + chromeW
         if w > vis.width * 0.95 {
@@ -157,6 +162,29 @@ final class FastPreview: NSObject, NSWindowDelegate {
         latest.value = generation
         queue.cancelAllOperations()
         currentPath = nil
+        info.clearInfo()
+    }
+
+    /// alpha.95: View > File Info in Preview.
+    @objc func toggleFileInfo(_ sender: Any?) {
+        InfoPresets.previewShowsInfo = !InfoPresets.previewShowsInfo
+        App.log.info("PREVIEW file info \(InfoPresets.previewShowsInfo ? "on" : "off")")
+        guard panel != nil else { return }
+        applyInfoShown()
+        if isVisible && InfoPresets.previewShowsInfo, let list = owner { info.show(list.selectedRowEntries().first, settle: false) }
+    }
+
+    @objc func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(toggleFileInfo(_:)) { item.state = InfoPresets.previewShowsInfo ? .on : .off }
+        return true
+    }
+
+    private func applyInfoShown() {
+        let on = InfoPresets.previewShowsInfo
+        info.isHidden = !on
+        infoWidth.constant = on ? FastPreview.infoPanelWidth : 0
+        if !on { info.clearInfo() }
+        panel.contentView?.layoutSubtreeIfNeeded()
     }
 
     /// The list's selection changed.
@@ -247,14 +275,20 @@ final class FastPreview: NSObject, NSWindowDelegate {
         canvas.onZoomChange = { [weak self] in self?.updateZoomCaption() }
         canvas.onPlaced = { [weak self] in self?.faceOverlay.needsDisplay = true }
         faceOverlay.picture = { [weak self] in self?.canvas.pictureFrame ?? .zero }
-        for v in [imageView, canvas, faceOverlay, caption, note] as [NSView] {
+        for v in [imageView, canvas, faceOverlay, caption, note, info] as [NSView] {
             content.addSubview(v)
             v.translatesAutoresizingMaskIntoConstraints = false
         }
+        infoWidth = info.widthAnchor.constraint(equalToConstant: InfoPresets.previewShowsInfo ? FastPreview.infoPanelWidth : 0)
+        info.isHidden = !InfoPresets.previewShowsInfo
         NSLayoutConstraint.activate([
+            info.topAnchor.constraint(equalTo: content.topAnchor, constant: 6),
+            info.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            info.bottomAnchor.constraint(equalTo: caption.topAnchor, constant: -6),
+            infoWidth,
             imageView.topAnchor.constraint(equalTo: content.topAnchor, constant: 6),
             imageView.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 6),
-            imageView.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -6),
+            imageView.trailingAnchor.constraint(equalTo: info.leadingAnchor, constant: -6),
             imageView.bottomAnchor.constraint(equalTo: caption.topAnchor, constant: -6),
             canvas.topAnchor.constraint(equalTo: imageView.topAnchor),
             canvas.leadingAnchor.constraint(equalTo: imageView.leadingAnchor),
@@ -286,6 +320,7 @@ final class FastPreview: NSObject, NSWindowDelegate {
         caption.textColor = tm.secondaryText
         note.font = tm.font
         note.textColor = tm.secondaryText
+        info.applyTheme()
     }
 
     private func defaultFrame() {
@@ -317,6 +352,7 @@ final class FastPreview: NSObject, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
+        info.clearInfo()
         stopMedia()
         generation += 1
         latest.value = generation
@@ -349,6 +385,7 @@ final class FastPreview: NSObject, NSWindowDelegate {
         latest.value = generation
         let gen = generation
         stopMedia()
+        if InfoPresets.previewShowsInfo { info.show(e) }     // alpha.95: read once the selection has rested
         let index = rangePaths.count > 1 ? nil : list.selectedRowIndex()
         let position = rangePaths.count > 1 ? "\(rangeIndex + 1) of \(rangePaths.count) selected"
             : (index.map { "\($0 + 1) of \(list.table.numberOfRows)" } ?? "")
