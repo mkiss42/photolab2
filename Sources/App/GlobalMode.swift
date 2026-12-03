@@ -1238,7 +1238,7 @@ final class GlobalDesktopView: NSView, NSDraggingSource, NSTextFieldDelegate, QL
             // dropped on the Dock's Trash: PhotoLab moves them there (as Finder does for its own drags)
             let dragged = FileDrag.pathsOnPasteboard(session.draggingPasteboard)
             App.log.info("GLOBAL \(dragged.count) item(s) dragged from the Desktop to the Trash")
-            trash(dragged)
+            GlobalMode.shared.trash(dragged)
             return
         }
         if operation.contains(.move) || operation.contains(.delete) {
