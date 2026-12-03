@@ -5,6 +5,14 @@ Read `docs/PLAN.md` before doing anything. Since 2026-11-27 the code base is **F
 branch `archive/pl2-0.9.2` (also tag `pl2-0.9.2` locally) - port from it, don't merge it. It holds the architecture, the PhotoLab 1 feature
 verdicts, the phases and the Decision Log. `docs/PROTOCOL.md` holds the peer (PhotoLab↔PhotoLab) and plugin protocols.
 
+## Work in progress (read this too)
+
+- **Layout rework** (since 2026-12-03, the PhotoLab owner's Claude): see `docs/LAYOUT.md`. The pane /
+  window / tab / contact-sheet code (`BrowserWindowController`, `BrowserPane`, `BrowserPhoto`,
+  `WindowDocking`, `PathAndTabBars`, `AppDelegate.openContactSheet`, `SavedWindow`) is being rewritten
+  over four releases. Pull first, read LAYOUT.md and the newest CHANGES section, and keep changes in
+  those files small until LAYOUT.md says it is finished. "Photo Mode" is now called **Thumbnails**.
+
 ## Ground rules
 
 0. **Two people push to this repo** (the user and a coworker). `git pull --rebase` before every
