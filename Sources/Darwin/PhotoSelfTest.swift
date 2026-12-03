@@ -159,13 +159,18 @@ final class PhotoSelfTest {
                 && ftpAddr?.host == "192.168.1.20" && ftpAddr?.subpath == ["Jobs"]
                 && NetworkAddress.parse("ftp://user@server.local:2121")?.host == "server.local:2121",
               "\(hp) \(String(describing: ftpAddr))")
-        let colours = ["Red", "Orange", "Yellow", "Green", "Blue", "Purple", "Teal", "Gray"]
+        let colours = ["Red", "Orange", "Yellow", "Green", "Blue", "Purple", "Cyan", "Gray"]
         let pmNames = ["Winner", "Winner alt", "Superior", "Superior alt", "Typical", "Typical alt", "Extras", "Trash"]
-        let mine = ColorClassNames.resolved(saved: ["Keep", "Winner alt", "", "Second"], defaults: colours, oldDefaults: pmNames)
-        check("T-PHOTO-101", "colour classes: named by colour (also the xmp:Label words); old default names read as the new ones, own names kept",
-              MetaPlan.labelNames == colours && MetaPlan.labelName(7) == "Teal" && MetaPlan.labelName(0) == nil
-                && ColorClassNames.resolved(saved: pmNames, defaults: colours, oldDefaults: pmNames) == colours
-                && mine == ["Keep", "Orange", "Yellow", "Second", "Blue", "Purple", "Teal", "Gray"],
+        let mine = ColorClassNames.resolved(saved: ["Keep", "Winner alt", "", "Second"], chosen: false)
+        check("T-PHOTO-101", "colour classes: named by colour by default (the xmp:Label words); Adobe Bridge and Photo Mechanic sets offered and recognised; an untouched old Photo Mechanic default reads as colour names, a chosen one stays",
+              MetaPlan.labelNames == colours && MetaPlan.labelName(7) == "Cyan" && MetaPlan.labelName(0) == nil
+                && ColorClassNames.resolved(saved: pmNames, chosen: false) == colours
+                && ColorClassNames.resolved(saved: pmNames, chosen: true) == pmNames
+                && ColorClassNames.resolved(saved: [], chosen: true) == colours
+                && mine == ["Keep", "Winner alt", "Yellow", "Second", "Blue", "Purple", "Cyan", "Gray"]
+                && ColorClassNames.preset(of: colours) == 0 && ColorClassNames.preset(of: ColorClassNames.adobe) == 1
+                && ColorClassNames.preset(of: pmNames) == 2 && ColorClassNames.preset(of: mine) == nil
+                && ColorClassNames.adobe[0] == "Select" && ColorClassNames.adobe[5] == "To Do",
               "\(mine)")
         let lk = LockdownRules([.delete, .move])
         let lkBack = LockdownRules(saved: lk.saved + ["nonsense"])

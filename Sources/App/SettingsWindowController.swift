@@ -378,12 +378,20 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     private let inPlaceCheck = NSButton(checkboxWithTitle: "Faster: change only the metadata part of the file, in place, when possible", target: nil, action: nil)
     private let stepCheck = NSButton(checkboxWithTitle: "Arrow keys step through thumbnails in whole rows, without animation", target: nil, action: nil)
     private var classWells: [NSColorWell] = []
+    /// alpha.90: which set of names the eight classes use (ColorClassNames.presets, then "Your own names").
+    private let classNamesPopup = NSPopUpButton(frame: .zero, pullsDown: false)
 
     private func buildPhotography() -> NSView {
         let v = NSView(frame: NSRect(x: 0, y: 0, width: 700, height: 2500))
         let intro = NSTextField(wrappingLabelWithString: "Colour classes are written into Photo Mechanic's own field (in the picture, or in the .xmp sidecar for RAW files), so Photo Mechanic shows them. Set the names and colours to match Photo Mechanic > Preferences > General; only the number is written, so names and colours here are just how PhotoLab shows them.\n\nKeys in Contact Sheet (thumbnails selected), as set in Settings > Keys: Cmd-1 to Cmd-8 set a colour class, Cmd-0 removes it; Ctrl-1 to Ctrl-5 (or 1 to 5) set stars, Ctrl-0 (or 0) removes them. With Cmd for colour classes, Cmd-1/2 don't switch views in Contact Sheet: use the view buttons.")
         intro.textColor = NSColor.secondaryLabelColor
         var rows: [NSView] = [intro]
+        classNamesPopup.addItems(withTitles: ColorClassNames.presets.map { $0.title } + ["Your own names"])
+        classNamesPopup.lastItem?.isEnabled = false        // shown, not picked: type a name to get it
+        classNamesPopup.autoenablesItems = false
+        classNamesPopup.target = self
+        classNamesPopup.action = #selector(classNamesPicked(_:))
+        rows.append(row([NSTextField(labelWithString: "Names:"), classNamesPopup]))
         let names = Prefs.colorClassNames, colors = Prefs.colorClassColors
         for i in 0..<8 {
             let num = NSTextField(labelWithString: "\(i + 1)")
@@ -405,6 +413,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
             classFields.append(field)
             rows.append(row([num, well, field]))
         }
+        showClassNamesPreset(names)
         let reset = NSButton(title: "Default Names and Colours", target: self, action: #selector(resetClasses(_:)))
         rows.append(reset)
         stepCheck.state = Prefs.photoArrowSteps ? .on : .off
@@ -632,6 +641,21 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     @objc private func classChanged(_ sender: Any?) {
         Prefs.colorClassNames = classFields.map { $0.stringValue.trimmingCharacters(in: .whitespaces) }
         Prefs.colorClassColors = classWells.map { ThemeManager.hex(of: $0.color) }
+        showClassNamesPreset(Prefs.colorClassNames)
+    }
+
+    /// alpha.90: a set of names picked from the menu fills the eight fields (each can still be changed).
+    @objc private func classNamesPicked(_ sender: NSPopUpButton) {
+        let i = sender.indexOfSelectedItem
+        guard i >= 0 && i < ColorClassNames.presets.count else { return }
+        let names = ColorClassNames.presets[i].names
+        for (k, f) in classFields.enumerated() where k < names.count { f.stringValue = names[k] }
+        Prefs.colorClassNames = names
+        App.log.info("Colour class names: \(ColorClassNames.presets[i].title)")
+    }
+
+    private func showClassNamesPreset(_ names: [String]) {
+        classNamesPopup.selectItem(at: ColorClassNames.preset(of: names) ?? ColorClassNames.presets.count)
     }
 
     @objc private func placesChanged(_ sender: NSButton) {
@@ -752,6 +776,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
             classFields[i].stringValue = Prefs.defaultColorClassNames[i]
             classWells[i].color = ThemeManager.color(Prefs.defaultColorClassColors[i])
         }
+        showClassNamesPreset(Prefs.defaultColorClassNames)
     }
 
     // MARK: General

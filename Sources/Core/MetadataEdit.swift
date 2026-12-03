@@ -680,8 +680,8 @@ enum MetaPlan {
 
     /// PhotoLab: the xmp:Label written with colour class 1-8 (the colours of the classes, as Settings
     /// shows them; alpha.90 also their default names); nil for 0 (Label removed). XMP has no fixed list:
-    /// Adobe's apps write Red, Yellow, Green, Blue, Purple; Finder spells its grey "Gray".
-    static let labelNames = ["Red", "Orange", "Yellow", "Green", "Blue", "Purple", "Teal", "Gray"]
+    /// Lightroom's default set is Red, Yellow, Green, Blue, Purple; Finder spells its grey "Gray".
+    static let labelNames = ["Red", "Orange", "Yellow", "Green", "Blue", "Purple", "Cyan", "Gray"]
     static func labelName(_ cc: Int) -> String? { return cc >= 1 && cc <= 8 ? labelNames[cc - 1] : nil }
 
     /// Colour class 0-8 (ExifTool may print "1 (Winner)": the number is what counts).
@@ -791,14 +791,31 @@ protocol MetadataTool: class {
     func read(_ tags: [String], files: [String]) -> [String: [String: Any]]
 }
 
-/// alpha.90: the colour class names shown (Settings > Contact Sheet). A name left empty, or still the old
-/// default for that class (from before alpha.90, when Settings saved all eight), shows the new default.
+/// alpha.90: the colour class names shown (Settings > Contact Sheet), and the sets of names Settings
+/// offers. Classes 1-8 are Photo Mechanic's colours: red, orange, yellow, green, blue, purple, cyan, gray.
+/// Adobe's default labels cover five of them (Bridge: Select, Second, Approved, Review, To Do for red,
+/// yellow, green, blue, purple); the other three keep their colour's name.
 enum ColorClassNames {
-    static func resolved(saved: [String], defaults: [String], oldDefaults: [String]) -> [String] {
-        return (0..<8).map { (i: Int) -> String in
-            let s = i < saved.count ? saved[i].trimmingCharacters(in: .whitespaces) : ""
-            if s.isEmpty || (i < oldDefaults.count && s == oldDefaults[i]) { return i < defaults.count ? defaults[i] : "" }
-            return s
-        }
+    static let colours = MetaPlan.labelNames
+    static let adobe = ["Select", "Orange", "Second", "Approved", "Review", "To Do", "Cyan", "Gray"]
+    static let photoMechanic = ["Winner", "Winner alt", "Superior", "Superior alt", "Typical", "Typical alt", "Extras", "Trash"]
+
+    /// The sets in the Settings menu, in its order (the first is the default).
+    static let presets: [(title: String, names: [String])] = [
+        ("Colour names (default)", colours), ("Adobe Bridge", adobe), ("Photo Mechanic", photoMechanic),
+    ]
+
+    /// Which set these names are (index into presets), or nil: names of your own.
+    static func preset(of names: [String]) -> Int? {
+        return presets.index { $0.names == names }
+    }
+
+    /// The eight names to show. An empty name shows the colour's name. `chosen`: names were saved by
+    /// alpha.90 or later; before, Settings saved Photo Mechanic's names as the defaults, so an untouched
+    /// copy of them reads as the colour names.
+    static func resolved(saved: [String], chosen: Bool) -> [String] {
+        let s = (0..<8).map { (i: Int) -> String in i < saved.count ? saved[i].trimmingCharacters(in: .whitespaces) : "" }
+        if !chosen && s == photoMechanic { return colours }
+        return (0..<8).map { (i: Int) -> String in s[i].isEmpty ? colours[i] : s[i] }
     }
 }

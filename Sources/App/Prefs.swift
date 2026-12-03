@@ -421,10 +421,9 @@ enum Prefs {
         set { d.set(newValue, forKey: Key.photoArrowSteps) }
     }
 
-    /// alpha.90 (user): the classes are called by their colour - the same words written as xmp:Label
-    /// (MetaPlan.labelNames). Names saved from the old defaults (Photo Mechanic's) read as the new ones.
-    static var defaultColorClassNames: [String] { return MetaPlan.labelNames }
-    static let oldDefaultColorClassNames = ["Winner", "Winner alt", "Superior", "Superior alt", "Typical", "Typical alt", "Extras", "Trash"]
+    /// alpha.90 (user): the classes are called by their colour by default - the same words written as
+    /// xmp:Label. Settings also offers Adobe Bridge's and Photo Mechanic's names (ColorClassNames).
+    static var defaultColorClassNames: [String] { return ColorClassNames.colours }
     static let defaultColorClassColors = ["#E5413B", "#F08A24", "#F2CB2C", "#55B848", "#3C8CE7", "#9B59D0", "#3EC7C7", "#8E8E93"]
 
     /// Names of classes 1-8, as set in Photo Mechanic's Preferences > General (edit to match yours).
@@ -444,9 +443,13 @@ enum Prefs {
     static var colorClassNames: [String] {
         get {
             let a = d.stringArray(forKey: Key.colorClassNames) ?? []
-            return ColorClassNames.resolved(saved: a, defaults: defaultColorClassNames, oldDefaults: oldDefaultColorClassNames)
+            return ColorClassNames.resolved(saved: a, chosen: d.bool(forKey: "colorClassNamesChosen"))
         }
-        set { d.set(newValue, forKey: Key.colorClassNames); NotificationCenter.default.post(name: .findPrefsChanged, object: nil) }
+        set {
+            d.set(newValue, forKey: Key.colorClassNames)
+            d.set(true, forKey: "colorClassNamesChosen")
+            NotificationCenter.default.post(name: .findPrefsChanged, object: nil)
+        }
     }
 
     /// Colours of classes 1-8 (hex), shown on the thumbnails.
