@@ -29,6 +29,9 @@ verdicts, the phases and the Decision Log. `docs/PROTOCOL.md` holds the peer (Ph
    --log-failed`), fix, repeat. Never tell the user something works if CI did not build and
    self-test it. Swift cannot be compiled in Claude's Linux workspace; Python can — run
    Python tests (plugins, migration tools) locally before pushing.
+   The `build` run's Intel and macOS 26 self-test jobs do not turn the run red: read their result
+   too. Before pushing, look at the latest daily `modern` run (`gh run list -w modern.yml -L 1`);
+   if it is red, fix it or tell the user.
 6. **Small releases.** Each release: bump `VERSION`, add a section to `docs/CHANGES.md` with
    a ≤5-minute test checklist for the user, covering the three test Macs when relevant.
 7. **Logs:** ASCII, one fact per line, stable codes `E-AREA-n` / `W-AREA-n`. User-visible
@@ -53,7 +56,7 @@ verdicts, the phases and the Decision Log. `docs/PROTOCOL.md` holds the peer (Ph
 ## Build
 
 - `./build-legacy.sh` — Xcode 26, universal, x86_64 ≥ 10.13 / arm64 ≥ 11.0. The default today.
-- `./build-modern.sh` — Xcode 27+, universal, ≥ 12.0. For when old Macs are retired.
+- `./build-modern.sh` — Xcode 26 or newer, universal, ≥ 12.0. For when old Macs are retired; CI builds it once a day (modern.yml).
 - Both call `tools/build.sh <profile>`; profiles live in `profiles/*.env`.
 - Output: `build/PhotoLab.app`, `build/PhotoLab2.dmg`, `build/build-log.txt`.
 

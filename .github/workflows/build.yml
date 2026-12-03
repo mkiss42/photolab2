@@ -138,52 +138,30 @@ jobs:
             if [ "$t" != phototest ] && [ $rc -ne 0 ]; then exit 1; fi
           done
 
-  modern:
-    # Proves the upgrade path: same sources, modern profile, newest Xcode on the newest image.
+  macos26-selftest:
+    # The shipped (legacy) app's self-tests on the newest macOS (a lab Mac runs it). No build: the
+    # disk image from the legacy job. The modern profile is built once a day instead (modern.yml).
+    needs: legacy
     runs-on: macos-26
     continue-on-error: true
-    env:
-      GH_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@v4
-      - name: Select newest Xcode
+      - uses: actions/download-artifact@v4
+        with:
+          name: PhotoLab-legacy
+      - name: Self-test on macOS 26
         run: |
-          X=$(ls -d /Applications/Xcode_*.app 2>/dev/null | grep -v beta | sort -V | tail -1)
-          echo "DEVELOPER_DIR=$X/Contents/Developer" >> "$GITHUB_ENV"
-          echo "Using $X"
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - name: Keep onnxruntime between runs
-        uses: actions/cache@v4
-        with:
-          path: Vendor/onnxruntime
-          key: onnxruntime-${{ hashFiles('tools/fetch_onnxruntime.sh') }}
-      - name: Keep InsightFace's mean face between runs
-        id: meanshape
-        uses: actions/cache@v4
-        with:
-          path: Vendor/insightface
-          key: meanshape-${{ hashFiles('tools/fetch_meanshape.sh', 'tools/faceref/meanshape_json.py') }}
-      - name: Keep the compiled SQLite and plugins between runs (tools/build.sh checks its own keys)
-        id: sqlite
-        uses: actions/cache/restore@v4
-        with:
-          path: build/cache
-          key: build-cache-modern-${{ github.sha }}
-          restore-keys: build-cache-modern-
-      - name: Face engine runtime (onnxruntime, NuGet) and InsightFace's mean face
-        run: |
-          tools/fetch_onnxruntime.sh
-          if [ "${{ steps.meanshape.outputs.cache-hit }}" != true ]; then python -m pip install -q numpy && tools/fetch_meanshape.sh; fi
-      - name: Build (modern profile)
-        run: ./build-modern.sh --no-dmg
-      - name: Save the compiled SQLite and plugins (only when something was compiled again)
-        if: always() && hashFiles('build/cache/**') != '' && steps.sqlite.outputs.cache-matched-key != format('build-cache-modern-{0}', hashFiles('build/cache/**'))
-        uses: actions/cache/save@v4
-        with:
-          path: build/cache
-          key: build-cache-modern-${{ hashFiles('build/cache/**') }}
-      - name: Build log
-        if: always()
-        run: cat build/build-log.txt || true
+          sw_vers -productVersion
+          hdiutil attach -nobrowse -mountpoint /tmp/pl PhotoLab.dmg
+          cp -R /tmp/pl/PhotoLab.app ./PhotoLab.app
+          hdiutil detach /tmp/pl
+          EXE=./PhotoLab.app/Contents/MacOS/PhotoLab
+          for t in selfcheck searchtest indextest phototest archivetest facetest; do
+            "$EXE" --$t > $t.txt 2>&1; rc=$?
+            echo "$t rc=$rc"; grep -E '^(FAIL|E-)' $t.txt | head -20
+            if [ "$t" != phototest ] && [ $rc -ne 0 ]; then exit 1; fi
+          done
+          for PB in ./PhotoLab.app/Contents/Resources/Plugins/*.photolabplugin; do
+            "$EXE" --plugintest "$PB" > plugintest.txt 2>&1; rc=$?
+            echo "plugintest $(basename "$PB") rc=$rc"; grep -E '^(FAIL|E-)' plugintest.txt | head -20
+            [ $rc -eq 0 ] || exit 1
+          done
