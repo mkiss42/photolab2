@@ -63,13 +63,13 @@ jobs:
         with:
           path: Vendor/insightface
           key: meanshape-${{ hashFiles('tools/fetch_meanshape.sh', 'tools/faceref/meanshape_json.py') }}
-      - name: Keep the compiled SQLite between runs (tools/build.sh checks its own key)
+      - name: Keep the compiled SQLite and plugins between runs (tools/build.sh checks its own keys)
         id: sqlite
         uses: actions/cache/restore@v4
         with:
-          path: build/cache/sqlite
-          key: sqlite-legacy-${{ github.sha }}
-          restore-keys: sqlite-legacy-
+          path: build/cache
+          key: build-cache-legacy-${{ github.sha }}
+          restore-keys: build-cache-legacy-
       - name: Face engine runtime (onnxruntime, NuGet) and InsightFace's mean face
         run: |
           tools/fetch_onnxruntime.sh
@@ -85,12 +85,12 @@ jobs:
           echo "PHOTOLAB_FACE_PICTURE=/tmp/faces/t1.jpg" >> "$GITHUB_ENV"
       - name: Build (legacy profile)
         run: ./build-legacy.sh
-      - name: Save the compiled SQLite (only when it was compiled again)
-        if: always() && hashFiles('build/cache/sqlite/*.o') != '' && steps.sqlite.outputs.cache-matched-key != format('sqlite-legacy-{0}', hashFiles('build/cache/sqlite/*.o'))
+      - name: Save the compiled SQLite and plugins (only when something was compiled again)
+        if: always() && hashFiles('build/cache/**') != '' && steps.sqlite.outputs.cache-matched-key != format('build-cache-legacy-{0}', hashFiles('build/cache/**'))
         uses: actions/cache/save@v4
         with:
-          path: build/cache/sqlite
-          key: sqlite-legacy-${{ hashFiles('build/cache/sqlite/*.o') }}
+          path: build/cache
+          key: build-cache-legacy-${{ hashFiles('build/cache/**') }}
       - name: Face attributes against the face tool's code (eyes, pose, bogus-face check, gender, age)
         run: |
           set -e
@@ -165,25 +165,25 @@ jobs:
         with:
           path: Vendor/insightface
           key: meanshape-${{ hashFiles('tools/fetch_meanshape.sh', 'tools/faceref/meanshape_json.py') }}
-      - name: Keep the compiled SQLite between runs (tools/build.sh checks its own key)
+      - name: Keep the compiled SQLite and plugins between runs (tools/build.sh checks its own keys)
         id: sqlite
         uses: actions/cache/restore@v4
         with:
-          path: build/cache/sqlite
-          key: sqlite-modern-${{ github.sha }}
-          restore-keys: sqlite-modern-
+          path: build/cache
+          key: build-cache-modern-${{ github.sha }}
+          restore-keys: build-cache-modern-
       - name: Face engine runtime (onnxruntime, NuGet) and InsightFace's mean face
         run: |
           tools/fetch_onnxruntime.sh
           if [ "${{ steps.meanshape.outputs.cache-hit }}" != true ]; then python -m pip install -q numpy && tools/fetch_meanshape.sh; fi
       - name: Build (modern profile)
         run: ./build-modern.sh --no-dmg
-      - name: Save the compiled SQLite (only when it was compiled again)
-        if: always() && hashFiles('build/cache/sqlite/*.o') != '' && steps.sqlite.outputs.cache-matched-key != format('sqlite-modern-{0}', hashFiles('build/cache/sqlite/*.o'))
+      - name: Save the compiled SQLite and plugins (only when something was compiled again)
+        if: always() && hashFiles('build/cache/**') != '' && steps.sqlite.outputs.cache-matched-key != format('build-cache-modern-{0}', hashFiles('build/cache/**'))
         uses: actions/cache/save@v4
         with:
-          path: build/cache/sqlite
-          key: sqlite-modern-${{ hashFiles('build/cache/sqlite/*.o') }}
+          path: build/cache
+          key: build-cache-modern-${{ hashFiles('build/cache/**') }}
       - name: Build log
         if: always()
         run: cat build/build-log.txt || true

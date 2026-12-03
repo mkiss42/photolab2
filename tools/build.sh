@@ -313,8 +313,18 @@ for PDIR in Sources/Plugins/*/; do
   PSRC=(Sources/PluginKit/*.swift Sources/Core/PluginProtocol.swift "${PDIR}"*.swift)
   for pair in "x86_64:$TARGET_X86_64" "arm64:$TARGET_ARM64"; do
     ARCH="${pair%%:*}"; TARGET="${pair#*:}"
-    if "$SWIFTC" -O -wmo -swift-version 5 -module-name "$PN" -sdk "$SDK" -target "$TARGET" -framework AppKit \
-        ${RPATH_FLAGS[@]+"${RPATH_FLAGS[@]}"} "${PSRC[@]}" -o "$OBJ/plugin-$PN-$ARCH" >> "$RAW" 2>&1; then
+    # A plugin's program is kept in build/cache/plugins (like SQLite) under a key made of the compiler, the
+    # SDK, the options and every source file it is built from; any difference = compiled again. Its
+    # version is not in the program (read from Info.plist, written below on every build).
+    PFLAGS=(-O -wmo -swift-version 5 -module-name "$PN" -sdk "$SDK" -target "$TARGET" -framework AppKit ${RPATH_FLAGS[@]+"${RPATH_FLAGS[@]}"})
+    PCACHE="$BUILD/cache/plugins"; mkdir -p "$PCACHE"
+    PKEY="$({ "$SWIFTC" --version 2>&1; echo "${PFLAGS[*]}"; for f in "${PSRC[@]}"; do echo "== $f"; cat "$f"; done; } | shasum | cut -c1-16)"
+    PKEPT="$PCACHE/plugin-$PN-$ARCH-$PKEY"
+    if [ -f "$PKEPT" ] && cp "$PKEPT" "$OBJ/plugin-$PN-$ARCH"; then
+      note "plugin $PN compile $ARCH: ok (kept from an earlier build, $PKEY)"
+    elif "$SWIFTC" "${PFLAGS[@]}" "${PSRC[@]}" -o "$OBJ/plugin-$PN-$ARCH" >> "$RAW" 2>&1; then
+      rm -f "$PCACHE/plugin-$PN-$ARCH-"*
+      cp "$OBJ/plugin-$PN-$ARCH" "$PKEPT" || true
       note "plugin $PN compile $ARCH: ok"
     else
       grep -E 'error:' "$RAW" | tail -20 | while IFS= read -r l; do note "  $l"; done
