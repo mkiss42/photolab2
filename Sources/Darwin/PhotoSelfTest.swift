@@ -636,18 +636,18 @@ final class PhotoSelfTest {
             // alpha.90: a picture Photo Mechanic has marked (its Prefs field) keeps that field in step - by
             // ExifTool and by PhotoLab's own writer; a picture without one gets none. Label = the class name.
             let pmj = p("pm.jpg"), plain = p("plain.jpg")
-            files.writeData(jpeg, to: pmj)
+            // The JPEG with Photo Mechanic's fields already inside (an XMP APP1 segment after SOI), as PM leaves it.
+            var pmData = Data()
+            if let pkt = XMPEditor.edit(nil, [(XMPEditor.pmPrefs, ["1:3:2:000123"]), (XMPEditor.colorClass, ["3"])]), jpeg.count > 2 {
+                let body = Data("http://ns.adobe.com/xap/1.0/".utf8) + Data([0]) + pkt
+                let len = body.count + 2
+                pmData = jpeg.prefix(2) + Data([0xFF, 0xE1, UInt8(len >> 8), UInt8(len & 0xFF)]) + body + jpeg.dropFirst(2)
+            }
+            files.writeData(pmData, to: pmj)
             files.writeData(jpeg, to: plain)
-            let setupErr = tool.write(["-overwrite_original_in_place", "-XMP-photomech:Prefs#=1:3:2:000123", "-XMP-photomech:ColorClass=3"], files: [pmj])
             let pmTags = ["-" + PMPrefs.key + "#", "-XMP-xmp:Label", "-XMP-photomech:ColorClass", "-XMP-xmp:Rating"]
-            // Diagnostics: the field after setup, and ExifTool's own answer to the redirection on a copy.
             let setupBack = MetaPlan.values((tool.read(pmTags, files: [pmj])[pmj] ?? [:])[PMPrefs.key])
-            let probe = p("pm-probe.jpg")
-            files.writeData(jpeg, to: probe)
-            _ = tool.write(["-overwrite_original_in_place", "-XMP-photomech:Prefs#=1:3:2:000123"], files: [probe])
-            let probeErr = tool.write(["-overwrite_original_in_place", PMPrefs.exifToolArg(colorClass: 5, rating: nil) ?? ""], files: [probe])
-            let probeBack = MetaPlan.values((tool.read(pmTags, files: [probe])[probe] ?? [:])[PMPrefs.key])
-            let pmDiag = "setup err=\(setupErr ?? "-") back=\(setupBack) probe err=\(probeErr ?? "-") back=\(probeBack)"
+            let pmDiag = "setup \(pmData.count) bytes, Prefs read back \(setupBack)"
             let wasInPlace = MetaPlan.inPlace
             var pmResults: [String] = []
             for (k, native) in [(0, false), (1, true)] {
