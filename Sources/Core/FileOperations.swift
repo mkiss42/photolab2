@@ -2281,7 +2281,7 @@ struct TagRewrite {
 }
 
 extension FileOperations {
-    /// Files rewritten with their own values, the way Settings > Photo Mode say metadata is written, as
+    /// Files rewritten with their own values, the way Settings > Thumbnails say metadata is written, as
     /// writeMetadata does:
     ///  - "change in place" on: JPEG and TIFF-type files are changed where their metadata is (journaled,
     ///    then checked - ExifTool reads every value back, or the fast check of the bytes written - and put

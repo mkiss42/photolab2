@@ -619,7 +619,7 @@ final class TurnoverQCWindow: NSWindowController, NSWindowDelegate, NSOutlineVie
                 buttons.append(button("Add to dictionary", #selector(addToDictionary(_:))))
                 add(row(buttons), gap: 16)
                 buttons = []
-                add(label("\u{201C}Replace in files\u{201D} rewrites the text fields that contain the word, where PhotoLab writes metadata (Settings > Photo Mode: the sidecar and/or inside the raw; DNGs inside). \u{201C}Add to dictionary\u{201D} remembers the word for future jobs, in the Turnover QC app too.", color: tm.secondaryText), gap: 12)
+                add(label("\u{201C}Replace in files\u{201D} rewrites the text fields that contain the word, where PhotoLab writes metadata (Settings > Thumbnails: the sidecar and/or inside the raw; DNGs inside). \u{201C}Add to dictionary\u{201D} remembers the word for future jobs, in the Turnover QC app too.", color: tm.secondaryText), gap: 12)
             case "suppcat":
                 let pos = i.data["position"] as? Int ?? 1
                 let sugg = i.data["suggestions"] as? [String] ?? []

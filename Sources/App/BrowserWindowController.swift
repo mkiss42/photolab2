@@ -611,6 +611,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSSpl
             }
             p.restoreTabs(ps, active: a)
             p.restoreViewMode(sp.viewMode)
+            // alpha.100: a docked Contact Sheet's tabs get their Subfolders back.
+            if sp.viewMode == "sheet" && sp.tabs.count == ps.count { p.restoreRecursive(sp.tabs.map { $0.recursive == true }) }
         }
         arrangePanes(growIfNeeded: false, equalize: true)
         // Side by side: the saved widths, if they still fit.
@@ -769,7 +771,32 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSSpl
     }
 
     func windowDidBecomeKey(_ notification: Notification) {
+        noteActive()
         sidebar.rebuild(currentPath: currentPath)
+    }
+
+    /// alpha.100: when this window was last the active one (a running count; larger = more recent). Floating
+    /// contact sheets use it to pick the one that takes the next folder (SheetRouting.floatingTarget).
+    private(set) var lastActive: Double = 0
+    private static var activeCount: Double = 0
+
+    func noteActive() {
+        BrowserWindowController.activeCount += 1
+        lastActive = BrowserWindowController.activeCount
+    }
+
+    /// alpha.100 (docs/LAYOUT.md 3): the docked Contact Sheet of this window that takes "Open in Contact Sheet"
+    /// from pane `src` - nearest on its right first (SheetRouting.dockedTarget). nil: none docked here.
+    func dockedSheet(for src: BrowserPane) -> BrowserPane? {
+        guard !isContactSheet else { return nil }
+        let sheets = panes.filter { $0 !== src && $0.isContactSheet }
+        guard !sheets.isEmpty, let content = window?.contentView else { return sheets.first }
+        func box(_ p: BrowserPane) -> SheetRouting.Box {
+            let r = p.view.convert(p.view.bounds, to: content)
+            return SheetRouting.Box(x: Double(r.minX), y: Double(r.minY), width: Double(r.width), height: Double(r.height))
+        }
+        guard let i = SheetRouting.dockedTarget(source: box(src), sheets: sheets.map { box($0) }) else { return nil }
+        return sheets[i]
     }
 
     func windowWillClose(_ notification: Notification) {

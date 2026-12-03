@@ -100,7 +100,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         tabs.addTabViewItem(appearance)
         tabs.addTabViewItem(sidebarTab)
         let photoTab = NSTabViewItem(identifier: "photo")
-        photoTab.label = "Photo Mode"
+        photoTab.label = "Thumbnails"
         photoTab.view = scrollWrap(buildPhotography())
         tabs.addTabViewItem(photoTab)
         let keysTab = NSTabViewItem(identifier: "keys")
@@ -359,7 +359,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     private var modeRadios: [NSButton] = []
     private var etModeRadios: [NSButton] = []
     private let setsCheck = NSButton(checkboxWithTitle: "List view: a RAW, its JPEG and its .xmp sidecar are one row (Ext column \u{201C}NEF+JPG+XMP\u{201D})", target: nil, action: nil)
-    private let twinCheck = NSButton(checkboxWithTitle: "Photo Mode and Contact Sheet: a RAW and its JPEG are one picture (the RAW, with a \u{201C}NEF+JPG\u{201D} badge)", target: nil, action: nil)
+    private let twinCheck = NSButton(checkboxWithTitle: "Thumbnails and Contact Sheet: a RAW and its JPEG are one picture (the RAW, with a \u{201C}NEF+JPG\u{201D} badge)", target: nil, action: nil)
     private let twinMetaCheck = NSButton(checkboxWithTitle: "The hidden JPEG gets the same stars, colour classes and metadata", target: nil, action: nil)
     private let thumbMemPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     private let thumbAheadPopup = NSPopUpButton(frame: .zero, pullsDown: false)
@@ -387,7 +387,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
 
     private func buildPhotography() -> NSView {
         let v = NSView(frame: NSRect(x: 0, y: 0, width: 700, height: 2500))
-        let intro = NSTextField(wrappingLabelWithString: "Colour classes are written into Photo Mechanic's own field (in the picture, or in the .xmp sidecar for RAW files), so Photo Mechanic shows them. Set the names to exactly those in Photo Mechanic > Preferences > General (Names menu: the same sets as Photo Mechanic's snapshot button): as Photo Mechanic does with \u{201C}Synchronize Color Class with IPTC/XMP Label\u{201D} on, PhotoLab writes the class's name as the XMP Label, and a picture with only a Label (from Lightroom or Bridge) shows the class with that name. Where a file has Photo Mechanic's combined Prefs field, its class and rating are kept in step. The colours are only how PhotoLab shows the classes.\n\nKeys in Photo Mode and the Contact Sheet (thumbnails selected), as set in Settings > Keys: Cmd-1 to Cmd-8 set a colour class, Cmd-0 removes it; Ctrl-1 to Ctrl-5 (or 1 to 5) set stars, Ctrl-0 (or 0) removes them. With Cmd for colour classes, Cmd-1/2 don't switch views in Photo Mode: use the view buttons.")
+        let intro = NSTextField(wrappingLabelWithString: "Colour classes are written into Photo Mechanic's own field (in the picture, or in the .xmp sidecar for RAW files), so Photo Mechanic shows them. Set the names to exactly those in Photo Mechanic > Preferences > General (Names menu: the same sets as Photo Mechanic's snapshot button): as Photo Mechanic does with \u{201C}Synchronize Color Class with IPTC/XMP Label\u{201D} on, PhotoLab writes the class's name as the XMP Label, and a picture with only a Label (from Lightroom or Bridge) shows the class with that name. Where a file has Photo Mechanic's combined Prefs field, its class and rating are kept in step. The colours are only how PhotoLab shows the classes.\n\nKeys in Thumbnails and the Contact Sheet (thumbnails selected), as set in Settings > Keys: Cmd-1 to Cmd-8 set a colour class, Cmd-0 removes it; Ctrl-1 to Ctrl-5 (or 1 to 5) set stars, Ctrl-0 (or 0) removes them. With Cmd for colour classes, Cmd-1/2/3 don't switch views there: use the view buttons.")
         intro.textColor = NSColor.secondaryLabelColor
         var rows: [NSView] = [intro]
         classNamesPopup.addItems(withTitles: ColorClassNames.presets.map { $0.title } + ["Your own names"])
@@ -462,7 +462,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         twinMetaCheck.action = #selector(twinChanged(_:))
         rows.append(twinCheck)
         rows.append(twinMetaCheck)
-        rows.append(note("Photo Mode and Contact Sheet: a JPEG with a RAW of the same name in the same folder is hidden; the RAW shows the badge. Copying, moving, dragging, Move to Trash and Delete go to both. Folders with JPEGs only show them as always. The two boxes are separate: each view has its own."))
+        rows.append(note("Thumbnails and Contact Sheet: a JPEG with a RAW of the same name in the same folder is hidden; the RAW shows the badge. Copying, moving, dragging, Move to Trash and Delete go to both. Folders with JPEGs only show them as always. The two boxes are separate: each view has its own."))
 
         // PhotoLab P18: which Edit Metadata window I opens.
         let meCheck = NSButton(checkboxWithTitle: "Edit Metadata (I): PhotoLab's editor - follows the selection, with the picture, carry fields and the smart field", target: self, action: #selector(metaEditorChanged(_:)))
@@ -471,7 +471,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         rows.append(note("Off: Find's editor (a form for the selected pictures, closed after Apply). The Metadata Template (Cmd-I) is the same either way."))
 
         // PhotoLab P17: what the contact sheet shows under each picture (PhotoLab 1's "extra rows").
-        let rowsHead = NSTextField(labelWithString: "Rows under each picture (Photo Mode and Contact Sheet, up to 4)")
+        let rowsHead = NSTextField(labelWithString: "Rows under each picture (Thumbnails and Contact Sheet, up to 4)")
         rowsHead.font = NSFont.boldSystemFont(ofSize: NSFont.systemFontSize)
         rows.append(rowsHead)
         var rowBoxes: [NSView] = []
@@ -488,7 +488,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         rows.append(note("The name, these rows, then the stars on the colour class's colour. Click a star to rate a picture (the same star again removes the rating)."))
 
         // 0.18.10: thumbnails - memory, preparing ahead, decoding.
-        let thHead = NSTextField(labelWithString: "Thumbnails and scrolling (Photo Mode and Contact Sheet)")
+        let thHead = NSTextField(labelWithString: "Thumbnails and scrolling (Thumbnails and Contact Sheet)")
         thHead.font = NSFont.boldSystemFont(ofSize: 13)
         rows.append(thHead)
         rows.append(note("Each thumbnail is drawn once and kept ready in memory, so scrolling only copies finished pictures. More memory = more of a big folder stays ready (fewer redraws when you scroll back); preparing ahead = smoother fast scrolling, more work right after opening a folder.", indent: false))
@@ -610,8 +610,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         let etModes: [(Int, String, String)] = [
             (0, "Ready at all times: started with PhotoLab, kept until PhotoLab quits",
              "The first rating or caption of the day is as quick as the rest. Uses a little memory (about 20-30 MB per ExifTool) all day."),
-            (1, "With Photo Mode (recommended): started when a pane enters Photo Mode",
-             "Kept while any pane is in Photo Mode (for as long as that pane is open); stopped when the last one leaves it or closes."),
+            (1, "With Thumbnails (recommended): started when a pane shows thumbnails",
+             "Kept while any pane shows thumbnails or a Contact Sheet (for as long as that pane is open); stopped when the last one leaves it or closes."),
             (2, "Only when needed: started by the first metadata job",
              "The first job waits for ExifTool to start; stopped after the idle time below."),
         ]
@@ -756,13 +756,13 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
 
     @objc private func metaEditorChanged(_ sender: NSButton) {
         Prefs.photoLabMetaEditor = sender.state == .on
-        App.log.info("Photo Mode: PhotoLab metadata editor \(Prefs.photoLabMetaEditor ? "ON" : "OFF")")
+        App.log.info("Thumbnails: PhotoLab metadata editor \(Prefs.photoLabMetaEditor ? "ON" : "OFF")")
     }
 
     @objc private func twinChanged(_ sender: NSButton) {
         Prefs.hideJPEGTwins = twinCheck.state == .on
         Prefs.twinsShareMetadata = twinMetaCheck.state == .on
-        App.log.info("Photo Mode: RAW + JPEG as one \(Prefs.hideJPEGTwins ? "ON" : "OFF"), JPEG gets the metadata \(Prefs.twinsShareMetadata ? "ON" : "OFF")")
+        App.log.info("Thumbnails: RAW + JPEG as one \(Prefs.hideJPEGTwins ? "ON" : "OFF"), JPEG gets the metadata \(Prefs.twinsShareMetadata ? "ON" : "OFF")")
         NotificationCenter.default.post(name: .findPrefsChanged, object: nil)
     }
 
@@ -779,7 +779,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
 
     @objc private func stepChanged(_ sender: NSButton) {
         Prefs.photoArrowSteps = sender.state == .on
-        App.log.info("Photo Mode: arrow keys in whole rows \(Prefs.photoArrowSteps ? "ON" : "OFF")")
+        App.log.info("Thumbnails: arrow keys in whole rows \(Prefs.photoArrowSteps ? "ON" : "OFF")")
     }
 
     @objc private func resetClasses(_ sender: Any?) {
@@ -1285,7 +1285,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         // alpha.84 (user): your own icons for folders, drives and other places
         let iconsTitle = NSTextField(labelWithString: "Icons")
         iconsTitle.font = NSFont.boldSystemFont(ofSize: NSFont.systemFontSize)
-        let iconsBlurb = NSTextField(wrappingLabelWithString: "Drop a picture on an icon to use it instead, everywhere in PhotoLab (lists, Photo Mode, sidebar, path bar, Info, the PhotoLab Desktop and dock). The picture must be at least \(CustomIcons.minimumPixels) x \(CustomIcons.minimumPixels) pixels (a square PNG with a transparent background works best; other shapes are fitted in the middle). PhotoLab makes an icon file with every size macOS uses, Retina ones included. Right-click an icon to go back to the standard one. Finder keeps its own icons.")
+        let iconsBlurb = NSTextField(wrappingLabelWithString: "Drop a picture on an icon to use it instead, everywhere in PhotoLab (lists, thumbnails, sidebar, path bar, Info, the PhotoLab Desktop and dock). The picture must be at least \(CustomIcons.minimumPixels) x \(CustomIcons.minimumPixels) pixels (a square PNG with a transparent background works best; other shapes are fitted in the middle). PhotoLab makes an icon file with every size macOS uses, Retina ones included. Right-click an icon to go back to the standard one. Finder keeps its own icons.")
         iconsBlurb.textColor = NSColor.secondaryLabelColor
         iconsBlurb.font = NSFont.systemFont(ofSize: 11)
         iconsBlurb.translatesAutoresizingMaskIntoConstraints = false
@@ -1424,7 +1424,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         guard let c = NSApp.orderedWindows.compactMap({ $0.windowController as? BrowserWindowController }).first else {
             let a = ThemedAlert()
             a.messageText = "Open a PhotoLab window first"
-            a.informativeText = "The test scrolls a PhotoLab window's list or thumbnails (best: a big folder in Photo Mode)."
+            a.informativeText = "The test scrolls a PhotoLab window's list or thumbnails (best: a big folder in Thumbnails)."
             a.addButton(withTitle: "OK")
             a.runModal()
             return

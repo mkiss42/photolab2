@@ -85,7 +85,7 @@ window, if it was its only pane). Esc in a docked sheet does nothing (Esc hides 
 
 ## 6. Releases
 
-1. Thumbnails rename; the third view button with the per-pane sheet mode; routing (section 3) with
+1. (alpha.100) Thumbnails rename; the third view button with the per-pane sheet mode; routing (section 3) with
    several floating sheets.
 2. The pane tree (section 4), Split Right / Split Down buttons, saved layouts converted.
 3. Drop targets for windows, floating sheets and panes (section 5, first three rows); joining sheets.

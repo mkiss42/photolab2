@@ -1511,6 +1511,9 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
         return selectedEntries().map { $0.name }
     }
 
+    /// alpha.100: the pane this list belongs to, for "Open in Contact Sheet" (docs/LAYOUT.md 3).
+    var sheetSource: (() -> BrowserPane?)?
+
     /// Space: Fast Preview, or macOS Quick Look if chosen in Settings.
     func previewSelection() {
         // PhotoLab: Space on one folder shows it in the Contact Sheet window, in a new tab (alpha.97, user:
@@ -1521,12 +1524,12 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
         if rows.count == 1, let f = rows.first, let d = NSApp.delegate as? AppDelegate {
             if f.kind == .directory && FileDrag.isDropFolder(f) {
                 FastPreview.shared.close()
-                d.openContactSheet(f.path, newTab: true)
+                d.openContactSheet(f.path, newTab: true, from: sheetSource?())
                 return
             }
             if shift && f.kind == .file {
                 FastPreview.shared.close()
-                d.openContactSheet(Paths.parent(f.path), select: [f.name], newTab: true)
+                d.openContactSheet(Paths.parent(f.path), select: [f.name], newTab: true, from: sheetSource?())
                 return
             }
         }

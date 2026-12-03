@@ -146,6 +146,7 @@ final class WindowDocking {
             guard let np = dst.addPane(path: st.tabs[a].path, after: dst.panes.last) else { full = true; break }
             np.restoreTabs(st.tabs.map { $0.path }, active: a)
             np.restoreViewMode(st.viewMode)
+            if st.viewMode == "sheet" { np.restoreRecursive(st.tabs.map { $0.recursive == true }) }   // alpha.100
             moved.append(p)
         }
         App.log.info("Window docked: \(moved.count) pane\(moved.count == 1 ? "" : "s") added (\(dst.panes.count) now)" + (full ? ", window full" : ""))

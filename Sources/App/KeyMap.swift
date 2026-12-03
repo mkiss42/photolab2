@@ -279,6 +279,6 @@ final class KeysSettingsController: NSObject, NSTableViewDataSource, NSTableView
         }
         Prefs.starModifier = star
         Prefs.colourModifier = colour
-        App.log.info("Keys: Photo Mode stars \(star), colour classes \(colour)")
+        App.log.info("Keys: Thumbnails stars \(star), colour classes \(colour)")
     }
 }

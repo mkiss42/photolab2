@@ -252,6 +252,33 @@ final class SafetySelfCheck {
                   ok, "\(String(describing: tw?.first?.offset)) \(String(describing: jw?.first?.offset))")
         }
 
+        // T-SAFE-103 (alpha.100, LAYOUT.md 3): which Contact Sheet takes "Open in Contact Sheet"
+        do {
+            typealias B = SheetRouting.Box
+            let src = B(x: 0, y: 0, width: 400, height: 600)
+            // right and level beats nearer ones below or to the left; then right below; then anything
+            let a = SheetRouting.dockedTarget(source: src, sheets: [B(x: 0, y: 600, width: 400, height: 300),
+                                                                    B(x: 900, y: 0, width: 400, height: 600),
+                                                                    B(x: 401, y: 0, width: 400, height: 600)])
+            let b = SheetRouting.dockedTarget(source: src, sheets: [B(x: -500, y: 0, width: 400, height: 600),
+                                                                    B(x: 401, y: 700, width: 400, height: 300)])
+            let c = SheetRouting.dockedTarget(source: src, sheets: [B(x: -900, y: 0, width: 400, height: 600),
+                                                                    B(x: 0, y: 601, width: 400, height: 300)])
+            let none = SheetRouting.dockedTarget(source: src, sheets: [])
+            typealias F = SheetRouting.Floating
+            let f1 = SheetRouting.floatingTarget([F(lastActive: 1, visible: true, minimized: false, onThisDesktop: true),
+                                                  F(lastActive: 2, visible: true, minimized: false, onThisDesktop: true)])
+            let f2 = SheetRouting.floatingTarget([F(lastActive: 1, visible: false, minimized: false, onThisDesktop: false),
+                                                  F(lastActive: 2, visible: true, minimized: true, onThisDesktop: true),
+                                                  F(lastActive: 0, visible: true, minimized: false, onThisDesktop: true)])
+            let f3 = SheetRouting.floatingTarget([F(lastActive: 3, visible: true, minimized: false, onThisDesktop: false),
+                                                  F(lastActive: 1, visible: false, minimized: false, onThisDesktop: false)])
+            let f4 = SheetRouting.floatingTarget([F(lastActive: 3, visible: true, minimized: false, onThisDesktop: false)])
+            check("T-SAFE-103", "Contact Sheet routing: docked - right and level first, then right, then nearest; floating - last active unless minimized or on another desktop, then visible here, then hidden with Esc, else a new one",
+                  a == 2 && b == 1 && c == 1 && none == nil && f1 == 1 && f2 == 2 && f3 == 1 && f4 == nil,
+                  "\(String(describing: a)) \(String(describing: b)) \(String(describing: c)) \(String(describing: f1)) \(String(describing: f2)) \(String(describing: f3)) \(String(describing: f4))")
+        }
+
         // 1-2 New folder, and a second one gets a unique name
         do {
             let (f1, _) = try ops.createFolder(in: root, name: "untitled folder")

@@ -61,7 +61,8 @@ extension BrowserPane {
             if s.list.table.onEscape?() == true { return true }
             // alpha.97 (user): Esc hides the Contact Sheet window (its tabs kept for the next time it opens);
             // the window before it comes forward. Cmd-W still closes it.
-            if s.isContactSheet && !s.isCombo, let w = s.window { (NSApp.delegate as? AppDelegate)?.hideContactSheet(w); return true }
+            // alpha.100: only the floating sheet hides; Esc in a docked sheet does nothing.
+            if s.sheetFixed && !s.isCombo, let w = s.window { (NSApp.delegate as? AppDelegate)?.hideContactSheet(w); return true }
             return false
         }
         grid.onRename = { [weak self] in self?.tableRename() }
@@ -117,6 +118,7 @@ extension BrowserPane {
     @objc func viewButtonClicked(_ sender: Any?) {
         switch viewButtons.selectedSegment {
         case 1: setViewMode("photo")
+        case 2: setViewMode("sheet")
         default: setViewMode("list")
         }
     }
@@ -130,7 +132,7 @@ extension BrowserPane {
             stopRecursive(reload: true)
         }
         let gridOn = viewMode != "list"
-        viewButtons.selectedSegment = gridOn ? 1 : 0
+        viewButtons.selectedSegment = sheetMode ? 2 : (gridOn ? 1 : 0)
         list.scroll.isHidden = gridOn
         list.viewportChanged()       // alpha.89: the list's open folders are watched only while it shows
         gridScroll.isHidden = !gridOn
@@ -163,9 +165,21 @@ extension BrowserPane {
         if list.groupSets != sets { list.groupSets = sets; list.regroup(); updateStatus() }
     }
 
+    /// "list", "photo" (Thumbnails) or "sheet" (alpha.100: Contact Sheet, the pane's third mode).
     func setViewMode(_ mode: String) {
+        if sheetFixed { return }
+        if mode == "sheet" {
+            if isFTP { NSSound.beep(); viewButtons.selectedSegment = viewMode == "list" ? 0 : 1; return }
+            if !sheetMode { setSheetMode(true, leaveTo: "photo", keepTabs: false) }
+            return
+        }
         let m = mode == "grid" ? "photo" : mode      // alpha.51 (user): no plain thumbnail view
-        if viewMode == m || isContactSheet { return }
+        if sheetMode {
+            Prefs.viewMode = m
+            setSheetMode(false, leaveTo: m, keepTabs: false)
+            return
+        }
+        if viewMode == m { return }
         rememberScroll()
         viewMode = m
         Prefs.viewMode = m
@@ -176,6 +190,7 @@ extension BrowserPane {
     @objc func viewAsList(_ sender: Any?) { setViewMode("list") }
     @objc func viewAsThumbnails(_ sender: Any?) { setViewMode("photo") }
     @objc func viewPhotography(_ sender: Any?) { setViewMode("photo") }
+    @objc func viewContactSheet(_ sender: Any?) { setViewMode("sheet") }
 
     // PhotoLab: while the preview shows a picture, Cmd = / Cmd - zoom it instead.
     @objc func largerThumbnails(_ sender: Any?) { if FastPreview.shared.stepZoom(up: true) { return }; stepThumbs(1.25) }
@@ -375,7 +390,7 @@ extension BrowserPane {
     @objc func includeReset(_ s: Any?) { include = SheetInclude(); includeChanged() }
 
     private func includeChanged() {
-        App.log.info("Photo Mode include: folders \(include.folders), \(include.overrides.filter { $0.value }.count) type(s) on, \(include.overrides.filter { !$0.value }.count) off")
+        App.log.info("Thumbnails include: folders \(include.folders), \(include.overrides.filter { $0.value }.count) type(s) on, \(include.overrides.filter { !$0.value }.count) off")
         refreshGrid()
     }
 
@@ -508,6 +523,16 @@ enum ViewIcons {
         NSGraphicsContext.current?.compositingOperation = .clear
         lens.fill()
         NSGraphicsContext.current?.compositingOperation = .sourceOver
+    }
+
+    /// alpha.100: Contact Sheet - a sheet of paper holding two rows of three small pictures.
+    static let sheet: NSImage = draw { r in
+        let page = NSBezierPath(rect: NSRect(x: r.minX + 1.5, y: r.minY + 0.5, width: 13, height: 13))
+        page.lineWidth = 1
+        page.stroke()
+        for i in 0..<3 { for j in 0..<2 {
+            NSBezierPath(rect: NSRect(x: r.minX + 3.5 + CGFloat(i) * 3.5, y: r.minY + 3 + CGFloat(j) * 4.5, width: 2.5, height: 3)).fill()
+        } }
     }
 
     /// A box with a divider line through the middle that pokes out past the top and bottom.

@@ -277,7 +277,7 @@ extension BrowserPane {
         guard let d = NSApp.delegate as? AppDelegate else { return }
         let folders = (isFTP ? [] : list.selectedRowEntries()).filter { isPlainFolder($0) }
         // alpha.90 (user): each folder in a new tab - never in place of the tab that is showing.
-        for f in folders { d.openContactSheet(f.path, newTab: true, recursive: true) }
+        for f in folders { d.openContactSheet(f.path, newTab: true, recursive: true, from: self) }
     }
 
     /// alpha.88: folders in the front combo window (each in a tab); a file: its folder, file selected.
@@ -298,10 +298,10 @@ extension BrowserPane {
         let rows = isFTP ? [] : list.selectedRowEntries()
         let folders = rows.filter { isPlainFolder($0) }
         if !folders.isEmpty {
-            for f in folders { d.openContactSheet(f.path, newTab: true) }   // alpha.90 (user): never in place
+            for f in folders { d.openContactSheet(f.path, newTab: true, from: self) }   // alpha.90 (user): never in place
             return
         }
-        if let f = rows.first { d.openContactSheet(Paths.parent(f.path), select: [f.name], newTab: true) }
+        if let f = rows.first { d.openContactSheet(Paths.parent(f.path), select: [f.name], newTab: true, from: self) }
     }
 
     @objc func openSelectedInNewWindow(_ sender: Any?) {
@@ -1195,7 +1195,7 @@ extension BrowserPane {
         if let p = crumbPath(sender) { _ = (NSApp.delegate as? AppDelegate)?.newWindow(path: p) }
     }
     @objc func crumbContactSheet(_ sender: Any?) {
-        if let p = crumbPath(sender) { (NSApp.delegate as? AppDelegate)?.openContactSheet(p, newTab: true) }
+        if let p = crumbPath(sender) { (NSApp.delegate as? AppDelegate)?.openContactSheet(p, newTab: true, from: self) }
     }
     @objc func crumbNewFolder(_ sender: Any?) {
         guard let p = crumbPath(sender) else { return }

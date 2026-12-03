@@ -379,14 +379,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         App.log.info("Contact Sheet window hidden (Esc), tabs kept")
     }
 
-    /// PhotoLab: the contact sheet window (the front one, one hidden by Esc, or a new one at its remembered
-    /// size: 80% of the screen, centred, the first time). `newTab`: in a new tab of it.
-    func openContactSheet(_ folder: String, select: [String] = [], newTab: Bool, recursive: Bool = false) {
+    /// PhotoLab: "Open in Contact Sheet" (Space on a folder, Shift-Space on a file, right-click, crumbs, the
+    /// Dock icon). alpha.100 (user, docs/LAYOUT.md 3): `from` is the pane asking, if any -
+    /// 1. a Contact Sheet itself (docked or floating): a tab of its own;
+    /// 2. its window has docked sheets: the one nearest on its right (SheetRouting.dockedTarget);
+    /// 3. else a floating sheet: the last active one unless minimized or on another desktop, then one
+    ///    visible here, then one hidden by Esc (SheetRouting.floatingTarget); else a new one at its
+    ///    remembered size (80% of the screen, centred, the first time). `newTab`: in a new tab of it.
+    func openContactSheet(_ folder: String, select: [String] = [], newTab: Bool, recursive: Bool = false, from: BrowserPane? = nil) {
+        if let src = from, !src.isClosed, let h = src.host, !h.isCombo {
+            if src.isContactSheet {
+                src.showContactSheet(folder, select: select, newTab: newTab, recursive: recursive)
+                return
+            }
+            if let target = h.dockedSheet(for: src) {
+                // The source pane keeps the keys: Space can go on through the folders.
+                target.showContactSheet(folder, select: select, newTab: newTab, recursive: recursive)
+                App.log.info("Contact Sheet: opened in a docked sheet" + (recursive ? " (with all subfolders)" : ""))
+                return
+            }
+        }
         // alpha.80: combo windows keep their own contact sheet (they are not "the contact sheet window").
         let sheets = controllers.filter { $0.isContactSheet && !$0.isCombo }
-        let shown = sheets.last(where: { $0.window?.isVisible == true })
-        let hidden = sheets.last(where: { $0.window.map { !$0.isVisible && !$0.isMiniaturized } ?? false })
-        if let c = shown ?? hidden {
+        let facts = sheets.map { c -> SheetRouting.Floating in
+            let w = c.window
+            return SheetRouting.Floating(lastActive: c.lastActive, visible: w?.isVisible == true, minimized: w?.isMiniaturized == true,
+                                         onThisDesktop: w?.isOnActiveSpace == true)
+        }
+        if let i = SheetRouting.floatingTarget(facts) {
+            let c = sheets[i]
             // An empty sheet (its last tab closed) takes the folder in its one tab.
             if newTab && c.pane.tabs.count == 1 && c.pane.isEmptySheet {
                 c.pane.comboOpen(folder, recursive: recursive, select: select)
@@ -397,20 +418,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             c.window?.makeFirstResponder(c.pane.grid)
             return
         }
+        let c = makeContactSheetWindow(folder)
+        c.pane.showContactSheet(folder, select: select, newTab: false, recursive: recursive)
+        App.log.info("Contact sheet window opened" + (sheets.isEmpty ? "" : " (\(sheets.count + 1) floating sheets)") + (recursive ? " (with all subfolders)" : ""))
+    }
+
+    /// alpha.100: a new floating sheet with these tabs (a docked sheet or one of its tabs moved out).
+    @discardableResult
+    func newFloatingSheet(tabs paths: [String], recursive: [Bool], active a: Int) -> BrowserWindowController? {
+        guard !paths.isEmpty else { return nil }
+        let i = max(0, min(a, paths.count - 1))
+        let c = makeContactSheetWindow(paths[i])
+        c.pane.restoreTabs(paths, active: i)
+        c.pane.restoreRecursive(recursive)
+        App.log.info("Floating Contact Sheet made from a docked one (\(paths.count) tab\(paths.count == 1 ? "" : "s"))")
+        return c
+    }
+
+    /// A floating contact sheet window showing `folder`, made key. Placed at the remembered size; a second
+    /// one a little down and right of one already shown, so it is not hidden behind it.
+    private func makeContactSheetWindow(_ folder: String) -> BrowserWindowController {
         let c = BrowserWindowController(path: folder, contactSheet: true)
         c.onClose = { [weak self] ctrl in
             guard let s = self else { return }
             s.controllers = s.controllers.filter { $0 !== ctrl }
         }
+        let other = controllers.last(where: { $0.isContactSheet && !$0.isCombo && $0.window?.isVisible == true })?.window
         controllers.append(c)
         if let w = c.window {
-            w.setFrame(BrowserWindowController.contactSheetFrame(), display: false)
+            var f = BrowserWindowController.contactSheetFrame()
+            if let o = other, o.frame.origin == f.origin {
+                f.origin = NSPoint(x: o.frame.minX + 30, y: o.frame.minY - 30)
+            }
+            w.setFrame(f, display: false)
             c.finishLayout()
+            c.noteActive()
             w.makeKeyAndOrderFront(nil)
             w.makeFirstResponder(c.pane.grid)
         }
-        c.pane.showContactSheet(folder, select: select, newTab: false, recursive: recursive)
-        App.log.info("Contact sheet window opened" + (recursive ? " (with all subfolders)" : ""))
+        return c
     }
 
     func newWindow(path given: String) -> BrowserWindowController {
@@ -1012,8 +1058,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         view.addItem(colItem)
         view.addItem(NSMenuItem.separator())
         view.addItem(item("as List", #selector(BrowserPane.viewAsList(_:)), "1"))
-        // alpha.51 (user): no plain thumbnail view; Photography Mode is called Contact Sheet.
-        view.addItem(item("as Photo Mode", #selector(BrowserPane.viewPhotography(_:)), "2"))
+        // alpha.100 (user): Photo Mode is called Thumbnails; Contact Sheet is a pane's third view mode.
+        view.addItem(item("as Thumbnails", #selector(BrowserPane.viewPhotography(_:)), "2"))
+        view.addItem(item("as Contact Sheet", #selector(BrowserPane.viewContactSheet(_:)), "3"))
         view.addItem(item("Larger Thumbnails", #selector(BrowserPane.largerThumbnails(_:)), "="))
         view.addItem(item("Smaller Thumbnails", #selector(BrowserPane.smallerThumbnails(_:)), "-"))
         view.addItem(NSMenuItem.separator())
@@ -1057,7 +1104,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         meta.addItem(item("Adjust Camera Dates and Times\u{2026}", #selector(BrowserPane.adjustCaptureTimes(_:)), ""))
         meta.addItem(item("Delete Metadata\u{2026}", #selector(BrowserPane.deleteMetadata(_:)), ""))
         meta.addItem(NSMenuItem.separator())
-        // Cmd-[ / Cmd-] turn pictures in Photo Mode and the Contact Sheet: the thumbnails take those keys (in
+        // Cmd-[ / Cmd-] turn pictures in Thumbnails and the Contact Sheet: the thumbnails take those keys (in
         // the menu bar they stay Back / Forward), so the menu items only name them.
         meta.addItem(item("Rotate Left (Cmd-[)", #selector(BrowserPane.rotateLeft(_:)), ""))
         meta.addItem(item("Rotate Right (Cmd-])", #selector(BrowserPane.rotateRight(_:)), ""))

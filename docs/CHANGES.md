@@ -1,5 +1,49 @@
 # Changes
 
+## 1.0.0-alpha.100 — Thumbnails; Contact Sheet as a third view; where "Open in Contact Sheet" goes
+
+First of four releases of the layout rework (docs/LAYOUT.md).
+
+- **Photo Mode is now called Thumbnails** everywhere: View > as Thumbnails (Cmd-2), the view button, the
+  status menu, Settings > Thumbnails and the texts that mention it.
+- **Contact Sheet is a pane's third view** (the third view button, View > as Contact Sheet, Cmd-3 in a list).
+  The pane becomes a docked Contact Sheet of the folder it showed: tabs always shown, no folders, no Back /
+  Forward / path bar / search; its bar shows where it is, the three view buttons, the split buttons and
+  close. Only the front tab goes along (the pane's other tabs are closed). Switching back to List or
+  Thumbnails keeps that tab; a tab with Subfolders on comes back as its top folder, plain.
+  Thumbnails with Include subfolders on become a Subfolders sheet tab. The floating Contact Sheet window
+  looks as before (no view buttons). Docked sheets are reopened with their window, tabs and Subfolders.
+- **Where "Open in Contact Sheet" goes** (Space on a folder, Shift-Space on a file, right-click, the path
+  bar's menu):
+  - asked from a Contact Sheet itself: a new tab there;
+  - the window has a docked Contact Sheet: a new tab in it - the one on the right of the pane you asked
+    from (level with it first), else the nearest. The keys stay where you were, so Space can go on
+    through the folders;
+  - otherwise the floating Contact Sheet: the one used last, unless it is minimized or on another desktop
+    (then one shown on this desktop, then one hidden with Esc); if none, a new one. The Dock icon and Find
+    a Person always use the floating sheet.
+- Window > Move Tab / Move Pane to New Window on a docked Contact Sheet makes a floating sheet of it (a
+  second one if one is open, placed a little down and right of it). Esc does nothing in a docked sheet.
+- With Cmd for colour classes (Settings > Keys), Cmd-1/2/3 set colour classes while thumbnails have the
+  keys, as Cmd-1/2 did before: use the view buttons there.
+
+Test checklist (about 5 minutes):
+[ ] 1  View menu: as List (Cmd-1), as Thumbnails (Cmd-2), as Contact Sheet (Cmd-3). Settings has a
+       Thumbnails tab. Each pane has three view buttons (list, small squares, a sheet).
+[ ] 2  A window with two panes side by side. Right pane: click the sheet button. It shows its folder as a
+       Contact Sheet tab: no folders, no Back/Forward, the path on the left of its bar, the three view
+       buttons and close on the right.
+[ ] 3  Left pane (list): Space on a folder - a new tab in the right pane's sheet; the list keeps the keys,
+       arrow down, Space again - another tab. Right-click a picture's folder > Open in Contact Sheet: a tab there.
+[ ] 4  Right pane: click the list button - a list of the front tab's folder, the other tabs gone. Back to
+       the sheet; tick Subfolders; switch to Thumbnails: the top folder, without subfolders.
+[ ] 5  Close the docked sheet's pane. Space on a folder: the floating Contact Sheet opens as before; Esc
+       hides it; Space on another folder: it comes back with its tabs.
+[ ] 6  Two floating sheets: make a docked sheet, Window > Move Pane to New Window - a second floating sheet.
+       Click the first, then Space on a folder in a list: it goes to the first. Minimize the first, Space
+       again: it goes to the second.
+[ ] 7  Quit with a docked sheet (two tabs, one with Subfolders) and start again: it is back as it was.
+
 ## 1.0.0-alpha.99 — Adjust Camera Dates and Times and Delete Metadata follow the metadata settings
 
 Every metadata operation now follows Settings > Photo Mode, so you choose the balance between safety and
