@@ -638,8 +638,16 @@ final class PhotoSelfTest {
             let pmj = p("pm.jpg"), plain = p("plain.jpg")
             files.writeData(jpeg, to: pmj)
             files.writeData(jpeg, to: plain)
-            _ = tool.write(["-overwrite_original_in_place", "-XMP-photomech:Prefs#=1:3:2:000123", "-XMP-photomech:ColorClass=3"], files: [pmj])
+            let setupErr = tool.write(["-overwrite_original_in_place", "-XMP-photomech:Prefs#=1:3:2:000123", "-XMP-photomech:ColorClass=3"], files: [pmj])
             let pmTags = ["-" + PMPrefs.key + "#", "-XMP-xmp:Label", "-XMP-photomech:ColorClass", "-XMP-xmp:Rating"]
+            // Diagnostics: the field after setup, and ExifTool's own answer to the redirection on a copy.
+            let setupBack = MetaPlan.values((tool.read(pmTags, files: [pmj])[pmj] ?? [:])[PMPrefs.key])
+            let probe = p("pm-probe.jpg")
+            files.writeData(jpeg, to: probe)
+            _ = tool.write(["-overwrite_original_in_place", "-XMP-photomech:Prefs#=1:3:2:000123"], files: [probe])
+            let probeErr = tool.write(["-overwrite_original_in_place", PMPrefs.exifToolArg(colorClass: 5, rating: nil) ?? ""], files: [probe])
+            let probeBack = MetaPlan.values((tool.read(pmTags, files: [probe])[probe] ?? [:])[PMPrefs.key])
+            let pmDiag = "setup err=\(setupErr ?? "-") back=\(setupBack) probe err=\(probeErr ?? "-") back=\(probeBack)"
             let wasInPlace = MetaPlan.inPlace
             var pmResults: [String] = []
             for (k, native) in [(0, false), (1, true)] {
@@ -658,7 +666,7 @@ final class PhotoSelfTest {
             }
             MetaPlan.inPlace = wasInPlace
             check("T-PHOTO-104", "a Photo Mechanic picture: class (and rating) also changed in its Prefs field, tag and frame kept, Label = class name - ExifTool and PhotoLab's own writer; none added to a picture without one",
-                  !pmResults.isEmpty && pmResults.allSatisfyCompat { $0.contains(" ok ") }, Ascii.clean(pmResults.joined(separator: " | ")))
+                  !pmResults.isEmpty && pmResults.allSatisfyCompat { $0.contains(" ok ") }, Ascii.clean(pmDiag + " | " + pmResults.joined(separator: " | ")))
             // alpha.60 (user): a PSD's metadata is written; its picture and other resources are proven unchanged.
             let psd = p("layered.psd"), psb = p("large.psb")
             // alpha.64: EXIF laid out as another program writes it (values before the IFD, padding after) -
