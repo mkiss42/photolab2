@@ -84,10 +84,19 @@ for pair in "x86_64:$TARGET_X86_64" "arm64:$TARGET_ARM64"; do
   ARCH="${pair%%:*}"; TARGET="${pair#*:}"
   # 1.0.0-alpha.22 Archives: PhotoLab's own SQLite (Find Anything's indexes use FTS5 trigram tables,
   # which the SQLite in macOS 10.13 cannot read). Same version and options as Find Anything 2.1.
-  if "$CLANG" -c -O2 -target "$TARGET" -isysroot "$SDK" -w \
-      -DSQLITE_ENABLE_FTS5 -DSQLITE_THREADSAFE=2 -DSQLITE_DEFAULT_WAL_SYNCHRONOUS=1 -DSQLITE_OMIT_LOAD_EXTENSION \
-      -DSQLITE_DEFAULT_MEMSTATUS=0 -DSQLITE_MAX_EXPR_DEPTH=0 \
-      Vendor/SQLite/sqlite3.c -o "$OBJ/sqlite3-$ARCH.o" >> "$RAW" 2>&1; then
+  # SQLite never changes between builds: its object file is kept in build/cache/sqlite under a key made
+  # of the compiler, the target, the options and the source itself (anything different = compiled again).
+  SQLITE_OPTS=(-O2 -target "$TARGET" -isysroot "$SDK" -w
+      -DSQLITE_ENABLE_FTS5 -DSQLITE_THREADSAFE=2 -DSQLITE_DEFAULT_WAL_SYNCHRONOUS=1 -DSQLITE_OMIT_LOAD_EXTENSION
+      -DSQLITE_DEFAULT_MEMSTATUS=0 -DSQLITE_MAX_EXPR_DEPTH=0)
+  SQLITE_CACHE="$BUILD/cache/sqlite"; mkdir -p "$SQLITE_CACHE"
+  SQLITE_KEY="$({ "$CLANG" --version; echo "${SQLITE_OPTS[*]}"; cat Vendor/SQLite/sqlite3.c Vendor/SQLite/sqlite3.h; } | shasum | cut -c1-16)"
+  SQLITE_KEPT="$SQLITE_CACHE/sqlite3-$ARCH-$SQLITE_KEY.o"
+  if [ -f "$SQLITE_KEPT" ] && cp "$SQLITE_KEPT" "$OBJ/sqlite3-$ARCH.o"; then
+    note "sqlite $ARCH: ok (kept from an earlier build, $SQLITE_KEY)"
+  elif "$CLANG" -c "${SQLITE_OPTS[@]}" Vendor/SQLite/sqlite3.c -o "$OBJ/sqlite3-$ARCH.o" >> "$RAW" 2>&1; then
+    rm -f "$SQLITE_CACHE/sqlite3-$ARCH-"*.o
+    cp "$OBJ/sqlite3-$ARCH.o" "$SQLITE_KEPT" || true
     note "sqlite $ARCH: ok"
   else
     fail "E-BUILD-2" "SQLite (C) did not compile ($ARCH)"
