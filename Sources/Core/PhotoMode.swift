@@ -261,7 +261,7 @@ struct SheetInclude: Equatable {
     func shows(ext: String) -> Bool { return overrides[ext] ?? SheetInclude.defaultShown(ext) }
     func shows(name: String) -> Bool { return shows(ext: Paths.fileExtension(name).lowercased()) }
 
-    var isDefault: Bool { return folders && overrides.allSatisfyCompat { $0.value == SheetInclude.defaultShown($0.key) } }
+    var isDefault: Bool { return folders && !overrides.contains { $0.value != SheetInclude.defaultShown($0.key) } }
 
     /// 1 = every picture type present is on, 0 = none, -1 = some.
     func photosState(_ present: [String]) -> Int {
