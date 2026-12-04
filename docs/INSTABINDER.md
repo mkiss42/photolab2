@@ -1,0 +1,241 @@
+# InstaBinder - plan
+
+Agreed with the user on 2026-12-04 (PLAN.md P29, Decision Log 2026-12-04). A binder is made by arranging
+pages in a grid and exporting them once: an InDesign file, an IDML, a PDF and a View PDF. It works next to
+BinderDrop and is independent of it (no shared state, settings or code at run time; BinderDrop's geometry,
+names and InDesign script are the starting point, copied and then owned by InstaBinder).
+
+## 1. What it is
+
+- A **plugin** (`InstaBinder.photolabplugin`, Swift + AppKit, built with PluginKit), not part of the core
+  app: department tools are plugins (Decision Log 2026-11-30); a hung InDesign or a broken picture stops
+  only the plugin; it is released and tested on its own next to BinderDrop; it does not touch the files
+  of the layout rework (LAYOUT.md).
+- **Native AppKit**, not a web view (BinderDrop uses one only to reuse its old page): drop zones on
+  thumbnails, drag indicators and the crop tool are native work.
+- **It changes no file itself** (PLAN.md 9). InDesign writes the binder files when told exactly what to
+  make (BinderDrop's precedent); everything else (autosave, layouts, presets, exported layouts) goes
+  through PhotoLab's host requests.
+- **One geometry, in Swift.** Every page's frames (picture boxes, image placement inside them, caption
+  boxes, rotation) are worked out once in Swift. The grid, the preview, the crop tool and the export all
+  use it; InDesign gets absolute bounds and only places. So the preview is the export.
+- Arranging needs no InDesign (the 10.13 Macs can arrange). Only export does.
+
+## 2. Window
+
+Left: the **page grid**. Right: the **tools pane**, and under it, behind a splitter, **Outs**. Several
+binders can be open at once, as **tabs** of the window.
+
+### Page grid
+
+- Thumbnails of the **pages** (picture(s) + captions, as they will print), default 320 px wide, size
+  settable (as the Contact Sheet). Pages are drawn by the plugin from PhotoLab's preview cache
+  (`host.picture`), never by InDesign.
+- **Drops from anywhere** (Finder, PhotoLab panes): pictures become pages; a folder adds its pictures
+  (not its subfolders), by name; everything else is ignored.
+- **Reordering**: drag pages; an insertion line between thumbnails shows where they land. A multiple
+  selection moves together, in its order, to that place.
+- **Drop zones on a page** (one dragged page with one picture, or one picture). The zone under the
+  pointer lights; the result:
+
+| Page has | Zones | Result |
+|---|---|---|
+| 1 picture | left / right / top / bottom half | 2 pictures side by side or stacked, the new one on the dropped side |
+| 2 side by side | left / middle / right | 3 columns, the new one in that column |
+| 2 side by side | 4 corners | that half splits top/bottom: the new picture in the corner, the half's old picture in the other cell |
+| 2 stacked | top / middle / bottom | 3 rows |
+| 2 stacked | 4 corners | that half splits left/right as above |
+| 3 | quadrants | 4-up; the new picture in its quadrant, the other three keep their order |
+| 4 | quadrants | the new picture **replaces** that quadrant's picture; the replaced picture becomes its own page right after the 4-up |
+
+  Holding **Option** while dragging switches to the other set of zones (on a side-by-side page: top /
+  middle / bottom; on a stacked page: left / middle / right), for when the first set does not offer what
+  is wanted.
+  Several pages dragged at once get only the insertion line, not page zones (proposal - section 12).
+- **Taking pictures out**: right-click > **Break Up** makes each picture its own page, in place. A drag
+  that starts **on a picture** of a multi-picture page takes only that picture (to the insertion line,
+  another page's zone or Outs); a drag that starts on the margin, gap or caption takes the whole page.
+  A page that lost a picture lays itself out again for the pictures left.
+- **Delete** (key or menu) moves pages to Outs. Never a file operation.
+- **Space** opens the plugin's page preview (the page as drawn); arrow keys move through pages, Esc
+  closes. Same in Outs.
+- **Undo / Redo** (Cmd-Z / Cmd-Shift-Z) for every change to pages, captions, settings and crops.
+- **Missing pictures** (an opened binder whose links are gone): red border, the name, last known
+  folder, size and date if known; right-click > **Relink...** (a file; others missing from the same
+  folder are looked for there by name).
+- **Changed pictures**: a picture edited while in use is drawn again by itself (PhotoLab tells the plugin,
+  section 7); **Cmd-R** checks every link (size + date) and redraws what changed.
+
+### Outs
+
+Its own grid (smaller thumbnails, size settable). Pages dragged there or deleted from the binder go
+there; they can be dragged back. Outs are saved with the binder's working file but never exported.
+
+## 3. Pages and layout
+
+- **Page**: as BinderDrop's: US Letter landscape (792 x 612 pt), its base template (a copy of
+  `StillsPhotoPage_base.idml` in the plugin), its frame widths and caption depth.
+- **Single picture**: horizontals as BinderDrop; **verticals are turned** 90 degrees clockwise with the
+  caption along the left edge (as BinderDrop), so they take the most room. **Rotate verticals** box (per
+  binder, off = upright). Only single verticals are turned.
+- **Multi-picture pages**: the area of a full-width horizontal single; pictures upright; equal cells.
+- **Gap** between pictures: default **1/8 in** (9 pt, as BinderDrop), settable.
+- **Margins** settable; **Leave space for hole punch**: on by default, **1/2 in along the top long
+  edge** (the page content moves down / shrinks to keep it clear).
+- **Fit or fill**: single-picture pages **fit** (whole picture, no crop); multi-picture pages **fill**
+  their cells (cropped to the cell). Changeable per page (right-click and the tools pane) and per picture
+  in the crop tool.
+
+## 4. Captions
+
+- **Global caption** (top of the tools pane): text with variables and new lines; default `{filename}`.
+  Centred. Font default **Minion Pro Regular 12 pt**; the font chooser sets font, size and Regular / Bold /
+  Italic / Bold Italic.
+- **Variables**: PhotoLab's own (MetaTemplate: Photo Mechanic's names, `{filename}`, `{filenamebase}`,
+  IPTC fields, dates...) plus `{shot}` (section 6), `{jobname}` (the name without its shot) and
+  `{page}` / `{pages}`.
+- **Override global caption** (per page, a box): that page's global caption is edited on its own
+  without changing the rest.
+- **Multi-picture pages** have no shot in the caption: where the global caption has `{filename}` (or
+  `{filenamebase}`), it becomes the common part of the pictures' names without their shots
+  (`20261204_Category_Sub_DSC1234.psd` + `..._DSC1240.psd` -> `20261204_Category_Sub`). A multi-picture
+  page has one global and one custom caption (no caption per picture); its global caption can be
+  overridden like any page's.
+- **Custom caption** (per page; for a picture, its page): its own text, **On new line** (checked: a new
+  paragraph under the global caption; unchecked: appended to the global caption's line), **alignment**
+  (Center / Left / Right - only when on its own line, a line has one alignment) and
+  Regular / Bold / Italic / Bold Italic.
+- Captions are drawn with the same font in the grid as in InDesign. Adobe's own fonts (Minion Pro comes
+  with Adobe's apps) are registered for the plugin process from Adobe's font folders so the grid can draw
+  them; the font list is the fonts InDesign sees (asked once, remembered with its version).
+
+## 5. Settings and presets
+
+- The tools pane's settings (captions, fonts, gap, margins, hole punch, rotate verticals, fit/fill
+  defaults, export choices, file name and location) belong to the **binder** and are saved with it.
+- **Presets**: any set of them saved under a name and recalled; a default preset for new binders.
+  Presets (and the custom layouts) are carried by Export PhotoLab Data.
+
+## 6. Export
+
+- **PDF preset** dropdown: InDesign's PDF export presets (these include the shared Adobe ones that
+  Acrobat and the other Adobe apps use, and the user's own .joboptions), plus **Import .joboptions...**
+  (InDesign imports it into the shared Adobe settings, so the other Adobe apps see it too). The list is
+  remembered so the dropdown works without InDesign running.
+- **View PDF** = a second PDF export from InDesign with a **View PDF preset** chosen in its own dropdown
+  (for example a preset with lower image resolution and medium JPEG quality). Acrobat's PDF Optimizer is
+  not scriptable reliably; a View preset does the same job and the user controls it with a .joboptions.
+- **View PDF Settings**: a read-only summary of the chosen preset (compatibility, image resolution and
+  compression).
+- Boxes: **Indd, IDML, PDF, View PDF**. Buttons: **Export Selected Pages (Combined)** (one file set with
+  the selected pages, in binder order), **Export Selected Pages (Individual)** (one file set per page),
+  **Export Full Binder**.
+- **InDesign**: the newest installed version, or the one picked in the settings. The .indd is in that
+  version; the **IDML** opens in every InDesign since CS4 (the lab runs 2018, 2020 and 2024: IDML is how a
+  binder reaches the older ones).
+- The exported .indd carries InstaBinder's whole binder (pages, captions, crops, settings - not Outs) as
+  a document label, so opening it again in InstaBinder gives back exactly what was exported.
+- One InDesign conversation per export, with progress and Stop between pages; a failure says what
+  happened and that nothing was lost.
+
+### File names
+
+- **File Name** preset: the name of the exported files. Empty: asked at export (PhotoLab's own chooser).
+- Binder / combined export: `<name>.indd`, `<name>.idml`, `<name>.pdf`, `<name>_View.pdf`.
+- Individual pages: `<name>_<shot>` + the same endings (`<name>_<shot>_View.pdf`). A multi-picture page:
+  its pictures' shots joined with `-` in page order (proposal - section 12).
+- A name taken by any file of the set: the next revision for the whole set, `_R`, `_RA`, `_RB` ...
+  (BinderDrop's rule); never written over.
+- **Export location** preset. Empty: the export buttons ask, starting in the folder the pictures come from
+  (if they come from several, the first page's picture's folder).
+
+### Shot names
+
+The shot is found in the name without its extension (and without `copy` / `-Edit` tails). Rules, in
+order; within a rule the last match in the name wins (the lab's names end with the shot):
+
+1. DJI date names `DJI_<yyyymmddhhmmss>_<nnnn>[_X]`: the date is dropped, the time and number kept
+   (`DJI_20261204143012_0007_D` -> `143012_0007_D`; proposal - section 12).
+2. A camera shot: a 1-4 character prefix with a letter (`DSC`, `_DSC`, `DSCF`, `IMG`, `_MG`, `IMGP`,
+   `SDIM`, `GOPR`, `GX01`, `DJI`, `P`, `PA`, `L100`, `B`, renamed prefixes like `AB2`), an optional `_`
+   or `-`, then 4-7 digits (`DSC_1234`, `_DSC1234`, `DSC01234`, `DSCF1234`, `IMG_1234`, `IMG_E1234`,
+   `P1234567`, `B0001234`, `AB21234`, `DJI_0042`, `GX010123`). A run of digits that is a date (8 digits
+   that read as yyyymmdd, or 6 as hhmmss after one) is never a shot.
+3. The last `_`-separated part that has 3 or more digits and is not a date.
+4. The last 8 characters of the name.
+
+The plugin's self-test holds a table of invented names for every camera scheme above (the user's
+earlier function is the baseline it must beat), run by CI.
+
+## 7. Saving, opening, live links
+
+- **Working file** `<name>.instabinder` (JSON: pages, captions, crops, settings, Outs) saved by itself a
+  moment after every change. Where: the export location if set, else the folder of the first page's
+  picture. When the export location is set later, the working file moves there.
+- **Open**: an `.instabinder`, `.indd` or `.idml` dropped on the plugin's window or chosen with **Open
+  Binder...** opens in a new tab. InstaBinder's own .indd/.idml: exact. Others (BinderDrop's, hand-made):
+  read as well as possible (1-4 picture frames per page become pages of those layouts; other pages become
+  custom-layout pages). An .indd is read through InDesign; an IDML is read directly (zipped XML).
+- **Live links**: the plugin asks PhotoLab to watch its pictures (section 8). FSEvents does not report
+  changes made by another Mac on a share; PhotoLab's lab change notices do, so the plugin gets both.
+
+## 8. Plugin protocol additions (protocol 4)
+
+| Method | Params | Result | Notes |
+|---|---|---|---|
+| `host.watch` | files (absolute paths) | ok | replaces the plugin's watch list; PhotoLab sends `files.changed` {files} when any of them changes (FSEvents for local disks, lab change notices for shares) |
+| `host.files.writeState` | path, data (base64) | path | a plugin's own working file (InstaBinder: `.instabinder` only) written whole: temporary name, read back, renamed over the earlier one (no Trash copy per save) |
+| `host.pluginData` | - | folder | the plugin's own folder in Application Support (custom layouts, presets); carried by Export PhotoLab Data |
+
+Everything else uses existing requests: `host.picture`, `host.choose`, `host.files.writeNew` (exported
+layouts), `host.files.moveTo` (the working file moving), `host.files.trash` (a deleted custom layout),
+`host.sharedText.write` (settings, presets).
+
+## 9. Custom layouts
+
+- A scrolling grid of layouts in the tools pane. A single-page .indd or .idml dropped there is imported
+  (an .indd through InDesign, kept as IDML in the plugin's folder); a multi-page file gives one layout per
+  page. A layout needs at least one non-text frame (a picture slot), else it is refused with a message.
+- **Caption frames**: a text frame whose text (or frame name) is `caption` (any capitals) takes the global
+  and custom captions; `custom caption` takes the custom caption only.
+- A layout whose page size is not the binder's is refused when dropped into the page grid: "This template
+  is not the same size as the binder you are making."
+- Dragged into the page grid it becomes an empty layout page. A page dropped on one of its slots puts that
+  page's picture into the slot (fill) and the page goes away; more slots, more pictures.
+- Delete; right-click > **Export...** writes the selected layouts as IDML files into a chosen folder.
+- In the crop tool a layout's pictures are only moved and scaled inside their frames.
+
+## 10. Crop tool
+
+A window with the page large and the selected pages in a filmstrip below.
+
+- **Freehand**: drag the crop box's edges (size) or middle (position); edges snap to the picture's edges
+  within 3 px.
+- **Parametric bar**: picture size (%, scales the picture behind a fixed crop box), crop width, height,
+  x, y. Arrows / arrow keys: fine steps; Shift: coarse. **Center Crop**, **Reset** (crop box on the
+  picture's edges; on multi-picture pages, the default layout), **Rotate** 90 degrees left / right, OK
+  (keeps) and Cancel (drops every change).
+- **Multi-picture pages**: every picture with its own crop box; the one being worked on is clear, the
+  others dimmed. Moving an edge that borders another picture moves that picture's edge too, keeping the
+  gap. Boxes snap to the default layout within 3 px.
+- Fit / fill per picture.
+- Crops are stored as fractions of the picture, so they do not depend on the preview's size.
+
+## 11. Releases
+
+1. Plugin, page grid, drops, reordering, drop zones, Break Up, Outs, captions with variables, fonts,
+   settings + presets, page drawing, page preview, undo, working file, tabs. No InDesign yet.
+2. Export through InDesign: presets list and import, View PDF, the three export buttons, names, shots,
+   revisions, the binder inside the .indd.
+3. Crop tool and rotation.
+4. Opening .indd / .idml binders, missing links and Relink, live links (`host.watch`) and Cmd-R.
+5. Custom layouts.
+
+Self-tests (plugin's, run in CI): drop-zone results, page geometry against BinderDrop's for single
+pages, caption composition, shot names, revision names, working-file round trip.
+
+## 12. Proposals waiting for the user
+
+- Several pages dragged at once: insertion line only, no page zones.
+- File name of an individual multi-picture page: all its shots joined with `-` (`<name>_DSC1234-DSC1240`).
+- DJI date names: shot = time + number (`143012_0007_D`).
