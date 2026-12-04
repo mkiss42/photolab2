@@ -66,6 +66,45 @@ verdicts, the phases and the Decision Log. `docs/PROTOCOL.md` holds the peer (Ph
     pushing; if `main` moved, rebase and re-check CI. Never force-push `main`, never revert or
     rewrite the other side's work without asking, and push every fix so both sides stay in sync.
 
+## Handing a release over (every release, both Claudes)
+
+When a release's CI run is green, end your reply to the person (the user or Justin) with the
+instructions below, filled in: the real version and the run's link (`gh run view <id> --web` prints it,
+or `https://github.com/mkiss42/photolab2/actions/runs/<id>`). Write them out in full every time; don't
+point to this file. The folder path is the lab's real one; the user agreed to it being in the repo
+(Decision Log 2026-12-03, Updates).
+
+> **To put PhotoLab <VERSION> on every Mac:**
+> 1. Open the CI run: <RUN LINK>. At the bottom, under **Artifacts**, download **PhotoLab-update**.
+> 2. Unzip that download once. Inside is **PhotoLab-<VERSION>.zip**. Don't unzip that one: copy it as it
+>    is into **/Volumes/Stills/Z_SOFTWARE/PhotoLabApp** (make the PhotoLabApp folder the first time).
+>    If Safari unzipped it into a folder or a PhotoLab.app, download it again with "Open safe files after
+>    downloading" off (Safari > Settings > General), or use another browser.
+> 3. Leave the older PhotoLab-*.zip files there or move them to an "old" folder. Only the newest counts,
+>    and older ones stay there for rolling back by hand.
+> 4. On each Mac, within about 2 minutes, PhotoLab shows a toast "PhotoLab <VERSION> is available" and
+>    an **Update** button in the status bar of each window. Click **Update Now** (in the toast, or click the
+>    status-bar button) when no ingest or Copy Queue is running. PhotoLab quits, installs the new
+>    version (the old one goes to the Trash) and opens again. Check: PhotoLab > About shows <VERSION>.
+> 5. If macOS asks to let PhotoLab "modify apps" (App Management, macOS 13+), allow it and click
+>    Update Now again. Keychain or privacy prompts may come once more after an update (ad-hoc signing;
+>    BACKLOG "Stable code signing" fixes this).
+> 6. If it says it can't update, it says why and the old PhotoLab is unchanged. Nothing to clean up.
+
+**Only while a Mac still runs a PhotoLab older than 1.0.0-alpha.108** (no Settings > Updates there yet),
+add this, because that Mac has to be updated by hand once:
+
+> **This Mac's PhotoLab is too old to update itself. Do this once by hand:**
+> 1. From the same run, download **PhotoLab-legacy** and unzip it; open **PhotoLab.dmg**.
+> 2. Quit PhotoLab. Drag PhotoLab from the disk image onto the Applications shortcut next to it and choose
+>    **Replace**. Open it (if macOS refuses: right-click > Open, or System Settings > Privacy & Security >
+>    Open Anyway).
+> 3. From now on, updates come from the PhotoLabApp folder as above. Settings > Updates shows the folder
+>    and has Check Now.
+
+Also say which release the update file is from, and what's in it (one line from the CHANGES section, plus
+its test checklist). Never hand over a build whose run is not green.
+
 ## Build
 
 - `./build-legacy.sh` — Xcode 26, universal, x86_64 ≥ 10.13 / arm64 ≥ 11.0. The default today.
