@@ -34,6 +34,10 @@ and "grid" modes read as "photo".
   of its panes shows a Contact Sheet (`sheetPane`: the focused one if it does, else the first).
 - The combo window's middle column is the same Contact Sheet pane (full bar); the combo window still takes
   no docking.
+- **Empty tabs** (alpha.107, user): in a Contact Sheet, + / Cmd-T open an empty tab (BrowserPane.emptySheet,
+  a virtual place: nothing read or watched, no path shown); closing the last tab leaves one; closing that
+  closes the pane or window. An empty tab in front takes the first folder given to it (showContactSheet,
+  openAsTabs, the grid's Open-only drop); after that, grid drops copy / move.
 
 ## 3. Where "Open in Contact Sheet" goes
 

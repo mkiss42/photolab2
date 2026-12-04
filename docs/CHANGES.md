@@ -1,5 +1,26 @@
 # Changes
 
+## 1.0.0-alpha.107 — Empty Contact Sheet tabs; folders dropped on the bar open themselves
+
+- **A folder dropped on a pane's tab bar or bar opens that folder** (it opened its parent with the folder
+  selected when the drag did not mark it as a folder). Files still open their folder with them selected.
+  A folder of the path bar still takes a drop as copy / move into it.
+- **Empty Contact Sheet tabs**: in a Contact Sheet, the + button and Cmd-T open an empty tab ("Empty", no
+  path). Closing the last tab leaves an empty Contact Sheet; closing that closes the pane (or the window).
+  An empty tab takes the first folder given to it as "show this": Space / Open in Contact Sheet, a drop on
+  the bar, or a drop on the empty sheet itself. After that, drops on the sheet copy / move as usual.
+  In List, + and Cmd-T still open a copy of the current folder.
+
+Test checklist (about 3 minutes):
+[ ] 1  Drag a folder from Finder and from a PhotoLab list onto a Contact Sheet's tab bar: a tab showing
+       that folder's contents.
+[ ] 2  In a Contact Sheet press Cmd-T: a tab "Empty" with no path. Drop a folder on the sheet: it shows it
+       (no copy). Drop a picture on it now: copied / moved into that folder.
+[ ] 3  Cmd-T again, then Space on a folder in a list in the same window: the empty tab shows the folder.
+[ ] 4  Close every tab of a Contact Sheet with Cmd-W: an empty sheet stays; Cmd-W once more closes the pane
+       (or the window when it is the only pane).
+[ ] 5  In List, Cmd-T: a new tab of the same folder, as before.
+
 ## 1.0.0-alpha.106 — One thumbnail view again, called Contact Sheet
 
 Thumbnails and Contact Sheet confused everyone, so they are one view again: **Contact Sheet** (List /

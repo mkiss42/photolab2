@@ -87,6 +87,8 @@ final class PathBarView: FillView, NSTextFieldDelegate {
     }
 
     func setPath(_ p: String) {
+        // alpha.107: an empty Contact Sheet tab shows no path.
+        if p == BrowserPane.emptySheet { setCrumbs([], editText: ""); return }
         // 1.0.0-alpha.22 Archives: "Archives > drive > folder" (virtual paths: clickable, not draggable).
         if ArchiveCatalog.isArchive(p) {
             setCrumbs(ArchiveCatalog.shared.crumbs(p), editText: ArchiveCatalog.shared.displayPath(p))

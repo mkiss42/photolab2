@@ -1123,7 +1123,7 @@ extension BrowserPane {
     @objc func goComputer(_ sender: Any?) { navigate(to: "/") }
     @objc func goVolumes(_ sender: Any?) { navigate(to: "/Volumes") }
 
-    @objc func newTabCommand(_ sender: Any?) { newTab(path: currentPath) }
+    @objc func newTabCommand(_ sender: Any?) { tabBarNew() }   // alpha.107: empty in a Contact Sheet
     @objc func closeTabCommand(_ sender: Any?) { tabBarClose(active) }
 
     @objc func nextTab(_ sender: Any?) {

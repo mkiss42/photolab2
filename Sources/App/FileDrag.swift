@@ -150,7 +150,8 @@ enum FileDrag {
         for o in objs {
             guard let u = o as? URL, u.isFileURL else { continue }
             let p = u.path
-            if seen.insert(p).inserted { out.append((p, u.hasDirectoryPath)) }
+            // alpha.107: a trailing "/" proves a folder; its absence proves nothing (some drags leave it off).
+            if seen.insert(p).inserted { out.append((p, u.hasDirectoryPath ? true : nil)) }
         }
         for p in paths(info) where seen.insert(p).inserted { out.append((p, nil)) }
         return out
