@@ -478,6 +478,22 @@ extension BrowserPane {
         }
     }
 
+    /// alpha.109 (user): a new folder in the folder this pane shows - whatever is selected (the toolbar button
+    /// and the context menu's "New Folder in This Folder", for a folder with no empty space to right-click).
+    @objc func newFolderHere(_ sender: Any?) {
+        if let b = ftpBrowser { b.newFolder(); return }
+        if isEmptySheet || currentPath.isEmpty || list.resultsMode { NSSound.beep(); return }
+        do {
+            let (p, rec) = try App.ops.createFolder(in: currentPath)
+            registerUndo(rec)
+            pendingInlineRename = p
+            refreshList(select: [p])
+            App.log.info("NEW FOLDER in the folder shown (toolbar / menu)")
+        } catch {
+            showFailure("New folder failed", error)
+        }
+    }
+
     /// alpha.71 / alpha.73 (user): right-click a folder > New Folder Inside. List view: an "untitled folder"
     /// is made inside it, the folder's row opens in place (the list stays where it is) and the new folder's
     /// name is edited in place, as with New Folder. The Contact Sheet can't show it inside its folder, so
@@ -1333,6 +1349,8 @@ extension BrowserPane {
         if let f = one, isPlainFolder(f), ftpBrowser == nil {
             m.addItem(menuItem("New Folder Inside", #selector(newFolderInside(_:))))
         }
+        // alpha.109 (user): a new folder in the folder shown, even with something selected
+        m.addItem(menuItem("New Folder in This Folder", #selector(newFolderHere(_:))))
         if let first = sel.first, !isPlainFolder(first) {
             let sub = NSMenu()
             let apps = applicationsFor(first.path)

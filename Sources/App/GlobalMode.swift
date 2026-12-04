@@ -443,6 +443,99 @@ final class GlobalMode: NSObject {
         }
     }
 
+    // MARK: alpha.109 (user): the Desktop does what Finder's does - duplicate, alias, compress, folder with items
+
+    /// Copies next to the originals ("name copy"), or - `into`/`at` - where they were dropped (Option-drag).
+    func duplicate(_ paths: [String], into dir: String? = nil, slot: (String, DesktopSlot)? = nil) {
+        guard !paths.isEmpty else { return }
+        if Lockdown.refuses(.copy) { return }
+        App.log.info("GLOBAL duplicate \(paths.count) item(s)")
+        DispatchQueue.global(qos: .userInitiated).async {
+            var made: [String] = []
+            var r = BatchReport()
+            for src in paths {
+                let d = dir ?? Paths.parent(src)
+                let name = Paths.lastComponent(src), ext = Paths.fileExtension(name)
+                var isDir: ObjCBool = false
+                _ = FileManager.default.fileExists(atPath: src, isDirectory: &isDir)
+                let wanted = ext.isEmpty || isDir.boolValue ? "\(name) copy" : "\(Paths.baseName(name)) copy.\(ext)"
+                let target = Paths.join(d, FileOperations.uniqueName(for: wanted, in: d))
+                do {
+                    let p = try App.ops.copyVerified(src, to: target)
+                    made.append(p)
+                    r.done.append((src, p))
+                } catch let e as FileOpError { r.failed.append((src, e)) } catch { r.failed.append((src, FileOpError.refused("\(error)"))) }
+            }
+            DispatchQueue.main.async {
+                if !made.isEmpty {
+                    self.registerUndo(.copied(made))
+                    if let sl = slot { for p in made { self.wantSlot[Paths.lastComponent(p)] = sl } }
+                }
+                if !r.failed.isEmpty { GlobalMode.report("Some items could not be duplicated", r) }
+                self.reloadDesktop()
+                NotificationCenter.default.post(name: .findFoldersChanged, object: nil, userInfo: ["folders": Array(Set(made.map { Paths.parent($0) }))])
+            }
+        }
+    }
+
+    /// Aliases next to the originals (Finder's Make Alias), or moved to `into` (Option-Cmd-drag onto a folder).
+    func makeAliases(_ paths: [String], into dir: String? = nil, slot: (String, DesktopSlot)? = nil) {
+        guard !paths.isEmpty else { return }
+        App.log.info("GLOBAL make alias of \(paths.count) item(s)")
+        var made: [String] = []
+        for p in paths {
+            do {
+                let (a, rec) = try App.ops.makeAlias(p)
+                registerUndo(rec)
+                made.append(a)
+            } catch {
+                GlobalMode.message("Make Alias failed", "\(error)")
+            }
+        }
+        if let d = dir, !made.isEmpty, made.contains(where: { Paths.parent($0) != d }) {
+            transfer(made, into: d, move: true) { _ in self.reloadDesktop() }
+            return
+        }
+        if let sl = slot { for a in made { wantSlot[Paths.lastComponent(a)] = sl } }
+        reloadDesktop()
+    }
+
+    func compress(_ paths: [String]) {
+        guard !paths.isEmpty else { return }
+        App.log.info("GLOBAL compress \(paths.count) item(s)")
+        DispatchQueue.global(qos: .userInitiated).async {
+            do {
+                let (_, rec) = try App.ops.compress(paths)
+                DispatchQueue.main.async { self.registerUndo(rec); self.reloadDesktop() }
+            } catch {
+                DispatchQueue.main.async { GlobalMode.message("Compress failed", "\(error)") }
+            }
+        }
+    }
+
+    /// New Folder with Selection: a folder next to the items with the items moved into it.
+    func newFolderWithItems(_ paths: [String]) {
+        guard !paths.isEmpty else { return }
+        let dir = Paths.parent(paths[0])
+        guard paths.allSatisfyCompat({ Paths.parent($0) == dir }) else { NSSound.beep(); return }
+        if Lockdown.refuses(move: true) { return }
+        DispatchQueue.global(qos: .userInitiated).async {
+            do {
+                let (f, rec) = try App.ops.createFolder(in: dir, name: "New Folder With Items")
+                let r = App.ops.move(paths, into: f, choose: { _ in .keepBoth })
+                DispatchQueue.main.async {
+                    self.registerUndo(rec)
+                    if let u = r.undo { self.registerUndo(u) }
+                    if !r.failed.isEmpty { GlobalMode.report("Some items could not be moved", r) }
+                    self.renameAfterLoad = f
+                    self.reloadDesktop()
+                }
+            } catch {
+                DispatchQueue.main.async { GlobalMode.message("New folder failed", "\(error)") }
+            }
+        }
+    }
+
     func trash(_ paths: [String]) {
         guard !paths.isEmpty else { return }
         if Lockdown.refuses(.delete) { return }
@@ -915,7 +1008,9 @@ final class GlobalDesktopView: NSView, NSDraggingSource, NSTextFieldDelegate {
             let p = convert(event.locationInWindow, from: nil)
             let paths = selectedItems().map { $0.path }
             endLive()
-            dropLive(paths, at: p, copy: event.modifierFlags.contains(.option))
+            let f = event.modifierFlags
+            dropLive(paths, at: p, copy: f.contains(.option) && !f.contains(.command),
+                     forceMove: f.contains(.command) && !f.contains(.option), alias: f.contains(.option) && f.contains(.command))
         }
     }
 
@@ -951,6 +1046,7 @@ final class GlobalDesktopView: NSView, NSDraggingSource, NSTextFieldDelegate {
 
     private func moveLive(to p: NSPoint) {
         guard let l = live else { return }
+        liveCursor(NSEvent.modifierFlags)
         let dx = p.x - l.start.x, dy = p.y - l.start.y
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -982,6 +1078,7 @@ final class GlobalDesktopView: NSView, NSDraggingSource, NSTextFieldDelegate {
         for (layer, _) in l.layers { layer.removeFromSuperlayer() }
         CATransaction.commit()
         live = nil
+        NSCursor.arrow.set()
         let was = liveHidden
         liveHidden = []
         for q in was { redraw(q) }
@@ -992,14 +1089,34 @@ final class GlobalDesktopView: NSView, NSDraggingSource, NSTextFieldDelegate {
 
     /// Let go on the Desktop: onto a folder or drive = into it (moved on the same volume, else copied;
     /// Option copies); anywhere else = the icons take their new places.
-    private func dropLive(_ paths: [String], at p: NSPoint, copy: Bool) {
+    /// alpha.109 (user): the keys work as in Finder while moving - Option copies (on the Desktop: copies placed
+    /// where let go), Command moves (also to another volume), Option-Command makes aliases.
+    private func dropLive(_ paths: [String], at p: NSPoint, copy: Bool, forceMove: Bool = false, alias: Bool = false) {
+        let files = paths.filter { pp in !items.contains(where: { $0.path == pp && $0.isVolume }) }
         if let it = item(at: p), it.isFolder, !paths.contains(it.path) {
-            let sameVolume = paths.allSatisfyCompat { VolumeRegistry.volumeRoot($0) == VolumeRegistry.volumeRoot(it.path) }
-            GlobalMode.shared.transfer(paths, into: it.path, move: sameVolume && !copy) { _ in GlobalMode.shared.reloadDesktop() }
+            if alias { GlobalMode.shared.makeAliases(files, into: it.path); return }
+            let sameVolume = files.allSatisfyCompat { VolumeRegistry.volumeRoot($0) == VolumeRegistry.volumeRoot(it.path) }
+            let move = forceMove || (sameVolume && !copy)
+            GlobalMode.shared.transfer(files, into: it.path, move: move) { _ in GlobalMode.shared.reloadDesktop() }
             return
         }
-        arrange(from: self, at: slot(at: p))
+        let sl = slot(at: p)
+        if alias { GlobalMode.shared.makeAliases(files, slot: (screenKey, sl)); dragGrab = nil; return }
+        if copy { GlobalMode.shared.duplicate(files, into: GlobalMode.desktopFolder, slot: (screenKey, sl)); dragGrab = nil; return }
+        arrange(from: self, at: sl)
         dragGrab = nil
+    }
+
+    override func flagsChanged(with event: NSEvent) {
+        if live != nil { liveCursor(event.modifierFlags) }
+        super.flagsChanged(with: event)
+    }
+
+    /// The pointer shows what letting go will do (green + copy, curved arrow alias), as in Finder.
+    private func liveCursor(_ f: NSEvent.ModifierFlags) {
+        if f.contains(.option) && f.contains(.command) { NSCursor.dragLink.set() }
+        else if f.contains(.option) { NSCursor.dragCopy.set() }
+        else { NSCursor.arrow.set() }
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {
@@ -1027,8 +1144,25 @@ final class GlobalDesktopView: NSView, NSDraggingSource, NSTextFieldDelegate {
         m.addItem(mi("Open", #selector(openSel(_:))))
         if sel.count == 1 { m.addItem(mi(sel[0].isFolder ? "Open in PhotoLab" : "Show in PhotoLab", #selector(showSel(_:)))) }
         m.addItem(NSMenuItem.separator())
+        // alpha.109 (user): Finder's item menu
+        if sel.count == 1 && !sel[0].isFolder && !sel[0].isVolume {
+            let ow = NSMenuItem(title: "Open With", action: nil, keyEquivalent: "")
+            ow.submenu = openWithMenu(sel[0].path)
+            m.addItem(ow)
+        }
+        if sel.count == 1, isAlias(sel[0].path) { m.addItem(mi("Show Original", #selector(showOriginal(_:)))) }
+        m.addItem(NSMenuItem.separator())
         m.addItem(mi("Get Info", #selector(infoSel(_:))))
         if sel.count == 1 && !sel[0].isVolume { m.addItem(mi("Rename", #selector(renameSel(_:)))) }
+        let files = !sel.contains(where: { $0.isVolume })
+        if files {
+            m.addItem(mi(sel.count == 1 ? "Compress \u{201C}\(sel[0].name)\u{201D}" : "Compress \(sel.count) Items", #selector(compressSel(_:))))
+            m.addItem(mi("Duplicate", #selector(duplicateSel(_:))))
+            m.addItem(mi("Make Alias", #selector(aliasSel(_:))))
+            m.addItem(mi("Quick Look", #selector(quickLookSel(_:))))
+            if sel.count > 1 { m.addItem(mi("New Folder with Selection (\(sel.count) Items)", #selector(folderWithSel(_:)))) }
+        }
+        m.addItem(NSMenuItem.separator())
         m.addItem(mi(sel.count == 1 ? "Copy \u{201C}\(sel[0].name)\u{201D}" : "Copy \(sel.count) Items", #selector(copy(_:))))
         m.addItem(NSMenuItem.separator())
         if sel.allSatisfyCompat({ $0.isVolume }) {
@@ -1122,6 +1256,73 @@ final class GlobalDesktopView: NSView, NSDraggingSource, NSTextFieldDelegate {
     fileprivate func slotAt(_ p: NSPoint) -> DesktopSlot { return slot(at: p) }
 
     @objc private func openSel(_ s: Any?) { for it in selectedItems() { GlobalMode.open(it.path) } }
+
+    // alpha.109: Finder's item commands on the Desktop
+    private var fileSelection: [String] { return selectedItems().filter { !$0.isVolume }.map { $0.path } }
+    @objc private func duplicateSel(_ s: Any?) { GlobalMode.shared.duplicate(fileSelection) }
+    @objc private func aliasSel(_ s: Any?) { GlobalMode.shared.makeAliases(fileSelection) }
+    @objc private func compressSel(_ s: Any?) { GlobalMode.shared.compress(fileSelection) }
+    @objc private func folderWithSel(_ s: Any?) { GlobalMode.shared.newFolderWithItems(fileSelection) }
+    @objc private func quickLookSel(_ s: Any?) { togglePreview() }
+    @objc private func pasteMove(_ s: Any?) {
+        let urls = NSPasteboard.general.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        let src = urls.map { $0.path }.filter { Paths.parent($0) != GlobalMode.desktopFolder }
+        guard !src.isEmpty else { NSSound.beep(); return }
+        GlobalMode.shared.transfer(src, into: GlobalMode.desktopFolder, move: true) { _ in GlobalMode.shared.reloadDesktop() }
+    }
+    private func isAlias(_ p: String) -> Bool {
+        return (try? URL(fileURLWithPath: p).resourceValues(forKeys: [.isAliasFileKey]))?.isAliasFile == true
+    }
+    @objc private func showOriginal(_ s: Any?) {
+        guard let p = selectedItems().first?.path,
+            let t = try? URL(resolvingAliasFileAt: URL(fileURLWithPath: p), options: [.withoutUI, .withoutMounting]) else { NSSound.beep(); return }
+        GlobalMode.showInPhotoLab(t.path)
+    }
+    private func openWithMenu(_ path: String) -> NSMenu {
+        let m = NSMenu()
+        let apps = (LSCopyApplicationURLsForURL(URL(fileURLWithPath: path) as CFURL, .all)?.takeRetainedValue() as? [URL]) ?? []
+        let def = NSWorkspace.shared.urlForApplication(toOpen: URL(fileURLWithPath: path))
+        var list = apps.map { $0.path }
+        if let d = def?.path { list.removeAll { $0 == d }; list.insert(d, at: 0) }
+        for (i, a) in list.prefix(20).enumerated() {
+            let x = mi(Paths.baseName(Paths.lastComponent(a)) + (i == 0 && def != nil ? " (default)" : ""), #selector(openWith(_:)), [path, a])
+            x.image = IconCache.shared.icon(forPath: a)
+            m.addItem(x)
+            if i == 0 && def != nil && list.count > 1 { m.addItem(NSMenuItem.separator()) }
+        }
+        if list.isEmpty { m.addItem(NSMenuItem(title: "No application", action: nil, keyEquivalent: "")) }
+        return m
+    }
+    @objc private func openWith(_ s: NSMenuItem) {
+        guard let v = s.representedObject as? [String], v.count == 2 else { return }
+        NSWorkspace.shared.openFile(v[0], withApplication: v[1])
+    }
+
+    /// Finder's type-to-select: typing a name's first letters selects it (the letters within a second).
+    private var typed = ""
+    private var typedAt = Date.distantPast
+    private func typeSelect(_ chars: String) {
+        if Date().timeIntervalSince(typedAt) > 1 { typed = "" }
+        typedAt = Date()
+        typed += chars.lowercased()
+        let byName = items.filter { slotOf[$0.key] != nil }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        guard let hit = byName.first(where: { $0.name.lowercased() >= typed }) ?? byName.last else { return }
+        let was = selected
+        selected = [hit.path]
+        for q in was { redraw(q) }
+        redraw(hit.path)
+    }
+    /// Tab / Shift-Tab: the next / previous item by name.
+    private func tabSelect(back: Bool) {
+        let byName = items.filter { slotOf[$0.key] != nil }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        guard !byName.isEmpty else { return }
+        let cur = selectedItems().first.flatMap { c in byName.firstIndex { $0.path == c.path } }
+        let i = cur.map { (back ? $0 - 1 + byName.count : $0 + 1) % byName.count } ?? 0
+        let was = selected
+        selected = [byName[i].path]
+        for q in was { redraw(q) }
+        redraw(byName[i].path)
+    }
     @objc private func showSel(_ s: Any?) {
         guard let it = selectedItems().first else { return }
         if it.isFolder { GlobalMode.open(it.path) } else { GlobalMode.showInPhotoLab(it.path) }
@@ -1225,6 +1426,19 @@ final class GlobalDesktopView: NSView, NSDraggingSource, NSTextFieldDelegate {
         if flags == .command && ch == "i" { infoSel(nil); return true }
         if flags == .command && ch == "c" { copy(nil); return true }
         if flags == .command && ch == "a" { selectAllItems(); return true }
+        // alpha.109 (user): Finder's other Desktop keys
+        if flags == .command && ch == "d" { duplicateSel(nil); return true }
+        if (flags == .command && ch == "l") || (flags == [.command, .control] && ch == "a") { aliasSel(nil); return true }
+        if flags == .command && ch == "v" { menuPoint = convert(window?.mouseLocationOutsideOfEventStream ?? .zero, from: nil); paste(nil); return true }
+        if flags == [.command, .option] && ch == "v" { pasteMove(nil); return true }
+        if flags == [.command, .shift] && ch == "n" { menuPoint = convert(window?.mouseLocationOutsideOfEventStream ?? .zero, from: nil); newFolder(nil); return true }
+        if flags == [.command, .control] && ch == "n" { folderWithSel(nil); return true }
+        if flags == .command && ch == "e" {
+            if selectedItems().contains(where: { $0.isVolume }) { ejectSel(nil) } else { NSSound.beep() }
+            return true
+        }
+        if flags == .command && ch == "r", selectedItems().count == 1, let p = selectedItems().first?.path, isAlias(p) { showOriginal(nil); return true }
+        if flags == .command && ch == "y" { togglePreview(); return true }
         return super.performKeyEquivalent(with: event)
     }
 
@@ -1252,6 +1466,11 @@ final class GlobalDesktopView: NSView, NSDraggingSource, NSTextFieldDelegate {
             if FastPreview.shared.showsExternal { FastPreview.shared.close(); return }
             selected = []
             needsDisplay = true
+        } else if event.keyCode == 48 && !cmd {                                 // Tab / Shift-Tab: next by name
+            tabSelect(back: event.modifierFlags.contains(.shift))
+        } else if !cmd && !event.modifierFlags.contains(.control), let c = event.characters, !c.isEmpty,
+            c.unicodeScalars.allSatisfy({ CharacterSet.alphanumerics.contains($0) || $0 == " " || $0 == "_" || $0 == "-" || $0 == "." }) {
+            typeSelect(c)                                                      // type-to-select
         } else {
             super.keyDown(with: event)
         }

@@ -125,6 +125,11 @@ final class SafetySelfCheck {
             check("T-SAFE-96", "Contact Sheet Include: everything shown at first (alpha.106); each type and all photos switch on and off",
                   start && mixed && off && inc.photosState(types) == 1 && types == ["jpg", "nef", "", "mov", "xmp"] && !inc.isDefault,
                   "\(types) \(inc.overrides)")
+            // alpha.109: remembered as a plain dictionary and read back the same
+            inc.folders = false
+            let back = SheetInclude(stored: inc.stored)
+            check("T-SAFE-96b", "Contact Sheet Include remembered and read back unchanged; nothing stored = everything shown",
+                  back == inc && SheetInclude(stored: nil).isDefault && SheetInclude(stored: ["junk": 1]).isDefault, "\(back.overrides)")
         }
 
         // T-SAFE-97 (alpha.95): File Info beside the preview - Photo Mechanic's variables, empty lines left out,

@@ -310,6 +310,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         GlobalMode.shared.appWillQuit()   // alpha.78: Finder's Desktop comes back
         PluginStore.shared.quitAll()     // alpha.53: plugin programs end with PhotoLab
         SheetDock.stop()                 // alpha.95: the Contact Sheet Dock icon ends with PhotoLab
+        // alpha.109: Include as in the front window (the one the user saw last)
+        let ws = NSApp.orderedWindows.compactMap { $0.windowController as? BrowserWindowController }
+        ws.first?.rememberInclude()
         saveWindows("quit")
         ShareListings.saveIfChanged(wait: true)
         if let d = FTPMemory.shared.encode() { _ = App.files.writeData(d, to: FTPMemory.file) }

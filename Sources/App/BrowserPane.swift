@@ -86,6 +86,8 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
     var gridShownPath = ""
     /// Opens another pane (the split-box button) and closes this one (the circled x).
     let splitButton = NSButton(image: ViewIcons.split, target: nil, action: nil)
+    /// alpha.109 (user): New Folder in the folder shown, left of the view buttons (not one of them).
+    let newFolderButton = NSButton(image: ViewIcons.newFolder, target: nil, action: nil)
     /// Opens another pane stacked (box with a horizontal divider).
     let stackButton = NSButton(image: ViewIcons.stack, target: nil, action: nil)
     /// Move this pane one place earlier / later (bottom right of the pane).
@@ -116,7 +118,7 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
     let includeLabel = NSTextField(labelWithString: "Include:")
     let includePopup = NSPopUpButton(frame: .zero, pullsDown: true)
     var includeStack: NSStackView!
-    var include = SheetInclude()
+    var include = SheetInclude(stored: UserDefaults.standard.dictionary(forKey: "contactSheetInclude"))   // alpha.109: as last closed
     /// 0.16: dim veil / focus glow over the whole pane (several panes only).
     let paneOverlay = PaneOverlay()
     private let statusLabel = makeLabel("")
@@ -318,6 +320,13 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
         navRow.addSubview(viewButtons)
         navRow.addSubview(splitButton)
         navRow.addSubview(stackButton)
+        navRow.addSubview(newFolderButton)
+        newFolderButton.target = self
+        newFolderButton.action = #selector(newFolderHere(_:))
+        newFolderButton.isBordered = false
+        newFolderButton.imageScaling = .scaleNone
+        newFolderButton.toolTip = "New Folder in this folder (Shift-Cmd-N)"
+        newFolderButton.translatesAutoresizingMaskIntoConstraints = false
         stackButton.target = self
         stackButton.action = #selector(openNewPaneStacked(_:))
         stackButton.isBordered = false
@@ -360,7 +369,10 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
             pathBar.heightAnchor.constraint(equalToConstant: 26),
             navStack.leadingAnchor.constraint(equalTo: navRow.leadingAnchor, constant: 10),
             navStack.centerYAnchor.constraint(equalTo: row2, constant: -15),
-            viewButtons.leadingAnchor.constraint(greaterThanOrEqualTo: navStack.trailingAnchor, constant: 12),
+            newFolderButton.leadingAnchor.constraint(greaterThanOrEqualTo: navStack.trailingAnchor, constant: 12),
+            newFolderButton.trailingAnchor.constraint(equalTo: viewButtons.leadingAnchor, constant: -10),
+            newFolderButton.centerYAnchor.constraint(equalTo: row2, constant: -15),
+            newFolderButton.widthAnchor.constraint(equalToConstant: 22),
             viewButtons.trailingAnchor.constraint(equalTo: splitButton.leadingAnchor, constant: -6),
             viewButtons.centerYAnchor.constraint(equalTo: row2, constant: -15),
             splitButton.trailingAnchor.constraint(equalTo: stackButton.leadingAnchor, constant: -2),

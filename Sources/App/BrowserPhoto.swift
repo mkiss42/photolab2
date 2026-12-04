@@ -531,6 +531,36 @@ enum ViewIcons {
         } }
     }
 
+    /// alpha.109 (user): New Folder - a little folder with a sparkle at its top right.
+    static let newFolder: NSImage = draw { r in
+        let f = NSBezierPath()
+        // body with the tab on the left
+        f.move(to: NSPoint(x: r.minX + 1, y: r.minY + 1.5))
+        f.line(to: NSPoint(x: r.minX + 12.5, y: r.minY + 1.5))
+        f.line(to: NSPoint(x: r.minX + 12.5, y: r.minY + 8.5))
+        f.line(to: NSPoint(x: r.minX + 6.5, y: r.minY + 8.5))
+        f.line(to: NSPoint(x: r.minX + 5.2, y: r.minY + 10))
+        f.line(to: NSPoint(x: r.minX + 1, y: r.minY + 10))
+        f.close()
+        f.lineWidth = 1.2
+        f.lineJoinStyle = .round
+        f.stroke()
+        // the sparkle: a small four-pointed star
+        let c = NSPoint(x: r.maxX - 2.5, y: r.maxY - 2.8)
+        let s = NSBezierPath()
+        let big: CGFloat = 2.6, small: CGFloat = 0.7
+        s.move(to: NSPoint(x: c.x, y: c.y + big))
+        s.line(to: NSPoint(x: c.x + small, y: c.y + small))
+        s.line(to: NSPoint(x: c.x + big, y: c.y))
+        s.line(to: NSPoint(x: c.x + small, y: c.y - small))
+        s.line(to: NSPoint(x: c.x, y: c.y - big))
+        s.line(to: NSPoint(x: c.x - small, y: c.y - small))
+        s.line(to: NSPoint(x: c.x - big, y: c.y))
+        s.line(to: NSPoint(x: c.x - small, y: c.y + small))
+        s.close()
+        s.fill()
+    }
+
     /// A box with a divider line through the middle that pokes out past the top and bottom.
     static let split: NSImage = draw { r in
         let box = NSBezierPath(rect: NSRect(x: r.minX + 1.5, y: r.minY + 2.5, width: 13, height: 9))

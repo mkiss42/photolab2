@@ -265,6 +265,16 @@ struct SheetInclude: Equatable {
 
     var isDefault: Bool { return folders && !overrides.contains { $0.value != SheetInclude.defaultShown($0.key) } }
 
+    /// alpha.109 (user): remembered between windows - as a plain dictionary ("folders" -> Bool, "types" ->
+    /// [ext: Bool]) for the preferences.
+    var stored: [String: Any] { return ["folders": folders, "types": overrides] }
+    init() {}
+    init(stored d: [String: Any]?) {
+        guard let d = d else { return }
+        folders = d["folders"] as? Bool ?? true
+        overrides = d["types"] as? [String: Bool] ?? [:]
+    }
+
     /// 1 = every picture type present is on, 0 = none, -1 = some.
     func photosState(_ present: [String]) -> Int {
         let pics = present.filter { SheetInclude.isPicture($0) }

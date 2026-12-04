@@ -1,5 +1,43 @@
 # Changes
 
+## 1.0.0-alpha.109 — Include remembered; New Folder button; turned pictures keep their shape; the Desktop does what Finder's does
+
+- **Include remembered**: the Contact Sheet's Include choices (folders, each file type) are kept for the next
+  Contact Sheet and the next launch. With two windows set differently, the one closed last wins (at Quit:
+  the front window).
+- **New Folder button** left of the view buttons (a folder with a sparkle; not one of the view buttons): a new
+  folder in the folder shown, its name ready to type. The right-click menu has **New Folder in This Folder**
+  too, whatever is selected (for a folder with no empty space to right-click).
+- **Turned pictures**: a rotated picture could show squeezed into its old shape. The thumbnail now always keeps
+  its proportions (and its frame follows the pixels shown). If it still happens, say which file type and
+  whether it was a RAW+JPEG set.
+- **The Desktop does what Finder's does** (checked against Finder's Desktop):
+  - Moving icons with keys, as in Finder: **Option** copies (on the Desktop the copies land where let go;
+    green + pointer), **Command** moves (also to another drive), **Option-Command** makes aliases (curved
+    arrow pointer). Over a PhotoLab or Finder window it becomes a normal drag, where macOS's keys apply.
+  - Right-click an item: Open With (with the default app first), Show Original (aliases), Compress,
+    Duplicate, Make Alias, Quick Look, New Folder with Selection (several items), as well as Open, Get Info,
+    Rename, Copy, Move to Trash / Eject.
+  - Keys: Cmd-D Duplicate, Cmd-L / Ctrl-Cmd-A Make Alias, Cmd-V Paste (copies, at the pointer), Option-Cmd-V
+    Move Here, Shift-Cmd-N New Folder (at the pointer), Ctrl-Cmd-N New Folder with Selection, Cmd-E Eject,
+    Cmd-R Show Original, Cmd-Y Quick Look, Tab / Shift-Tab next / previous by name, and typing a name's first
+    letters selects it. (Already there: Space, arrows, Return rename, Cmd-O, Cmd-I, Cmd-C, Cmd-A,
+    Cmd-Delete, Cmd-Z.)
+  - Not done (yet): spring-loaded folders (hovering over a folder while dragging opens it), Finder tags.
+
+Test checklist (about 5 minutes):
+[ ] 1  Contact Sheet: Include > turn off Folders and .xmp. Close the window; open a new Contact Sheet: the same.
+       Two sheets set differently: close A then B - the next one opens as B. Quit and start: as the front one.
+[ ] 2  The folder-with-sparkle button left of the view buttons: an "untitled folder" in the folder shown, name
+       ready to type. Right-click a file > New Folder in This Folder: the same.
+[ ] 3  Rotate a horizontal picture (and a RAW+JPEG set) right in the Contact Sheet: it turns upright, not squeezed.
+[ ] 4  Desktop: hold Option while moving an icon and let go elsewhere on the Desktop: a copy there (green +).
+       Option-Command onto a spot: an alias. Command-drag a file onto a drive icon: moved (not copied).
+[ ] 5  Desktop: right-click a file: Open With lists apps, the default first; Duplicate, Make Alias, Compress work;
+       Cmd-Z undoes each.
+[ ] 6  Desktop keys: Cmd-D, Cmd-L, Shift-Cmd-N (at the pointer), Cmd-C then Cmd-V on another file from a
+       PhotoLab window, Tab, and typing "re" selects the first item starting with re.
+
 ## 1.0.0-alpha.108 — Updates from the share; Contact Sheet tag dots fixed; Comm Keep on top; Dock menus
 
 - **Updates from the share** (Settings > Updates, new). PhotoLab looks once a minute in

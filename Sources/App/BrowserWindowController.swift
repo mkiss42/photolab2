@@ -998,7 +998,15 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSSpl
         return sheets[i]
     }
 
+    /// alpha.109 (user): the Contact Sheet's Include choices are remembered; with several windows, the one
+    /// closed last wins (at Quit: the front window).
+    func rememberInclude() {
+        guard let p = panes.first(where: { $0.isContactSheet }) else { return }
+        UserDefaults.standard.set(p.include.stored, forKey: "contactSheetInclude")
+    }
+
     func windowWillClose(_ notification: Notification) {
+        rememberInclude()
         for p in panes { p.teardown() }
         combo?.teardown()
         rightPanel.delegate = nil

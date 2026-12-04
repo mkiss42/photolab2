@@ -388,6 +388,7 @@ final class ThumbnailGrid: NSView {
     private static var turns: [String: Int] = [:]
     static func turned(_ path: String) {
         turns[path, default: 0] += 1
+        cellCache.removeAllObjects()                 // alpha.109: no ready-drawn cell of the old shape survives
         if let k = latestKey[path] { cache.removeObject(forKey: NSString(string: k)) }
         latestKey[path] = nil
         NotificationCenter.default.post(name: ThumbnailGrid.turnedNote, object: path)
@@ -449,7 +450,7 @@ final class ThumbnailGrid: NSView {
                                             "hidden": NSNull(), "opacity": NSNull(), "frame": NSNull(), "shadowOpacity": NSNull()]
             actions = none
             picture.actions = none
-            picture.contentsGravity = .resize
+            picture.contentsGravity = .resizeAspect   // alpha.109: never squeezed, whatever the frame
             addSublayer(picture)
             spinner.actions = none
             spinner.fillColor = nil
@@ -742,8 +743,11 @@ final class ThumbnailGrid: NSView {
                 let pk = (thumb != nil ? k : "icon|" + e.path) + "|\(thumbSize)|\(trash)|\(Finish.depth)"
                 if t.pictureKey != pk {
                     if let img = thumb {
-                        t.picture.contents = img.cgImage(forProposedRect: nil, context: nil, hints: nil)
-                        t.picture.frame = fit(img.size, in: box)
+                        // alpha.109 (user: a turned picture showed squeezed into its old shape): the frame follows
+                        // the pixels actually shown, not the image's stated size
+                        let cg = img.cgImage(forProposedRect: nil, context: nil, hints: nil)
+                        t.picture.contents = cg
+                        t.picture.frame = fit(cg.map { NSSize(width: $0.width, height: $0.height) } ?? img.size, in: box)
                         t.picture.opacity = trash ? Float(1 - 0.45 * Finish.depth) : 1
                         if Finish.depth > 0 {
                             t.picture.shadowColor = NSColor.black.cgColor
