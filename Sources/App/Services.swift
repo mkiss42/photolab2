@@ -40,7 +40,9 @@ enum App {
             // alpha.59: Turnover QC's Paperwork templates folder (the Job Paperwork Generator's setting, shared)
             Paths.join(NSHomeDirectory(), "Library/Application Support/Job Paperwork Generator"): ["settings.json"],
             // alpha.60: the Deliver plugin's formats and output folder
-            Paths.join(NSHomeDirectory(), "Library/Application Support/PhotoLab Deliver"): ["settings.json"]]
+            Paths.join(NSHomeDirectory(), "Library/Application Support/PhotoLab Deliver"): ["settings.json"],
+            // alpha.110: InstaBinder's settings and its presets (carried by Export PhotoLab Data)
+            Paths.join(NSHomeDirectory(), "Library/Application Support/PhotoLab InstaBinder"): ["settings.json", "presets.json"]]
         log = Log(files: files)
         Log.shared = log
         let platform = DarwinPlatform()

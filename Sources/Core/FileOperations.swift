@@ -1252,6 +1252,60 @@ final class FileOperations {
         return (final, .createdItems([final], label: "Save"))
     }
 
+    /// alpha.110 (InstaBinder, plugin protocol 4): a plugin's own working file (an .instabinder binder,
+    /// saved a moment after every change) replaced as a whole. The new content is written under a hidden
+    /// name beside it, read back and compared, then swapped in as writeMetadata does it (one replacing
+    /// rename where the volume can; else the old one aside under a hidden name, noted, then removed): no
+    /// Trash copy per save, and either the old or the new file is there at every moment. Only an existing
+    /// plain file whose extension is in `allowedExtensions`; never a folder, a link or anything else.
+    /// The first save of a working file is writeNewFile (a free name, never over another file).
+    @discardableResult
+    func writeWorkingFile(_ data: Data, replacing path: String, allowedExtensions: Set<String>) throws -> String {
+        Activity.shared.begin(.fileOperation)
+        defer { Activity.shared.end(.fileOperation) }
+        let name = Paths.lastComponent(path), dir = Paths.parent(path)
+        if let why = FileOperations.nameProblem(name) { throw FileOpError.invalidName(name, why) }
+        let ext = (name as NSString).pathExtension.lowercased()
+        guard !ext.isEmpty, allowedExtensions.contains(ext) else {
+            throw FileOpError.refused("\"\(name)\" is not a working file PhotoLab saves for a plugin. Nothing was changed.")
+        }
+        var e: Int32 = 0
+        guard let info = Sys.lstatInfo(path, &e) else { throw FileOpError.notFound(path) }
+        guard info.isRegular else { throw FileOpError.refused("\"\(name)\" is not a plain file. Nothing was changed.") }
+        let temp = Paths.join(dir, ".find-partial-\(UUID().uuidString)-\(name)")
+        let note = noteBegin(["PARTIAL " + temp])
+        defer { noteEnd(note) }
+        let fd = open(temp, O_WRONLY | O_CREAT | O_EXCL, 0o644)
+        if fd < 0 { throw FileOpError.system("Save", errno, temp) }
+        var written = 0
+        var writeError: Int32 = 0
+        data.withUnsafeBytes { (raw: UnsafePointer<UInt8>) -> Void in
+            while written < data.count {
+                let n = write(fd, raw.advanced(by: written), data.count - written)
+                if n <= 0 { writeError = errno; break }
+                written += n
+            }
+        }
+        let syncOK = fsync(fd) == 0
+        close(fd)
+        if written != data.count || !syncOK {
+            discardPartial(temp)
+            throw FileOpError.refused("Saving \"\(name)\" failed (\(Sys.errorText(writeError)), code \(writeError)). The earlier version is unchanged.")
+        }
+        guard let back = FileManager.default.contents(atPath: temp), back == data else {
+            discardPartial(temp)
+            throw FileOpError.verifyFailed(temp, "the saved file did not read back identical")
+        }
+        let (err, swapNote) = swapInVerified(temp, path, isRaw: false)
+        if let err = err {
+            discardPartial(temp)
+            throw err
+        }
+        if let n = swapNote { log("NOTE \(n)") }
+        log("SAVE WORKING FILE \(path) (\(data.count) bytes, verified)")
+        return path
+    }
+
     /// Make a Finder alias next to the item ("<name> alias").
     func makeAlias(_ path: String) throws -> (String, UndoRecord) {
         Activity.shared.begin(.fileOperation)

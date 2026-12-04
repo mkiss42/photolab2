@@ -19,7 +19,9 @@ names and InDesign script are the starting point, copied and then owned by Insta
 - **One geometry, in Swift.** Every page's frames (picture boxes, image placement inside them, caption
   boxes, rotation) are worked out once in Swift. The grid, the preview, the crop tool and the export all
   use it; InDesign gets absolute bounds and only places. So the preview is the export.
-- Arranging needs no InDesign (the 10.13 Macs can arrange). Only export does.
+- Arranging needs no InDesign (the 10.13 Macs can arrange). Only export does. InstaBinder looks for InDesign
+  on the Mac it runs on (Launch Services and /Applications) and shows which version it found, or that there
+  is none, in its status bar; the export buttons say so instead of failing.
 
 ## 2. Window
 
@@ -179,17 +181,23 @@ earlier function is the baseline it must beat), run by CI.
 - **Live links**: the plugin asks PhotoLab to watch its pictures (section 8). FSEvents does not report
   changes made by another Mac on a share; PhotoLab's lab change notices do, so the plugin gets both.
 
-## 8. Plugin protocol additions (protocol 4)
+## 8. Plugin protocol additions (protocol 4, docs/PROTOCOL.md)
 
-| Method | Params | Result | Notes |
-|---|---|---|---|
-| `host.watch` | files (absolute paths) | ok | replaces the plugin's watch list; PhotoLab sends `files.changed` {files} when any of them changes (FSEvents for local disks, lab change notices for shares) |
-| `host.files.writeState` | path, data (base64) | path | a plugin's own working file (InstaBinder: `.instabinder` only) written whole: temporary name, read back, renamed over the earlier one (no Trash copy per save) |
-| `host.pluginData` | - | folder | the plugin's own folder in Application Support (custom layouts, presets); carried by Export PhotoLab Data |
+Built in release 1 (alpha.110):
 
+| Method | Notes |
+|---|---|
+| `host.files.writeState` | the working file: first save {folder, name} a new file under a free name; later saves {path} replace it whole (temporary name, read back, swapped in; no Trash copy per save). `.instabinder` only |
+| `host.template.render` | PhotoLab's own variables ({headline}, {datesort}...) worked out per page's first picture; InstaBinder's own ({filename}, {shot}, {jobname}, {page}, {pages}) are worked out in the plugin first |
+| `host.template.menu` | the Variables menu, as PhotoLab's windows have it |
+
+Settings and presets: `host.sharedText.write` (`~/Library/Application Support/PhotoLab InstaBinder/settings.json`,
+`presets.json`, registered in AppFiles.sharedTools, so Export PhotoLab Data carries them).
+
+Later releases: `host.watch` (release 4: files.changed notices from FSEvents and the lab's change notices -
+FSEvents misses other Macs' changes on shares) and a plugin data folder for custom layouts (release 5).
 Everything else uses existing requests: `host.picture`, `host.choose`, `host.files.writeNew` (exported
-layouts), `host.files.moveTo` (the working file moving), `host.files.trash` (a deleted custom layout),
-`host.sharedText.write` (settings, presets).
+layouts), `host.files.moveTo` (the working file moving), `host.files.trash` (a deleted custom layout).
 
 ## 9. Custom layouts
 
@@ -234,8 +242,22 @@ A window with the page large and the selected pages in a filmstrip below.
 Self-tests (plugin's, run in CI): drop-zone results, page geometry against BinderDrop's for single
 pages, caption composition, shot names, revision names, working-file round trip.
 
-## 12. Proposals waiting for the user
+## 12. Decided with the user (2026-12-04)
 
 - Several pages dragged at once: insertion line only, no page zones.
 - File name of an individual multi-picture page: all its shots joined with `-` (`<name>_DSC1234-DSC1240`).
 - DJI date names: shot = time + number (`143012_0007_D`).
+- Shot names: a letter after the prefix's separator only in an iPhone's edited `IMG_E1234` (otherwise
+  `Job_B0001234` would read as the shot `Job_B0001234`). A prefix of 1-4 characters followed by `_` and
+  digits is a shot, so `Sub_0042` is one; job parts longer than 4 characters never are.
+- Pictures already in a binder (its pages or Outs) are not added a second time by a drop (the status bar
+  says how many were left out).
+
+## 13. Release 1 as built (alpha.110)
+
+Plugin `InstaBinder.photolabplugin` (Sources/Plugins/InstaBinder): IBNames (shots, job names, revisions),
+IBLayouts (layouts, drop zones, geometry), IBModel (pages, Outs, settings, operations, working file),
+IBRender (drawing a page), IBGrid (grid, drags, zones), IBWindow (window, tools, Undo, saving), IBPreview,
+IBPictures (host.picture cache), IBStore (settings, presets, fonts, InDesign), IBSelfTest (T-IB-1..10, CI).
+Not yet: crop tool (release 3), export (release 2), opening .indd / .idml, Relink, live links (release 4),
+custom layouts (release 5). Missing pictures already show red with "Missing: name".

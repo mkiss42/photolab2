@@ -1,0 +1,344 @@
+// IBModel.swift - InstaBinder: a binder's pages, Outs and settings; the changes made to them (drops, moves,
+// break-ups); the working file's JSON (docs/INSTABINDER.md sections 2-5, 7). Foundation + CoreGraphics only.
+
+import Foundation
+import CoreGraphics
+
+enum IBStyle: String {
+    case regular, bold, italic, boldItalic
+    static let all: [IBStyle] = [.regular, .bold, .italic, .boldItalic]
+    var title: String {
+        switch self {
+        case .regular: return "Regular"
+        case .bold: return "Bold"
+        case .italic: return "Italic"
+        case .boldItalic: return "Bold Italic"
+        }
+    }
+    var bold: Bool { return self == .bold || self == .boldItalic }
+    var italic: Bool { return self == .italic || self == .boldItalic }
+}
+
+enum IBAlign: String {
+    case center, left, right
+    static let all: [IBAlign] = [.center, .left, .right]
+    var title: String { return rawValue.prefix(1).uppercased() + rawValue.dropFirst() }
+}
+
+func ibNumber(_ v: Any?) -> CGFloat? {
+    if let n = v as? NSNumber { return CGFloat(n.doubleValue) }
+    if let d = v as? Double { return CGFloat(d) }
+    return nil
+}
+
+func ibBool(_ v: Any?, _ fallback: Bool) -> Bool {
+    if let b = v as? Bool { return b }
+    if let n = v as? NSNumber { return n.boolValue }
+    return fallback
+}
+
+func ibNewID() -> String {
+    return String(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(12)).lowercased()
+}
+
+/// A binder's settings (saved with it; presets hold them too). Points.
+struct IBSettings: Equatable {
+    var globalCaption = "{filename}"
+    var fontFamily = "Minion Pro"
+    var fontSize: CGFloat = 12
+    var fontStyle = IBStyle.regular
+    var gap: CGFloat = 9                // 1/8 in
+    var margin: CGFloat = 9
+    var captionDepth: CGFloat = 36
+    var holePunch = true                // 1/2 in along the top long edge
+    var rotateVerticals = true
+    var singleFill = false              // single pictures fit
+    var multiFill = true                // pictures of multi-picture pages fill their cells
+
+    static let keys = ["globalCaption", "fontFamily", "fontSize", "fontStyle", "gap", "margin", "captionDepth",
+                       "holePunch", "rotateVerticals", "singleFill", "multiFill"]
+
+    var json: [String: Any] {
+        return ["globalCaption": globalCaption, "fontFamily": fontFamily, "fontSize": Double(fontSize), "fontStyle": fontStyle.rawValue,
+                "gap": Double(gap), "margin": Double(margin), "captionDepth": Double(captionDepth), "holePunch": holePunch,
+                "rotateVerticals": rotateVerticals, "singleFill": singleFill, "multiFill": multiFill]
+    }
+
+    init() {}
+
+    init(json j: [String: Any]) {
+        if let v = j["globalCaption"] as? String { globalCaption = v }
+        if let v = j["fontFamily"] as? String, !v.isEmpty { fontFamily = v }
+        if let v = ibNumber(j["fontSize"]), v >= 4, v <= 72 { fontSize = v }
+        if let v = (j["fontStyle"] as? String).flatMap(IBStyle.init(rawValue:)) { fontStyle = v }
+        if let v = ibNumber(j["gap"]), v >= 0, v <= 144 { gap = v }
+        if let v = ibNumber(j["margin"]), v >= 0, v <= 144 { margin = v }
+        if let v = ibNumber(j["captionDepth"]), v >= 0, v <= 144 { captionDepth = v }
+        holePunch = ibBool(j["holePunch"], holePunch)
+        rotateVerticals = ibBool(j["rotateVerticals"], rotateVerticals)
+        singleFill = ibBool(j["singleFill"], singleFill)
+        multiFill = ibBool(j["multiFill"], multiFill)
+    }
+
+    var spec: IBPageSpec {
+        var s = IBPageSpec()
+        s.margin = margin
+        s.captionDepth = captionDepth
+        s.gap = gap
+        s.holePunch = holePunch
+        s.rotateVerticals = rotateVerticals
+        return s
+    }
+}
+
+/// One page: its pictures (paths, in cell order), how they are arranged, its captions.
+struct IBPage: Equatable {
+    var id = ibNewID()
+    var layout = IBLayout.one
+    var images: [String] = []
+    var fit = ""                         // "" as the binder's settings, "fit", "fill"
+    var overrideGlobal = false
+    var global = ""                      // this page's own global caption (when overrideGlobal)
+    var custom = ""
+    var customNewLine = true
+    var customAlign = IBAlign.center
+    var customStyle = IBStyle.regular
+
+    init(image: String) { images = [image] }
+    init() {}
+
+    func fills(_ s: IBSettings) -> Bool {
+        if fit == "fill" { return true }
+        if fit == "fit" { return false }
+        return images.count > 1 ? s.multiFill : s.singleFill
+    }
+
+    var json: [String: Any] {
+        return ["id": id, "layout": layout.rawValue, "images": images, "fit": fit, "override": overrideGlobal, "global": global,
+                "custom": custom, "customNewLine": customNewLine, "customAlign": customAlign.rawValue, "customStyle": customStyle.rawValue]
+    }
+
+    init?(json j: [String: Any]) {
+        guard let imgs = j["images"] as? [String], !imgs.isEmpty, imgs.count <= 4 else { return nil }
+        if let i = j["id"] as? String, !i.isEmpty { id = i }
+        images = imgs
+        let l = (j["layout"] as? String).flatMap(IBLayout.init(rawValue:)) ?? IBLayout.defaultFor(count: imgs.count)
+        layout = l.count == imgs.count ? l : IBLayout.defaultFor(count: imgs.count)
+        let f = j["fit"] as? String ?? ""
+        fit = f == "fit" || f == "fill" ? f : ""
+        overrideGlobal = ibBool(j["override"], false)
+        global = j["global"] as? String ?? ""
+        custom = j["custom"] as? String ?? ""
+        customNewLine = ibBool(j["customNewLine"], true)
+        customAlign = (j["customAlign"] as? String).flatMap(IBAlign.init(rawValue:)) ?? .center
+        customStyle = (j["customStyle"] as? String).flatMap(IBStyle.init(rawValue:)) ?? .regular
+    }
+}
+
+enum IBList { case main, outs }
+
+/// What is dragged inside InstaBinder.
+enum IBPayload: Equatable {
+    case pages([String])                 // page ids, in order
+    case image(page: String, index: Int) // one picture of a multi-picture page
+}
+
+/// The pages and Outs of a binder: every change to them, as plain operations (self-tested).
+struct IBState: Equatable {
+    var pages: [IBPage] = []
+    var outs: [IBPage] = []
+
+    func list(_ l: IBList) -> [IBPage] { return l == .main ? pages : outs }
+
+    func find(_ id: String) -> (list: IBList, index: Int)? {
+        if let i = pages.firstIndex(where: { $0.id == id }) { return (.main, i) }
+        if let i = outs.firstIndex(where: { $0.id == id }) { return (.outs, i) }
+        return nil
+    }
+
+    func page(_ id: String) -> IBPage? {
+        guard let f = find(id) else { return nil }
+        return list(f.list)[f.index]
+    }
+
+    private mutating func set(_ l: IBList, _ a: [IBPage]) { if l == .main { pages = a } else { outs = a } }
+
+    mutating func update(_ id: String, _ f: (inout IBPage) -> Void) {
+        guard let w = find(id) else { return }
+        var a = list(w.list)
+        f(&a[w.index])
+        set(w.list, a)
+    }
+
+    /// Every picture in the binder (pages and Outs).
+    var allImages: Set<String> { return Set(pages.flatMap { $0.images } + outs.flatMap { $0.images }) }
+
+    /// New pages (one picture each) inserted at `index` of `l`.
+    mutating func insert(_ new: [IBPage], into l: IBList, at index: Int) {
+        var a = list(l)
+        a.insert(contentsOf: new, at: min(max(index, 0), a.count))
+        set(l, a)
+    }
+
+    /// Pages moved to `index` of `l` (from either list), keeping their order; `index` counts in `l` as it is
+    /// before the move.
+    mutating func move(_ ids: [String], to l: IBList, at index: Int) {
+        let want = Set(ids)
+        let moving = pages.filter { want.contains($0.id) } + outs.filter { want.contains($0.id) }
+        if moving.isEmpty { return }
+        let before = list(l).prefix(min(max(index, 0), list(l).count)).filter { want.contains($0.id) }.count
+        pages.removeAll { want.contains($0.id) }
+        outs.removeAll { want.contains($0.id) }
+        insert(moving, into: l, at: index - before)
+    }
+
+    /// One picture taken out of a multi-picture page (which lays itself out again); its new page.
+    mutating func takeOut(page id: String, index: Int) -> IBPage? {
+        guard let p = page(id), p.images.count >= 2, index >= 0, index < p.images.count else { return nil }
+        let img = p.images[index]
+        update(id) { q in
+            let r = IBDrop.removing(q.layout, q.images, at: index)
+            q.layout = r.layout
+            q.images = r.items
+        }
+        return IBPage(image: img)
+    }
+
+    /// A picture of a multi-picture page moved out to its own page at `index` of `l`.
+    mutating func moveImage(page id: String, index: Int, to l: IBList, at at: Int) {
+        guard let new = takeOut(page: id, index: index) else { return }
+        insert([new], into: l, at: at)
+    }
+
+    /// Each picture of a page becomes its own page, in place (the first keeps the page's captions).
+    mutating func breakUp(_ id: String) {
+        guard let w = find(id) else { return }
+        var a = list(w.list)
+        let p = a[w.index]
+        guard p.images.count > 1 else { return }
+        var singles: [IBPage] = []
+        for (i, img) in p.images.enumerated() {
+            var s = IBPage(image: img)
+            if i == 0 { s.id = p.id; s.custom = p.custom; s.customNewLine = p.customNewLine; s.customAlign = p.customAlign
+                s.customStyle = p.customStyle; s.overrideGlobal = p.overrideGlobal; s.global = p.global }
+            singles.append(s)
+        }
+        a.replaceSubrange(w.index...w.index, with: singles)
+        set(w.list, a)
+    }
+
+    /// Can `payload` be dropped on a zone of page `target`? (One picture: a one-picture page, or a picture
+    /// of a multi-picture page; never onto itself.)
+    func canDropOnPage(_ payload: IBPayload, target: String) -> Bool {
+        guard let t = page(target), t.images.count >= 1, t.images.count <= 4 else { return false }
+        switch payload {
+        case .pages(let ids):
+            guard ids.count == 1, ids[0] != target, let p = page(ids[0]) else { return false }
+            return p.images.count == 1
+        case .image(page: let pid, index: _):
+            return pid != target && page(pid) != nil
+        }
+    }
+
+    /// A picture dropped on page `target`'s zone. The page that gave it up goes (a page) or lays itself out
+    /// again (a picture of a multi-picture page); a 4-up's replaced picture becomes its own page right after.
+    /// Returns the index of the new picture on the page, or nil when nothing changed.
+    @discardableResult
+    mutating func drop(_ payload: IBPayload, onto target: String, zone: IBZone) -> Int? {
+        guard canDropOnPage(payload, target: target) else { return nil }
+        var incoming = ""
+        var carried: IBPage? = nil
+        switch payload {
+        case .pages(let ids):
+            guard let p = page(ids[0]) else { return nil }
+            incoming = p.images[0]
+            carried = p
+            pages.removeAll { $0.id == p.id }
+            outs.removeAll { $0.id == p.id }
+        case .image(page: let pid, index: let idx):
+            guard let p = page(pid), idx >= 0, idx < p.images.count else { return nil }
+            incoming = p.images[idx]
+            update(pid) { q in
+                let r = IBDrop.removing(q.layout, q.images, at: idx)
+                q.layout = r.layout
+                q.images = r.items
+            }
+        }
+        guard let w = find(target) else { return nil }
+        var a = list(w.list)
+        var t = a[w.index]
+        let r = IBDrop.apply(t.layout, t.images, zone, incoming)
+        t.layout = r.layout
+        t.images = r.items
+        if t.custom.isEmpty, let c = carried, !c.custom.isEmpty {
+            t.custom = c.custom; t.customNewLine = c.customNewLine; t.customAlign = c.customAlign; t.customStyle = c.customStyle
+        }
+        a[w.index] = t
+        if let spill = r.spill { a.insert(IBPage(image: spill), at: w.index + 1) }
+        set(w.list, a)
+        return r.newIndex
+    }
+}
+
+/// A binder as the working file holds it.
+struct IBBinderFile {
+    static let format = 1
+    var name = ""
+    var settings = IBSettings()
+    var state = IBState()
+    var aspects: [String: CGFloat] = [:]
+
+    func data() -> Data? {
+        var asp: [String: Any] = [:]
+        for (k, v) in aspects { asp[k] = Double(v) }
+        let j: [String: Any] = ["instabinder": IBBinderFile.format, "name": name, "settings": settings.json,
+                                "pages": state.pages.map { $0.json }, "outs": state.outs.map { $0.json }, "aspects": asp]
+        return try? JSONSerialization.data(withJSONObject: j, options: [.prettyPrinted, .sortedKeys])
+    }
+
+    /// nil: not a working file this InstaBinder reads (another program's, or a newer format).
+    static func read(_ d: Data) -> IBBinderFile? {
+        guard let j = (try? JSONSerialization.jsonObject(with: d, options: [])) as? [String: Any],
+            let v = (j["instabinder"] as? NSNumber)?.intValue, v >= 1, v <= format else { return nil }
+        var f = IBBinderFile()
+        f.name = j["name"] as? String ?? ""
+        f.settings = IBSettings(json: j["settings"] as? [String: Any] ?? [:])
+        f.state.pages = (j["pages"] as? [[String: Any]] ?? []).compactMap { IBPage(json: $0) }
+        f.state.outs = (j["outs"] as? [[String: Any]] ?? []).compactMap { IBPage(json: $0) }
+        for (k, v) in j["aspects"] as? [String: Any] ?? [:] { if let n = ibNumber(v), n > 0 { f.aspects[k] = n } }
+        return f
+    }
+}
+
+// MARK: - Captions (the text; the grid draws it with the binder's fonts)
+
+enum IBCaptions {
+    /// InstaBinder's own variables, worked out for a page: {filename} {filenamebase} {shot} {jobname} {page}
+    /// {pages}. A page with several pictures: the name is the part their names share, without the shots.
+    /// Everything else ({headline}, {datesort}...) is left for PhotoLab (host.template.render).
+    static func own(_ template: String, page: IBPage, number: Int, total: Int) -> String {
+        if !template.contains("{") { return template }
+        let names = page.images.map { IBNames.base($0) }
+        let multi = names.count > 1
+        let common = multi ? IBNames.commonName(names) : ""
+        let first = names.first ?? ""
+        let values: [(String, String)] = [
+            ("{filename}", multi ? common : first),
+            ("{filenamebase}", multi ? common : (first as NSString).deletingPathExtension),
+            ("{shot}", multi ? "" : IBNames.shot(first)),
+            ("{jobname}", multi ? common : IBNames.jobName(first)),
+            ("{pages}", String(total)),
+            ("{page}", String(number)),
+        ]
+        var t = template
+        for (k, v) in values { t = t.replacingOccurrences(of: k, with: v, options: [.caseInsensitive]) }
+        return t
+    }
+
+    /// The template a page uses for its global caption.
+    static func globalTemplate(_ page: IBPage, _ s: IBSettings) -> String {
+        return page.overrideGlobal ? page.global : s.globalCaption
+    }
+
+    static func hasToken(_ s: String) -> Bool { return s.contains("{") && s.contains("}") }
+}

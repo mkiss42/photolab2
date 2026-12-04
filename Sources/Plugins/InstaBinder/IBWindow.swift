@@ -1,0 +1,1108 @@
+// IBWindow.swift - InstaBinder's window (docs/INSTABINDER.md section 2): binders as tabs; the page grid on
+// the left; the tools on the right with Outs under them. Every change can be undone; each binder saves
+// itself (its .instabinder working file, through PhotoLab) a moment after every change.
+
+import AppKit
+
+final class IBFlippedView: NSView {
+    override var isFlipped: Bool { return true }
+}
+
+/// One open binder.
+final class IBDoc {
+    let id = ibNewID()
+    var name = ""
+    var settings: IBSettings
+    var state = IBState()
+    var savePath: String?
+    let undo = UndoManager()
+    var dirty = false
+    var saving = false
+    var saveAgain = false
+    var saveTimer: Timer?
+    var lastError = ""
+
+    init(settings: IBSettings) { self.settings = settings }
+
+    var title: String {
+        if !name.isEmpty { return name }
+        return state.pages.isEmpty && state.outs.isEmpty ? "New Binder" : "Untitled Binder"
+    }
+
+    /// The folder the working file goes to before an export location is set: the first page's picture's.
+    var homeFolder: String? {
+        guard let img = (state.pages.first ?? state.outs.first)?.images.first else { return nil }
+        return IBNames.folder(img)
+    }
+
+    var defaultName: String {
+        let all = state.pages.flatMap { $0.images } + state.outs.flatMap { $0.images }
+        guard let first = all.first else { return "Binder" }
+        let c = IBNames.commonName(all.prefix(200).map { IBNames.base($0) })
+        return IBNames.safeFileName(c.isEmpty ? IBNames.jobName(IBNames.base(first)) : c)
+    }
+}
+
+final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextViewDelegate, NSMenuDelegate {
+    static let shared = IBWindowController()
+
+    private var window: NSWindow!
+    private var docs: [IBDoc] = []
+    private var current = 0
+    private var doc: IBDoc { return docs[current] }
+
+    private let mainGrid = IBGridView(list: .main)
+    private let outsGrid = IBGridView(list: .outs)
+    private weak var activeGrid: IBGridView?
+    private let tabs = NSSegmentedControl(labels: ["New Binder"], trackingMode: .selectOne, target: nil, action: nil)
+    private let statusLabel = NSTextField(labelWithString: "")
+    private let indesignLabel = NSTextField(labelWithString: "Looking for InDesign\u{2026}")
+    private let thumbSlider = NSSlider(value: 320, minValue: 160, maxValue: 640, target: nil, action: nil)
+    private let outsSlider = NSSlider(value: 160, minValue: 80, maxValue: 320, target: nil, action: nil)
+
+    // Tools
+    private var globalText: NSTextView!
+    private var overrideText: NSTextView!
+    private var customText: NSTextView!
+    private weak var lastText: NSTextView?
+    private let variables = NSPopUpButton(frame: .zero, pullsDown: true)
+    private let fontPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let sizeField = NSTextField(string: "12")
+    private let stylePopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let pageLabel = NSTextField(labelWithString: "No page selected")
+    private let overrideCheck = NSButton(checkboxWithTitle: "Override global caption", target: nil, action: nil)
+    private let newLineCheck = NSButton(checkboxWithTitle: "On new line", target: nil, action: nil)
+    private let alignPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let customStylePopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let fitPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let gapField = NSTextField(string: "")
+    private let marginField = NSTextField(string: "")
+    private let captionField = NSTextField(string: "")
+    private let holeCheck = NSButton(checkboxWithTitle: "Leave space for hole punch (1/2 in, top edge)", target: nil, action: nil)
+    private let rotateCheck = NSButton(checkboxWithTitle: "Rotate verticals (turned, caption along the left edge)", target: nil, action: nil)
+    private let singleFitPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let multiFitPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let presets = NSPopUpButton(frame: .zero, pullsDown: true)
+
+    private var renderCache: [String: String] = [:]
+    private var renderPending: [String: (path: String, text: String, seq: Int)] = [:]
+    private var renderScheduled = false
+    private var editRegistered = false
+    private var redrawScheduled = false
+    private var fontsReady = false
+    private let saveQueue = DispatchQueue(label: "instabinder.save")
+
+    var binderID: String { return doc.id }
+    var settings: IBSettings { return doc.settings }
+
+    // MARK: Showing
+
+    func show() {
+        if window == nil { build() }
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    private func build() {
+        IBStore.shared.load()
+        docs = [IBDoc(settings: IBStore.shared.defaults)]
+        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1360, height: 880), styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                         backing: .buffered, defer: false)
+        w.title = "InstaBinder"
+        w.minSize = NSSize(width: 900, height: 560)
+        w.isReleasedWhenClosed = false
+        w.delegate = self
+        window = w
+        let content = w.contentView!
+        let W = content.bounds.width, H = content.bounds.height
+
+        // Top bar: binders as tabs
+        let top = NSView(frame: NSRect(x: 0, y: H - 40, width: W, height: 40))
+        top.autoresizingMask = [.width, .minYMargin]
+        tabs.target = self
+        tabs.action = #selector(tabChosen(_:))
+        tabs.frame = NSRect(x: 12, y: 8, width: W - 420, height: 24)
+        tabs.autoresizingMask = [.width]
+        top.addSubview(tabs)
+        var x = W - 400
+        for (t, a) in [("New Binder", #selector(newBinder(_:))), ("Open Binder\u{2026}", #selector(openBinder(_:))), ("Close Binder", #selector(closeBinder(_:)))] {
+            let b = NSButton(title: t, target: self, action: a)
+            b.bezelStyle = .rounded
+            b.frame = NSRect(x: x, y: 4, width: 128, height: 32)
+            b.autoresizingMask = [.minXMargin]
+            top.addSubview(b)
+            x += 130
+        }
+        content.addSubview(top)
+
+        // Status bar
+        let status = NSView(frame: NSRect(x: 0, y: 0, width: W, height: 30))
+        status.autoresizingMask = [.width, .maxYMargin]
+        statusLabel.frame = NSRect(x: 12, y: 7, width: 520, height: 16)
+        statusLabel.autoresizingMask = [.width]
+        statusLabel.lineBreakMode = .byTruncatingTail
+        indesignLabel.frame = NSRect(x: W - 620, y: 7, width: 380, height: 16)
+        indesignLabel.autoresizingMask = [.minXMargin]
+        indesignLabel.alignment = .right
+        indesignLabel.textColor = .secondaryLabelColor
+        indesignLabel.lineBreakMode = .byTruncatingTail
+        let pagesSize = NSTextField(labelWithString: "Page size")
+        pagesSize.frame = NSRect(x: W - 225, y: 7, width: 70, height: 16)
+        pagesSize.autoresizingMask = [.minXMargin]
+        pagesSize.textColor = .secondaryLabelColor
+        thumbSlider.frame = NSRect(x: W - 150, y: 5, width: 136, height: 20)
+        thumbSlider.autoresizingMask = [.minXMargin]
+        thumbSlider.target = self
+        thumbSlider.action = #selector(thumbChanged(_:))
+        thumbSlider.doubleValue = Double(IBStore.shared.thumb)
+        for v in [statusLabel, indesignLabel, pagesSize, thumbSlider] as [NSView] { status.addSubview(v) }
+        content.addSubview(status)
+
+        // The page grid | tools over Outs
+        let split = NSSplitView(frame: NSRect(x: 0, y: 30, width: W, height: H - 70))
+        split.isVertical = true
+        split.dividerStyle = .thin
+        split.autoresizingMask = [.width, .height]
+        let mainScroll = scroll(for: mainGrid)
+        mainGrid.cellWidth = IBStore.shared.thumb
+        mainGrid.placeholder = "Drop pictures or folders here (from PhotoLab or the Finder), or an .instabinder file to open it"
+        let right = NSSplitView(frame: NSRect(x: 0, y: 0, width: 380, height: H - 70))
+        right.isVertical = false
+        right.dividerStyle = .thin
+        let toolsScroll = buildTools()
+        let outsBox = NSView(frame: NSRect(x: 0, y: 0, width: 380, height: 280))
+        let outsTitle = NSTextField(labelWithString: "Outs \u{2014} not part of the binder, never exported")
+        outsTitle.font = NSFont.boldSystemFont(ofSize: 12)
+        outsTitle.frame = NSRect(x: 10, y: 280 - 24, width: 250, height: 18)
+        outsTitle.autoresizingMask = [.minYMargin, .width]
+        outsSlider.frame = NSRect(x: 380 - 110, y: 280 - 24, width: 100, height: 18)
+        outsSlider.autoresizingMask = [.minYMargin, .minXMargin]
+        outsSlider.target = self
+        outsSlider.action = #selector(outsThumbChanged(_:))
+        outsSlider.doubleValue = Double(IBStore.shared.outsThumb)
+        let outsScroll = scroll(for: outsGrid)
+        outsScroll.frame = NSRect(x: 0, y: 0, width: 380, height: 280 - 30)
+        outsScroll.autoresizingMask = [.width, .height]
+        outsGrid.cellWidth = IBStore.shared.outsThumb
+        outsGrid.placeholder = "Drag pages here to leave them out"
+        outsBox.addSubview(outsTitle)
+        outsBox.addSubview(outsSlider)
+        outsBox.addSubview(outsScroll)
+        right.addSubview(toolsScroll)
+        right.addSubview(outsBox)
+        split.addSubview(mainScroll)
+        split.addSubview(right)
+        split.setHoldingPriority(NSLayoutConstraint.Priority(rawValue: 250), forSubviewAt: 0)
+        split.setHoldingPriority(NSLayoutConstraint.Priority(rawValue: 260), forSubviewAt: 1)
+        right.setHoldingPriority(NSLayoutConstraint.Priority(rawValue: 250), forSubviewAt: 0)
+        right.setHoldingPriority(NSLayoutConstraint.Priority(rawValue: 260), forSubviewAt: 1)
+        content.addSubview(split)
+        split.adjustSubviews()
+        split.setPosition(W - 390, ofDividerAt: 0)
+        right.adjustSubviews()
+        right.setPosition((H - 70) * 0.64, ofDividerAt: 0)
+
+        mainGrid.host = self
+        outsGrid.host = self
+        activeGrid = mainGrid
+        w.setFrameAutosaveName("InstaBinderWindow")
+        if !w.setFrameUsingName("InstaBinderWindow") { w.center() }
+
+        IBPictures.shared.onLoaded = { [weak self] _ in self?.scheduleRedraw() }
+        NotificationCenter.default.addObserver(self, selector: #selector(willTerminate(_:)), name: NSApplication.willTerminateNotification, object: nil)
+        refreshAll()
+        startBackgroundWork()
+    }
+
+    private func scroll(for grid: IBGridView) -> NSScrollView {
+        let sv = NSScrollView(frame: NSRect(x: 0, y: 0, width: 600, height: 600))
+        sv.hasVerticalScroller = true
+        sv.autohidesScrollers = true
+        sv.drawsBackground = true
+        sv.backgroundColor = PluginKit.shared.color("background", NSColor(white: 0.18, alpha: 1))
+        sv.documentView = grid
+        grid.frame = NSRect(x: 0, y: 0, width: sv.contentSize.width, height: sv.contentSize.height)
+        return sv
+    }
+
+    /// Fonts, the Variables menu and InDesign: looked up once, off the main thread.
+    private func startBackgroundWork() {
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            IBFonts.registerAdobeFonts()
+            DispatchQueue.main.async {
+                IBFonts.forget()
+                self?.fontsReady = true
+                self?.fillFonts()
+                self?.scheduleRedraw()
+            }
+            let copies = IBInDesign.installed()
+            let text = IBInDesign.summary(copies)
+            DispatchQueue.main.async {
+                self?.indesignLabel.stringValue = text
+                self?.indesignLabel.textColor = copies.isEmpty ? NSColor.systemOrange : .secondaryLabelColor
+            }
+            let groups = PluginKit.shared.callAndWait("host.template.menu", [:], timeout: 10).result?["groups"] as? [[String: Any]] ?? []
+            DispatchQueue.main.async { self?.fillVariables(groups) }
+        }
+    }
+
+    // MARK: The tools pane
+
+    private func label(_ s: String, bold: Bool = false) -> NSTextField {
+        let l = NSTextField(labelWithString: s)
+        l.font = bold ? NSFont.boldSystemFont(ofSize: 12) : NSFont.systemFont(ofSize: 11)
+        if !bold { l.textColor = .secondaryLabelColor }
+        return l
+    }
+
+    private func textBox(_ height: CGFloat) -> (NSScrollView, NSTextView) {
+        let sv = NSScrollView(frame: NSRect(x: 0, y: 0, width: 320, height: height))
+        sv.hasVerticalScroller = true
+        sv.borderType = .bezelBorder
+        let tv = NSTextView(frame: NSRect(x: 0, y: 0, width: 320, height: height))
+        tv.minSize = NSSize(width: 0, height: height)
+        tv.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        tv.isVerticallyResizable = true
+        tv.isHorizontallyResizable = false
+        tv.autoresizingMask = [.width]
+        tv.textContainer?.containerSize = NSSize(width: 320, height: CGFloat.greatestFiniteMagnitude)
+        tv.textContainer?.widthTracksTextView = true
+        tv.isRichText = false
+        tv.importsGraphics = false
+        tv.allowsUndo = false
+        tv.isAutomaticQuoteSubstitutionEnabled = false
+        tv.isAutomaticDashSubstitutionEnabled = false
+        tv.isAutomaticTextReplacementEnabled = false
+        tv.font = NSFont.systemFont(ofSize: 12)
+        tv.delegate = self
+        sv.documentView = tv
+        sv.translatesAutoresizingMaskIntoConstraints = false
+        sv.heightAnchor.constraint(equalToConstant: height).isActive = true
+        return (sv, tv)
+    }
+
+    private func row(_ views: [NSView], spacing: CGFloat = 8) -> NSStackView {
+        let r = NSStackView(views: views)
+        r.orientation = .horizontal
+        r.alignment = .centerY
+        r.spacing = spacing
+        return r
+    }
+
+    private func inchField(_ f: NSTextField) -> NSTextField {
+        f.target = self
+        f.action = #selector(layoutFieldChanged(_:))
+        f.alignment = .right
+        f.translatesAutoresizingMaskIntoConstraints = false
+        f.widthAnchor.constraint(equalToConstant: 64).isActive = true
+        f.cell?.sendsActionOnEndEditing = true
+        return f
+    }
+
+    private func buildTools() -> NSScrollView {
+        let sv = NSScrollView(frame: NSRect(x: 0, y: 0, width: 380, height: 500))
+        sv.hasVerticalScroller = true
+        sv.autohidesScrollers = true
+        sv.drawsBackground = false
+        let docView = IBFlippedView(frame: NSRect(x: 0, y: 0, width: 380, height: 900))
+        docView.translatesAutoresizingMaskIntoConstraints = false
+        sv.documentView = docView
+        let clip = sv.contentView
+        NSLayoutConstraint.activate([
+            docView.leadingAnchor.constraint(equalTo: clip.leadingAnchor),
+            docView.trailingAnchor.constraint(equalTo: clip.trailingAnchor),
+            docView.topAnchor.constraint(equalTo: clip.topAnchor),
+        ])
+
+        let (gsv, gtv) = textBox(64)
+        globalText = gtv
+        let (osv, otv) = textBox(44)
+        overrideText = otv
+        let (csv, ctv) = textBox(44)
+        customText = ctv
+
+        variables.addItem(withTitle: "Variables")
+        variables.toolTip = "Puts a variable where the cursor is in the caption being edited. {filename} on a page with several pictures is the part their names share, without the shots."
+        fillVariables([])
+        fontPopup.target = self; fontPopup.action = #selector(fontChanged(_:))
+        fillFonts()
+        sizeField.target = self; sizeField.action = #selector(fontChanged(_:))
+        sizeField.cell?.sendsActionOnEndEditing = true
+        sizeField.translatesAutoresizingMaskIntoConstraints = false
+        sizeField.widthAnchor.constraint(equalToConstant: 44).isActive = true
+        stylePopup.addItems(withTitles: IBStyle.all.map { $0.title })
+        stylePopup.target = self; stylePopup.action = #selector(fontChanged(_:))
+        fontPopup.translatesAutoresizingMaskIntoConstraints = false
+        fontPopup.widthAnchor.constraint(equalToConstant: 160).isActive = true
+
+        overrideCheck.target = self; overrideCheck.action = #selector(pageControlChanged(_:))
+        newLineCheck.target = self; newLineCheck.action = #selector(pageControlChanged(_:))
+        alignPopup.addItems(withTitles: IBAlign.all.map { $0.title })
+        alignPopup.target = self; alignPopup.action = #selector(pageControlChanged(_:))
+        customStylePopup.addItems(withTitles: IBStyle.all.map { $0.title })
+        customStylePopup.target = self; customStylePopup.action = #selector(pageControlChanged(_:))
+        fitPopup.addItems(withTitles: ["As the binder is set", "Fit (whole picture)", "Fill (cropped to the frame)"])
+        fitPopup.target = self; fitPopup.action = #selector(pageControlChanged(_:))
+
+        holeCheck.target = self; holeCheck.action = #selector(layoutFieldChanged(_:))
+        rotateCheck.target = self; rotateCheck.action = #selector(layoutFieldChanged(_:))
+        singleFitPopup.addItems(withTitles: ["Fit", "Fill"])
+        singleFitPopup.target = self; singleFitPopup.action = #selector(layoutFieldChanged(_:))
+        multiFitPopup.addItems(withTitles: ["Fill", "Fit"])
+        multiFitPopup.target = self; multiFitPopup.action = #selector(layoutFieldChanged(_:))
+        presets.addItem(withTitle: "Presets")
+        presets.menu?.delegate = self
+
+        pageLabel.font = NSFont.systemFont(ofSize: 11)
+        pageLabel.textColor = .secondaryLabelColor
+        let sep1 = NSBox(), sep2 = NSBox(), sep3 = NSBox()
+        for s in [sep1, sep2, sep3] { s.boxType = .separator }
+
+        let stack = NSStackView(views: [
+            row([label("Global Caption", bold: true), variables]),
+            gsv,
+            row([fontPopup, sizeField, label("pt"), stylePopup], spacing: 6),
+            sep1,
+            row([label("Page", bold: true), pageLabel]),
+            overrideCheck,
+            osv,
+            row([label("Custom Caption", bold: true), newLineCheck]),
+            row([alignPopup, customStylePopup], spacing: 6),
+            csv,
+            row([label("Pictures"), fitPopup]),
+            sep2,
+            label("Spacing and Margins (inches)", bold: true),
+            row([label("Gap"), inchField(gapField), label("Margins"), inchField(marginField)], spacing: 6),
+            row([label("Caption space"), inchField(captionField)], spacing: 6),
+            holeCheck,
+            rotateCheck,
+            row([label("Single pictures"), singleFitPopup, label("Several"), multiFitPopup], spacing: 6),
+            sep3,
+            row([presets, label("Settings of this binder: save, recall, use for new binders")]),
+            label("Crop tool, custom layouts and export come in the next releases."),
+        ])
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 8
+        stack.edgeInsets = NSEdgeInsets(top: 12, left: 12, bottom: 16, right: 12)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        docView.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: docView.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: docView.trailingAnchor),
+            stack.topAnchor.constraint(equalTo: docView.topAnchor),
+            stack.bottomAnchor.constraint(equalTo: docView.bottomAnchor),
+        ])
+        for v in [gsv, osv, csv, sep1, sep2, sep3] as [NSView] {
+            v.translatesAutoresizingMaskIntoConstraints = false
+            v.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -24).isActive = true
+        }
+        return sv
+    }
+
+    private func fillFonts() {
+        let want = doc.settings.fontFamily
+        fontPopup.removeAllItems()
+        var fams = fontsReady ? IBFonts.families : []
+        if !fams.contains(want) { fams.insert(want, at: 0) }
+        fontPopup.addItems(withTitles: fams)
+        fontPopup.selectItem(withTitle: want)
+        fontPopup.toolTip = IBFonts.has(want) ? nil : "\(want) is not on this Mac: the grid draws Times instead. InDesign uses \(want) if it has it."
+    }
+
+    private func fillVariables(_ groups: [[String: Any]]) {
+        guard let menu = variables.menu else { return }
+        menu.removeAllItems()
+        menu.addItem(withTitle: "Variables", action: nil, keyEquivalent: "")
+        func add(_ group: String, _ items: [(String, String)]) {
+            let sub = NSMenu(title: group)
+            for (t, v) in items {
+                let it = NSMenuItem(title: "\(t)   \(v)", action: #selector(insertVariable(_:)), keyEquivalent: "")
+                it.target = self
+                it.representedObject = v
+                sub.addItem(it)
+            }
+            let gi = NSMenuItem(title: group, action: nil, keyEquivalent: "")
+            gi.submenu = sub
+            menu.addItem(gi)
+        }
+        add("InstaBinder", [("File name (pages with several pictures: their shared part)", "{filename}"), ("Shot", "{shot}"),
+                            ("Job name (the name without the shot)", "{jobname}"), ("Page number", "{page}"), ("Pages", "{pages}")])
+        for g in groups {
+            guard let title = g["group"] as? String else { continue }
+            let items = (g["items"] as? [[String]] ?? []).compactMap { $0.count == 2 ? ($0[0], $0[1]) : nil }
+            add(title, items)
+        }
+    }
+
+    @objc private func insertVariable(_ sender: NSMenuItem) {
+        guard let v = sender.representedObject as? String else { return }
+        let tv = lastText ?? globalText!
+        if !tv.isEditable { NSSound.beep(); return }
+        window.makeFirstResponder(tv)
+        tv.insertText(v, replacementRange: tv.selectedRange())
+    }
+
+    // MARK: Refreshing
+
+    private func refreshAll() {
+        refreshTabs()
+        mainGrid.reload()
+        outsGrid.reload()
+        refreshTools()
+        refreshStatus()
+        IBPreview.shared.redraw()
+    }
+
+    private func refreshTabs() {
+        tabs.segmentCount = docs.count
+        for (i, d) in docs.enumerated() {
+            tabs.setLabel(d.title, forSegment: i)
+            tabs.setWidth(0, forSegment: i)
+        }
+        tabs.selectedSegment = current
+        window.title = "InstaBinder \u{2014} " + doc.title
+    }
+
+    private func refreshStatus() {
+        let d = doc
+        var t = "\(d.state.pages.count) page\(d.state.pages.count == 1 ? "" : "s"), \(d.state.outs.count) in Outs"
+        if !d.lastError.isEmpty { t += " \u{2014} " + d.lastError }
+        else if let p = d.savePath { t += " \u{2014} " + (d.dirty || d.saving ? "saving\u{2026}" : "saved as " + IBNames.base(p)) }
+        else if !d.state.pages.isEmpty || !d.state.outs.isEmpty { t += " \u{2014} saved next to its pictures in a moment" }
+        statusLabel.stringValue = t
+        statusLabel.textColor = d.lastError.isEmpty ? .labelColor : .systemRed
+    }
+
+    private func set(_ tv: NSTextView, _ s: String) { if tv.string != s { tv.string = s } }
+
+    private func refreshTools() {
+        let s = doc.settings
+        set(globalText, s.globalCaption)
+        if fontPopup.titleOfSelectedItem != s.fontFamily {
+            if fontPopup.item(withTitle: s.fontFamily) == nil { fillFonts() } else { fontPopup.selectItem(withTitle: s.fontFamily) }
+        }
+        sizeField.stringValue = format(s.fontSize)
+        stylePopup.selectItem(at: IBStyle.all.firstIndex(of: s.fontStyle) ?? 0)
+        gapField.stringValue = inches(s.gap)
+        marginField.stringValue = inches(s.margin)
+        captionField.stringValue = inches(s.captionDepth)
+        holeCheck.state = s.holePunch ? .on : .off
+        rotateCheck.state = s.rotateVerticals ? .on : .off
+        singleFitPopup.selectItem(at: s.singleFill ? 1 : 0)
+        multiFitPopup.selectItem(at: s.multiFill ? 0 : 1)
+        refreshPageTools()
+    }
+
+    private var selectedPages: [IBPage] {
+        guard let g = activeGrid else { return [] }
+        let sel = g.selection
+        return g.pages.filter { sel.contains($0.id) }
+    }
+
+    private func refreshPageTools() {
+        let sel = selectedPages
+        let on = !sel.isEmpty
+        for c in [overrideCheck, newLineCheck, alignPopup, customStylePopup, fitPopup] as [NSControl] { c.isEnabled = on }
+        customText.isEditable = on
+        guard let p = sel.first else {
+            pageLabel.stringValue = "No page selected"
+            set(overrideText, ""); set(customText, "")
+            overrideText.isEditable = false
+            return
+        }
+        pageLabel.stringValue = sel.count == 1 ? (p.images.count == 1 ? IBNames.base(p.images[0]) : "\(p.images.count) pictures") : "\(sel.count) pages (changes apply to all)"
+        overrideCheck.state = p.overrideGlobal ? .on : .off
+        overrideText.isEditable = p.overrideGlobal
+        set(overrideText, p.overrideGlobal ? p.global : IBCaptions.own(doc.settings.globalCaption, page: p, number: pageNumber(p), total: doc.state.pages.count))
+        newLineCheck.state = p.customNewLine ? .on : .off
+        alignPopup.selectItem(at: IBAlign.all.firstIndex(of: p.customAlign) ?? 0)
+        customStylePopup.selectItem(at: IBStyle.all.firstIndex(of: p.customStyle) ?? 0)
+        set(customText, p.custom)
+        fitPopup.selectItem(at: p.fit == "fit" ? 1 : (p.fit == "fill" ? 2 : 0))
+    }
+
+    private func format(_ v: CGFloat) -> String {
+        let r = (Double(v) * 100).rounded() / 100
+        return r == r.rounded() ? String(Int(r)) : String(r)
+    }
+
+    private func inches(_ pt: CGFloat) -> String {
+        let v = (Double(pt) / 72 * 1000).rounded() / 1000
+        return String(v)
+    }
+
+    private func pageNumber(_ p: IBPage) -> Int { return (doc.state.pages.firstIndex { $0.id == p.id } ?? -1) + 1 }
+
+    private func scheduleRedraw() {
+        if redrawScheduled { return }
+        redrawScheduled = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in
+            guard let s = self else { return }
+            s.redrawScheduled = false
+            s.mainGrid.needsDisplay = true
+            s.outsGrid.needsDisplay = true
+            IBPreview.shared.redraw()
+        }
+    }
+
+    // MARK: Changes and Undo
+
+    private typealias Snapshot = (state: IBState, settings: IBSettings)
+
+    private func registerUndo(_ d: IBDoc, _ before: Snapshot, _ name: String) {
+        d.undo.registerUndo(withTarget: self) { me in
+            let now: Snapshot = (d.state, d.settings)
+            d.state = before.state
+            d.settings = before.settings
+            me.registerUndo(d, now, name)
+            me.changed(d, tools: true)
+        }
+        d.undo.setActionName(name)
+    }
+
+    /// A change to the binder, undoable as one step.
+    private func change(_ name: String, tools: Bool = true, _ f: (IBDoc) -> Void) {
+        let d = doc
+        let before: Snapshot = (d.state, d.settings)
+        f(d)
+        if d.state == before.state && d.settings == before.settings { return }
+        registerUndo(d, before, name)
+        changed(d, tools: tools)
+    }
+
+    private func changed(_ d: IBDoc, tools: Bool) {
+        d.lastError = ""
+        if d === doc {
+            mainGrid.reload()
+            outsGrid.reload()
+            if tools { refreshTools() }
+            IBPreview.shared.redraw()
+        }
+        scheduleSave(d)
+        refreshTabs()
+        refreshStatus()
+    }
+
+    func windowWillReturnUndoManager(_ window: NSWindow) -> UndoManager? { return docs.isEmpty ? nil : doc.undo }
+
+    @objc func undo(_ sender: Any?) { if doc.undo.canUndo { doc.undo.undo() } }
+    @objc func redo(_ sender: Any?) { if doc.undo.canRedo { doc.undo.redo() } }
+
+    @objc func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(undo(_:)) { item.title = doc.undo.undoMenuItemTitle; return doc.undo.canUndo }
+        if item.action == #selector(redo(_:)) { item.title = doc.undo.redoMenuItemTitle; return doc.undo.canRedo }
+        return true
+    }
+
+    // MARK: Tools actions
+
+    @objc private func fontChanged(_ sender: Any?) {
+        let fam = fontPopup.titleOfSelectedItem ?? doc.settings.fontFamily
+        let size = CGFloat(Double(sizeField.stringValue.replacingOccurrences(of: ",", with: ".")) ?? Double(doc.settings.fontSize))
+        let style = IBStyle.all[max(0, stylePopup.indexOfSelectedItem)]
+        change("Change Caption Font") { d in
+            d.settings.fontFamily = fam
+            d.settings.fontSize = min(72, max(4, size))
+            d.settings.fontStyle = style
+        }
+    }
+
+    @objc private func layoutFieldChanged(_ sender: Any?) {
+        func pt(_ f: NSTextField, _ old: CGFloat) -> CGFloat {
+            guard let v = Double(f.stringValue.replacingOccurrences(of: ",", with: ".").replacingOccurrences(of: "\"", with: "")), v >= 0, v <= 2 else { return old }
+            return CGFloat(v * 72)
+        }
+        let s = doc.settings
+        let gap = pt(gapField, s.gap), margin = pt(marginField, s.margin), cap = pt(captionField, s.captionDepth)
+        change("Change Layout") { d in
+            d.settings.gap = gap
+            d.settings.margin = margin
+            d.settings.captionDepth = cap
+            d.settings.holePunch = holeCheck.state == .on
+            d.settings.rotateVerticals = rotateCheck.state == .on
+            d.settings.singleFill = singleFitPopup.indexOfSelectedItem == 1
+            d.settings.multiFill = multiFitPopup.indexOfSelectedItem == 0
+        }
+        refreshTools()
+    }
+
+    private func editSelected(_ name: String, tools: Bool = true, _ f: @escaping (inout IBPage) -> Void) {
+        let ids = selectedPages.map { $0.id }
+        if ids.isEmpty { return }
+        change(name, tools: tools) { d in for id in ids { d.state.update(id, f) } }
+    }
+
+    @objc private func pageControlChanged(_ sender: Any?) {
+        let ov = overrideCheck.state == .on, nl = newLineCheck.state == .on
+        let al = IBAlign.all[max(0, alignPopup.indexOfSelectedItem)], st = IBStyle.all[max(0, customStylePopup.indexOfSelectedItem)]
+        let fit = fitPopup.indexOfSelectedItem == 1 ? "fit" : (fitPopup.indexOfSelectedItem == 2 ? "fill" : "")
+        let global = doc.settings.globalCaption
+        let sel = selectedPages
+        let n = doc.state.pages.count
+        let numbers = Dictionary(uniqueKeysWithValues: sel.map { ($0.id, pageNumber($0)) })
+        change("Change Page") { d in
+            for p in sel {
+                d.state.update(p.id) { q in
+                    if ov && !q.overrideGlobal && q.global.isEmpty { q.global = IBCaptions.own(global, page: q, number: numbers[q.id] ?? 0, total: n) }
+                    q.overrideGlobal = ov
+                    q.customNewLine = nl
+                    q.customAlign = al
+                    q.customStyle = st
+                    q.fit = fit
+                }
+            }
+        }
+        refreshPageTools()
+    }
+
+    // NSTextViewDelegate: captions are applied as they are typed (one Undo step per editing).
+    func textDidBeginEditing(_ notification: Notification) {
+        editRegistered = false
+        if let tv = notification.object as? NSTextView { lastText = tv }
+    }
+
+    func textDidEndEditing(_ notification: Notification) { editRegistered = false }
+
+    func textDidChange(_ notification: Notification) {
+        guard let tv = notification.object as? NSTextView else { return }
+        lastText = tv
+        let d = doc
+        let before: Snapshot = (d.state, d.settings)
+        let text = tv.string
+        if tv === globalText {
+            d.settings.globalCaption = text
+        } else {
+            let ids = selectedPages.map { $0.id }
+            if ids.isEmpty { return }
+            for id in ids {
+                d.state.update(id) { p in
+                    if tv === self.customText { p.custom = text } else if p.overrideGlobal { p.global = text }
+                }
+            }
+        }
+        if d.state == before.state && d.settings == before.settings { return }
+        if !editRegistered { registerUndo(d, before, tv === globalText ? "Edit Global Caption" : "Edit Caption"); editRegistered = true }
+        changed(d, tools: false)
+    }
+
+    func textViewDidChangeSelection(_ notification: Notification) {
+        if let tv = notification.object as? NSTextView, tv === globalText || tv === overrideText || tv === customText { lastText = tv }
+    }
+
+    @objc private func thumbChanged(_ sender: NSSlider) {
+        IBStore.shared.thumb = CGFloat(sender.doubleValue)
+        mainGrid.cellWidth = IBStore.shared.thumb
+        IBStore.shared.saveSettings()
+    }
+
+    @objc private func outsThumbChanged(_ sender: NSSlider) {
+        IBStore.shared.outsThumb = CGFloat(sender.doubleValue)
+        outsGrid.cellWidth = IBStore.shared.outsThumb
+        IBStore.shared.saveSettings()
+    }
+
+    // MARK: Presets
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        guard menu === presets.menu else { return }
+        menu.removeAllItems()
+        menu.addItem(withTitle: "Presets", action: nil, keyEquivalent: "")
+        let store = IBStore.shared
+        for n in store.presetNames {
+            let it = NSMenuItem(title: n, action: #selector(applyPreset(_:)), keyEquivalent: "")
+            it.target = self
+            it.representedObject = n
+            menu.addItem(it)
+        }
+        if !store.presetNames.isEmpty { menu.addItem(NSMenuItem.separator()) }
+        let save = NSMenuItem(title: "Save These Settings as a Preset\u{2026}", action: #selector(savePreset(_:)), keyEquivalent: "")
+        save.target = self
+        menu.addItem(save)
+        let def = NSMenuItem(title: "Use These Settings for New Binders", action: #selector(useAsDefault(_:)), keyEquivalent: "")
+        def.target = self
+        menu.addItem(def)
+        if !store.presetNames.isEmpty {
+            let del = NSMenuItem(title: "Delete Preset", action: nil, keyEquivalent: "")
+            let sub = NSMenu(title: "Delete Preset")
+            for n in store.presetNames {
+                let it = NSMenuItem(title: n, action: #selector(deletePreset(_:)), keyEquivalent: "")
+                it.target = self
+                it.representedObject = n
+                sub.addItem(it)
+            }
+            del.submenu = sub
+            menu.addItem(del)
+        }
+    }
+
+    @objc private func applyPreset(_ sender: NSMenuItem) {
+        guard let n = sender.representedObject as? String, let p = IBStore.shared.presets[n] else { return }
+        change("Apply Preset \u{201C}\(n)\u{201D}") { d in d.settings = p }
+    }
+
+    @objc private func savePreset(_ sender: Any?) {
+        let a = PluginAlert()
+        a.messageText = "Save these settings as a preset"
+        a.informativeText = "Captions, font, spacing, margins and the other settings of this binder. A preset of the same name is replaced."
+        let f = NSTextField(frame: NSRect(x: 0, y: 0, width: 300, height: 24))
+        f.placeholderString = "Preset name"
+        a.accessoryView = f
+        a.addButton(withTitle: "Save")
+        a.addButton(withTitle: "Cancel")
+        a.window.initialFirstResponder = f
+        guard a.runModal().rawValue == 1000 else { return }
+        let name = f.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        if name.isEmpty { return }
+        IBStore.shared.presets[name] = doc.settings
+        IBStore.shared.savePresets()
+    }
+
+    @objc private func useAsDefault(_ sender: Any?) {
+        IBStore.shared.defaults = doc.settings
+        IBStore.shared.saveSettings()
+    }
+
+    @objc private func deletePreset(_ sender: NSMenuItem) {
+        guard let n = sender.representedObject as? String else { return }
+        IBStore.shared.presets.removeValue(forKey: n)
+        IBStore.shared.savePresets()
+    }
+
+    // MARK: Binders (tabs)
+
+    @objc private func tabChosen(_ sender: NSSegmentedControl) {
+        let i = sender.selectedSegment
+        guard i >= 0, i < docs.count, i != current else { return }
+        switchTo(i)
+    }
+
+    private func switchTo(_ i: Int) {
+        window.makeFirstResponder(nil)
+        current = i
+        mainGrid.select([])
+        outsGrid.select([])
+        activeGrid = mainGrid
+        IBPreview.shared.close()
+        refreshAll()
+    }
+
+    @objc private func newBinder(_ sender: Any?) {
+        docs.append(IBDoc(settings: IBStore.shared.defaults))
+        switchTo(docs.count - 1)
+    }
+
+    @objc private func openBinder(_ sender: Any?) {
+        let paths = PluginKit.shared.choose(["title": "Open Binder", "prompt": "Open", "message": "Choose InstaBinder working files (.instabinder)",
+                                             "files": true, "folders": false, "types": ["instabinder"], "multiple": true])
+        openFiles(paths)
+    }
+
+    @objc private func closeBinder(_ sender: Any?) {
+        let d = doc
+        if d.dirty { save(d) }
+        docs.remove(at: current)
+        if docs.isEmpty { docs.append(IBDoc(settings: IBStore.shared.defaults)) }
+        switchTo(min(current, docs.count - 1))
+    }
+
+    private func openFiles(_ paths: [String]) {
+        let wanted = paths.filter { $0.lowercased().hasSuffix(".instabinder") }
+        if wanted.isEmpty { return }
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            var opened: [(String, IBBinderFile?)] = []
+            for p in wanted { opened.append((p, FileManager.default.contents(atPath: p).flatMap { IBBinderFile.read($0) })) }
+            DispatchQueue.main.async {
+                guard let s = self else { return }
+                var last: Int? = nil
+                for (p, f) in opened {
+                    if let i = s.docs.firstIndex(where: { $0.savePath == p }) { last = i; continue }
+                    guard let file = f else {
+                        let a = PluginAlert()
+                        a.messageText = "\u{201C}\(IBNames.base(p))\u{201D} could not be opened"
+                        a.informativeText = "It is not an InstaBinder working file, or it was made by a newer InstaBinder. Nothing was changed."
+                        a.alertStyle = .warning
+                        a.runModal()
+                        continue
+                    }
+                    let d = IBDoc(settings: file.settings)
+                    d.name = file.name.isEmpty ? (IBNames.base(p) as NSString).deletingPathExtension : file.name
+                    d.state = file.state
+                    d.savePath = p
+                    IBPictures.shared.learn(file.aspects)
+                    // An empty new binder that was never touched gives its place to the opened one.
+                    if s.docs.count == 1, s.docs[0].savePath == nil, s.docs[0].state.pages.isEmpty, s.docs[0].state.outs.isEmpty {
+                        s.docs[0] = d
+                        last = 0
+                    } else {
+                        s.docs.append(d)
+                        last = s.docs.count - 1
+                    }
+                }
+                if let l = last { s.switchTo(l) }
+            }
+        }
+    }
+
+    // MARK: Saving (the working file, through PhotoLab)
+
+    private func scheduleSave(_ d: IBDoc) {
+        d.dirty = true
+        d.saveTimer?.invalidate()
+        d.saveTimer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: false) { [weak self, weak d] _ in
+            guard let s = self, let dd = d else { return }
+            s.save(dd)
+        }
+    }
+
+    private func save(_ d: IBDoc, wait: Bool = false) {
+        d.saveTimer?.invalidate()
+        guard d.dirty else { return }
+        if d.state.pages.isEmpty && d.state.outs.isEmpty && d.savePath == nil { d.dirty = false; return }
+        if d.saving { d.saveAgain = true; return }
+        var file = IBBinderFile()
+        if d.name.isEmpty { d.name = d.defaultName }
+        file.name = d.name
+        file.settings = d.settings
+        file.state = d.state
+        for img in d.state.allImages { if let a = IBPictures.shared.aspect(img) { file.aspects[img] = a } }
+        guard let data = file.data() else { return }
+        var params: [String: Any] = ["data": data.base64EncodedString()]
+        if let p = d.savePath { params["path"] = p }
+        else if let folder = d.homeFolder { params["folder"] = folder; params["name"] = IBNames.safeFileName(d.name) + ".instabinder" }
+        else { return }
+        d.dirty = false
+        d.saving = true
+        let done = DispatchSemaphore(value: 0)
+        saveQueue.async { [weak self] in
+            let r = PluginKit.shared.callAndWait("host.files.writeState", params, timeout: 60)
+            DispatchQueue.main.async {
+                d.saving = false
+                if let path = r.result?["path"] as? String {
+                    d.savePath = path
+                    d.lastError = ""
+                } else {
+                    d.dirty = true
+                    d.lastError = "The binder could not be saved: " + (r.message ?? "no answer") + ". Nothing was lost; it is tried again with the next change."
+                    PluginKit.shared.log("W-IB-1 InstaBinder: a working file could not be saved", warn: true)
+                }
+                if d.saveAgain { d.saveAgain = false; if d.dirty { self?.save(d) } }
+                self?.refreshStatus()
+                self?.refreshTabs()
+            }
+            done.signal()
+        }
+        if wait { _ = done.wait(timeout: .now() + 5) }
+    }
+
+    /// Quitting (the window closed, or PhotoLab quits): every binder with changes is saved first.
+    @objc private func willTerminate(_ n: Notification) {
+        for d in docs where d.dirty {
+            d.saveTimer?.invalidate()
+            if d.saving { continue }          // already on its way to PhotoLab
+            save(d, wait: true)
+        }
+    }
+
+    // MARK: IBGridHost
+
+    func pages(_ list: IBList) -> [IBPage] { return docs.isEmpty ? [] : doc.state.list(list) }
+
+    func caption(_ page: IBPage) -> NSAttributedString {
+        let d = doc
+        let n = pageNumber(page), total = d.state.pages.count
+        var global = IBCaptions.own(IBCaptions.globalTemplate(page, d.settings), page: page, number: n, total: total)
+        global = rendered(global, page: page, seq: n)
+        var p = page
+        if IBCaptions.hasToken(p.custom) { p.custom = rendered(IBCaptions.own(p.custom, page: page, number: n, total: total), page: page, seq: n) }
+        return IBRender.caption(global: global, page: p, settings: d.settings)
+    }
+
+    /// PhotoLab's variables ({headline}, {datesort}...) worked out for the page's first picture; shown as typed
+    /// until PhotoLab's answer arrives.
+    private func rendered(_ text: String, page: IBPage, seq: Int) -> String {
+        guard IBCaptions.hasToken(text), let path = page.images.first else { return text }
+        let key = "\(path)\u{1}\(text)\u{1}\(seq)"
+        if let r = renderCache[key] { return r }
+        if renderPending[key] == nil {
+            renderPending[key] = (path, text, seq)
+            if !renderScheduled {
+                renderScheduled = true
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in self?.renderNow() }
+            }
+        }
+        return text
+    }
+
+    private func renderNow() {
+        renderScheduled = false
+        let batch = renderPending
+        renderPending.removeAll()
+        if batch.isEmpty { return }
+        let keys = Array(batch.keys)
+        let items: [[String: Any]] = keys.map { k in ["path": batch[k]!.path, "text": batch[k]!.text, "seq": batch[k]!.seq] }
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let r = PluginKit.shared.callAndWait("host.template.render", ["items": items], timeout: 120)
+            let texts = r.result?["texts"] as? [String]
+            DispatchQueue.main.async {
+                guard let s = self else { return }
+                for (i, k) in keys.enumerated() { s.renderCache[k] = (texts != nil && i < texts!.count) ? texts![i] : batch[k]!.text }
+                if s.renderCache.count > 20000 { s.renderCache.removeAll() }
+                s.scheduleRedraw()
+            }
+        }
+    }
+
+    func canDropOnPage(_ payload: IBPayload, target: String) -> Bool { return doc.state.canDropOnPage(payload, target: target) }
+
+    func gridDrop(_ grid: IBGridView, _ drag: IBGridDrag, _ target: IBGridTarget) {
+        activeGrid = grid
+        switch (drag, target) {
+        case (.files(let paths), .insert(let at)):
+            addFiles(paths, to: grid.list, at: at)
+        case (.files(let paths), .zone):
+            addFiles(paths, to: grid.list, at: grid.pages.count)
+        case (.inside(let pl), .insert(let at)):
+            switch pl {
+            case .pages(let ids):
+                change(ids.count == 1 ? "Move Page" : "Move Pages") { d in d.state.move(ids, to: grid.list, at: at) }
+                grid.select(Set(ids))
+                otherGrid(grid).select([])
+            case .image(page: let pid, index: let idx):
+                var newID: String?
+                change("Take Picture Out") { d in
+                    guard let p = d.state.takeOut(page: pid, index: idx) else { return }
+                    newID = p.id
+                    d.state.insert([p], into: grid.list, at: at)
+                }
+                if let n = newID { grid.select([n]) }
+            }
+        case (.inside(let pl), .zone(page: let page, zone: let zone)):
+            change("Combine Pages") { d in d.state.drop(pl, onto: page, zone: zone) }
+            grid.select([page])
+        }
+        refreshPageTools()
+    }
+
+    private func otherGrid(_ g: IBGridView) -> IBGridView { return g === mainGrid ? outsGrid : mainGrid }
+
+    /// Dropped files: pictures become pages (a folder: its pictures, not its subfolders); .instabinder files open.
+    private func addFiles(_ paths: [String], to list: IBList, at index: Int) {
+        let binders = paths.filter { $0.lowercased().hasSuffix(".instabinder") }
+        if !binders.isEmpty { openFiles(binders) }
+        let rest = paths.filter { !$0.lowercased().hasSuffix(".instabinder") }
+        if rest.isEmpty { return }
+        let target = doc
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let pics = IBFiles.pictures(in: rest)
+            DispatchQueue.main.async {
+                guard let s = self, s.docs.contains(where: { $0 === target }), target === s.doc else { return }
+                let have = target.state.allImages
+                let new = pics.filter { !have.contains($0) }
+                let skipped = pics.count - new.count
+                if !new.isEmpty {
+                    let pages = new.map { IBPage(image: $0) }
+                    s.change(new.count == 1 ? "Add Picture" : "Add Pictures") { d in d.state.insert(pages, into: list, at: index) }
+                    (list == .main ? s.mainGrid : s.outsGrid).select(Set(pages.map { $0.id }), scrollTo: pages.first?.id)
+                }
+                if skipped > 0 { s.statusLabel.stringValue = "\(skipped) picture\(skipped == 1 ? " is" : "s are") in this binder already (left out)" }
+                else if pics.isEmpty { s.statusLabel.stringValue = "No pictures InDesign can place were dropped (JPEG, TIFF, PSD, PNG, PDF...)" }
+            }
+        }
+    }
+
+    func gridSelectionChanged(_ grid: IBGridView) {
+        if !grid.selection.isEmpty {
+            activeGrid = grid
+            let other = otherGrid(grid)
+            if !other.selection.isEmpty { other.select([]) }
+        }
+        editRegistered = false
+        refreshPageTools()
+    }
+
+    func gridPreview(_ grid: IBGridView) { IBPreview.shared.show(from: grid, host: self) }
+
+    func gridDelete(_ grid: IBGridView) {
+        let ids = grid.selectedIDsInOrder
+        if ids.isEmpty { return }
+        if grid.list == .main {
+            change(ids.count == 1 ? "Move Page to Outs" : "Move Pages to Outs") { d in d.state.move(ids, to: .outs, at: d.state.outs.count) }
+        } else {
+            NSSound.beep()
+        }
+    }
+
+    func gridMenu(_ grid: IBGridView) -> NSMenu? {
+        activeGrid = grid
+        let sel = selectedPages
+        if sel.isEmpty { return nil }
+        let m = NSMenu()
+        m.autoenablesItems = false
+        func add(_ t: String, _ a: Selector, _ on: Bool = true) {
+            let it = NSMenuItem(title: t, action: a, keyEquivalent: "")
+            it.target = self
+            it.isEnabled = on
+            m.addItem(it)
+        }
+        add("Preview (Space)", #selector(menuPreview(_:)))
+        m.addItem(NSMenuItem.separator())
+        add("Break Up", #selector(menuBreakUp(_:)), sel.contains { $0.images.count > 1 })
+        add(grid.list == .main ? "Move to Outs" : "Move to the Binder", #selector(menuMoveOther(_:)))
+        m.addItem(NSMenuItem.separator())
+        add("Pictures: As the Binder Is Set", #selector(menuFitDefault(_:)))
+        add("Pictures: Fit", #selector(menuFit(_:)))
+        add("Pictures: Fill", #selector(menuFill(_:)))
+        return m
+    }
+
+    @objc private func menuPreview(_ s: Any?) { if let g = activeGrid { gridPreview(g) } }
+
+    @objc private func menuBreakUp(_ s: Any?) {
+        let ids = selectedPages.filter { $0.images.count > 1 }.map { $0.id }
+        change("Break Up") { d in for id in ids { d.state.breakUp(id) } }
+    }
+
+    @objc private func menuMoveOther(_ s: Any?) {
+        guard let g = activeGrid else { return }
+        let ids = g.selectedIDsInOrder
+        let to: IBList = g.list == .main ? .outs : .main
+        change(to == .outs ? "Move to Outs" : "Move to the Binder") { d in d.state.move(ids, to: to, at: d.state.list(to).count) }
+    }
+
+    @objc private func menuFitDefault(_ s: Any?) { editSelected("Pictures As Set") { $0.fit = "" } }
+    @objc private func menuFit(_ s: Any?) { editSelected("Pictures Fit") { $0.fit = "fit" } }
+    @objc private func menuFill(_ s: Any?) { editSelected("Pictures Fill") { $0.fit = "fill" } }
+
+    // MARK: Window
+
+    /// The window closing ends InstaBinder: willTerminate saves what has changed.
+    func windowWillClose(_ notification: Notification) {
+        IBPreview.shared.close()
+    }
+}
+
+/// What dropped files hold (off the main thread: folders may be on a share).
+enum IBFiles {
+    /// The pictures among `paths`: files as they are, a folder's pictures (not its subfolders), by name.
+    static func pictures(in paths: [String]) -> [String] {
+        var out: [String] = []
+        let fm = FileManager.default
+        for p in paths {
+            var isDir: ObjCBool = false
+            guard fm.fileExists(atPath: p, isDirectory: &isDir) else { continue }
+            if isDir.boolValue {
+                let names = ((try? fm.contentsOfDirectory(atPath: p)) ?? []).filter { IBNames.isPicture($0) }
+                    .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+                for n in names {
+                    let full = (p as NSString).appendingPathComponent(n)
+                    var d: ObjCBool = false
+                    if fm.fileExists(atPath: full, isDirectory: &d), !d.boolValue { out.append(full) }
+                }
+            } else if IBNames.isPicture(IBNames.base(p)) {
+                out.append(p)
+            }
+        }
+        return out
+    }
+}

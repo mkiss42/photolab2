@@ -793,6 +793,67 @@ final class PluginProcess {
                        "failed": r.failed.map { ["path": $0.path, "why": $0.error.description] },
                        "notes": r.notes, "cancelled": r.cancelled])
 
+        // MARK: alpha.110 (protocol 4, InstaBinder)
+
+        case "host.files.writeState":
+            // A plugin's own working file (PluginProtocol.workingFileExtensions only). {folder, name, data}: the
+            // first save, a new file under a free name (never over another file). {path, data}: that file
+            // replaced as a whole, read back before it takes the old one's place, no Trash copy per save.
+            guard let b64 = params["data"] as? String, let data = Data(base64Encoded: b64) else {
+                fail(id, PluginProtocol.Code.badParams, "data"); return
+            }
+            func allowedName(_ n: String) -> Bool {
+                let ext = (n as NSString).pathExtension.lowercased()
+                return !ext.isEmpty && PluginProtocol.workingFileExtensions.contains(ext) && FileOperations.nameProblem(n) == nil
+            }
+            do {
+                if let p = params["path"] as? String {
+                    guard usable(p), allowedName(Paths.lastComponent(p)) else { fail(id, PluginProtocol.Code.refused, "not a working file a plugin may save"); return }
+                    let path = try App.ops.writeWorkingFile(data, replacing: p, allowedExtensions: PluginProtocol.workingFileExtensions)
+                    reply(id, ["path": path])
+                } else if let folder = params["folder"] as? String, let name = params["name"] as? String {
+                    guard usable(folder), allowedName(name) else { fail(id, PluginProtocol.Code.refused, "not a working file a plugin may save"); return }
+                    let (path, _) = try App.ops.writeNewFile(data, in: folder, name: name)
+                    reply(id, ["path": path])
+                } else {
+                    fail(id, PluginProtocol.Code.badParams, "path, or folder and name")
+                }
+            } catch {
+                fail(id, PluginProtocol.Code.failed, (error as? FileOpError)?.description ?? "\(error)")
+            }
+
+        case "host.template.render":
+            // PhotoLab's variables (MetaTemplate: Photo Mechanic's names, fields, capture details) worked out
+            // per picture: {items: [{path, text, seq}]} -> {texts: [String]} in the same order. The metadata is
+            // read only when a text has a variable PhotoLab has to read for.
+            guard let items = params["items"] as? [[String: Any]], items.count <= 5000 else { fail(id, PluginProtocol.Code.badParams, "items (at most 5000)"); return }
+            var paths: [String] = []
+            var seen = Set<String>()
+            var texts: [String] = []
+            for it in items {
+                guard let p = it["path"] as? String, p.hasPrefix("/"), !ArchiveCatalog.isArchive(p) else { fail(id, PluginProtocol.Code.badParams, "path"); return }
+                if seen.insert(p).inserted { paths.append(p) }
+                texts.append(it["text"] as? String ?? "")
+            }
+            let needed = texts.filter { MetaTemplate.hasToken($0) }
+            let recs = needed.isEmpty ? [:] : TemplateReads.records(paths, texts: needed)
+            var tmpl = MetaTemplate()
+            tmpl.colorNames = Prefs.colorClassNames
+            tmpl.total = items.count
+            var out: [String] = []
+            for (i, it) in items.enumerated() {
+                let t = texts[i]
+                if !MetaTemplate.hasToken(t) { out.append(t); continue }
+                let p = it["path"] as? String ?? ""
+                let seq = (it["seq"] as? NSNumber)?.intValue ?? (i + 1)
+                out.append(tmpl.render(t, rec: recs[p] ?? [:], path: p, seq: seq))
+            }
+            reply(id, ["texts": out])
+
+        case "host.template.menu":
+            // The Variables menu's groups, as PhotoLab's own windows show them.
+            reply(id, ["groups": MetaTemplate.menu.map { g in ["group": g.group, "items": g.items.map { [$0.0, $0.1] }] as [String: Any] }])
+
         default:
             fail(id, PluginProtocol.Code.unknownMethod, "unknown method " + method)
         }

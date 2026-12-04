@@ -1,0 +1,9 @@
+{
+  "id": "com.smp.photolab.plugin.instabinder",
+  "name": "InstaBinder",
+  "version": "__VERSION__",
+  "protocol": 4,
+  "executable": "InstaBinder",
+  "icon": "icon.png",
+  "summary": "Arrange pictures as binder pages with captions; InDesign makes the binder and its PDFs"
+}

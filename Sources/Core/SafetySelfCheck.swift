@@ -365,6 +365,26 @@ final class SafetySelfCheck {
                   a && b && c && d && e && f && g, "\(a) \(b) \(c) \(d) \(e) \(f) \(g) \(String(describing: pick?.name))")
         }
 
+        // T-SAFE-106 (alpha.110, plugin protocol 4): a plugin's working file replaced whole - only the allowed
+        // extension, only an existing plain file, read back before it takes the old one's place, nothing left beside it
+        do {
+            makeFile("wf/Job.instabinder", "{\"v\":1}")
+            makeFile("wf/Job.txt", "keep")
+            let wf = p("wf/Job.instabinder")
+            let okSave = (try? ops.writeWorkingFile(Data("{\"v\":2}".utf8), replacing: wf, allowedExtensions: ["instabinder"])) == wf
+            let a = okSave && read(wf) == "{\"v\":2}"
+            let b = (try? ops.writeWorkingFile(Data("x".utf8), replacing: p("wf/Job.txt"), allowedExtensions: ["instabinder"])) == nil
+                && read(p("wf/Job.txt")) == "keep"
+            let c = (try? ops.writeWorkingFile(Data("x".utf8), replacing: p("wf/Missing.instabinder"), allowedExtensions: ["instabinder"])) == nil
+                && !Sys.exists(p("wf/Missing.instabinder"))
+            _ = files.makeDir(p("wf/Folder.instabinder"))
+            let d = (try? ops.writeWorkingFile(Data("x".utf8), replacing: p("wf/Folder.instabinder"), allowedExtensions: ["instabinder"])) == nil
+            let left = ((try? FileManager.default.contentsOfDirectory(atPath: p("wf"))) ?? []).sorted()
+            let e = left == ["Folder.instabinder", "Job.instabinder", "Job.txt"]
+            check("T-SAFE-106", "Plugin working file: replaced whole and read back; other extensions, missing files and folders refused; nothing left beside it",
+                  a && b && c && d && e, "\(a) \(b) \(c) \(d) \(left)")
+        }
+
         // 1-2 New folder, and a second one gets a unique name
         do {
             let (f1, _) = try ops.createFolder(in: root, name: "untitled folder")

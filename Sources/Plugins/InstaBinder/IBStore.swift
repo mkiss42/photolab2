@@ -1,0 +1,153 @@
+// IBStore.swift - InstaBinder: its own settings and presets (saved through PhotoLab: host.sharedText.write;
+// carried by Export PhotoLab Data), the fonts it can draw, and which InDesign this Mac has.
+
+import AppKit
+import CoreText
+
+final class IBStore {
+    static let shared = IBStore()
+    static let dir = (NSHomeDirectory() as NSString).appendingPathComponent("Library/Application Support/PhotoLab InstaBinder")
+    static var settingsPath: String { return (dir as NSString).appendingPathComponent("settings.json") }
+    static var presetsPath: String { return (dir as NSString).appendingPathComponent("presets.json") }
+
+    var thumb: CGFloat = 320
+    var outsThumb: CGFloat = 160
+    /// New binders start with these (a preset made the default).
+    var defaults = IBSettings()
+    /// Name -> settings.
+    var presets: [String: IBSettings] = [:]
+    private let saveQueue = DispatchQueue(label: "instabinder.settings")
+
+    var presetNames: [String] { return presets.keys.sorted { $0.localizedStandardCompare($1) == .orderedAscending } }
+
+    func load() {
+        if let d = FileManager.default.contents(atPath: IBStore.settingsPath),
+            let j = (try? JSONSerialization.jsonObject(with: d, options: [])) as? [String: Any] {
+            if let v = ibNumber(j["thumb"]), v >= 120, v <= 800 { thumb = v }
+            if let v = ibNumber(j["outsThumb"]), v >= 60, v <= 400 { outsThumb = v }
+            if let s = j["defaults"] as? [String: Any] { defaults = IBSettings(json: s) }
+        }
+        if let d = FileManager.default.contents(atPath: IBStore.presetsPath),
+            let j = (try? JSONSerialization.jsonObject(with: d, options: [])) as? [String: Any] {
+            for (k, v) in j { if let s = v as? [String: Any] { presets[k] = IBSettings(json: s) } }
+        }
+    }
+
+    private func write(_ obj: [String: Any], to path: String) {
+        guard let d = try? JSONSerialization.data(withJSONObject: obj, options: [.prettyPrinted, .sortedKeys]),
+            let text = String(data: d, encoding: .utf8) else { return }
+        saveQueue.async {
+            let r = PluginKit.shared.callAndWait("host.sharedText.write", ["path": path, "text": text], timeout: 30)
+            if let m = r.message { PluginKit.shared.log("W-IB-2 InstaBinder settings not saved: \(m)", warn: true) }
+        }
+    }
+
+    func saveSettings() {
+        write(["thumb": Double(thumb), "outsThumb": Double(outsThumb), "defaults": defaults.json], to: IBStore.settingsPath)
+    }
+
+    func savePresets() {
+        var j: [String: Any] = [:]
+        for (k, v) in presets { j[k] = v.json }
+        write(j, to: IBStore.presetsPath)
+    }
+}
+
+// MARK: - Fonts
+
+enum IBFonts {
+    /// Adobe's own fonts (Minion Pro comes with Adobe's apps) are not always active for other programs:
+    /// they are registered for this program only, so the grid draws captions in the fonts InDesign uses.
+    /// Local folders only (never a share). Off the main thread.
+    static func registerAdobeFonts() {
+        let fm = FileManager.default
+        var dirs = ["/Library/Application Support/Adobe/Fonts",
+                    (NSHomeDirectory() as NSString).appendingPathComponent("Library/Application Support/Adobe/Fonts")]
+        for app in (try? fm.contentsOfDirectory(atPath: "/Applications")) ?? [] where app.hasPrefix("Adobe InDesign") {
+            dirs.append("/Applications/\(app)/Fonts")
+        }
+        let exts: Set<String> = ["otf", "ttf", "ttc", "dfont", "otc"]
+        var count = 0
+        for d in dirs {
+            guard let e = fm.enumerator(atPath: d) else { continue }
+            while let rel = e.nextObject() as? String {
+                guard exts.contains((rel as NSString).pathExtension.lowercased()) else { continue }
+                let url = URL(fileURLWithPath: (d as NSString).appendingPathComponent(rel)) as CFURL
+                if CTFontManagerRegisterFontsForURL(url, .process, nil) { count += 1 }
+            }
+        }
+        if count > 0 { PluginKit.shared.log("InstaBinder: \(count) Adobe font file(s) made available for drawing captions") }
+    }
+
+    static var families: [String] {
+        return NSFontManager.shared.availableFontFamilies.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+    }
+
+    static func has(_ family: String) -> Bool {
+        return NSFontManager.shared.availableMembers(ofFontFamily: family) != nil
+    }
+
+    private static var cache: [String: NSFont] = [:]
+
+    /// The font for a caption (main thread; remembered).
+    static func font(_ family: String, _ style: IBStyle, _ size: CGFloat) -> NSFont {
+        let key = "\(family)|\(style.rawValue)|\(size)"
+        if let f = cache[key] { return f }
+        let f = makeFont(family, style, size)
+        cache[key] = f
+        return f
+    }
+
+    /// Forgets remembered fonts (after Adobe's fonts were made available).
+    static func forget() { cache.removeAll() }
+
+    private static func makeFont(_ family: String, _ style: IBStyle, _ size: CGFloat) -> NSFont {
+        var traits: NSFontTraitMask = []
+        if style.bold { traits.insert(.boldFontMask) }
+        if style.italic { traits.insert(.italicFontMask) }
+        let fm = NSFontManager.shared
+        if let f = fm.font(withFamily: family, traits: traits, weight: 5, size: size) { return f }
+        if let f = fm.font(withFamily: "Times", traits: traits, weight: 5, size: size) { return f }
+        return NSFont.systemFont(ofSize: size)
+    }
+}
+
+// MARK: - InDesign on this Mac (export needs it; arranging does not)
+
+enum IBInDesign {
+    struct Copy { let path: String; let version: String; let major: Int }
+
+    /// Every InDesign Launch Services knows of, newest first.
+    static func installed() -> [Copy] {
+        var out: [Copy] = []
+        var seen = Set<String>()
+        var urls: [URL] = []
+        if let a = LSCopyApplicationURLsForBundleIdentifier("com.adobe.InDesign" as CFString, nil)?.takeRetainedValue() as? [URL] { urls += a }
+        for app in (try? FileManager.default.contentsOfDirectory(atPath: "/Applications")) ?? [] where app.hasPrefix("Adobe InDesign") {
+            let inner = "/Applications/\(app)/\(app).app"
+            if FileManager.default.fileExists(atPath: inner) { urls.append(URL(fileURLWithPath: inner)) }
+        }
+        for u in urls {
+            let p = u.path
+            if !seen.insert(p).inserted { continue }
+            guard let b = Bundle(path: p), (b.bundleIdentifier ?? "").lowercased() == "com.adobe.indesign" else { continue }
+            let v = b.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
+            let major = Int(v.split(separator: ".").first ?? "") ?? 0
+            out.append(Copy(path: p, version: v, major: major))
+        }
+        return out.sorted { $0.major > $1.major }
+    }
+
+    /// "2020" for version 15 (InDesign CC 2018 is 13).
+    static func year(_ major: Int) -> String {
+        return major >= 13 ? String(2005 + major) : "CS\(major - 2)"
+    }
+
+    static func summary(_ copies: [Copy]) -> String {
+        guard let n = copies.first else {
+            return "InDesign is not on this Mac: binders can be arranged here; exporting needs InDesign."
+        }
+        let more = copies.count > 1 ? " (+\(copies.count - 1) older)" : ""
+        return "InDesign \(year(n.major)) (\(n.version))\(more)"
+    }
+}

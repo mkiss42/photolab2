@@ -1,5 +1,45 @@
 # Changes
 
+## 1.0.0-alpha.110 — InstaBinder (release 1): arrange binder pages
+
+- **InstaBinder**, a new plugin (Plugins > Add Plugin > InstaBinder.photolabplugin; docs/INSTABINDER.md). This
+  first release arranges binders; exporting through InDesign comes next.
+  - Drop pictures or folders (from PhotoLab or the Finder) on the left: each picture becomes a page, drawn as it
+    will print - BinderDrop's page, verticals turned with the caption along the left edge, captions in Minion
+    Pro 12 pt. A folder adds its pictures, not its subfolders; other files are ignored; a picture already in
+    the binder is not added twice.
+  - Drag pages to reorder (a line shows where they land). Drag one page onto another page: its zones light
+    where the picture will go - halves (2 pictures), left / middle / right or the corners (3), quadrants (4-up);
+    on a 4-up the picture replaces that quadrant and the replaced one gets its own page right after. Hold
+    **Option** for the other set of zones. Drag a picture out of a multi-picture page (start the drag on the
+    picture; on the margin or caption the whole page moves), or right-click > **Break Up**.
+  - **Outs** (under the tools): Delete or drag pages there; drag them back. Not exported.
+  - Global Caption with variables (`{filename}` by default; PhotoLab's own variables and `{shot}`,
+    `{jobname}`, `{page}`, `{pages}`; a multi-picture page shows the part its names share, no shot), font,
+    size and style; per page: Override global caption, Custom Caption (on a new line or appended, alignment,
+    style), Pictures Fit / Fill. Gap (1/8 in), margins, caption space, hole punch (1/2 in, top), rotate
+    verticals. **Presets** save and recall all of these; one can be used for new binders. Export PhotoLab Data
+    carries them.
+  - Space: the page large (arrow keys, Esc). Cmd-Z / Cmd-Shift-Z for every change. Several binders as tabs.
+  - Each binder saves itself a moment after every change as `<name>.instabinder` next to its first picture
+    (through PhotoLab: written beside, read back, then swapped in). Open Binder... or drop it to open it again.
+  - The status bar shows which InDesign this Mac has (or that it has none: arranging works without it).
+- Plugin protocol 4 (docs/PROTOCOL.md): a plugin's working file (host.files.writeState) and PhotoLab's
+  variables for plugins (host.template.render / menu). Older plugins keep working.
+
+Test checklist (about 5 minutes):
+[ ] 1  Plugins > Add Plugin > InstaBinder; open it. The status bar names the InDesign version on this Mac.
+[ ] 2  Drop a folder of 6+ JPEGs (with a text file and a subfolder in it): one page per picture, in name order;
+       verticals turned, filename captions. Drop the folder again: "already in this binder".
+[ ] 3  Drag page 3 between pages 5 and 6. Drag page 1 onto the right half of page 2: a 2-up; Cmd-Z undoes it,
+       Cmd-Shift-Z redoes it. Make a 4-up by dropping onto quadrants; drop one more on a quadrant: it replaces
+       it and the old picture appears right after. Hold Option over a 2-up: rows instead of columns.
+[ ] 4  Drag one picture out of the 4-up onto Outs; right-click the page > Break Up. Delete a page: it goes to Outs.
+[ ] 5  Type a custom caption for a page, untick On new line, set Right / Bold; set the global caption to
+       "{jobname} {headline}". Space shows the page large; arrows go through the pages.
+[ ] 6  Close InstaBinder; the pictures' folder has "<name>.instabinder". Reopen InstaBinder, Open Binder...:
+       everything is back, Outs too. Presets > Save These Settings as a Preset, change the gap, recall it.
+
 ## 1.0.0-alpha.109 — Include remembered; New Folder button; turned pictures keep their shape; the Desktop does what Finder's does
 
 - **Include remembered**: the Contact Sheet's Include choices (folders, each file type) are kept for the next

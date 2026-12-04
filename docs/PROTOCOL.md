@@ -172,3 +172,15 @@ Changes since protocol 2, for every version:
   `host.foldersChanged` only after renames, moves, copies and removals.
 - A plugin's error output is kept; if the plugin ends with an error, its last 20 lines go into
   PhotoLab's log as `W-PLUGIN-1` (ASCII, paths replaced by `<path>`).
+
+### Protocol 4 (alpha.110): a plugin's working file, PhotoLab's variables
+
+Plugins made for protocols 2 and 3 keep working unchanged (PhotoLab speaks 2, 3 and 4). InstaBinder is the
+first protocol 4 plugin.
+
+| Method | Params | Result | Notes |
+|---|---|---|---|
+| `host.files.writeState` | folder, name, data (base64) | path | the first save of a plugin's working file: a new file under a free name (FileOperations.writeNewFile, never over another file). Only names ending in `PluginProtocol.workingFileExtensions` (`.instabinder`) |
+| `host.files.writeState` | path, data (base64) | path | later saves: that file replaced as a whole (FileOperations.writeWorkingFile: hidden temporary name beside it, read back and compared, swapped in; no Trash copy per save; either the old or the new file is there at every moment). Only an existing plain file with an allowed extension |
+| `host.template.render` | items [{path, text, seq}] (<= 5000) | texts [String], same order | PhotoLab's variables (MetaTemplate: Photo Mechanic's names, fields, capture details), worked out per picture; metadata read only when a text has a variable that needs it. `seq`: {seqn} |
+| `host.template.menu` | - | groups [{group, items [[title, variable]]}] | the Variables menu as PhotoLab's own windows show it |

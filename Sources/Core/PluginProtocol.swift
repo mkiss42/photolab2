@@ -9,10 +9,14 @@ import Foundation
 enum PluginProtocol {
     /// The protocol PhotoLab speaks. A newer PhotoLab keeps answering every older version it lists in
     /// `supported`, so plugins built for an earlier PhotoLab keep working.
-    static let version = 3
+    static let version = 4
     /// alpha.57: protocol 3 adds what PhotoLab hands a plugin (run inputs: folder + selection; host.selection,
     /// host.picture, host.meta.read). A plugin made for protocol 2 keeps working unchanged.
-    static let supported: ClosedRange<Int> = 2...3
+    /// alpha.110: protocol 4 adds a plugin's own working file (host.files.writeState) and PhotoLab's
+    /// variables (host.template.render, host.template.menu). Plugins made for 2 and 3 keep working.
+    static let supported: ClosedRange<Int> = 2...4
+    /// alpha.110: the working files a plugin may have PhotoLab save and replace whole (host.files.writeState).
+    static let workingFileExtensions: Set<String> = ["instabinder"]
     static let fileExtension = "photolabplugin"
     static let manifestName = "plugin.json"
     /// One message at most (a line).
