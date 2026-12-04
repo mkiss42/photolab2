@@ -1,5 +1,33 @@
 # Changes
 
+## 1.0.0-alpha.112 — InstaBinder (release 3): the crop tool
+
+- **Crop tool** in InstaBinder: select pages, then **Crop Tool...** (in the tools, under Presets) or right-click >
+  **Crop...**. The selected pages are in a filmstrip at the bottom; click one to work on it.
+  - **A one-picture page**: the whole picture with its crop box. Drag the box's edges or corners to size it,
+    its middle to move it; its edges snap to the picture's edges (3 px). **Picture size** scales the picture
+    behind the box (120 % crops in to the middle); **W / H / X / Y** are the box in % of the picture.
+  - **A multi-picture page**: the page with each picture in its frame; click a picture to work on it (the
+    others dim). Drag a frame's edge: its neighbour's edge follows, keeping the gap; edges snap to the
+    normal layout. Drag inside the frame to move the picture (it snaps to the frame's edges). Picture size,
+    and W / H / X / Y of the frame in inches. **Fit in Frame** / **Fill Frame**.
+  - **Rotate Left / Right** (a quarter turn; a turned horizontal becomes a vertical and the page lays out for
+    it), **Center Crop**, **Reset** (no crop; a multi-picture page goes back to its normal layout).
+  - Arrow keys (in the fields or on the picture) and the little arrows: fine steps; with **Shift**: coarse.
+  - **OK** keeps every change (one Cmd-Z undoes them all); **Cancel** (or Esc) drops them.
+- The grid, Space preview and the export show the crops and turns: InDesign gets each picture turned and
+  placed exactly as drawn, its frame cropping it.
+
+Test checklist (about 5 minutes):
+[ ] 1  Select a horizontal single page > Crop Tool. Drag the box's right edge in: the page in the filmstrip gets
+       narrower. Drag the box near the picture's edge: it snaps. Picture size 120: crops in to the middle. OK:
+       the grid shows the crop; Cmd-Z undoes it.
+[ ] 2  Rotate Right on a horizontal: it becomes vertical on the page (turned, caption on the left). OK.
+[ ] 3  A 4-up > Crop Tool: click the top-left picture, drag its right edge: the top-right frame follows, the gap
+       stays. Drag the picture inside its frame. W field: up arrow, then Shift + up arrow. Reset: normal 4-up.
+[ ] 4  Change something, then Cancel: nothing changed in the grid.
+[ ] 5  Export Full Binder (Mac with InDesign): the PDF shows the same crops and turns as the grid.
+
 ## 1.0.0-alpha.111 — InstaBinder (release 2): export through InDesign
 
 - **InstaBinder exports** (the Export section at the bottom of its tools):

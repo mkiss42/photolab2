@@ -102,6 +102,46 @@ struct IBSettings: Equatable {
     }
 }
 
+func ibRectJSON(_ r: CGRect) -> [Double] { return [Double(r.minX), Double(r.minY), Double(r.width), Double(r.height)] }
+func ibRect(_ v: Any?) -> CGRect? {
+    guard let a = v as? [Any], a.count == 4 else { return nil }
+    let n = a.compactMap { ibNumber($0) }
+    guard n.count == 4, n[2] > 0, n[3] > 0 else { return nil }
+    return CGRect(x: n[0], y: n[1], width: n[2], height: n[3])
+}
+
+/// A picture's crop (release 3, the crop tool). On a one-picture page: the crop box over the picture (fractions
+/// of the picture as turned) and the picture's size behind it (1 = 100 %, scaled about the picture's centre).
+/// On a multi-picture page: the picture's frame and where the whole picture lies, both in page points.
+enum IBCrop: Equatable {
+    case single(box: CGRect, scale: CGFloat)
+    case multi(frame: CGRect, image: CGRect)
+
+    /// The part of the picture that shows (fractions of the picture as turned): the box seen through the scale.
+    static func region(box b: CGRect, scale: CGFloat) -> CGRect {
+        let k = scale > 0.01 ? scale : 1
+        return CGRect(x: 0.5 + (b.minX - 0.5) / k, y: 0.5 + (b.minY - 0.5) / k, width: b.width / k, height: b.height / k)
+    }
+
+    var json: [String: Any] {
+        switch self {
+        case .single(let b, let k): return ["kind": "single", "box": ibRectJSON(b), "scale": Double(k)]
+        case .multi(let f, let i): return ["kind": "multi", "frame": ibRectJSON(f), "image": ibRectJSON(i)]
+        }
+    }
+
+    init?(json j: [String: Any]) {
+        if (j["kind"] as? String) == "multi" {
+            guard let f = ibRect(j["frame"]), let i = ibRect(j["image"]) else { return nil }
+            self = .multi(frame: f, image: i)
+        } else {
+            guard let b = ibRect(j["box"]) else { return nil }
+            let k = ibNumber(j["scale"]) ?? 1
+            self = .single(box: b, scale: k > 0.01 ? k : 1)
+        }
+    }
+}
+
 /// One page: its pictures (paths, in cell order), how they are arranged, its captions.
 struct IBPage: Equatable {
     var id = ibNewID()
@@ -114,6 +154,8 @@ struct IBPage: Equatable {
     var customNewLine = true
     var customAlign = IBAlign.center
     var customStyle = IBStyle.regular
+    /// Crops by picture (the crop tool). Changing the page's pictures or layout drops them.
+    var crops: [String: IBCrop] = [:]
 
     init(image: String) { images = [image] }
     init() {}
@@ -126,7 +168,8 @@ struct IBPage: Equatable {
 
     var json: [String: Any] {
         return ["id": id, "layout": layout.rawValue, "images": images, "fit": fit, "override": overrideGlobal, "global": global,
-                "custom": custom, "customNewLine": customNewLine, "customAlign": customAlign.rawValue, "customStyle": customStyle.rawValue]
+                "custom": custom, "customNewLine": customNewLine, "customAlign": customAlign.rawValue, "customStyle": customStyle.rawValue,
+                "crops": crops.mapValues { $0.json }]
     }
 
     init?(json j: [String: Any]) {
@@ -143,6 +186,12 @@ struct IBPage: Equatable {
         customNewLine = ibBool(j["customNewLine"], true)
         customAlign = (j["customAlign"] as? String).flatMap(IBAlign.init(rawValue:)) ?? .center
         customStyle = (j["customStyle"] as? String).flatMap(IBStyle.init(rawValue:)) ?? .regular
+        for (k, v) in j["crops"] as? [String: Any] ?? [:] {
+            guard imgs.contains(k), let d = v as? [String: Any], let c = IBCrop(json: d) else { continue }
+            if case .single = c, imgs.count != 1 { continue }
+            if case .multi = c, imgs.count == 1 { continue }
+            crops[k] = c
+        }
     }
 }
 
@@ -158,6 +207,10 @@ enum IBPayload: Equatable {
 struct IBState: Equatable {
     var pages: [IBPage] = []
     var outs: [IBPage] = []
+    /// Quarter turns clockwise by picture (the crop tool's Rotate), kept wherever the picture goes.
+    var turns: [String: Int] = [:]
+
+    func turn(_ path: String) -> Int { return ((turns[path] ?? 0) % 4 + 4) % 4 }
 
     func list(_ l: IBList) -> [IBPage] { return l == .main ? pages : outs }
 
@@ -211,6 +264,7 @@ struct IBState: Equatable {
             let r = IBDrop.removing(q.layout, q.images, at: index)
             q.layout = r.layout
             q.images = r.items
+            q.crops = [:]
         }
         return IBPage(image: img)
     }
@@ -273,6 +327,7 @@ struct IBState: Equatable {
                 let r = IBDrop.removing(q.layout, q.images, at: idx)
                 q.layout = r.layout
                 q.images = r.items
+                q.crops = [:]
             }
         }
         guard let w = find(target) else { return nil }
@@ -281,6 +336,7 @@ struct IBState: Equatable {
         let r = IBDrop.apply(t.layout, t.images, zone, incoming)
         t.layout = r.layout
         t.images = r.items
+        t.crops = [:]
         if t.custom.isEmpty, let c = carried, !c.custom.isEmpty {
             t.custom = c.custom; t.customNewLine = c.customNewLine; t.customAlign = c.customAlign; t.customStyle = c.customStyle
         }
@@ -306,7 +362,7 @@ struct IBBinderFile {
         for (k, v) in aspects { asp[k] = Double(v) }
         let j: [String: Any] = ["instabinder": IBBinderFile.format, "name": name, "settings": settings.json,
                                 "pages": state.pages.map { $0.json }, "outs": state.outs.map { $0.json }, "aspects": asp,
-                                "exportName": exportName, "exportFolder": exportFolder]
+                                "exportName": exportName, "exportFolder": exportFolder, "turns": state.turns]
         return try? JSONSerialization.data(withJSONObject: j, options: [.prettyPrinted, .sortedKeys])
     }
 
@@ -320,6 +376,7 @@ struct IBBinderFile {
         f.state.pages = (j["pages"] as? [[String: Any]] ?? []).compactMap { IBPage(json: $0) }
         f.state.outs = (j["outs"] as? [[String: Any]] ?? []).compactMap { IBPage(json: $0) }
         for (k, v) in j["aspects"] as? [String: Any] ?? [:] { if let n = ibNumber(v), n > 0 { f.aspects[k] = n } }
+        for (k, v) in j["turns"] as? [String: Any] ?? [:] { if let n = (v as? NSNumber)?.intValue, n % 4 != 0 { f.state.turns[k] = ((n % 4) + 4) % 4 } }
         f.exportName = j["exportName"] as? String ?? ""
         f.exportFolder = j["exportFolder"] as? String ?? ""
         return f

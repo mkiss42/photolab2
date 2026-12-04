@@ -288,3 +288,25 @@ custom layouts (release 5). Missing pictures already show red with "Missing: nam
   once with PhotoLab's save chooser; the location starts in the pictures' folder).
 - Several InDesign versions on a Mac: a menu in the Export section (remembered per Mac); the newest by default.
 - Self-test T-IB-11..14 (names, revisions, the job, a whole export with a stand-in InDesign).
+
+## 15. Release 3 as built (alpha.112): the crop tool
+
+- Model: `IBPage.crops` by picture - `.single(box, scale)` on a one-picture page (the crop box in fractions
+  of the picture as turned; the picture's size behind it, scaled about its centre), `.multi(frame, image)` on
+  a multi-picture page (the frame and where the whole picture lies, page points). A change of a page's
+  pictures or layout (drops, taking out, Break Up) drops its crops; moving pages keeps them.
+  `IBState.turns`: quarter turns clockwise by picture (Rotate), kept wherever the picture goes. Both in the
+  working file.
+- One geometry: `IBGeometry.page(page, settings:, aspect:, turns:)`. A cropped single picture is laid out
+  by the shape of the part that shows (a turned or cropped picture can change from horizontal to vertical:
+  the page turns it then); each slot has the frame, where the whole picture lies, and its quarter turns.
+  The grid, the preview, the crop tool's filmstrip and the export all use it.
+- Export: the engine places each picture turned by its quarters, fitted into where the whole picture lies,
+  then sets the frame to its own bounds (the frame crops, the picture stays) - so InDesign shows what the
+  grid shows, cropped or not.
+- The crop tool (IBCropTool): opened with Crop Tool... (tools pane) or right-click > Crop for the selected
+  pages; works on copies; OK is one Undo step ("Crop"), Cancel drops everything. Pages changed meanwhile
+  (other pictures or layout) keep their own state.
+- Not in this release: crops on custom layouts (release 5: position and scale only).
+- Self-test T-IB-15 (crop and turn geometry; crops kept on moves, dropped on a new layout); T-IB-9 now
+  round-trips crops and turns; T-IB-13 checks the frames' picture bounds and quarter turns.

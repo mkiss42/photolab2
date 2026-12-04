@@ -144,21 +144,24 @@ function placeCaption(doc, page, layer, cap) {
     if (tf.overflows) L("A caption is too long for its frame (page " + (page.documentOffset + 1) + ")");
 }
 
-// One page: frames [{bounds, image, rotated, fill}], caption, id
+// One page: frames [{bounds, imageBounds, image, quarters}], caption, id. The picture is turned, fitted into
+// imageBounds (where the whole picture lies, as InstaBinder drew it), then the frame is set to its own bounds:
+// the frame crops; the picture stays where it is.
 function placePage(doc, page, layer, pg) {
     page.insertLabel("ib_id", pg.id || "");
     for (var i = 0; i < pg.frames.length; i++) {
         var fr = pg.frames[i];
         var f = File(fr.image);
         if (!f.exists) throw new Error("A picture is missing: " + fr.image);
-        var rect = page.rectangles.add({ geometricBounds: [0, 0, 100, 100] });
+        var rect = page.rectangles.add({ geometricBounds: fr.imageBounds });
         rect.itemLayer = layer;
         plainFrame(doc, rect, false);
         var placed = rect.place(f)[0];
-        rect.geometricBounds = fr.bounds;
-        if (fr.rotated) rotateCW90(placed);
-        rect.fit(fr.fill ? FitOptions.FILL_PROPORTIONALLY : FitOptions.PROPORTIONALLY);
+        var q = ((fr.quarters || 0) % 4 + 4) % 4;
+        for (var k = 0; k < q; k++) rotateCW90(placed);
+        rect.fit(FitOptions.PROPORTIONALLY);
         rect.fit(FitOptions.CENTER_CONTENT);
+        rect.geometricBounds = fr.bounds;
         rect.label = fr.image;
     }
     placeCaption(doc, page, layer, pg.caption);

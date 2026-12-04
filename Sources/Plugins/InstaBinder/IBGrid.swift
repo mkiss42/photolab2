@@ -18,6 +18,7 @@ enum IBGridTarget: Equatable {
 protocol IBGridHost: AnyObject {
     var binderID: String { get }
     var settings: IBSettings { get }
+    var turns: [String: Int] { get }
     func pages(_ list: IBList) -> [IBPage]
     func caption(_ page: IBPage) -> NSAttributedString
     func canDropOnPage(_ payload: IBPayload, target: String) -> Bool
@@ -147,7 +148,7 @@ final class IBGridView: NSView, NSDraggingSource {
             t.translateX(by: r.minX, yBy: r.minY)
             t.scale(by: r.width / 792)
             t.concat()
-            IBRender.draw(page, settings: s, caption: host.caption(page))
+            IBRender.draw(page, settings: s, caption: host.caption(page), turns: host.turns)
             NSGraphicsContext.restoreGraphicsState()
             if page.images.contains(where: { IBPictures.shared.isMissing($0) }) {
                 NSColor(srgbRed: 0.9, green: 0.1, blue: 0.1, alpha: 1).setStroke()
@@ -262,7 +263,7 @@ final class IBGridView: NSView, NSDraggingSource {
             select([id])
         }
         var pic: Int? = nil
-        if ps[i].images.count > 1, let s = host?.settings { pic = IBRender.picture(at: toPage(p, cellRect(i)), of: ps[i], settings: s) }
+        if ps[i].images.count > 1, let h = host { pic = IBRender.picture(at: toPage(p, cellRect(i)), of: ps[i], settings: h.settings, turns: h.turns) }
         down = (p, id, pic, wasSelected)
         dragging = false
     }
@@ -348,11 +349,12 @@ final class IBGridView: NSView, NSDraggingSource {
             let item = NSDraggingItem(pasteboardWriter: pb)
             let s = host.settings
             let cap = host.caption(page)
+            let tu = host.turns
             let img = NSImage(size: rect.size, flipped: true) { r in
                 let t = NSAffineTransform()
                 t.scale(by: r.width / 792)
                 t.concat()
-                IBRender.draw(page, settings: s, caption: cap)
+                IBRender.draw(page, settings: s, caption: cap, turns: tu)
                 return true
             }
             item.setDraggingFrame(rect, contents: img)

@@ -25,7 +25,7 @@ final class IBPreviewView: NSView {
         t.translateX(by: r.minX, yBy: r.minY)
         t.scale(by: w / 792)
         t.concat()
-        IBRender.draw(p, settings: host.settings, caption: host.caption(p), large: true)
+        IBRender.draw(p, settings: host.settings, caption: host.caption(p), turns: host.turns, large: true)
         NSGraphicsContext.restoreGraphicsState()
     }
 

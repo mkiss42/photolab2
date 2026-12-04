@@ -113,6 +113,7 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
 
     var binderID: String { return doc.id }
     var settings: IBSettings { return doc.settings }
+    var turns: [String: Int] { return docs.isEmpty ? [:] : doc.state.turns }
 
     // MARK: Showing
 
@@ -401,6 +402,7 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
             row([label("Single pictures"), singleFitPopup, label("Several"), multiFitPopup], spacing: 6),
             sep3,
             row([presets, label("Settings of this binder: save, recall, use for new binders")]),
+            row([button("Crop Tool\u{2026}", #selector(openCrop(_:))), label("the selected pages (also: right-click > Crop)")]),
             sep4,
             row([label("Export", bold: true), indesignPopup]),
             row([label("PDF preset"), pdfPresetPopup], spacing: 6),
@@ -412,7 +414,7 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
             row([label("Export Location"), button("Choose\u{2026}", #selector(chooseExportFolder(_:))), button("Clear", #selector(clearExportFolder(_:)))], spacing: 6),
             folderLabel,
             row([stopButton, exportStatus], spacing: 8),
-            label("Crop tool and custom layouts come in the next releases."),
+            label("Custom layouts come in a later release."),
         ])
         stack.orientation = .vertical
         stack.alignment = .leading
@@ -577,6 +579,7 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
             s.mainGrid.needsDisplay = true
             s.outsGrid.needsDisplay = true
             IBPreview.shared.redraw()
+            IBCropTool.shared.redraw()
         }
     }
 
@@ -1084,6 +1087,7 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
             m.addItem(it)
         }
         add("Preview (Space)", #selector(menuPreview(_:)))
+        add("Crop\u{2026}", #selector(openCrop(_:)))
         m.addItem(NSMenuItem.separator())
         add("Break Up", #selector(menuBreakUp(_:)), sel.contains { $0.images.count > 1 })
         add(grid.list == .main ? "Move to Outs" : "Move to the Binder", #selector(menuMoveOther(_:)))
@@ -1095,6 +1099,22 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
     }
 
     @objc private func menuPreview(_ s: Any?) { if let g = activeGrid { gridPreview(g) } }
+
+    /// The crop tool for the selected pages (docs/INSTABINDER.md section 10); OK is one Undo step.
+    @objc fileprivate func openCrop(_ s: Any?) {
+        let sel = selectedPages
+        if sel.isEmpty { statusLabel.stringValue = "Select the pages to crop first."; return }
+        let d = doc
+        IBCropTool.shared.open(pages: sel, turns: d.state.turns, settings: d.settings) { [weak self] ps, ts in
+            guard let me = self, me.docs.contains(where: { $0 === d }) else { return }
+            if d !== me.doc, let i = me.docs.firstIndex(where: { $0 === d }) { me.switchTo(i) }
+            me.change("Crop") { dd in
+                // only pages still as they were when the crop tool opened (same pictures, same layout)
+                for p in ps { dd.state.update(p.id) { q in if q.images == p.images && q.layout == p.layout { q.crops = p.crops } } }
+                dd.state.turns = ts
+            }
+        }
+    }
 
     @objc private func menuBreakUp(_ s: Any?) {
         let ids = selectedPages.filter { $0.images.count > 1 }.map { $0.id }
@@ -1464,7 +1484,7 @@ extension IBWindowController {
         }
         var aspects: [String: CGFloat] = [:]
         for p in pages { for img in p.images { if let a = IBPictures.shared.aspect(img) { aspects[img] = a } } }
-        let settings = d.settings, template = templatePath, env = engine()
+        let settings = d.settings, template = templatePath, env = engine(), turnsNow = d.state.turns
         let exportName = d.exportName, exportFolder = d.exportFolder, binderName = d.name.isEmpty ? name : d.name
         exporting = true
         stopFlag.value = 0
@@ -1500,11 +1520,12 @@ extension IBWindowController {
             }
             let exporter = IBExporter(env: env)
             let report = exporter.run(sets, folder: folder, outputs: outputs, settings: settings, template: template, captions: caps,
-                                      aspect: { asp[$0] }, binderLabel: { one in
+                                      aspect: { asp[$0] }, turns: turnsNow, binderLabel: { one in
                 var f = IBBinderFile()
                 f.name = binderName
                 f.settings = settings
                 f.state.pages = one.pages
+                for p in one.pages { for img in p.images { if let t = turnsNow[img] { f.state.turns[img] = t } } }
                 f.exportName = exportName
                 f.exportFolder = exportFolder
                 for p in one.pages { for img in p.images { if let a = asp[img] { f.aspects[img] = a } } }

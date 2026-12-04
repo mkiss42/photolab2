@@ -119,7 +119,9 @@ enum IBSelfTest {
         check("T-IB-8", "pages move (and to Outs), combine on drop zones, a 4-up gives the replaced picture its own page, break up and take out",
               movesOK, "\(m1) \(m2) \(String(describing: dz)) \(m3) \(m4) \(m5) \(m6)")
 
-        // T-IB-9 the working file reads back as written; another program's JSON or a newer format is refused
+        // T-IB-9 the working file reads back as written (crops and turns too); another program's JSON or a newer format is refused
+        if let first = st.pages.first { st.update(first.id) { q in let k = q.images[0]; q.crops[k] = .single(box: CGRect(x: 0.25, y: 0, width: 0.5, height: 0.75), scale: 1.25) } }
+        st.turns["/x/f.jpg"] = 3
         var f = IBBinderFile()
         f.name = "20261204_Category_Sub"
         f.settings.globalCaption = "{filename}\n{headline}"
@@ -167,12 +169,12 @@ enum IBSelfTest {
         let runsA = parasA.first?["runs"] as? [[String: Any]] ?? []
         let vjob = IBExport.pageJob(IBPage(image: "/x/v.jpg"), global: "v", custom: "", settings: sset, aspect: { _ in 2.0 / 3.0 })
         let vfr = (vjob["frames"] as? [[String: Any]])?.first
-        let jobOK = (fr0?["bounds"] as? [Double]) == [48, 9, 564, 783] && (fr0?["rotated"] as? Bool) == false && (fr0?["fill"] as? Bool) == false
+        let jobOK = (fr0?["bounds"] as? [Double]) == [48, 9, 564, 783] && (fr0?["imageBounds"] as? [Double]) == [48, 9, 564, 783] && (fr0?["quarters"] as? Int) == 0
             && (cap?["bounds"] as? [Double]) == [564, 9, 600, 783] && paras0.count == 1 && (paras0.first?["align"] as? String) == "center"
             && ((paras0.first?["runs"] as? [[String: Any]])?.first?["family"] as? String) == "Minion Pro"
             && parasN.count == 3 && (parasN[1]["align"] as? String) == "right" && ((parasN[2]["runs"] as? [[String: Any]])?.first?["style"] as? String) == "bold"
             && parasA.count == 1 && runsA.count == 2 && (runsA[1]["text"] as? String) == " Hello"
-            && (vfr?["rotated"] as? Bool) == true && (vfr?["bounds"] as? [Double]) == [70.5, 36, 568.5, 783]
+            && (vfr?["quarters"] as? Int) == 1 && (vfr?["bounds"] as? [Double]) == [70.5, 36, 568.5, 783]
             && ((vjob["caption"] as? [String: Any])?["rotated"] as? Bool) == true
         check("T-IB-13", "InDesign job: frames as the grid draws them (turned verticals too), captions as paragraphs with alignment, font and style",
               jobOK, "\(String(describing: fr0)) \(String(describing: cap?["bounds"])) \(parasN.count) \(runsA.count) \(String(describing: vfr))")
@@ -203,6 +205,38 @@ enum IBSelfTest {
             && rep3.stopped && fake.jobs.count == before
         check("T-IB-14", "export run: a taken name gets _R for every file, one InDesign document per page for Individual, a failure is reported and the rest made, Stop",
               fullOK && indOK, "full \(fullOK) individual \(indOK) \(rep2.made) \(rep2.failed.map { $0.name })")
+
+        // T-IB-15 crops and turns in the one geometry (grid, preview, crop tool and export alike)
+        func near4(_ a: CGRect, _ b: CGRect) -> Bool { return near(a, b) }
+        var cp = IBPage(image: "/x/h.jpg")
+        cp.crops["/x/h.jpg"] = .single(box: CGRect(x: 0.25, y: 0.25, width: 0.5, height: 0.5), scale: 1)
+        let c1 = IBGeometry.page(cp, settings: sset, aspect: { _ in 1.5 }, turns: { _ in 0 })
+        cp.crops["/x/h.jpg"] = .single(box: CGRect(x: 0, y: 0, width: 1, height: 1), scale: 2)
+        let c2 = IBGeometry.page(cp, settings: sset, aspect: { _ in 1.5 }, turns: { _ in 0 })
+        cp.crops = [:]
+        let c3 = IBGeometry.page(cp, settings: sset, aspect: { _ in 1.5 }, turns: { _ in 1 })
+        var vp = IBPage(image: "/x/v.jpg")
+        vp.crops["/x/v.jpg"] = .single(box: CGRect(x: 0, y: 0, width: 1, height: 0.5), scale: 1)
+        let c4 = IBGeometry.page(vp, settings: sset, aspect: { _ in 2.0 / 3.0 }, turns: { _ in 0 })
+        var mp = IBPage()
+        mp.layout = .q4
+        mp.images = ["/x/1.jpg", "/x/2.jpg", "/x/3.jpg", "/x/4.jpg"]
+        mp.crops["/x/1.jpg"] = .multi(frame: CGRect(x: 9, y: 48, width: 300, height: 253.5), image: CGRect(x: 0, y: 40, width: 400, height: 266))
+        let c5 = IBGeometry.page(mp, settings: sset, aspect: { _ in 1.5 }, turns: { _ in 0 })
+        var cs = IBState()
+        cs.insert([mp, pg("z")], into: .main, at: 0)
+        cs.move([mp.id], to: .main, at: 2)
+        let kept = cs.page(mp.id)?.crops.count == 1
+        _ = cs.takeOut(page: mp.id, index: 3)
+        let dropped = cs.page(mp.id)?.crops.isEmpty == true
+        let cropOK = near4(c1.slots[0].frame, CGRect(x: 9, y: 48, width: 774, height: 516)) && near4(c1.slots[0].image, CGRect(x: -378, y: -210, width: 1548, height: 1032))
+            && near4(c2.slots[0].image, c1.slots[0].image) && c1.slots[0].quarters == 0
+            && c3.slots[0].quarters == 2 && near4(c3.slots[0].frame, CGRect(x: 36, y: 70.5, width: 747, height: 498))
+            && !c4.slots[0].rotated && near4(c4.slots[0].frame, CGRect(x: 48, y: 45, width: 696, height: 522)) && near4(c4.slots[0].image, CGRect(x: 48, y: 45, width: 696, height: 1044))
+            && near4(c5.slots[0].frame, CGRect(x: 9, y: 48, width: 300, height: 253.5)) && near4(c5.slots[0].image, CGRect(x: 0, y: 40, width: 400, height: 266))
+            && near4(c5.slots[1].frame, g4.slots[1].frame) && kept && dropped
+        check("T-IB-15", "crops: the box shows its part of the picture, picture size crops in to the centre, a turned picture turns the page, multi-picture frames kept; moving keeps crops, a new layout drops them",
+              cropOK, "\(c1.slots[0].image) \(c3.slots[0].frame) q\(c3.slots[0].quarters) \(c4.slots[0].frame) \(c4.slots[0].image) kept \(kept) dropped \(dropped)")
 
         print("PASSED \(passed) FAILED \(failed)")
         return failed == 0 ? 0 : 1

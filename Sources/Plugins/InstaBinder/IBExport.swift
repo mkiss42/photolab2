@@ -99,13 +99,14 @@ enum IBExport {
         return [q(r.minY), q(r.minX), q(r.maxY), q(r.maxX)]       // InDesign's order: top, left, bottom, right
     }
 
-    /// One page of the job: its frames exactly as the grid draws them, its caption.
-    static func pageJob(_ page: IBPage, global: String, custom: String, settings s: IBSettings, aspect: (String) -> CGFloat?) -> [String: Any] {
-        let fill = page.fills(s)
-        let geo = IBGeometry.page(page.layout, aspects: page.images.map { aspect($0) }, fill: fill, spec: s.spec)
+    /// One page of the job: its frames exactly as the grid draws them (crops and turns included): each frame's
+    /// bounds, where the whole picture lies (imageBounds) and its quarter turns clockwise; its caption.
+    static func pageJob(_ page: IBPage, global: String, custom: String, settings s: IBSettings, aspect: (String) -> CGFloat?,
+                        turns: (String) -> Int = { _ in 0 }) -> [String: Any] {
+        let geo = IBGeometry.page(page, settings: s, aspect: aspect, turns: turns)
         var frames: [[String: Any]] = []
         for (i, slot) in geo.slots.enumerated() where i < page.images.count {
-            frames.append(["bounds": bounds(slot.frame), "image": page.images[i], "rotated": slot.rotated, "fill": fill])
+            frames.append(["bounds": bounds(slot.frame), "imageBounds": bounds(slot.image), "image": page.images[i], "quarters": slot.quarters])
         }
         let paras = captionParagraphs(global: global, custom: custom, page: page, settings: s)
         return ["id": page.id, "frames": frames,
@@ -119,7 +120,7 @@ final class IBExporter {
     init(env: IBInDesignEnv) { self.env = env }
 
     func run(_ sets: [IBExportSet], folder: String, outputs o: IBOutputs, settings s: IBSettings, template: String,
-             captions: [String: (global: String, custom: String)], aspect: (String) -> CGFloat?,
+             captions: [String: (global: String, custom: String)], aspect: (String) -> CGFloat?, turns: [String: Int] = [:],
              binderLabel: (IBExportSet) -> String, stop: () -> Bool = { false }, progress: (Int, Int) -> Void = { _, _ in }) -> IBExportReport {
         var rep = IBExportReport()
         for (k, one) in sets.enumerated() {
@@ -129,7 +130,7 @@ final class IBExporter {
             let p = IBExport.paths(base, folder: folder, o)
             let pages = one.pages.map { pg -> [String: Any] in
                 let c = captions[pg.id] ?? (global: "", custom: "")
-                return IBExport.pageJob(pg, global: c.global, custom: c.custom, settings: s, aspect: aspect)
+                return IBExport.pageJob(pg, global: c.global, custom: c.custom, settings: s, aspect: aspect, turns: { turns[$0] ?? 0 })
             }
             let job: [String: Any] = ["action": "export", "template": template, "pages": pages,
                                       "indd": p.indd ?? "", "idml": p.idml ?? "", "pdf": p.pdf ?? "", "view": p.view ?? "",

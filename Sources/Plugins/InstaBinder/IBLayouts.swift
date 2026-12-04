@@ -174,7 +174,8 @@ struct IBPageSpec {
 struct IBSlotGeo {
     var frame: CGRect           // the picture's frame on the page (what shows)
     var image: CGRect           // where the whole picture is drawn, as displayed (may reach past the frame: cropped)
-    var rotated: Bool           // the picture is turned 90 degrees clockwise
+    var rotated: Bool           // the page turns this (vertical) picture 90 degrees clockwise
+    var quarters = 0            // quarter turns clockwise the picture is drawn with (its own turns + the page's)
 }
 
 struct IBPageGeo {
@@ -241,5 +242,62 @@ enum IBGeometry {
         }
         let cap = CGRect(x: m, y: block.maxY, width: fullW, height: cd)
         return IBPageGeo(slots: slots, caption: cap, captionRotated: false)
+    }
+}
+
+extension IBGeometry {
+    /// `frame` showing `region` (fractions of the picture) of a picture: where the whole picture lies.
+    static func imageRect(frame f: CGRect, region r: CGRect) -> CGRect {
+        let w = f.width / max(r.width, 0.0001), h = f.height / max(r.height, 0.0001)
+        return CGRect(x: f.minX - r.minX * w, y: f.minY - r.minY * h, width: w, height: h)
+    }
+
+    /// A region of a picture as seen after the picture is turned a quarter clockwise.
+    static func turnedRegion(_ r: CGRect) -> CGRect {
+        return CGRect(x: 1 - r.maxY, y: r.minX, width: r.height, height: r.width)
+    }
+
+    /// The page with its pictures' own turns and crops (the crop tool): what the grid, the preview and the
+    /// export all use. `aspect`: width / height of a picture as it stands; `turns`: its quarter turns.
+    static func page(_ page: IBPage, settings s: IBSettings, aspect: (String) -> CGFloat?, turns: (String) -> Int) -> IBPageGeo {
+        let t = page.images.map { (turns($0) % 4 + 4) % 4 }
+        var shown: [CGFloat] = []
+        for i in 0..<page.images.count {
+            let a = aspect(page.images[i]) ?? 1.5
+            shown.append(t[i] % 2 == 1 ? 1 / a : a)
+        }
+        if page.layout == .one, let path = page.images.first {
+            if case .single(let box, let scale)? = page.crops[path] {
+                let reg = IBCrop.region(box: box, scale: scale)
+                let visible = shown[0] * reg.width / max(reg.height, 0.0001)
+                var geo = IBGeometry.page(.one, aspects: [visible], fill: false, spec: s.spec)
+                var slot = geo.slots[0]
+                let r = slot.rotated ? turnedRegion(reg) : reg
+                slot.image = imageRect(frame: slot.frame, region: r)
+                slot.quarters = t[0] + (slot.rotated ? 1 : 0)
+                geo.slots[0] = slot
+                return geo
+            }
+            var geo = IBGeometry.page(.one, aspects: [shown[0]], fill: page.fills(s), spec: s.spec)
+            geo.slots[0].quarters = t[0] + (geo.slots[0].rotated ? 1 : 0)
+            return geo
+        }
+        var geo = IBGeometry.page(page.layout, aspects: shown.map { Optional($0) }, fill: page.fills(s), spec: s.spec)
+        for i in 0..<min(geo.slots.count, page.images.count) {
+            geo.slots[i].quarters = t[i]
+            if case .multi(let f, let im)? = page.crops[page.images[i]] {
+                geo.slots[i].frame = f
+                geo.slots[i].image = im
+            }
+        }
+        return geo
+    }
+
+    /// The frames a multi-picture page has without crops (the crop tool snaps to them; Reset goes back).
+    static func defaultCells(_ page: IBPage, settings s: IBSettings) -> [CGRect] {
+        var plain = page
+        plain.crops = [:]
+        plain.fit = "fill"
+        return IBGeometry.page(plain, settings: s, aspect: { _ in 1.5 }, turns: { _ in 0 }).slots.map { $0.frame }
     }
 }
