@@ -261,3 +261,30 @@ IBRender (drawing a page), IBGrid (grid, drags, zones), IBWindow (window, tools,
 IBPictures (host.picture cache), IBStore (settings, presets, fonts, InDesign), IBSelfTest (T-IB-1..10, CI).
 Not yet: crop tool (release 3), export (release 2), opening .indd / .idml, Relink, live links (release 4),
 custom layouts (release 5). Missing pictures already show red with "Missing: name".
+
+## 14. Release 2 as built (alpha.111): export through InDesign
+
+- IBExport: names (`cleanName`, a page's shots joined with `-`, `freeBase`: the first of name, _R, _RA ...
+  for which no file of the set - .indd, .idml, .pdf, _View.pdf - exists), the job per InDesign document
+  (`pageJob`: every frame's bounds from IBGeometry, turned verticals, fit / fill; the caption as paragraphs
+  with alignment and runs with family, style, size) and IBExporter (one document per set, Stop between
+  documents, failures reported and the rest made). IBInDesignMac runs the engine through osascript
+  (BinderDrop's way: the job inside the script, the result as its value; no job files).
+- Resources/ib_engine.jsx: actions ping, preset_info, import_preset, export. Export opens the plugin's
+  copy of BinderDrop's base page (InstaBinderPage_base.idml, US Letter landscape), adds a page per binder
+  page, places pictures at the given bounds (turned clockwise where asked, fitted or filling), captions with
+  the "Center Labels" paragraph style and the fonts asked for (a family's Regular / Bold / Italic / Bold
+  Italic found by the names fonts use; a font InDesign lacks is reported), labels each page (ib_id) and the
+  document (`instabinder`: the binder as JSON, for release 4), then PDF, View PDF, IDML, and the .indd last.
+  It refuses any output that exists (nothing is written over).
+- Before InDesign is asked: pictures that are missing stop the export (listed); picture shapes not known
+  yet are asked of PhotoLab (host.picture, 256 px); PhotoLab's variables are worked out (host.template.render).
+- PDF presets: the menus show InDesign's list once asked (Refresh List from InDesign, kept in settings.json);
+  before that InDesign's own presets and the .joboptions files in the shared Adobe PDF settings folders.
+  Import .joboptions... (InDesign imports it into the shared Adobe settings and it is chosen).
+  View PDF Settings... shows both presets' main settings read from InDesign.
+- File Name and Export Location belong to the binder (in its working file, not in presets). Choosing an
+  Export Location moves the working file there (host.files.moveTo). Empty: asked when exporting (both at
+  once with PhotoLab's save chooser; the location starts in the pictures' folder).
+- Several InDesign versions on a Mac: a menu in the Export section (remembered per Mac); the newest by default.
+- Self-test T-IB-11..14 (names, revisions, the job, a whole export with a stand-in InDesign).

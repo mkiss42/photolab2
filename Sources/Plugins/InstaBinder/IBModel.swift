@@ -54,14 +54,19 @@ struct IBSettings: Equatable {
     var rotateVerticals = true
     var singleFill = false              // single pictures fit
     var multiFill = true                // pictures of multi-picture pages fill their cells
-
-    static let keys = ["globalCaption", "fontFamily", "fontSize", "fontStyle", "gap", "margin", "captionDepth",
-                       "holePunch", "rotateVerticals", "singleFill", "multiFill"]
+    // Export (release 2): what is made and with which PDF presets
+    var pdfPreset = "[High Quality Print]"
+    var viewPreset = "[Smallest File Size]"
+    var makeIndd = true
+    var makeIdml = true
+    var makePdf = true
+    var makeView = true
 
     var json: [String: Any] {
         return ["globalCaption": globalCaption, "fontFamily": fontFamily, "fontSize": Double(fontSize), "fontStyle": fontStyle.rawValue,
                 "gap": Double(gap), "margin": Double(margin), "captionDepth": Double(captionDepth), "holePunch": holePunch,
-                "rotateVerticals": rotateVerticals, "singleFill": singleFill, "multiFill": multiFill]
+                "rotateVerticals": rotateVerticals, "singleFill": singleFill, "multiFill": multiFill,
+                "pdfPreset": pdfPreset, "viewPreset": viewPreset, "makeIndd": makeIndd, "makeIdml": makeIdml, "makePdf": makePdf, "makeView": makeView]
     }
 
     init() {}
@@ -78,6 +83,12 @@ struct IBSettings: Equatable {
         rotateVerticals = ibBool(j["rotateVerticals"], rotateVerticals)
         singleFill = ibBool(j["singleFill"], singleFill)
         multiFill = ibBool(j["multiFill"], multiFill)
+        if let v = j["pdfPreset"] as? String, !v.isEmpty { pdfPreset = v }
+        if let v = j["viewPreset"] as? String, !v.isEmpty { viewPreset = v }
+        makeIndd = ibBool(j["makeIndd"], makeIndd)
+        makeIdml = ibBool(j["makeIdml"], makeIdml)
+        makePdf = ibBool(j["makePdf"], makePdf)
+        makeView = ibBool(j["makeView"], makeView)
     }
 
     var spec: IBPageSpec {
@@ -287,12 +298,15 @@ struct IBBinderFile {
     var settings = IBSettings()
     var state = IBState()
     var aspects: [String: CGFloat] = [:]
+    var exportName = ""                  // the File Name field ("" = asked when exporting)
+    var exportFolder = ""                // the Export Location field ("" = asked when exporting)
 
     func data() -> Data? {
         var asp: [String: Any] = [:]
         for (k, v) in aspects { asp[k] = Double(v) }
         let j: [String: Any] = ["instabinder": IBBinderFile.format, "name": name, "settings": settings.json,
-                                "pages": state.pages.map { $0.json }, "outs": state.outs.map { $0.json }, "aspects": asp]
+                                "pages": state.pages.map { $0.json }, "outs": state.outs.map { $0.json }, "aspects": asp,
+                                "exportName": exportName, "exportFolder": exportFolder]
         return try? JSONSerialization.data(withJSONObject: j, options: [.prettyPrinted, .sortedKeys])
     }
 
@@ -306,6 +320,8 @@ struct IBBinderFile {
         f.state.pages = (j["pages"] as? [[String: Any]] ?? []).compactMap { IBPage(json: $0) }
         f.state.outs = (j["outs"] as? [[String: Any]] ?? []).compactMap { IBPage(json: $0) }
         for (k, v) in j["aspects"] as? [String: Any] ?? [:] { if let n = ibNumber(v), n > 0 { f.aspects[k] = n } }
+        f.exportName = j["exportName"] as? String ?? ""
+        f.exportFolder = j["exportFolder"] as? String ?? ""
         return f
     }
 }

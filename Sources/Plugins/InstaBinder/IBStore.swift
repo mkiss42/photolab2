@@ -16,6 +16,29 @@ final class IBStore {
     var defaults = IBSettings()
     /// Name -> settings.
     var presets: [String: IBSettings] = [:]
+    /// InDesign's PDF presets as it last listed them (empty: not asked yet).
+    var pdfPresets: [String] = []
+    /// The InDesign to use (its .app path; "" = the newest on this Mac).
+    var indesignPath = ""
+
+    /// InDesign's own presets, always there.
+    static let builtInPDFPresets = ["[High Quality Print]", "[PDF/X-1a:2001]", "[PDF/X-3:2002]", "[PDF/X-4:2008]", "[Press Quality]", "[Smallest File Size]"]
+
+    /// The presets for the menus: InDesign's list once known; before that its own presets and the shared Adobe
+    /// PDF settings files (.joboptions) found on this Mac.
+    var knownPDFPresets: [String] {
+        if !pdfPresets.isEmpty { return pdfPresets }
+        var out = IBStore.builtInPDFPresets
+        let dirs = [(NSHomeDirectory() as NSString).appendingPathComponent("Library/Application Support/Adobe/Adobe PDF/Settings"),
+                    "/Library/Application Support/Adobe/Adobe PDF/Settings"]
+        for d in dirs {
+            for n in ((try? FileManager.default.contentsOfDirectory(atPath: d)) ?? []).sorted() where n.lowercased().hasSuffix(".joboptions") {
+                let name = (n as NSString).deletingPathExtension
+                if !out.contains(name) { out.append(name) }
+            }
+        }
+        return out
+    }
     private let saveQueue = DispatchQueue(label: "instabinder.settings")
 
     var presetNames: [String] { return presets.keys.sorted { $0.localizedStandardCompare($1) == .orderedAscending } }
@@ -26,6 +49,8 @@ final class IBStore {
             if let v = ibNumber(j["thumb"]), v >= 120, v <= 800 { thumb = v }
             if let v = ibNumber(j["outsThumb"]), v >= 60, v <= 400 { outsThumb = v }
             if let s = j["defaults"] as? [String: Any] { defaults = IBSettings(json: s) }
+            pdfPresets = j["pdfPresets"] as? [String] ?? []
+            indesignPath = j["indesign"] as? String ?? ""
         }
         if let d = FileManager.default.contents(atPath: IBStore.presetsPath),
             let j = (try? JSONSerialization.jsonObject(with: d, options: [])) as? [String: Any] {
@@ -43,7 +68,8 @@ final class IBStore {
     }
 
     func saveSettings() {
-        write(["thumb": Double(thumb), "outsThumb": Double(outsThumb), "defaults": defaults.json], to: IBStore.settingsPath)
+        write(["thumb": Double(thumb), "outsThumb": Double(outsThumb), "defaults": defaults.json, "pdfPresets": pdfPresets,
+               "indesign": indesignPath], to: IBStore.settingsPath)
     }
 
     func savePresets() {

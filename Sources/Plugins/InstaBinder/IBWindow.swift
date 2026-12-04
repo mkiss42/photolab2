@@ -21,6 +21,8 @@ final class IBDoc {
     var saveAgain = false
     var saveTimer: Timer?
     var lastError = ""
+    var exportName = ""                  // File Name ("" = asked when exporting)
+    var exportFolder = ""                // Export Location ("" = asked when exporting)
 
     init(settings: IBSettings) { self.settings = settings }
 
@@ -31,6 +33,7 @@ final class IBDoc {
 
     /// The folder the working file goes to before an export location is set: the first page's picture's.
     var homeFolder: String? {
+        if !exportFolder.isEmpty { return exportFolder }
         guard let img = (state.pages.first ?? state.outs.first)?.images.first else { return nil }
         return IBNames.folder(img)
     }
@@ -83,6 +86,22 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
     private let singleFitPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     private let multiFitPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     private let presets = NSPopUpButton(frame: .zero, pullsDown: true)
+    // Export (release 2)
+    private let pdfPresetPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let viewPresetPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let inddCheck = NSButton(checkboxWithTitle: "Indd", target: nil, action: nil)
+    private let idmlCheck = NSButton(checkboxWithTitle: "IDML", target: nil, action: nil)
+    private let pdfCheck = NSButton(checkboxWithTitle: "PDF", target: nil, action: nil)
+    private let viewCheck = NSButton(checkboxWithTitle: "View PDF", target: nil, action: nil)
+    private let nameField = NSTextField(string: "")
+    private let folderLabel = NSTextField(labelWithString: "Asked when exporting")
+    private let exportStatus = NSTextField(wrappingLabelWithString: "")
+    private let indesignPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    private var exportButtons: [NSButton] = []
+    private let stopButton = NSButton(title: "Stop", target: nil, action: nil)
+    private var indesignCopies: [IBInDesign.Copy] = []
+    private var exporting = false
+    private let stopFlag = PluginAtomicInt()
 
     private var renderCache: [String: String] = [:]
     private var renderPending: [String: (path: String, text: String, seq: Int)] = [:]
@@ -240,6 +259,8 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
             DispatchQueue.main.async {
                 self?.indesignLabel.stringValue = text
                 self?.indesignLabel.textColor = copies.isEmpty ? NSColor.systemOrange : .secondaryLabelColor
+                self?.indesignCopies = copies
+                self?.fillInDesign()
             }
             let groups = PluginKit.shared.callAndWait("host.template.menu", [:], timeout: 10).result?["groups"] as? [[String: Any]] ?? []
             DispatchQueue.main.async { self?.fillVariables(groups) }
@@ -355,8 +376,9 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
 
         pageLabel.font = NSFont.systemFont(ofSize: 11)
         pageLabel.textColor = .secondaryLabelColor
-        let sep1 = NSBox(), sep2 = NSBox(), sep3 = NSBox()
-        for s in [sep1, sep2, sep3] { s.boxType = .separator }
+        let sep1 = NSBox(), sep2 = NSBox(), sep3 = NSBox(), sep4 = NSBox()
+        for s in [sep1, sep2, sep3, sep4] { s.boxType = .separator }
+        setUpExportControls()
 
         let stack = NSStackView(views: [
             row([label("Global Caption", bold: true), variables]),
@@ -379,7 +401,18 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
             row([label("Single pictures"), singleFitPopup, label("Several"), multiFitPopup], spacing: 6),
             sep3,
             row([presets, label("Settings of this binder: save, recall, use for new binders")]),
-            label("Crop tool, custom layouts and export come in the next releases."),
+            sep4,
+            row([label("Export", bold: true), indesignPopup]),
+            row([label("PDF preset"), pdfPresetPopup], spacing: 6),
+            row([label("View PDF preset"), viewPresetPopup], spacing: 6),
+            row([button("View PDF Settings\u{2026}", #selector(showPresetSettings(_:))), button("Import .joboptions\u{2026}", #selector(importJobOptions(_:)))], spacing: 6),
+            row([inddCheck, idmlCheck, pdfCheck, viewCheck], spacing: 10),
+            exportButtons[0], exportButtons[1], exportButtons[2],
+            row([label("File Name"), nameField], spacing: 6),
+            row([label("Export Location"), button("Choose\u{2026}", #selector(chooseExportFolder(_:))), button("Clear", #selector(clearExportFolder(_:)))], spacing: 6),
+            folderLabel,
+            row([stopButton, exportStatus], spacing: 8),
+            label("Crop tool and custom layouts come in the next releases."),
         ])
         stack.orientation = .vertical
         stack.alignment = .leading
@@ -393,7 +426,7 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
             stack.topAnchor.constraint(equalTo: docView.topAnchor),
             stack.bottomAnchor.constraint(equalTo: docView.bottomAnchor),
         ])
-        for v in [gsv, osv, csv, sep1, sep2, sep3] as [NSView] {
+        for v in [gsv, osv, csv, sep1, sep2, sep3, sep4, folderLabel] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             v.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -24).isActive = true
         }
@@ -491,6 +524,7 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
         rotateCheck.state = s.rotateVerticals ? .on : .off
         singleFitPopup.selectItem(at: s.singleFill ? 1 : 0)
         multiFitPopup.selectItem(at: s.multiFill ? 0 : 1)
+        refreshExportTools()
         refreshPageTools()
     }
 
@@ -829,6 +863,8 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
                     d.name = file.name.isEmpty ? (IBNames.base(p) as NSString).deletingPathExtension : file.name
                     d.state = file.state
                     d.savePath = p
+                    d.exportName = file.exportName
+                    d.exportFolder = file.exportFolder
                     IBPictures.shared.learn(file.aspects)
                     // An empty new binder that was never touched gives its place to the opened one.
                     if s.docs.count == 1, s.docs[0].savePath == nil, s.docs[0].state.pages.isEmpty, s.docs[0].state.outs.isEmpty {
@@ -865,6 +901,8 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
         file.name = d.name
         file.settings = d.settings
         file.state = d.state
+        file.exportName = d.exportName
+        file.exportFolder = d.exportFolder
         for img in d.state.allImages { if let a = IBPictures.shared.aspect(img) { file.aspects[img] = a } }
         guard let data = file.data() else { return }
         var params: [String: Any] = ["data": data.base64EncodedString()]
@@ -1079,6 +1117,442 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
     /// The window closing ends InstaBinder: willTerminate saves what has changed.
     func windowWillClose(_ notification: Notification) {
         IBPreview.shared.close()
+    }
+}
+
+// MARK: - Export through InDesign (release 2, docs/INSTABINDER.md section 6)
+
+extension IBWindowController {
+    enum ExportKind { case selectedCombined, selectedIndividual, full }
+
+    private static let refreshItem = "\u{1}refresh"
+
+    fileprivate func button(_ title: String, _ action: Selector) -> NSButton {
+        let b = NSButton(title: title, target: self, action: action)
+        b.bezelStyle = .rounded
+        b.controlSize = .small
+        b.font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
+        return b
+    }
+
+    fileprivate func setUpExportControls() {
+        for p in [pdfPresetPopup, viewPresetPopup] {
+            p.target = self
+            p.action = #selector(presetPopupChosen(_:))
+            p.translatesAutoresizingMaskIntoConstraints = false
+            p.widthAnchor.constraint(equalToConstant: 200).isActive = true
+        }
+        for c in [inddCheck, idmlCheck, pdfCheck, viewCheck] { c.target = self; c.action = #selector(exportChoiceChanged(_:)) }
+        indesignPopup.target = self
+        indesignPopup.action = #selector(indesignChosen(_:))
+        exportButtons = [("Export Selected Pages (Combined)", #selector(exportSelectedCombined(_:))),
+                         ("Export Selected Pages (Individual)", #selector(exportSelectedIndividual(_:))),
+                         ("Export Full Binder", #selector(exportFull(_:)))].map { pair -> NSButton in
+            let b = NSButton(title: pair.0, target: self, action: pair.1)
+            b.bezelStyle = .rounded
+            b.translatesAutoresizingMaskIntoConstraints = false
+            b.widthAnchor.constraint(equalToConstant: 260).isActive = true
+            return b
+        }
+        nameField.placeholderString = "Asked when exporting"
+        nameField.target = self
+        nameField.action = #selector(exportNameChanged(_:))
+        nameField.cell?.sendsActionOnEndEditing = true
+        nameField.translatesAutoresizingMaskIntoConstraints = false
+        nameField.widthAnchor.constraint(equalToConstant: 250).isActive = true
+        nameField.toolTip = "The name of the exported files. Single pages get their shot added (name_DSC1234), the View PDF gets _View. A name already used gets _R, _RA... (nothing is written over)."
+        folderLabel.font = NSFont.systemFont(ofSize: 11)
+        folderLabel.lineBreakMode = .byTruncatingMiddle
+        exportStatus.font = NSFont.systemFont(ofSize: 11)
+        exportStatus.textColor = .secondaryLabelColor
+        exportStatus.translatesAutoresizingMaskIntoConstraints = false
+        exportStatus.widthAnchor.constraint(equalToConstant: 270).isActive = true
+        stopButton.target = self
+        stopButton.action = #selector(stopExport(_:))
+        stopButton.bezelStyle = .rounded
+        stopButton.isEnabled = false
+        fillPresetPopups()
+        fillInDesign()
+    }
+
+    fileprivate func fillPresetPopups() {
+        let known = IBStore.shared.knownPDFPresets
+        for (p, want) in [(pdfPresetPopup, doc.settings.pdfPreset), (viewPresetPopup, doc.settings.viewPreset)] {
+            p.removeAllItems()
+            var names = known
+            if !names.contains(want) { names.insert(want, at: 0) }
+            p.addItems(withTitles: names)
+            p.menu?.addItem(NSMenuItem.separator())
+            let r = NSMenuItem(title: "Refresh List from InDesign", action: nil, keyEquivalent: "")
+            r.representedObject = IBWindowController.refreshItem
+            p.menu?.addItem(r)
+            p.selectItem(withTitle: want)
+        }
+    }
+
+    fileprivate func fillInDesign() {
+        indesignPopup.removeAllItems()
+        if indesignCopies.isEmpty {
+            indesignPopup.addItem(withTitle: "No InDesign on this Mac")
+            indesignPopup.isEnabled = false
+            return
+        }
+        indesignPopup.isEnabled = indesignCopies.count > 1
+        for c in indesignCopies {
+            indesignPopup.addItem(withTitle: "InDesign \(IBInDesign.year(c.major)) (\(c.version))")
+            indesignPopup.lastItem?.representedObject = c.path
+        }
+        let want = IBStore.shared.indesignPath
+        if let i = indesignCopies.firstIndex(where: { $0.path == want }) { indesignPopup.selectItem(at: i) } else { indesignPopup.selectItem(at: 0) }
+    }
+
+    fileprivate func refreshExportTools() {
+        let s = doc.settings
+        if pdfPresetPopup.titleOfSelectedItem != s.pdfPreset || viewPresetPopup.titleOfSelectedItem != s.viewPreset { fillPresetPopups() }
+        inddCheck.state = s.makeIndd ? .on : .off
+        idmlCheck.state = s.makeIdml ? .on : .off
+        pdfCheck.state = s.makePdf ? .on : .off
+        viewCheck.state = s.makeView ? .on : .off
+        if nameField.currentEditor() == nil { nameField.stringValue = doc.exportName }
+        folderLabel.stringValue = doc.exportFolder.isEmpty ? "Export Location: asked when exporting" : "Export Location: " + doc.exportFolder
+        for b in exportButtons { b.isEnabled = !exporting }
+        stopButton.isEnabled = exporting
+    }
+
+    @objc fileprivate func presetPopupChosen(_ sender: NSPopUpButton) {
+        if (sender.selectedItem?.representedObject as? String) == IBWindowController.refreshItem {
+            fillPresetPopups()
+            refreshPresetsFromInDesign()
+            return
+        }
+        exportChoiceChanged(sender)
+    }
+
+    @objc fileprivate func exportChoiceChanged(_ sender: Any?) {
+        let pdf = pdfPresetPopup.titleOfSelectedItem ?? doc.settings.pdfPreset
+        let view = viewPresetPopup.titleOfSelectedItem ?? doc.settings.viewPreset
+        change("Change Export Settings") { d in
+            d.settings.pdfPreset = pdf
+            d.settings.viewPreset = view
+            d.settings.makeIndd = inddCheck.state == .on
+            d.settings.makeIdml = idmlCheck.state == .on
+            d.settings.makePdf = pdfCheck.state == .on
+            d.settings.makeView = viewCheck.state == .on
+        }
+    }
+
+    @objc fileprivate func indesignChosen(_ sender: NSPopUpButton) {
+        IBStore.shared.indesignPath = sender.selectedItem?.representedObject as? String ?? ""
+        IBStore.shared.saveSettings()
+    }
+
+    @objc fileprivate func exportNameChanged(_ sender: Any?) {
+        let typed = nameField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let clean = typed.isEmpty ? "" : IBExport.cleanName(typed)
+        if clean == doc.exportName { return }
+        doc.exportName = clean
+        nameField.stringValue = clean
+        scheduleSave(doc)
+    }
+
+    @objc fileprivate func chooseExportFolder(_ sender: Any?) {
+        let d = doc
+        let chosen = PluginKit.shared.choose(["title": "Export Location", "prompt": "Choose", "message": "Where this binder's exports (and its working file) go",
+                                              "folders": true, "files": false, "start": d.homeFolder ?? ""])
+        guard let f = chosen.first else { return }
+        d.exportFolder = f
+        moveWorkingFile(d)
+        scheduleSave(d)
+        refreshExportTools()
+    }
+
+    @objc fileprivate func clearExportFolder(_ sender: Any?) {
+        doc.exportFolder = ""
+        scheduleSave(doc)
+        refreshExportTools()
+    }
+
+    /// The working file follows the export location (through PhotoLab: moved, never written over).
+    fileprivate func moveWorkingFile(_ d: IBDoc) {
+        guard let p = d.savePath, !d.exportFolder.isEmpty, IBNames.folder(p) != d.exportFolder else { return }
+        let folder = d.exportFolder
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let r = PluginKit.shared.callAndWait("host.files.moveTo", ["path": p, "folder": folder, "name": IBNames.base(p)], timeout: 60)
+            DispatchQueue.main.async {
+                if let np = r.result?["path"] as? String { d.savePath = np; d.lastError = "" }
+                else { d.lastError = "The working file could not be moved to the export location: " + (r.message ?? "no answer") + ". It stays where it was." }
+                self?.refreshStatus()
+            }
+        }
+    }
+
+    // MARK: Talking to InDesign
+
+    fileprivate func engine() -> IBInDesignMac {
+        let res = Bundle.main.resourcePath ?? ""
+        let script = (try? String(contentsOfFile: (res as NSString).appendingPathComponent("ib_engine.jsx"), encoding: .utf8)) ?? ""
+        let e = IBInDesignMac(script: script)
+        let want = IBStore.shared.indesignPath
+        e.appPath = indesignCopies.first(where: { $0.path == want })?.path ?? indesignCopies.first?.path ?? ""
+        return e
+    }
+
+    fileprivate var templatePath: String {
+        return ((Bundle.main.resourcePath ?? "") as NSString).appendingPathComponent("InstaBinderPage_base.idml")
+    }
+
+    fileprivate func needInDesign() -> Bool {
+        if !indesignCopies.isEmpty { return true }
+        let a = PluginAlert()
+        a.messageText = "InDesign is not on this Mac"
+        a.informativeText = "Binders can be arranged here; exporting needs InDesign. Save the binder (it saves itself) and export it on a Mac that has InDesign. Nothing was changed."
+        a.alertStyle = .warning
+        a.runModal()
+        return false
+    }
+
+    fileprivate func refreshPresetsFromInDesign() {
+        guard needInDesign() else { return }
+        let e = engine()
+        exportStatus.stringValue = "Asking InDesign for its PDF presets\u{2026}"
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let r = e.run(["action": "ping"], timeout: 300)
+            DispatchQueue.main.async {
+                guard let s = self else { return }
+                if let res = r.result, (res["ok"] as? Bool) == true, let list = res["presets"] as? [String], !list.isEmpty {
+                    IBStore.shared.pdfPresets = list
+                    IBStore.shared.saveSettings()
+                    s.fillPresetPopups()
+                    s.exportStatus.stringValue = "\(list.count) PDF presets from InDesign \(res["version"] as? String ?? "")"
+                } else {
+                    s.exportStatus.stringValue = "InDesign did not list its presets: " + (r.error ?? (r.result?["error"] as? String ?? "no answer"))
+                }
+            }
+        }
+    }
+
+    @objc fileprivate func importJobOptions(_ sender: Any?) {
+        guard needInDesign() else { return }
+        let chosen = PluginKit.shared.choose(["title": "Import .joboptions", "prompt": "Import", "message": "An Adobe PDF settings file: InDesign adds it to its PDF presets (Acrobat and the other Adobe apps see it too)",
+                                              "files": true, "folders": false, "types": ["joboptions"]])
+        guard let f = chosen.first else { return }
+        let e = engine()
+        exportStatus.stringValue = "InDesign is importing the preset\u{2026}"
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let r = e.run(["action": "import_preset", "preset_file": f, "guess_name": (IBNames.base(f) as NSString).deletingPathExtension], timeout: 300)
+            DispatchQueue.main.async {
+                guard let s = self else { return }
+                if let res = r.result, (res["ok"] as? Bool) == true, let added = res["preset"] as? String {
+                    if let list = res["presets"] as? [String], !list.isEmpty { IBStore.shared.pdfPresets = list; IBStore.shared.saveSettings() }
+                    s.change("Choose PDF Preset") { d in d.settings.pdfPreset = added }
+                    s.fillPresetPopups()
+                    s.exportStatus.stringValue = "Imported \u{201C}\(added)\u{201D} and chose it as the PDF preset"
+                } else {
+                    s.exportStatus.stringValue = "The preset was not imported: " + (r.error ?? (r.result?["error"] as? String ?? "no answer"))
+                }
+            }
+        }
+    }
+
+    @objc fileprivate func showPresetSettings(_ sender: Any?) {
+        guard needInDesign() else { return }
+        let e = engine()
+        let names = [("PDF", doc.settings.pdfPreset), ("View PDF", doc.settings.viewPreset)]
+        exportStatus.stringValue = "Asking InDesign for the presets' settings\u{2026}"
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            var text = ""
+            for (what, name) in names {
+                let r = e.run(["action": "preset_info", "preset": name], timeout: 300)
+                text += "\(what): \(name)\n"
+                if let info = r.result?["info"] as? [String: String] {
+                    text += IBWindowController.describePreset(info) + "\n\n"
+                } else {
+                    text += "   " + (r.error ?? (r.result?["error"] as? String ?? "no answer")) + "\n\n"
+                }
+            }
+            DispatchQueue.main.async {
+                self?.exportStatus.stringValue = ""
+                let a = PluginAlert()
+                a.messageText = "PDF preset settings"
+                a.informativeText = text.trimmingCharacters(in: .whitespacesAndNewlines) + "\n\nPresets are edited in InDesign (File > Adobe PDF Presets > Define)."
+                a.runModal()
+            }
+        }
+    }
+
+    static func describePreset(_ i: [String: String]) -> String {
+        let labels: [(String, String)] = [("acrobatCompatibility", "Compatibility"), ("standardsCompliance", "Standard"),
+                                          ("colorBitmapSampling", "Colour images: resampling"), ("colorBitmapSamplingDPI", "Colour images: ppi"),
+                                          ("colorBitmapCompression", "Colour images: compression"), ("colorBitmapQuality", "Colour images: quality"),
+                                          ("grayscaleBitmapSamplingDPI", "Greyscale images: ppi"), ("pdfColorSpace", "Colour conversion"),
+                                          ("includeICCProfiles", "ICC profiles"), ("optimizePDF", "Optimized for fast web view"),
+                                          ("cropMarks", "Crop marks"), ("useDocumentBleedWithPDF", "Document bleed"), ("subsetFontsBelow", "Subset fonts below %"),
+                                          ("description", "Description")]
+        var lines: [String] = []
+        for (k, l) in labels { if let v = i[k], !v.isEmpty { lines.append("   \(l): \(v)") } }
+        return lines.joined(separator: "\n")
+    }
+
+    // MARK: Exporting
+
+    @objc fileprivate func exportSelectedCombined(_ sender: Any?) { startExport(.selectedCombined) }
+    @objc fileprivate func exportSelectedIndividual(_ sender: Any?) { startExport(.selectedIndividual) }
+    @objc fileprivate func exportFull(_ sender: Any?) { startExport(.full) }
+    @objc fileprivate func stopExport(_ sender: Any?) { stopFlag.value = 1; exportStatus.stringValue = "Stopping after the document InDesign is making\u{2026}" }
+
+    fileprivate func askName(_ suggested: String) -> String? {
+        let a = PluginAlert()
+        a.messageText = "File name for the export"
+        a.informativeText = "Single pages get their shot added, the View PDF gets _View. Type it in the File Name field to not be asked again."
+        let f = NSTextField(frame: NSRect(x: 0, y: 0, width: 340, height: 24))
+        f.stringValue = suggested
+        a.accessoryView = f
+        a.addButton(withTitle: "Export")
+        a.addButton(withTitle: "Cancel")
+        guard a.runModal().rawValue == 1000 else { return nil }
+        let n = f.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        return n.isEmpty ? nil : IBExport.cleanName(n)
+    }
+
+    fileprivate func startExport(_ kind: ExportKind) {
+        if exporting { return }
+        window.makeFirstResponder(nil)
+        let d = doc
+        var pages: [IBPage]
+        if kind == .full {
+            pages = d.state.pages
+        } else {
+            if activeGrid === outsGrid && !outsGrid.selection.isEmpty {
+                exportStatus.stringValue = "Pages in Outs are never exported. Select pages of the binder."
+                return
+            }
+            let sel = mainGrid.selection
+            pages = d.state.pages.filter { sel.contains($0.id) }
+        }
+        if pages.isEmpty { exportStatus.stringValue = kind == .full ? "The binder has no pages yet." : "Select the pages to export first."; return }
+        let outputs = IBOutputs(d.settings)
+        if !outputs.any { exportStatus.stringValue = "Tick at least one of Indd, IDML, PDF, View PDF."; return }
+        guard needInDesign() else { return }
+        var name = d.exportName, folder = d.exportFolder
+        if name.isEmpty && folder.isEmpty {
+            let r = PluginKit.shared.choose(["title": "Export", "prompt": "Export", "message": "Where the exported files go, and their name",
+                                             "saveName": d.defaultName, "start": d.homeFolder ?? ""])
+            guard let path = r.first else { return }
+            folder = IBNames.folder(path)
+            name = IBExport.cleanName(IBNames.base(path))
+        } else if folder.isEmpty {
+            let r = PluginKit.shared.choose(["title": "Export", "prompt": "Export Here", "message": "Where the exported files go",
+                                             "folders": true, "files": false, "start": d.homeFolder ?? ""])
+            guard let f = r.first else { return }
+            folder = f
+        } else if name.isEmpty {
+            guard let n = askName(d.defaultName) else { return }
+            name = n
+        }
+        let sets: [IBExportSet] = kind == .selectedIndividual
+            ? pages.map { IBExportSet(base: name + "_" + IBExport.shotsName($0), pages: [$0]) }
+            : [IBExportSet(base: name, pages: pages)]
+        // Captions with InstaBinder's own variables now; PhotoLab's below (off the main thread).
+        let total = d.state.pages.count
+        var captions: [String: (global: String, custom: String)] = [:]
+        var numbers: [String: Int] = [:]
+        for p in pages {
+            let n = pageNumber(p)
+            numbers[p.id] = n
+            captions[p.id] = (IBCaptions.own(IBCaptions.globalTemplate(p, d.settings), page: p, number: n, total: total),
+                              IBCaptions.own(p.custom, page: p, number: n, total: total))
+        }
+        var aspects: [String: CGFloat] = [:]
+        for p in pages { for img in p.images { if let a = IBPictures.shared.aspect(img) { aspects[img] = a } } }
+        let settings = d.settings, template = templatePath, env = engine()
+        let exportName = d.exportName, exportFolder = d.exportFolder, binderName = d.name.isEmpty ? name : d.name
+        exporting = true
+        stopFlag.value = 0
+        refreshExportTools()
+        exportStatus.stringValue = "Checking the pictures\u{2026}"
+        let stop = stopFlag
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let images = Array(Set(pages.flatMap { $0.images })).sorted()
+            let missing = images.filter { !FileManager.default.fileExists(atPath: $0) }
+            if !missing.isEmpty {
+                DispatchQueue.main.async { self?.finishExport(nil, folder: folder, missing: missing) }
+                return
+            }
+            var asp = aspects
+            for img in images where asp[img] == nil {
+                if let i = PluginKit.shared.picture(img, maxPixels: 256), let r = i.representations.first, r.pixelsWide > 0, r.pixelsHigh > 0 {
+                    asp[img] = CGFloat(r.pixelsWide) / CGFloat(r.pixelsHigh)
+                }
+            }
+            var caps = captions
+            var items: [[String: Any]] = []
+            var keys: [(String, Bool)] = []
+            for p in pages {
+                guard let c = caps[p.id], let first = p.images.first else { continue }
+                if IBCaptions.hasToken(c.global) { items.append(["path": first, "text": c.global, "seq": numbers[p.id] ?? 1]); keys.append((p.id, true)) }
+                if IBCaptions.hasToken(c.custom) { items.append(["path": first, "text": c.custom, "seq": numbers[p.id] ?? 1]); keys.append((p.id, false)) }
+            }
+            if !items.isEmpty, let texts = PluginKit.shared.callAndWait("host.template.render", ["items": items], timeout: 300).result?["texts"] as? [String],
+                texts.count == keys.count {
+                for (i, k) in keys.enumerated() {
+                    if var c = caps[k.0] { if k.1 { c.global = texts[i] } else { c.custom = texts[i] }; caps[k.0] = c }
+                }
+            }
+            let exporter = IBExporter(env: env)
+            let report = exporter.run(sets, folder: folder, outputs: outputs, settings: settings, template: template, captions: caps,
+                                      aspect: { asp[$0] }, binderLabel: { one in
+                var f = IBBinderFile()
+                f.name = binderName
+                f.settings = settings
+                f.state.pages = one.pages
+                f.exportName = exportName
+                f.exportFolder = exportFolder
+                for p in one.pages { for img in p.images { if let a = asp[img] { f.aspects[img] = a } } }
+                return f.data().flatMap { String(data: $0, encoding: .utf8) } ?? ""
+            }, stop: { stop.value != 0 }, progress: { k, n in
+                DispatchQueue.main.async {
+                    self?.exportStatus.stringValue = n == 1 ? "InDesign is making the binder (\(pages.count) page\(pages.count == 1 ? "" : "s"))\u{2026}"
+                        : "InDesign is making \(min(k + 1, n)) of \(n)\u{2026}"
+                }
+            })
+            let learned = asp
+            DispatchQueue.main.async {
+                IBPictures.shared.learn(learned)
+                self?.finishExport(report, folder: folder, missing: [])
+            }
+        }
+    }
+
+    fileprivate func finishExport(_ report: IBExportReport?, folder: String, missing: [String]) {
+        exporting = false
+        refreshExportTools()
+        if !missing.isEmpty {
+            exportStatus.stringValue = "Not exported: \(missing.count) picture\(missing.count == 1 ? " is" : "s are") missing."
+            let a = PluginAlert()
+            a.messageText = "Not exported: pictures are missing"
+            var names = missing.prefix(10).map { IBNames.base($0) }.joined(separator: "\n")
+            if missing.count > 10 { names += "\n\u{2026} and \(missing.count - 10) more" }
+            a.informativeText = names + "\n\nThey are not where the binder links them (moved, renamed or the share is not connected). Nothing was written."
+            a.alertStyle = .warning
+            a.runModal()
+            return
+        }
+        guard let r = report else { return }
+        PluginKit.shared.log("InstaBinder: export made \(r.made.count) file(s), \(r.failed.count) document(s) failed\(r.stopped ? ", stopped" : "")")
+        if !r.made.isEmpty { PluginKit.shared.foldersChanged([folder]) }
+        var t = "Exported \(r.made.count) file\(r.made.count == 1 ? "" : "s") to \u{201C}\(IBNames.base(folder))\u{201D}"
+        if !r.failed.isEmpty { t += "; \(r.failed.count) failed" }
+        if r.stopped { t += "; stopped" }
+        exportStatus.stringValue = t
+        if !r.failed.isEmpty || !r.notes.isEmpty {
+            let a = PluginAlert()
+            a.messageText = r.failed.isEmpty ? "Exported, with notes from InDesign" : "Some files were not exported"
+            var lines = r.failed.prefix(8).map { "\($0.name): \($0.why)" }
+            lines += r.notes.prefix(8)
+            a.informativeText = lines.joined(separator: "\n") + (r.failed.isEmpty ? "" : "\n\nNothing was written over; files made before the failure are kept.")
+            a.alertStyle = r.failed.isEmpty ? .informational : .warning
+            a.runModal()
+        }
     }
 }
 

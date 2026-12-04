@@ -1,5 +1,36 @@
 # Changes
 
+## 1.0.0-alpha.111 — InstaBinder (release 2): export through InDesign
+
+- **InstaBinder exports** (the Export section at the bottom of its tools):
+  - **Export Selected Pages (Combined)** (one InDesign document of the selected pages, in binder order),
+    **Export Selected Pages (Individual)** (one document per page) and **Export Full Binder**. Outs are never
+    exported. Tick what is made: **Indd**, **IDML** (opens in older InDesigns), **PDF**, **View PDF**.
+  - InDesign builds the pages exactly as the grid shows them: frames, turned verticals, fit / fill, captions
+    with their fonts, styles and alignment. A missing picture stops the export before InDesign starts (they
+    are listed); a font InDesign lacks is reported.
+  - **PDF preset** and **View PDF preset** menus (the View PDF is a second PDF made with its own preset, e.g.
+    [Smallest File Size]); **Refresh List from InDesign** (in each menu), **Import .joboptions...**, **View PDF
+    Settings...** (the presets' main settings).
+  - Names: the **File Name** field (empty: asked when exporting). `<name>.indd / .idml / .pdf`,
+    `<name>_View.pdf`; individual pages `<name>_<shot>` (several pictures: `DSC1234-DSC1240`). A name already
+    used by any of those files gets `_R`, `_RA`... - nothing is ever written over.
+  - **Export Location** (empty: asked; the chooser starts in the pictures' folder). Choosing one moves the
+    binder's working file there too.
+  - Several InDesign versions on one Mac: choose which in the Export section (the newest by default).
+  - **Stop** ends an Individual export after the document InDesign is making.
+
+Test checklist (about 5 minutes; a Mac with InDesign):
+[ ] 1  In a binder with a single horizontal, a turned vertical, a 2-up and a 4-up (one page with a custom caption,
+       Right / Bold): Export Full Binder with File Name empty: asked for a name and folder. InDesign makes
+       <name>.indd, .idml, .pdf and <name>_View.pdf. Open the PDF: pages look like the grid; the View PDF is smaller.
+[ ] 2  Export Full Binder again: <name>_R.* appear; the first files are untouched.
+[ ] 3  Select 2 pages > Export Selected Pages (Individual): <name>_DSC....pdf per page (the 2-up: both shots).
+[ ] 4  PDF preset menu > Refresh List from InDesign: your own presets are listed. Import .joboptions... with a
+       .joboptions file: it is chosen. View PDF Settings... shows both presets' settings.
+[ ] 5  Choose an Export Location: the .instabinder file moves there. Open the .idml on the Mac with the oldest
+       InDesign: it opens.
+
 ## 1.0.0-alpha.110 — InstaBinder (release 1): arrange binder pages
 
 - **InstaBinder**, a new plugin (Plugins > Add Plugin > InstaBinder.photolabplugin; docs/INSTABINDER.md). This

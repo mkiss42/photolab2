@@ -136,7 +136,97 @@ enum IBSelfTest {
         check("T-IB-10", "a dropped folder gives its pictures in name order (no subfolders, text or hidden files)",
               pics == ["20261204_Job_DSC_0001.JPG", "20261204_Job_DSC_0002.jpg", "20261204_Job_DSC_0010.tif"], "\(pics)")
 
+        // T-IB-11 export names
+        let n1 = IBExport.cleanName("Job_View.pdf"), n2 = IBExport.cleanName(" Job.indd "), n3 = IBExport.cleanName("A/B")
+        check("T-IB-11", "export names: typed endings dropped, a multi-picture page's shots joined with -",
+              n1 == "Job" && n2 == "Job" && n3 == "A-B" && IBExport.shotsName(multi) == "DSC1234-DSC1240" && IBExport.shotsName(single) == "DSC1234",
+              "\(n1) \(n2) \(n3) \(IBExport.shotsName(multi))")
+
+        // T-IB-12 revisions over the whole set of files: nothing is written over
+        let fb1 = IBExport.freeBase("Job", folder: "/o", exists: { $0 == "/o/Job.pdf" })
+        let fb2 = IBExport.freeBase("Job", folder: "/o", exists: { ["/o/Job.indd", "/o/Job_R_View.pdf"].contains($0) })
+        let fb3 = IBExport.freeBase("Job", folder: "/o", exists: { _ in false })
+        let pp = IBExport.paths("Job_R", folder: "/o", IBOutputs())
+        check("T-IB-12", "a name taken by any file of the set gets _R, _RA ...; the View PDF is name_View.pdf",
+              fb1 == "Job_R" && fb2 == "Job_RA" && fb3 == "Job" && pp.view == "/o/Job_R_View.pdf" && pp.indd == "/o/Job_R.indd",
+              "\(fb1) \(fb2) \(fb3) \(String(describing: pp.view))")
+
+        // T-IB-13 what InDesign gets for a page: the grid's frames, the caption's paragraphs and fonts
+        let sset = IBSettings()
+        let pj = IBExport.pageJob(single, global: "20261204_Category_Sub_DSC1234.psd", custom: "", settings: sset, aspect: { _ in 1.5 })
+        let fr0 = (pj["frames"] as? [[String: Any]])?.first
+        let cap = pj["caption"] as? [String: Any]
+        let paras0 = cap?["paragraphs"] as? [[String: Any]] ?? []
+        var cust = single
+        cust.custom = "Hello\nWorld"
+        cust.customAlign = .right
+        cust.customStyle = .bold
+        let parasN = IBExport.captionParagraphs(global: "Top", custom: cust.custom, page: cust, settings: sset)
+        cust.customNewLine = false
+        let parasA = IBExport.captionParagraphs(global: "Top", custom: "Hello", page: cust, settings: sset)
+        let runsA = parasA.first?["runs"] as? [[String: Any]] ?? []
+        let vjob = IBExport.pageJob(IBPage(image: "/x/v.jpg"), global: "v", custom: "", settings: sset, aspect: { _ in 2.0 / 3.0 })
+        let vfr = (vjob["frames"] as? [[String: Any]])?.first
+        let jobOK = (fr0?["bounds"] as? [Double]) == [48, 9, 564, 783] && (fr0?["rotated"] as? Bool) == false && (fr0?["fill"] as? Bool) == false
+            && (cap?["bounds"] as? [Double]) == [564, 9, 600, 783] && paras0.count == 1 && (paras0.first?["align"] as? String) == "center"
+            && ((paras0.first?["runs"] as? [[String: Any]])?.first?["family"] as? String) == "Minion Pro"
+            && parasN.count == 3 && (parasN[1]["align"] as? String) == "right" && ((parasN[2]["runs"] as? [[String: Any]])?.first?["style"] as? String) == "bold"
+            && parasA.count == 1 && runsA.count == 2 && (runsA[1]["text"] as? String) == " Hello"
+            && (vfr?["rotated"] as? Bool) == true && (vfr?["bounds"] as? [Double]) == [70.5, 36, 568.5, 783]
+            && ((vjob["caption"] as? [String: Any])?["rotated"] as? Bool) == true
+        check("T-IB-13", "InDesign job: frames as the grid draws them (turned verticals too), captions as paragraphs with alignment, font and style",
+              jobOK, "\(String(describing: fr0)) \(String(describing: cap?["bounds"])) \(parasN.count) \(runsA.count) \(String(describing: vfr))")
+
+        // T-IB-14 a whole export with a stand-in InDesign: names, revisions, the job, a failure, Stop
+        let fake = IBFakeInDesign()
+        fake.files = ["/o/Job.pdf"]
+        let ex = IBExporter(env: fake)
+        func xp(_ n: String) -> IBPage { var p = IBPage(image: "/x/20261204_Job_\(n).jpg"); p.id = n; return p }
+        let three = [xp("DSC_0001"), xp("DSC_0002"), xp("DSC_0003")]
+        var outs = IBOutputs()
+        outs.idml = false
+        var caps: [String: (global: String, custom: String)] = [:]
+        for p in three { caps[p.id] = (IBNames.base(p.images[0]), "") }
+        let rep1 = ex.run([IBExportSet(base: "Job", pages: three)], folder: "/o", outputs: outs, settings: sset, template: "/t/base.idml",
+                          captions: caps, aspect: { _ in 1.5 }, binderLabel: { _ in "{}" })
+        let j0 = fake.jobs.first ?? [:]
+        let fullOK = (j0["pdf"] as? String) == "/o/Job_R.pdf" && (j0["view"] as? String) == "/o/Job_R_View.pdf" && (j0["indd"] as? String) == "/o/Job_R.indd"
+            && (j0["idml"] as? String) == "" && (j0["pages"] as? [Any])?.count == 3 && (j0["template"] as? String) == "/t/base.idml"
+            && (j0["pdfPreset"] as? String) == "[High Quality Print]" && rep1.made.count == 3 && rep1.failed.isEmpty
+        fake.failIf = "DSC_0002"
+        let sets = three.prefix(2).map { IBExportSet(base: "Job_" + IBExport.shotsName($0), pages: [$0]) }
+        let rep2 = ex.run(sets, folder: "/o", outputs: outs, settings: sset, template: "/t/base.idml", captions: caps, aspect: { _ in 1.5 }, binderLabel: { _ in "{}" })
+        let before = fake.jobs.count
+        let rep3 = ex.run(sets, folder: "/o", outputs: outs, settings: sset, template: "/t/base.idml", captions: caps, aspect: { _ in 1.5 },
+                          binderLabel: { _ in "{}" }, stop: { true })
+        let indOK = rep2.made.count == 3 && rep2.failed.count == 1 && rep2.failed.first?.name == "Job_DSC_0002" && fake.files.contains("/o/Job_DSC_0001.indd")
+            && rep3.stopped && fake.jobs.count == before
+        check("T-IB-14", "export run: a taken name gets _R for every file, one InDesign document per page for Individual, a failure is reported and the rest made, Stop",
+              fullOK && indOK, "full \(fullOK) individual \(indOK) \(rep2.made) \(rep2.failed.map { $0.name })")
+
         print("PASSED \(passed) FAILED \(failed)")
         return failed == 0 ? 0 : 1
+    }
+}
+
+/// A stand-in InDesign for the self-test: records each job and "makes" its files (in a set, nothing written).
+final class IBFakeInDesign: IBInDesignEnv {
+    var files = Set<String>()
+    var jobs: [[String: Any]] = []
+    var failIf = ""
+
+    func exists(_ path: String) -> Bool { return files.contains(path) }
+
+    func run(_ job: [String: Any], timeout: Double) -> (result: [String: Any]?, error: String?) {
+        jobs.append(job)
+        var made: [String] = []
+        for k in ["pdf", "view", "idml", "indd"] {
+            guard let p = job[k] as? String, !p.isEmpty else { continue }
+            if !failIf.isEmpty && p.contains(failIf) { return (["ok": false, "error": "InDesign stopped", "log": [String]()], nil) }
+            if files.contains(p) { return (["ok": false, "error": "exists", "log": [String]()], nil) }
+            files.insert(p)
+            made.append(p)
+        }
+        return (["ok": true, "made": made, "log": [String]()], nil)
     }
 }

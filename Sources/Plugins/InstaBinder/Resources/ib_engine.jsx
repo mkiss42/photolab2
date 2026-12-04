@@ -1,0 +1,252 @@
+// InstaBinder - InDesign engine (ExtendScript, ES3 only: no JSON, no indexOf, no trim).
+// The plugin prepends  var JOB = {...};  and reads the result as the script's value (the last line, ser(R)).
+// Actions: ping | preset_info | import_preset | export
+// InstaBinder works out every frame (docs/INSTABINDER.md: one geometry, in Swift); this script only places:
+// picture frames at the bounds given, pictures fitted or filling them (turned clockwise where asked), the
+// caption frame with its paragraphs and fonts. It never writes over a file: every output must not exist yet.
+
+var R = { ok: false, log: [] };
+function L(s) { R.log.push(String(s)); }
+
+function ser(v) {
+    if (v === null || v === undefined) return "null";
+    var t = typeof v;
+    if (t === "number" || t === "boolean") return String(v);
+    if (t === "string") {
+        var out = "\"";
+        for (var i = 0; i < v.length; i++) {
+            var c = v.charAt(i), code = v.charCodeAt(i);
+            if (c === "\"") out += "\\\"";
+            else if (c === "\\") out += "\\\\";
+            else if (code < 32 || code > 126) {
+                var h = code.toString(16);
+                while (h.length < 4) h = "0" + h;
+                out += "\\u" + h;
+            } else out += c;
+        }
+        return out + "\"";
+    }
+    if (v instanceof Array) {
+        var a = [];
+        for (var j = 0; j < v.length; j++) a.push(ser(v[j]));
+        return "[" + a.join(",") + "]";
+    }
+    var p = [];
+    for (var k in v) if (v.hasOwnProperty(k)) p.push(ser(k) + ":" + ser(v[k]));
+    return "{" + p.join(",") + "}";
+}
+
+function presetNames() {
+    var n = [], ps = app.pdfExportPresets;
+    for (var i = 0; i < ps.length; i++) n.push(ps[i].name);
+    return n;
+}
+
+function inList(list, s) {
+    for (var i = 0; i < list.length; i++) if (list[i] === s) return true;
+    return false;
+}
+
+function rotateCW90(item) {
+    // counterclockwiseRotationAngle -90 == 90 degrees clockwise (as BinderDrop's verticals)
+    item.transform(CoordinateSpaces.PASTEBOARD_COORDINATES, AnchorPoint.CENTER_ANCHOR,
+        app.transformationMatrices.add({ counterclockwiseRotationAngle: -90 }));
+}
+
+function plainFrame(doc, item, isText) {
+    try { item.appliedObjectStyle = doc.objectStyles.itemByName(isText ? "[Normal Text Frame]" : "[Normal Graphics Frame]"); } catch (e) {}
+    item.strokeWeight = 0;
+    try { item.strokeColor = doc.swatches.itemByName("None"); } catch (e2) {}
+    try { item.fillColor = doc.swatches.itemByName("None"); } catch (e3) {}
+}
+
+// The font of a family in a style (Regular / Bold / Italic / Bold Italic), by the names fonts use for them.
+var STYLE_NAMES = {
+    regular: ["Regular", "Roman", "Book", "Normal", "Medium", "Plain"],
+    bold: ["Bold", "Semibold", "Black", "Heavy"],
+    italic: ["Italic", "It", "Oblique", "Regular Italic", "Book Italic"],
+    boldItalic: ["Bold Italic", "BoldIt", "Bold Oblique", "Semibold Italic", "Black Italic"]
+};
+
+function fontFor(family, style) {
+    var names = STYLE_NAMES[style] || STYLE_NAMES.regular;
+    for (var i = 0; i < names.length; i++) {
+        var f = app.fonts.itemByName(family + "\t" + names[i]);
+        if (f.isValid) return { family: family, style: names[i], ok: true };
+    }
+    return { family: family, style: names[0], ok: false };
+}
+
+var missingFonts = [];
+
+function styleRange(range, run) {
+    var f = fontFor(run.family, run.style);
+    if (!f.ok) {
+        var key = run.family + " " + run.style;
+        if (!inList(missingFonts, key)) { missingFonts.push(key); L("Font not found in InDesign: " + key); }
+    }
+    try { range.appliedFont = f.family; } catch (e1) {}
+    try { range.fontStyle = f.style; } catch (e2) {}
+    try { range.pointSize = run.size; } catch (e3) {}
+}
+
+function justification(a) {
+    if (a === "left") return Justification.LEFT_ALIGN;
+    if (a === "right") return Justification.RIGHT_ALIGN;
+    return Justification.CENTER_ALIGN;
+}
+
+function centerStyle(doc) {
+    var s = doc.paragraphStyles.itemByName("Center Labels");
+    if (s.isValid) return s;
+    return doc.paragraphStyles.add({ name: "Center Labels", justification: Justification.CENTER_ALIGN });
+}
+
+// cap: {bounds [y1,x1,y2,x2] as shown, rotated, paragraphs: [{align, runs: [{text, family, style, size}]}]}
+function placeCaption(doc, page, layer, cap) {
+    if (!cap || !cap.paragraphs || cap.paragraphs.length === 0) return;
+    var b = cap.bounds;
+    if (cap.rotated) {
+        // made as a horizontal strip around the same centre, then turned clockwise onto the left edge
+        var cy = (b[0] + b[2]) / 2, cx = (b[1] + b[3]) / 2, h = b[2] - b[0], w = b[3] - b[1];
+        b = [cy - w / 2, cx - h / 2, cy + w / 2, cx + h / 2];
+    }
+    var tf = page.textFrames.add({ geometricBounds: b });
+    tf.itemLayer = layer;
+    plainFrame(doc, tf, true);
+    tf.textFramePreferences.insetSpacing = [2, 2, 2, 2];
+    tf.textFramePreferences.firstBaselineOffset = FirstBaseline.LEADING_OFFSET;
+    var text = "";
+    for (var i = 0; i < cap.paragraphs.length; i++) {
+        if (i > 0) text += "\r";
+        var runs = cap.paragraphs[i].runs;
+        for (var j = 0; j < runs.length; j++) text += runs[j].text;
+    }
+    tf.contents = text;
+    var story = tf.parentStory;
+    story.texts[0].appliedParagraphStyle = centerStyle(doc);
+    try { story.texts[0].clearOverrides(OverrideType.ALL); } catch (e) {}
+    var at = 0;
+    for (var p = 0; p < cap.paragraphs.length; p++) {
+        if (p > 0) at += 1;                          // the paragraph return
+        var para = cap.paragraphs[p];
+        var paraStart = at;
+        for (var r = 0; r < para.runs.length; r++) {
+            var t = para.runs[r].text;
+            if (t.length > 0) {
+                styleRange(story.characters.itemByRange(at, at + t.length - 1), para.runs[r]);
+                at += t.length;
+            }
+        }
+        try { story.characters.item(paraStart).paragraphs[0].justification = justification(para.align); } catch (e4) {}
+    }
+    if (cap.rotated) rotateCW90(tf);
+    if (tf.overflows) L("A caption is too long for its frame (page " + (page.documentOffset + 1) + ")");
+}
+
+// One page: frames [{bounds, image, rotated, fill}], caption, id
+function placePage(doc, page, layer, pg) {
+    page.insertLabel("ib_id", pg.id || "");
+    for (var i = 0; i < pg.frames.length; i++) {
+        var fr = pg.frames[i];
+        var f = File(fr.image);
+        if (!f.exists) throw new Error("A picture is missing: " + fr.image);
+        var rect = page.rectangles.add({ geometricBounds: [0, 0, 100, 100] });
+        rect.itemLayer = layer;
+        plainFrame(doc, rect, false);
+        var placed = rect.place(f)[0];
+        rect.geometricBounds = fr.bounds;
+        if (fr.rotated) rotateCW90(placed);
+        rect.fit(fr.fill ? FitOptions.FILL_PROPORTIONALLY : FitOptions.PROPORTIONALLY);
+        rect.fit(FitOptions.CENTER_CONTENT);
+        rect.label = fr.image;
+    }
+    placeCaption(doc, page, layer, pg.caption);
+}
+
+function checkFree(paths) {
+    for (var i = 0; i < paths.length; i++) {
+        if (paths[i] && File(paths[i]).exists) { R.code = "EXISTS"; throw new Error("A file of that name is there already (nothing is written over): " + paths[i]); }
+    }
+}
+
+// job: template, pages [...], indd, idml, pdf, pdfPreset, view, viewPreset, binder (InstaBinder's own JSON text)
+function exportBinder(job) {
+    checkFree([job.indd, job.idml, job.pdf, job.view]);
+    var preset = null, viewPreset = null;
+    if (job.pdf) { preset = app.pdfExportPresets.itemByName(job.pdfPreset); if (!preset.isValid) throw new Error("PDF preset not found in InDesign: " + job.pdfPreset); }
+    if (job.view) { viewPreset = app.pdfExportPresets.itemByName(job.viewPreset); if (!viewPreset.isValid) throw new Error("View PDF preset not found in InDesign: " + job.viewPreset); }
+    var doc = app.open(File(job.template), false);
+    try {
+        var vp = doc.viewPreferences;
+        vp.rulerOrigin = RulerOrigin.PAGE_ORIGIN;
+        doc.zeroPoint = [0, 0];
+        try { doc.documentPreferences.facingPages = false; } catch (eF) {}
+        var layer = doc.layers.itemByName("Layer 1");
+        if (!layer.isValid) layer = doc.layers[0];
+        if (layer.locked) layer.locked = false;
+        while (doc.pages.length < job.pages.length) doc.pages.add(LocationOptions.AT_END);
+        for (var i = 0; i < job.pages.length; i++) placePage(doc, doc.pages[i], layer, job.pages[i]);
+        if (job.binder) doc.insertLabel("instabinder", job.binder);
+        app.pdfExportPreferences.pageRange = PageRange.ALL_PAGES;
+        try { app.pdfExportPreferences.viewPDF = false; } catch (eV) {}
+        R.made = [];
+        if (job.pdf) { doc.exportFile(ExportFormat.PDF_TYPE, File(job.pdf), false, preset); R.made.push(job.pdf); }
+        if (job.view) { doc.exportFile(ExportFormat.PDF_TYPE, File(job.view), false, viewPreset); R.made.push(job.view); }
+        if (job.idml) { doc.exportFile(ExportFormat.INDESIGN_MARKUP, File(job.idml)); R.made.push(job.idml); }
+        if (job.indd) { doc.save(File(job.indd)); R.made.push(job.indd); }   // last: Save As re-points the document
+        R.pages = doc.pages.length;
+    } finally {
+        try { doc.close(SaveOptions.NO); } catch (eC) {}
+    }
+}
+
+function presetInfo(name) {
+    var p = app.pdfExportPresets.itemByName(name);
+    if (!p.isValid) throw new Error("PDF preset not found in InDesign: " + name);
+    var keys = ["acrobatCompatibility", "standardsCompliance", "colorBitmapSampling", "colorBitmapSamplingDPI", "colorBitmapCompression",
+                "colorBitmapQuality", "grayscaleBitmapSamplingDPI", "monochromeBitmapSamplingDPI", "cropMarks", "bleedMarks",
+                "useDocumentBleedWithPDF", "pdfColorSpace", "includeICCProfiles", "optimizePDF", "exportLayers", "generateThumbnails",
+                "compressTextAndLineArt", "subsetFontsBelow", "description"];
+    var out = {};
+    for (var i = 0; i < keys.length; i++) {
+        try { var v = p[keys[i]]; if (v !== undefined && v !== null) out[keys[i]] = String(v); } catch (e) {}
+    }
+    return out;
+}
+
+var job = null, oldLevel = null, oldUnit = null;
+try {
+    job = JOB;
+    oldLevel = app.scriptPreferences.userInteractionLevel;
+    app.scriptPreferences.userInteractionLevel = UserInteractionLevels.NEVER_INTERACT;
+    oldUnit = app.scriptPreferences.measurementUnit;
+    app.scriptPreferences.measurementUnit = MeasurementUnits.POINTS;
+    R.version = app.version;
+    if (job.action === "ping") {
+        R.presets = presetNames();
+    } else if (job.action === "preset_info") {
+        R.info = presetInfo(job.preset);
+    } else if (job.action === "import_preset") {
+        var before = presetNames();
+        app.importFile(ExportPresetFormat.PDF_EXPORT_PRESETS_FORMAT, File(job.preset_file));
+        var after = presetNames(), added = null;
+        for (var i = 0; i < after.length; i++) if (!inList(before, after[i])) { added = after[i]; break; }
+        if (!added && app.pdfExportPresets.itemByName(job.guess_name).isValid) added = job.guess_name;
+        if (!added) throw new Error("InDesign did not report a new preset after import");
+        R.preset = added;
+        R.presets = after;
+    } else if (job.action === "export") {
+        exportBinder(job);
+    } else {
+        throw new Error("Unknown action " + job.action);
+    }
+    R.missingFonts = missingFonts;
+    R.ok = true;
+} catch (err) {
+    R.ok = false;
+    R.error = String(err) + (err.line ? " (engine line " + err.line + ")" : "");
+} finally {
+    try { if (oldLevel !== null) app.scriptPreferences.userInteractionLevel = oldLevel; } catch (e5) {}
+    try { if (oldUnit !== null) app.scriptPreferences.measurementUnit = oldUnit; } catch (e6) {}
+}

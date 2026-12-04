@@ -1,0 +1,212 @@
+// IBExport.swift - InstaBinder release 2: export through InDesign (docs/INSTABINDER.md section 6).
+// Names (the File Name, _View, a page's shots, _R / _RA revisions so nothing is written over), the job each
+// InDesign document is made from (every frame worked out here, from the one geometry), and the run over the
+// documents of an export. Foundation + CoreGraphics only: the self-test runs it with a stand-in InDesign.
+
+import Foundation
+import CoreGraphics
+
+/// What the export talks to: InDesign (through osascript) and the file system (reading only).
+protocol IBInDesignEnv: AnyObject {
+    /// Runs the engine script with `job`; the script's result, or why there is none.
+    func run(_ job: [String: Any], timeout: Double) -> (result: [String: Any]?, error: String?)
+    func exists(_ path: String) -> Bool
+}
+
+struct IBOutputs: Equatable {
+    var indd = true, idml = true, pdf = true, view = true
+    var any: Bool { return indd || idml || pdf || view }
+    init(_ s: IBSettings) { indd = s.makeIndd; idml = s.makeIdml; pdf = s.makePdf; view = s.makeView }
+    init() {}
+}
+
+/// One InDesign document of an export: its name (before a revision is added) and its pages.
+struct IBExportSet {
+    var base: String
+    var pages: [IBPage]
+}
+
+struct IBExportReport {
+    var made: [String] = []
+    var failed: [(name: String, why: String)] = []
+    var notes: [String] = []
+    var stopped = false
+}
+
+enum IBExport {
+    static let outputEndings = [".indd", ".idml", ".pdf", "_View.pdf"]
+
+    /// A typed or chosen name without the endings InstaBinder adds (".pdf", "_View.pdf"...).
+    static func cleanName(_ typed: String) -> String {
+        var s = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        for e in ["_view.pdf", ".indd", ".idml", ".pdf", ".instabinder"] where s.lowercased().hasSuffix(e) {
+            s = String(s.dropLast(e.count))
+            break
+        }
+        return IBNames.safeFileName(s)
+    }
+
+    /// A page's shots for the name of its own files: "DSC1234", or "DSC1234-DSC1240" for several pictures.
+    static func shotsName(_ page: IBPage) -> String {
+        return page.images.map { IBNames.shot(IBNames.base($0)) }.joined(separator: "-")
+    }
+
+    /// The files of a set: indd, idml, pdf, view (nil where not made).
+    static func paths(_ base: String, folder: String, _ o: IBOutputs) -> (indd: String?, idml: String?, pdf: String?, view: String?) {
+        func p(_ ending: String) -> String { return (folder as NSString).appendingPathComponent(base + ending) }
+        return (o.indd ? p(".indd") : nil, o.idml ? p(".idml") : nil, o.pdf ? p(".pdf") : nil, o.view ? p("_View.pdf") : nil)
+    }
+
+    /// `base` or its first revision (_R, _RA ...) for which no file of the set exists (BinderDrop's rule).
+    static func freeBase(_ base: String, folder: String, exists: (String) -> Bool) -> String {
+        var n = 0
+        while n < 2000 {
+            let b = base + IBNames.revSuffix(n)
+            let taken = outputEndings.contains { exists((folder as NSString).appendingPathComponent(b + $0)) }
+            if !taken { return b }
+            n += 1
+        }
+        return base + "_" + ibNewID()
+    }
+
+    /// The caption as InDesign gets it: paragraphs (alignment) of runs (text, family, style, size). The global
+    /// caption is centred (each of its lines a paragraph); the custom caption is its own paragraph(s) with its
+    /// alignment, or is appended to the global caption's last line.
+    static func captionParagraphs(global: String, custom: String, page: IBPage, settings s: IBSettings) -> [[String: Any]] {
+        func run(_ t: String, _ style: IBStyle) -> [String: Any] {
+            return ["text": t, "family": s.fontFamily, "style": style.rawValue, "size": Double(s.fontSize)]
+        }
+        var paras: [(align: String, runs: [[String: Any]])] = []
+        if !global.isEmpty {
+            for line in global.components(separatedBy: "\n") { paras.append(("center", [run(line, s.fontStyle)])) }
+        }
+        if !custom.isEmpty {
+            var lines = custom.components(separatedBy: "\n")
+            if !page.customNewLine, !paras.isEmpty {
+                let first = lines.removeFirst()
+                paras[paras.count - 1].runs.append(run(" " + first, page.customStyle))
+                for l in lines { paras.append(("center", [run(l, page.customStyle)])) }
+            } else {
+                let align = page.customNewLine ? page.customAlign.rawValue : "center"
+                for l in lines { paras.append((align, [run(l, page.customStyle)])) }
+            }
+        }
+        return paras.map { ["align": $0.align, "runs": $0.runs] }
+    }
+
+    static func bounds(_ r: CGRect) -> [Double] {
+        func q(_ v: CGFloat) -> Double { return (Double(v) * 1000).rounded() / 1000 }
+        return [q(r.minY), q(r.minX), q(r.maxY), q(r.maxX)]       // InDesign's order: top, left, bottom, right
+    }
+
+    /// One page of the job: its frames exactly as the grid draws them, its caption.
+    static func pageJob(_ page: IBPage, global: String, custom: String, settings s: IBSettings, aspect: (String) -> CGFloat?) -> [String: Any] {
+        let fill = page.fills(s)
+        let geo = IBGeometry.page(page.layout, aspects: page.images.map { aspect($0) }, fill: fill, spec: s.spec)
+        var frames: [[String: Any]] = []
+        for (i, slot) in geo.slots.enumerated() where i < page.images.count {
+            frames.append(["bounds": bounds(slot.frame), "image": page.images[i], "rotated": slot.rotated, "fill": fill])
+        }
+        let paras = captionParagraphs(global: global, custom: custom, page: page, settings: s)
+        return ["id": page.id, "frames": frames,
+                "caption": ["bounds": bounds(geo.caption), "rotated": geo.captionRotated, "paragraphs": paras] as [String: Any]]
+    }
+}
+
+/// Runs an export: one InDesign document per set, each under a free name, one after another (Stop between).
+final class IBExporter {
+    let env: IBInDesignEnv
+    init(env: IBInDesignEnv) { self.env = env }
+
+    func run(_ sets: [IBExportSet], folder: String, outputs o: IBOutputs, settings s: IBSettings, template: String,
+             captions: [String: (global: String, custom: String)], aspect: (String) -> CGFloat?,
+             binderLabel: (IBExportSet) -> String, stop: () -> Bool = { false }, progress: (Int, Int) -> Void = { _, _ in }) -> IBExportReport {
+        var rep = IBExportReport()
+        for (k, one) in sets.enumerated() {
+            if stop() { rep.stopped = true; break }
+            progress(k, sets.count)
+            let base = IBExport.freeBase(one.base, folder: folder, exists: { [unowned self] in self.env.exists($0) })
+            let p = IBExport.paths(base, folder: folder, o)
+            let pages = one.pages.map { pg -> [String: Any] in
+                let c = captions[pg.id] ?? (global: "", custom: "")
+                return IBExport.pageJob(pg, global: c.global, custom: c.custom, settings: s, aspect: aspect)
+            }
+            let job: [String: Any] = ["action": "export", "template": template, "pages": pages,
+                                      "indd": p.indd ?? "", "idml": p.idml ?? "", "pdf": p.pdf ?? "", "view": p.view ?? "",
+                                      "pdfPreset": s.pdfPreset, "viewPreset": s.viewPreset, "binder": binderLabel(one)]
+            let r = env.run(job, timeout: 180 + 20 * Double(one.pages.count))
+            guard let res = r.result else { rep.failed.append((base, r.error ?? "InDesign gave no answer")); continue }
+            for line in res["log"] as? [String] ?? [] where !rep.notes.contains(line) { rep.notes.append(line) }
+            if (res["ok"] as? Bool) == true {
+                rep.made += res["made"] as? [String] ?? []
+            } else {
+                rep.failed.append((base, res["error"] as? String ?? "InDesign reported a failure"))
+            }
+        }
+        progress(sets.count, sets.count)
+        return rep
+    }
+}
+
+/// InDesign on this Mac, through osascript (BinderDrop's way: the job travels inside the script and the result
+/// comes back as its value, so no job or result file is written).
+final class IBInDesignMac: IBInDesignEnv {
+    let script: String
+    /// The InDesign to ask (its .app path); "" = the one Launch Services opens.
+    var appPath = ""
+
+    init(script: String) { self.script = script }
+
+    func exists(_ path: String) -> Bool { return FileManager.default.fileExists(atPath: path) }
+
+    /// JSON with every non-ASCII character as \uXXXX (the script travels as ASCII).
+    static func asciiJSON(_ v: Any) -> String {
+        guard let d = try? JSONSerialization.data(withJSONObject: v, options: []), let s = String(data: d, encoding: .utf8) else { return "{}" }
+        var out = ""
+        for u in s.utf16 {
+            if u < 128 { out.unicodeScalars.append(UnicodeScalar(u)!) } else { out += String(format: "\\u%04x", Int(u)) }
+        }
+        return out
+    }
+
+    static func asString(_ s: String) -> String {
+        return "\"" + s.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\""
+    }
+
+    var target: String {
+        if appPath.hasSuffix(".app") {
+            let name = String(((appPath as NSString).lastPathComponent).dropLast(4))
+            return "application " + IBInDesignMac.asString(name)
+        }
+        return "application id \"com.adobe.InDesign\""
+    }
+
+    func run(_ job: [String: Any], timeout: Double) -> (result: [String: Any]?, error: String?) {
+        if script.isEmpty { return (nil, "The InDesign script is missing from the plugin") }
+        let jsx = "var JOB = \(IBInDesignMac.asciiJSON(job));\n\(script)\nser(R);\n"
+        let apple = "with timeout of \(Int(timeout)) seconds\ntell \(target)\ndo script \(IBInDesignMac.asString(jsx)) language javascript\nend tell\nend timeout\n"
+        let p = Process()
+        p.launchPath = "/usr/bin/osascript"
+        p.arguments = ["-"]
+        let inP = Pipe(), outP = Pipe(), errP = Pipe()
+        p.standardInput = inP
+        p.standardOutput = outP
+        p.standardError = errP
+        var out = Data(), err = Data()
+        let group = DispatchGroup()
+        group.enter(); DispatchQueue.global().async { out = outP.fileHandleForReading.readDataToEndOfFile(); group.leave() }
+        group.enter(); DispatchQueue.global().async { err = errP.fileHandleForReading.readDataToEndOfFile(); group.leave() }
+        p.launch()
+        inP.fileHandleForWriting.write(apple.data(using: .utf8) ?? Data())
+        inP.fileHandleForWriting.closeFile()
+        if group.wait(timeout: .now() + timeout + 60) == .timedOut {
+            p.terminate()
+            return (nil, "InDesign did not answer within \(Int(timeout / 60) + 1) minutes")
+        }
+        p.waitUntilExit()
+        let text = (String(data: out, encoding: .utf8) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if let d = text.data(using: .utf8), let j = (try? JSONSerialization.jsonObject(with: d, options: [])) as? [String: Any] { return (j, nil) }
+        let e = (String(data: err, encoding: .utf8) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return (nil, e.isEmpty ? "InDesign returned no result" : e)
+    }
+}
