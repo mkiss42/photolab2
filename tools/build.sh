@@ -532,4 +532,25 @@ if [ "$WITH_DMG" = 1 ]; then
   fi
 fi
 
+# ---- Update file (alpha.108) --------------------------------------------------------------
+# PhotoLab-<version>.zip: the app alone (its plugins inside), for Settings > Updates - dropped as it is in
+# the update folder's PhotoLabApp folder. Only the legacy build: it runs on every Mac of the lab.
+if [ "$PROFILE_NAME" = legacy ] && [ "$WITH_DMG" = 1 ]; then
+  UZIP="$BUILD/PhotoLab-$VERSION.zip"; rm -f "$BUILD"/PhotoLab-*.zip
+  if ditto -c -k --sequesterRsrc --keepParent "$APP" "$UZIP" >> "$RAW" 2>&1; then
+    note "update file: build/PhotoLab-$VERSION.zip ($(du -h "$UZIP" | cut -f1))"
+    # What the Updater checks on every Mac: unpacked with ditto, the app's signature verifies.
+    UCHK="$BUILD/update-check"; rm -rf "$UCHK"; mkdir -p "$UCHK"
+    if ditto -x -k "$UZIP" "$UCHK" >> "$RAW" 2>&1 && codesign --verify --strict "$UCHK/PhotoLab.app" >> "$RAW" 2>&1 \
+       && [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$UCHK/PhotoLab.app/Contents/Info.plist")" = "$VERSION" ]; then
+      note "update file: unpacks, signature verifies, version $VERSION"
+    else
+      fail "E-BUILD-21" "the update file does not unpack to a verified PhotoLab.app of version $VERSION"
+    fi
+    rm -rf "$UCHK"
+  else
+    fail "E-BUILD-20" "ditto could not make the update file"
+  fi
+fi
+
 note "DONE"

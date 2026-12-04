@@ -283,6 +283,96 @@ final class AppFiles {
         return (try? FileManager.default.createSymbolicLink(atPath: path, withDestinationPath: target)) != nil
     }
 
+    // MARK: PhotoLab's own updates (alpha.108, Updater)
+
+    /// The running PhotoLab.app, set by the app at start. The only app bundle AppFiles may replace.
+    var ownBundle: String?
+
+    /// The new PhotoLab is first copied next to the running one under this name (same folder, same disk),
+    /// so the swap at quit is two renames that cannot run out of room halfway.
+    static let updateSiblingName = ".PhotoLab-update.app"
+
+    /// `bundle` if it is the running PhotoLab (not a translocated copy, which is read-only), else nil.
+    private func ownBundleChecked(_ bundle: String) -> String? {
+        guard let own = ownBundle, bundle == own, own.hasSuffix(".app"), !own.contains("/AppTranslocation/"),
+            own.count > 5, Paths.parent(own) != own else { return nil }
+        return own
+    }
+
+    func updateSibling(of bundle: String) -> String? {
+        guard let own = ownBundleChecked(bundle) else { return nil }
+        return Paths.join(Paths.parent(own), AppFiles.updateSiblingName)
+    }
+
+    /// A left-over new copy (a quit that was cancelled, a failed swap) goes to the Trash. Nil, or a message.
+    @discardableResult
+    func discardAppUpdate(bundle: String) -> String? {
+        guard let sib = updateSibling(of: bundle) else { return "not the running PhotoLab" }
+        var e: Int32 = 0
+        guard Sys.lstatInfo(sib, &e) != nil else { return nil }
+        #if os(macOS)
+        do {
+            try FileManager.default.trashItem(at: URL(fileURLWithPath: sib), resultingItemURL: nil)
+            return nil
+        } catch {
+            return "the left-over update copy could not go to the Trash (\(error.localizedDescription))"
+        }
+        #else
+        return "not on this system"
+        #endif
+    }
+
+    /// Copies a checked new PhotoLab.app (unpacked in PhotoLab's own folder) next to the running one as
+    /// updateSiblingName (ditto keeps its signature). Nil when done, else what went wrong (nothing else changed).
+    func stageAppUpdate(_ newApp: String, bundle: String) -> String? {
+        guard let sib = updateSibling(of: bundle) else { return "not the running PhotoLab" }
+        guard isOwned(newApp), newApp.hasSuffix(".app") else { return "the new copy is not in PhotoLab's folder" }
+        if let why = discardAppUpdate(bundle: bundle) { return why }
+        #if os(macOS)
+        let p = Process()
+        p.launchPath = "/usr/bin/ditto"
+        p.arguments = [newApp, sib]
+        p.standardOutput = FileHandle.nullDevice
+        p.standardError = FileHandle.nullDevice
+        p.launch()
+        p.waitUntilExit()
+        if p.terminationStatus != 0 || !Sys.exists(sib) {
+            _ = discardAppUpdate(bundle: bundle)
+            return "the new copy could not be put next to PhotoLab (ditto \(p.terminationStatus))"
+        }
+        return nil
+        #else
+        return "not on this system"
+        #endif
+    }
+
+    /// At quit: the running PhotoLab.app to the Trash, the staged copy renamed into its place. If the rename
+    /// fails the old app is put back. Returns nil when done, else what went wrong and whether the old one is
+    /// still in place. Never overwrites: the place is empty when the rename runs.
+    func swapAppUpdate(bundle: String) -> (error: String?, trashed: String?) {
+        guard let own = ownBundleChecked(bundle), let sib = updateSibling(of: bundle) else { return ("not the running PhotoLab", nil) }
+        var e: Int32 = 0
+        guard let si = Sys.lstatInfo(sib, &e), si.isDirectory else { return ("no new copy next to PhotoLab", nil) }
+        #if os(macOS)
+        var trashedURL: NSURL?
+        do {
+            try FileManager.default.trashItem(at: URL(fileURLWithPath: own), resultingItemURL: &trashedURL)
+        } catch {
+            let ns = error as NSError
+            let denied = ns.code == NSFileWriteNoPermissionError || (ns.userInfo[NSUnderlyingErrorKey] as? NSError)?.code == Int(EPERM)
+            return (denied ? "macOS did not let PhotoLab replace itself (System Settings > Privacy & Security > App Management)"
+                           : "the old PhotoLab could not go to the Trash (\(ns.code))", nil)
+        }
+        let trashed = trashedURL?.path
+        if Darwin.rename(sib, own) == 0 { return (nil, trashed) }
+        let err = errno
+        if let t = trashed { _ = try? FileManager.default.moveItem(atPath: t, toPath: own) }
+        return ("the new PhotoLab could not be put in place (errno \(err)); the old one was put back", trashed)
+        #else
+        return ("not on this system", nil)
+        #endif
+    }
+
     func list(_ dir: String) -> [String] {
         return ((try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? []).sorted()
     }

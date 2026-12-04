@@ -316,6 +316,50 @@ final class SafetySelfCheck {
                   a && b && c && d && e && f && g && h && i && j, "\(a) \(b) \(c) \(d) \(e) \(f) \(g) \(h) \(i) \(j) \(l.leaves) \(m.leaves)")
         }
 
+        // T-SAFE-105 (alpha.108, Updater): which dropped file is an update, version order, newer only,
+        // settled files only, the macOS minimum, and AppFiles refusing to replace any app but the running one
+        do {
+            func v(_ s: String) -> AppVersion? { return AppVersion(s) }
+            let order = ["1.0.0-alpha.9", "1.0.0-alpha.10", "1.0.0-alpha.108", "1.0.0-beta", "1.0.0-beta.2", "1.0.0", "1.0.1", "1.2.0", "2.0.0"]
+            let vs = order.compactMap(v)
+            var sorted = vs.count == order.count
+            for i in 1..<vs.count where !(vs[i - 1] < vs[i]) || vs[i] < vs[i - 1] { sorted = false }
+            let a = sorted && v("1.0.0-alpha.108") == v("1.0.0-alpha.108") && !(v("1.0.0")! < v("1.0.0")!)
+            let b = v("1.0") == nil && v("1.0.0-") == nil && v("1.0.0-alpha..1") == nil && v("x.0.0") == nil
+                && v("1.0.0-alpha 1") == nil && v("") == nil && v("1.0.0-al/pha") == nil
+            let names = ["PhotoLab-1.0.0-alpha.107.zip", "PhotoLab-1.0.0-alpha.110.zip", "PhotoLab-1.0.0-alpha.109.zip",
+                         "PhotoLab-1.0.0-alpha.111 (1).zip", "PhotoLab-1.0.0-alpha.112.zip.download", "._PhotoLab-1.0.0-alpha.113.zip",
+                         "PhotoLab-1.0.0-alpha.114.dmg", "Other-1.0.0-alpha.115.zip", "PhotoLab-.zip", ".DS_Store"]
+            let cur = v("1.0.0-alpha.108")!
+            let pick = UpdateDrop.newest(names, newerThan: cur)
+            let c = pick?.name == "PhotoLab-1.0.0-alpha.110.zip" && pick?.version.text == "1.0.0-alpha.110"
+                && UpdateDrop.newest(names, newerThan: v("1.0.0-alpha.110")!) == nil
+                && UpdateDrop.newest(["PhotoLab-1.0.0-alpha.108.zip", "PhotoLab-1.0.0-alpha.100.zip"], newerThan: cur) == nil
+                && UpdateDrop.fileName(for: "1.0.0-alpha.110") == "PhotoLab-1.0.0-alpha.110.zip"
+                && UpdateDrop.folder(root: "/Volumes/Share/Software/") == "/Volumes/Share/Software/PhotoLabApp"
+            let s1 = UpdateDrop.Seen(name: "PhotoLab-1.0.0-alpha.110.zip", size: 100, modified: 5)
+            let s2 = UpdateDrop.Seen(name: "PhotoLab-1.0.0-alpha.110.zip", size: 200, modified: 6)
+            let s0 = UpdateDrop.Seen(name: "PhotoLab-1.0.0-alpha.110.zip", size: 0, modified: 6)
+            let d = !UpdateDrop.isSettled(previous: nil, now: s1) && !UpdateDrop.isSettled(previous: s1, now: s2)
+                && UpdateDrop.isSettled(previous: s2, now: s2) && !UpdateDrop.isSettled(previous: s0, now: s0)
+            let mins = [UpdateDrop.systemVersion("10.13"), UpdateDrop.systemVersion("11.0"), UpdateDrop.systemVersion("12.0.1")]
+            let e = mins.allSatisfyCompat { $0 != nil } && UpdateDrop.systemVersion("x") == nil
+                && UpdateDrop.systemMeets((10, 13, 6), minimum: (10, 13, 0)) && !UpdateDrop.systemMeets((10, 15, 7), minimum: (12, 0, 0))
+                && UpdateDrop.systemMeets((26, 1, 0), minimum: (11, 0, 0)) && !UpdateDrop.systemMeets((12, 0, 0), minimum: (12, 0, 1))
+            // AppFiles: only the running PhotoLab may be replaced (another app, a translocated copy: refused).
+            let saved = files.ownBundle
+            files.ownBundle = "/Applications/PhotoLab.app"
+            let f = files.updateSibling(of: "/Applications/Other.app") == nil
+                && files.swapAppUpdate(bundle: "/Applications/Other.app").error != nil
+                && files.stageAppUpdate(Paths.join(root, "x.app"), bundle: "/Applications/Other.app") != nil
+                && files.updateSibling(of: "/Applications/PhotoLab.app") == "/Applications/" + AppFiles.updateSiblingName
+            files.ownBundle = "/private/var/folders/x/AppTranslocation/ABC/d/PhotoLab.app"
+            let g = files.updateSibling(of: "/private/var/folders/x/AppTranslocation/ABC/d/PhotoLab.app") == nil
+            files.ownBundle = saved
+            check("T-SAFE-105", "Updates: version order, only PhotoLab-<version>.zip, newer only, settled files only, macOS minimum, only the running PhotoLab replaced",
+                  a && b && c && d && e && f && g, "\(a) \(b) \(c) \(d) \(e) \(f) \(g) \(String(describing: pick?.name))")
+        }
+
         // 1-2 New folder, and a second one gets a unique name
         do {
             let (f1, _) = try ops.createFolder(in: root, name: "untitled folder")

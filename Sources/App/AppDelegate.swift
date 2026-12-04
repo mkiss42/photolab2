@@ -41,6 +41,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         LabNetwork.shared.apply()            // alpha.58 (P20): the lab network, if a lab code is set
         _ = CommCenter.shared                // alpha.84: Comm's history, ready for messages from the lab
         SheetDock.start()                    // alpha.95: the second Dock icon (Contact Sheet), when on
+        Updater.shared.start()               // alpha.108: updates dropped on the share (Settings > Updates)
         _ = App.launched
         // 0.17.1: keep what happened if Find ever stops unexpectedly; offer last time's report.
         let pending = Paths.join(App.files.logsDir, "crash-pending.txt")
@@ -265,6 +266,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return false
     }
 
+    /// alpha.108 (user): right-click on PhotoLab's Dock icon - New Window (macOS adds its own items below).
+    func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
+        let m = NSMenu()
+        let i = NSMenuItem(title: "New Window", action: #selector(dockNewWindow(_:)), keyEquivalent: "")
+        i.target = self
+        m.addItem(i)
+        return m
+    }
+
+    @objc func dockNewWindow(_ sender: Any?) {
+        NSApp.activate(ignoringOtherApps: true)
+        _ = newWindow(path: keyController?.currentPath ?? Prefs.startPath)
+        App.log.info("New Window from the Dock menu")
+    }
+
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         if !flag || controllers.isEmpty { newWindow(path: Prefs.startPath) }
         return true
@@ -305,6 +321,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             _ = App.maintenance.cleanUp(policy, trigger: "at quit")
         }
         App.files.clearTemp()
+        Updater.shared.installAtQuit()   // alpha.108: a staged update replaces this PhotoLab (then opens it)
         App.log.info("PhotoLab quit")
         ExifToolPool.shared.shutdown()
         IOLog.network?.close()
@@ -424,6 +441,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let c = makeContactSheetWindow(folder)
         c.pane.showContactSheet(folder, select: select, newTab: false, recursive: recursive)
         App.log.info("Contact sheet window opened" + (sheets.isEmpty ? "" : " (\(sheets.count + 1) floating sheets)") + (recursive ? " (with all subfolders)" : ""))
+    }
+
+    /// alpha.108 (user): the Contact Sheet Dock icon's "New Contact Sheet": an empty floating Contact Sheet
+    /// (it takes the first folder dropped or opened into it, as an empty tab does).
+    func newEmptyContactSheet() {
+        NSApp.activate(ignoringOtherApps: true)
+        _ = makeContactSheetWindow(BrowserPane.emptySheet)
+        App.log.info("Contact Sheet: a new empty one from the Dock menu")
     }
 
     /// alpha.100: a new floating sheet with these tabs (a docked sheet or one of its tabs moved out).

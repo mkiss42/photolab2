@@ -18,6 +18,8 @@ enum SheetDock {
     static let readyName = Notification.Name("com.smp.photolab.sheetdock.ready")
     static let quitName = Notification.Name("com.smp.photolab.sheetdock.quit")
     static let clickedName = Notification.Name("com.smp.photolab.sheetdock.clicked")
+    /// alpha.108: the helper's Dock menu - New Contact Sheet.
+    static let newSheetName = Notification.Name("com.smp.photolab.sheetdock.newsheet")
     private static let key = "sheetDockIcon"
     private static var observing = false
 
@@ -48,6 +50,10 @@ enum SheetDock {
             dnc.addObserver(forName: clickedName, object: nil, queue: .main) { _ in
                 guard enabled else { return }
                 NSApp.activate(ignoringOtherApps: true)
+            }
+            dnc.addObserver(forName: newSheetName, object: nil, queue: .main) { _ in
+                guard enabled, let d = NSApp.delegate as? AppDelegate else { return }
+                d.newEmptyContactSheet()
             }
         }
         if enabled { launch() } else { stop() }

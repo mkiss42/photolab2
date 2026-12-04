@@ -10,6 +10,46 @@ early even if its feature comes late, so nothing has to be rebuilt.
 
 ## Open
 
+- **TODO: Stable code signing (self-signed certificate)** (user 2026-12-03; not started - parked on
+  purpose). *Why:* every build is signed ad hoc (`codesign --sign -`), so to macOS each new build is a new
+  app: the Keychain asks again for the saved server passwords, and the privacy prompts (Desktop folder,
+  network volumes, Apple Events, Local Network, Camera; App Management for the updater) come back after
+  every update. No MDM in the lab, so no profile can pre-approve them. One certificate of our own, used
+  for every build, gives PhotoLab a stable identity (bundle id + that certificate): answers given once stay
+  across updates. No Apple account, no notarization, works on 10.13. It also lets the Updater accept only
+  builds signed by our certificate (today anyone who can write the update folder could push a build).
+  Cost: one last round of prompts on each Mac after the first signed build.
+
+  **What the user or Justin does (once, about 10 minutes, on any Mac):**
+  1. Open **Keychain Access** (Applications > Utilities). Menu **Keychain Access > Certificate Assistant >
+     Create a Certificate...**
+  2. Name: `PhotoLab Code Signing`. Identity Type: **Self Signed Root**. Certificate Type: **Code Signing**.
+     Tick **Let me override defaults**, Continue.
+  3. Serial number: leave. Validity Period (days): **7300** (20 years). Continue through the remaining pages
+     leaving the defaults (email can be left empty or anything), Keychain: **login**. Create, Done.
+  4. In Keychain Access, category **My Certificates**: right-click `PhotoLab Code Signing` > **Export...**,
+     format **Personal Information Exchange (.p12)**, save as `PhotoLabCodeSigning.p12`, give it a strong
+     password (macOS may ask for the Mac's login password to allow the export).
+  5. Terminal: `base64 -i ~/Desktop/PhotoLabCodeSigning.p12 | pbcopy` (path to where you saved it) - the
+     file is now on the clipboard as text.
+  6. github.com > the repository > **Settings > Secrets and variables > Actions > New repository secret**:
+     name `PL_SIGN_P12`, value: paste. Another one: name `PL_SIGN_P12_PASSWORD`, value: the password.
+     (Secrets are encrypted; they never appear in the public repo or in logs; pull requests from forks
+     don't get them.)
+  7. Keep the .p12 and its password somewhere safe outside the Mac (both of you). Losing it means a new
+     certificate: one more round of prompts on every Mac. Never commit it. Delete the copy on the Desktop.
+  8. Tell Claude "the signing secrets are in".
+
+  **What Claude then does (one release):** CI makes a temporary keychain, imports the .p12, signs the
+  app, the Contact Sheet helper, every nested binary and every plugin with `PhotoLab Code Signing`
+  instead of `-` (fallback to ad hoc with a build warning when the secrets are missing, e.g. forks), and
+  checks `codesign -d -r-` shows the certificate in the designated requirement. The Updater then also
+  requires the new app's signature to satisfy the running app's designated requirement
+  (`codesign --verify -R=...`), and refuses others. The test checklist covers: one "Always Allow" per
+  saved server (or Settings > Network > Repair Keychain Access), the privacy prompts once, then none after
+  the next update. A first install from the disk image still needs right-click > Open (not notarized);
+  updates installed by PhotoLab don't.
+
 - **Ratings/labels**: XMP:ColorClass is the master; xmp:Label is kept in step (Photo Mechanic
   first, Bridge/Lightroom compatible). Preview + sheet keys (PL1: Cmd+digit stars, digit colours,
   modifiers configurable).

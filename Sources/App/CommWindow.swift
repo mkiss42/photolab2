@@ -480,6 +480,14 @@ final class CommWindow: NSWindowController, NSWindowDelegate, NSTableViewDataSou
     private let fieldEditor = CommFieldEditor()
     private let sendButton = NSButton(title: "Send", target: nil, action: nil)
     private let offNote = NSTextField(wrappingLabelWithString: "")
+    /// alpha.108 (user): Keep on top - above PhotoLab's own windows only (palette-like, WindowLevels);
+    /// remembered per Mac.
+    private let onTopBox = NSButton(checkboxWithTitle: "Keep on top", target: nil, action: nil)
+    static let keepOnTopKey = "comm.keepOnTop"
+    static var keepOnTop: Bool {
+        get { return UserDefaults.standard.bool(forKey: keepOnTopKey) }
+        set { UserDefaults.standard.set(newValue, forKey: keepOnTopKey) }
+    }
     private var observers: [NSObjectProtocol] = []
 
     init() {
@@ -499,6 +507,13 @@ final class CommWindow: NSWindowController, NSWindowDelegate, NSTableViewDataSou
         observers.append(nc.addObserver(forName: .findThemeChanged, object: nil, queue: .main) { [weak self] _ in self?.applyTheme() })
         applyTheme()
         reloadMacs()
+    }
+
+    @objc private func toggleOnTop(_ sender: NSButton) {
+        CommWindow.keepOnTop = sender.state == .on
+        App.log.info("COMM keep on top: \(CommWindow.keepOnTop ? "ON" : "OFF")")
+        if !CommWindow.keepOnTop, window?.level == .floating { window?.level = .normal }
+        WindowLevels.apply()
     }
 
     /// alpha.87: the window takes PhotoLab's theme like the other windows (its appearance and colours),
@@ -557,8 +572,15 @@ final class CommWindow: NSWindowController, NSWindowDelegate, NSTableViewDataSou
         offNote.translatesAutoresizingMaskIntoConstraints = false
         offNote.setContentHuggingPriority(.required, for: .vertical)
         offNote.setContentCompressionResistancePriority(.required, for: .vertical)
+        onTopBox.target = self
+        onTopBox.action = #selector(toggleOnTop(_:))
+        onTopBox.state = CommWindow.keepOnTop ? .on : .off
+        onTopBox.controlSize = .small
+        onTopBox.font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
+        onTopBox.translatesAutoresizingMaskIntoConstraints = false
         left.addSubview(macScroll)
         left.addSubview(offNote)
+        left.addSubview(onTopBox)
         NSLayoutConstraint.activate([
             macScroll.leadingAnchor.constraint(equalTo: left.leadingAnchor),
             macScroll.trailingAnchor.constraint(equalTo: left.trailingAnchor),
@@ -566,7 +588,10 @@ final class CommWindow: NSWindowController, NSWindowDelegate, NSTableViewDataSou
             offNote.topAnchor.constraint(equalTo: macScroll.bottomAnchor, constant: 6),
             offNote.leadingAnchor.constraint(equalTo: left.leadingAnchor, constant: 10),
             offNote.trailingAnchor.constraint(equalTo: left.trailingAnchor, constant: -10),
-            offNote.bottomAnchor.constraint(equalTo: left.bottomAnchor, constant: -8),
+            onTopBox.topAnchor.constraint(equalTo: offNote.bottomAnchor, constant: 6),
+            onTopBox.leadingAnchor.constraint(equalTo: left.leadingAnchor, constant: 10),
+            onTopBox.trailingAnchor.constraint(lessThanOrEqualTo: left.trailingAnchor, constant: -10),
+            onTopBox.bottomAnchor.constraint(equalTo: left.bottomAnchor, constant: -8),
         ])
 
         // Right: the history over the message line.

@@ -415,9 +415,12 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
         includePopup.font = NSFont.systemFont(ofSize: 11)
         includePopup.isBordered = false
         includePopup.toolTip = "What the Contact Sheet shows: folders, photos and each file type here"
-        includeStack = NSStackView(views: [includeLabel, includePopup])
+        // alpha.108: the Update badge (hidden unless a new PhotoLab is on the share) sits left of the include popup.
+        let updateBadge = UpdateBadge()
+        includeStack = NSStackView(views: [updateBadge, includeLabel, includePopup])
         includeStack.orientation = .horizontal
         includeStack.spacing = 2
+        includeStack.setCustomSpacing(10, after: updateBadge)
         includeStack.translatesAutoresizingMaskIntoConstraints = false
         includeLabel.isHidden = true
         includePopup.isHidden = true

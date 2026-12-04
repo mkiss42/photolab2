@@ -1,5 +1,42 @@
 # Changes
 
+## 1.0.0-alpha.108 — Updates from the share; Contact Sheet tag dots fixed; Comm Keep on top; Dock menus
+
+- **Updates from the share** (Settings > Updates, new). PhotoLab looks once a minute in
+  `<update path>/PhotoLabApp` (default `/Volumes/Stills/Z_SOFTWARE`; Reset to Default puts it back) for a
+  file `PhotoLab-<version>.zip` newer than itself. CI makes that file: the run's **PhotoLab-update**
+  artifact - unzip the download once and drop the `PhotoLab-<version>.zip` inside it into the folder,
+  as it is. When it has finished copying, every PhotoLab shows **one** toast and an **Update** button in
+  each status bar (until updated). Update Now: copies it to this Mac, checks it (PhotoLab, the version the
+  name says, newer, runs on this macOS, signature intact), quits, puts the old PhotoLab in the Trash, the
+  new one in its place, and opens it. If anything fails, this PhotoLab is unchanged and says why.
+  It refuses while an ingest, the Copy Queue or metadata writes run. A cancelled quit keeps the update
+  ready: it is installed at the next quit. Only newer versions are offered (install older ones by hand).
+  Plugins built with PhotoLab come with it; other plugins: remove and add again by hand.
+- **Contact Sheet: Finder tag dots fixed** - they used the wrong colour table (Red showed nothing,
+  Orange grey, Yellow green, Green purple, Purple yellow, Gray red; only Blue was right). Now every tag
+  shows, as overlapping dots, in the list's colours.
+- **Comm: Keep on top** (box at the bottom left): Comm stays above PhotoLab's own windows (not other
+  apps'). Message toasts still show whenever PhotoLab is not in front, even with Comm open.
+- **Dock menus**: right-click PhotoLab's icon > New Window; the Contact Sheet icon > New Contact Sheet
+  (an empty floating one; starts PhotoLab if needed).
+
+Test checklist (about 5 minutes; the update test needs two builds - do it with the next one):
+[ ] 1  A file with Red, one with Orange + Green, one with Gray: the Contact Sheet shows the same dots as
+       the list (Red visible; two overlapping dots for the second).
+[ ] 2  Comm: tick Keep on top, click a browser window: Comm stays in front. Switch to Finder: Finder covers
+       it. Untick: Comm goes behind browser windows again. Send yourself a message from another Mac
+       with PhotoLab in the background and Comm open: the toast shows.
+[ ] 3  Right-click PhotoLab's Dock icon > New Window. Right-click the Contact Sheet icon > New Contact
+       Sheet: an empty floating sheet; drop a folder on it.
+[ ] 4  Settings > Updates: the path is the share's path; type another, Reset to Default; Check Now says
+       "Up to date" (or that the folder is not there when the share is not connected).
+[ ] 5  With alpha.109 (next): drop its PhotoLab-1.0.0-alpha.109.zip in PhotoLabApp. Within ~2 minutes a toast
+       and the status-bar Update button on each Mac. Update Now: PhotoLab quits and opens again as
+       alpha.109; the old one is in the Trash. On macOS 13+ macOS may ask to allow PhotoLab to
+       "modify apps" (App Management) - allow it, Update again. Keychain / privacy prompts may appear
+       once more (ad-hoc signing; see BACKLOG "Stable code signing").
+
 ## 1.0.0-alpha.107 — Empty Contact Sheet tabs; folders dropped on the bar open themselves
 
 - **A folder dropped on a pane's tab bar or bar opens that folder** (it opened its parent with the folder

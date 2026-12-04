@@ -16,10 +16,13 @@ let openName = Notification.Name("com.smp.photolab.sheetdock.open")
 let readyName = Notification.Name("com.smp.photolab.sheetdock.ready")
 let quitName = Notification.Name("com.smp.photolab.sheetdock.quit")
 let clickedName = Notification.Name("com.smp.photolab.sheetdock.clicked")
+let newSheetName = Notification.Name("com.smp.photolab.sheetdock.newsheet")
 
 final class SheetDockHelper: NSObject, NSApplicationDelegate {
     private var queued: [String] = []
     private var waitingForPhotoLab = false
+    /// alpha.108: New Contact Sheet asked for before PhotoLab was ready.
+    private var newSheetWanted = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let dnc = DistributedNotificationCenter.default()
@@ -41,6 +44,20 @@ final class SheetDockHelper: NSObject, NSApplicationDelegate {
         guard queued.isEmpty, let p = photoLab() else { return }
         DistributedNotificationCenter.default().postNotificationName(clickedName, object: nil, userInfo: nil, deliverImmediately: true)
         p.activate(options: [.activateIgnoringOtherApps])
+    }
+
+    /// alpha.108 (user): right-click on the Contact Sheet icon - New Contact Sheet (an empty floating one).
+    func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
+        let m = NSMenu()
+        let i = NSMenuItem(title: "New Contact Sheet", action: #selector(newSheet(_:)), keyEquivalent: "")
+        i.target = self
+        m.addItem(i)
+        return m
+    }
+
+    @objc private func newSheet(_ sender: Any?) {
+        newSheetWanted = true
+        deliver()
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -72,8 +89,14 @@ final class SheetDockHelper: NSObject, NSApplicationDelegate {
     }
 
     private func deliver() {
-        guard !queued.isEmpty, !waitingForPhotoLab else { return }
+        guard !queued.isEmpty || newSheetWanted, !waitingForPhotoLab else { return }
         guard let p = photoLab() else { startPhotoLab(); return }
+        if newSheetWanted {
+            newSheetWanted = false
+            DistributedNotificationCenter.default().postNotificationName(newSheetName, object: nil, userInfo: nil, deliverImmediately: true)
+            p.activate(options: [.activateIgnoringOtherApps])
+            if queued.isEmpty { return }
+        }
         let paths = queued
         queued = []
         DistributedNotificationCenter.default().postNotificationName(openName, object: nil, userInfo: ["paths": paths], deliverImmediately: true)

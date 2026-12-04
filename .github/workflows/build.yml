@@ -117,6 +117,14 @@ jobs:
             build/faceattrs-*.json
             build/selfcheck-*.txt
           if-no-files-found: ignore
+      # alpha.108: the file to drop in the update folder (Settings > Updates). Unzip the download once;
+      # drop the PhotoLab-<version>.zip inside it as it is.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PhotoLab-update
+          path: build/PhotoLab-*.zip
+          compression-level: 0
+          if-no-files-found: error
 
   intel-selftest:
     # Runs the x86_64 slice natively on an Intel runner (no Rosetta in between).

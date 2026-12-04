@@ -421,7 +421,7 @@ final class ThumbnailGrid: NSView {
         if sidecarPaths.contains(e.path) { key += "|x" }
         if let t = twinBadges[e.path] { key += "|" + t }
         let colors = TagCache.shared.colors(e.path)
-        if let c = colors.first { key += "|t\(c)" }
+        if !colors.isEmpty { key += "|t" + colors.map(String.init).joined(separator: ",") }
         if folderRoot != nil { key += "|r" }
         if photoMode { key += "|p" + ThumbnailGrid.sheetRows.joined(separator: ",") }
         if Finish.depth > 0 || Finish.glow > 0 { key += "|f\(Finish.depth),\(Finish.glow)" }
@@ -914,11 +914,7 @@ final class ThumbnailGrid: NSView {
             let br = NSRect(x: r.minX + 4, y: nameRect.minY + min(nameRect.height, ceil(used.height)) + 1, width: r.width - 8, height: lineHeight)
             NSString(string: badges.joined(separator: "  ")).draw(in: br, withAttributes: badgeAttrs)
         }
-        let colors = TagCache.shared.colors(e.path)
-        if let first = colors.first, let col = ColorLabelColors.color(first) {
-            col.setFill()
-            NSBezierPath(ovalIn: NSRect(x: r.maxX - 16, y: r.minY + 6, width: 9, height: 9)).fill()
-        }
+        ThumbnailGrid.drawTagDots(TagCache.shared.colors(e.path), in: r)
     }
 
     /// PhotoLab (P17): Photography mode caption - metadata rows, badges, and the star row on the colour
@@ -947,10 +943,7 @@ final class ThumbnailGrid: NSView {
             NSString(string: badges.joined(separator: "  ")).draw(in: NSRect(x: r.minX + 4, y: y, width: r.width - 8, height: lineHeight), withAttributes: badgeAttrs)
         }
         // Finder tag dot (top right), as before.
-        if let first = TagCache.shared.colors(e.path).first, let col = ColorLabelColors.color(first) {
-            col.setFill()
-            NSBezierPath(ovalIn: NSRect(x: r.maxX - 16, y: r.minY + 6, width: 9, height: 9)).fill()
-        }
+        ThumbnailGrid.drawTagDots(TagCache.shared.colors(e.path), in: r)
         guard e.kind == .file, PhotoFormats.isImage(e.name) else { return }
         // The star row: on the colour class's colour (the whole band - easy to see), its name at the right.
         let sr = starRect(cell: r)
@@ -1711,17 +1704,24 @@ extension ThumbnailGrid: NSDraggingSource {
 }
 
 /// Finder colour label number (1-7) -> colour for the small dot.
-enum ColorLabelColors {
-    static func color(_ n: Int) -> NSColor? {
-        switch n {
-        case 1: return NSColor(srgbRed: 0.6, green: 0.6, blue: 0.6, alpha: 1)
-        case 2: return NSColor(srgbRed: 0.3, green: 0.75, blue: 0.3, alpha: 1)
-        case 3: return NSColor(srgbRed: 0.65, green: 0.4, blue: 0.8, alpha: 1)
-        case 4: return NSColor(srgbRed: 0.25, green: 0.55, blue: 0.95, alpha: 1)
-        case 5: return NSColor(srgbRed: 0.95, green: 0.8, blue: 0.2, alpha: 1)
-        case 6: return NSColor(srgbRed: 0.9, green: 0.3, blue: 0.3, alpha: 1)
-        case 7: return NSColor(srgbRed: 0.95, green: 0.55, blue: 0.2, alpha: 1)
-        default: return nil
+extension ThumbnailGrid {
+    /// alpha.108 (user bug): the tile's Finder tag dots. TagCache gives indexes into ColorLabel.names
+    /// (0 = Red ... 6 = Gray), the same as the list; the old code read them as Finder's colour numbers
+    /// (1 = Gray ... 7 = Orange), so Red showed nothing and most colours showed as another one. Now every
+    /// tag is drawn, overlapping, in the list's palette (TagDotsView), ending at the tile's top right.
+    static func drawTagDots(_ colors: [Int], in r: NSRect) {
+        let shown = colors.filter { $0 >= 0 && $0 < TagDotsView.palette.count }
+        if shown.isEmpty { return }
+        let d: CGFloat = 10, step: CGFloat = 6
+        let width = d + CGFloat(shown.count - 1) * step
+        let x0 = r.maxX - 7 - width
+        let ring = ThemeManager.shared.background
+        for (i, c) in shown.enumerated() {
+            let dot = NSRect(x: x0 + CGFloat(i) * step, y: r.minY + 5, width: d, height: d)
+            ring.setFill()
+            NSBezierPath(ovalIn: dot).fill()
+            ThemeManager.color(TagDotsView.palette[c]).setFill()
+            NSBezierPath(ovalIn: dot.insetBy(dx: 1, dy: 1)).fill()
         }
     }
 }

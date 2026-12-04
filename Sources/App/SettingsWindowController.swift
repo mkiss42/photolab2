@@ -67,6 +67,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     private let indexSettings = IndexSettingsController()
     private let storageSettings = StorageSettingsController()
     private let networkSettings = NetworkSettingsController()
+    private let updateSettings = UpdateSettingsController()   // alpha.108
     private let keysSettings = KeysSettingsController()
     let advancedSettings = AdvancedSettingsController()
     private var prefsObserver: NSObjectProtocol?
@@ -124,6 +125,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         lockdownTab.label = "Lockdown"
         lockdownTab.view = scrollWrap(buildLockdown())
         tabs.addTabViewItem(lockdownTab)
+        let updatesTab = NSTabViewItem(identifier: "updates")
+        updatesTab.label = "Updates"
+        updatesTab.view = scrollWrap(updateSettings.view)
+        tabs.addTabViewItem(updatesTab)
         let advancedTab = NSTabViewItem(identifier: "advanced")
         advancedTab.label = "Advanced"
         advancedTab.view = scrollWrap(advancedSettings.view)
@@ -249,6 +254,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         indexSettings.refresh()
         storageSettings.refresh()
         networkSettings.refresh()
+        updateSettings.refresh()
         advancedSettings.refresh()
         super.showWindow(sender)
         restyle()
