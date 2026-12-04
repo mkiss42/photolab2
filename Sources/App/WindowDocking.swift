@@ -320,6 +320,9 @@ final class WindowDocking {
             np.backgroundColor = .clear
             np.ignoresMouseEvents = true
             np.hasShadow = false
+            // alpha.104 (user): a floating panel of its own, not a child of the window under it - attaching
+            // it brought that window in front of the one being dragged, and it stayed there after passing
+            np.level = .floating
             let v = NSView(frame: NSRect(origin: .zero, size: r.size))
             v.wantsLayer = true
             v.autoresizingMask = [.width, .height]
@@ -347,11 +350,8 @@ final class WindowDocking {
             label.stringValue = text
             label.textColor = tm.text
         }
+        _ = w
         p.setFrame(r, display: true)
-        if p.parent !== w {
-            p.parent?.removeChildWindow(p)
-            w.addChildWindow(p, ordered: .above)
-        }
         p.orderFront(nil)
         ghost?.orderFront(nil)
     }
