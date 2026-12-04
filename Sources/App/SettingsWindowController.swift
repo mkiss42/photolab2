@@ -1324,12 +1324,14 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         var iconRows: [NSView] = []
         var i0 = 0
         while i0 < iconCells.count {
-            let r = NSStackView(views: Array(iconCells[i0..<min(i0 + 6, iconCells.count)]))
+            // alpha.104 (user: the Applications icon was not to be found): 4 a row, so every well fits the page
+            let r = NSStackView(views: Array(iconCells[i0..<min(i0 + 4, iconCells.count)]))
             r.orientation = .horizontal
             r.alignment = .top
-            r.spacing = 4
+            r.spacing = 8
+            r.setHuggingPriority(.required, for: .horizontal)
             iconRows.append(r)
-            i0 += 6
+            i0 += 4
         }
         let icons = NSStackView(views: [iconsTitle, iconsBlurb] + iconRows)
         icons.orientation = .vertical

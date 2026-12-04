@@ -1,15 +1,21 @@
 # Changes
 
-## 1.0.0-alpha.104 — A window dragged past a docking area stays in front
+## 1.0.0-alpha.104 — A window dragged past a docking area stays in front; custom icons in the sidebar; Applications icon well
 
 - Dragging a window over another window's docking area and on past it (without letting go) sent the dragged
   window behind the other one. The docking highlight was attached to the window under it, which brought that
   window to the front; it is now a floating highlight of its own, so no window changes order.
+- Sidebar: favourite folders now show the custom folder icon (they were looked up as files, which have
+  none), and servers / FTP places show the custom network-share icon.
+- Settings > Appearance > Icons: the wells are 4 a row, so all 11 fit the page - Applications included.
 
 Test checklist (1 minute):
 [ ] 1  Two windows. Drag one by its title bar over the other's docking area until the highlight shows, then on
        past it without letting go: the dragged window stays in front the whole time.
 [ ] 2  Drag again and let go on the highlight: it docks as before.
+[ ] 3  With a custom folder icon set: favourite folders in a window's sidebar show it; with a custom network icon,
+       servers show it.
+[ ] 4  Settings > Appearance > Icons: an Applications well; drop a picture on it: /Applications shows it (sidebar, lists).
 
 ## 1.0.0-alpha.103 — Big drags start at once; Desktop: Cmd-Delete fixed (safety), native icon moving, arrows, drives in the preview
 

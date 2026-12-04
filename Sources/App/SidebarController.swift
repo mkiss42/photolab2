@@ -434,7 +434,8 @@ final class SidebarController: NSObject, NSTableViewDataSource, NSTableViewDeleg
                 return v
             }
             if FTPFavorite.isFavorite(path) {
-                v.imageView?.image = namedImage("NSNetwork") ?? IconCache.shared.icon(forPath: "/")
+                v.imageView?.image = CustomIcons.shared.image(.network).map { IconCache.shared.sizedCopy($0) }   // alpha.104
+                    ?? namedImage("NSNetwork") ?? IconCache.shared.icon(forPath: "/")
                 v.toolTip = FTPFavorite.tooltip(path)
                 v.applyTheme()
                 return v
@@ -459,7 +460,8 @@ final class SidebarController: NSObject, NSTableViewDataSource, NSTableViewDeleg
             }
             v.secondary = false
             v.textField?.stringValue = s.name
-            v.imageView?.image = namedImage("NSNetwork") ?? IconCache.shared.icon(forPath: "/Volumes")
+            v.imageView?.image = CustomIcons.shared.image(.network).map { IconCache.shared.sizedCopy($0) }      // alpha.104
+                ?? namedImage("NSNetwork") ?? IconCache.shared.icon(forPath: "/Volumes")
             var tip = s.address + (s.user.isEmpty ? "" : "  (account \(s.user))")
             tip += open != nil ? "\nConnected: \(open!)" : "\nNot connected - click to connect"
             if s.autoConnect { tip += "\nConnects when PhotoLab starts" }

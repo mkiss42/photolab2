@@ -243,6 +243,9 @@ final class IconCache {
         return copy
     }
 
+    /// alpha.104: a picture at the list's icon size (for callers outside the cache).
+    func sizedCopy(_ img: NSImage) -> NSImage { return sized(img) }
+
     func clear() { cache.removeAll() }
     var count: Int { return cache.count }
 
@@ -335,8 +338,12 @@ final class IconCache {
         if let c = cache[key] { return c }
         let remote = VolumeRegistry.shared.treatAsNetwork(path)
         let img: NSImage
-        // sidebar places: a custom icon by kind (a place that is a file has none)
-        if let k = CustomIcons.kind(forPath: path, isDirectory: false), let ci = CustomIcons.shared.image(k) {
+        // sidebar places: a custom icon by kind. alpha.104 (user: some custom icons were missing in the
+        // sidebar): plain folders get the custom folder icon too (on a share a place is taken to be a folder -
+        // no lookup on the main thread; on this Mac it is checked)
+        var e: Int32 = 0
+        let isDir = remote ? true : (Sys.statInfo(path, &e)?.isDirectory ?? false)
+        if let k = CustomIcons.kind(forPath: path, isDirectory: isDir), let ci = CustomIcons.shared.image(k) {
             img = sized(ci)
         } else if remote && VolumeRegistry.volumeRoot(path) == path {
             img = sized(namedImage("NSNetwork") ?? NSWorkspace.shared.icon(forFileType: "public.folder"))
