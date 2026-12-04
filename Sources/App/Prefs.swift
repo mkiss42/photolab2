@@ -99,6 +99,7 @@ enum Prefs {
             Key.debugLogging: false,
             Key.savedServers: "[]",
             Key.reopenWindows: true,
+            "hideJPEGTwins": true,          // alpha.106 (user): RAW + JPEG + XMP as one picture by default
         ])
     }
 

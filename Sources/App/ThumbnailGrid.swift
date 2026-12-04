@@ -85,6 +85,8 @@ final class ThumbnailGrid: NSView {
     /// (`onOpenDrop`: a new tab). With Option, Command or Control held it is the file operation at once, as
     /// before; a drag from this sheet itself (onto a folder in it) too. Folders dragged from the combo
     /// window's tree just open. `openOnly`: the sheet shows nothing to copy into (the empty combo sheet).
+    /// alpha.106 (user): the question is gone - a drop on the grid copies / moves, a drop on the pane's bar
+    /// opens tabs; the pane offers Open only for the empty combo sheet (nothing to copy into).
     var onOpenDrop: (([String]) -> Void)?
     /// alpha.90: pictures dragged onto the Dock's Trash (the pane moves them to the Trash, as Finder does).
     var onDraggedToTrash: (([String]) -> Void)?
@@ -1400,12 +1402,13 @@ final class ThumbnailGrid: NSView {
             setDrop(nil, all: onGoTo != nil)
             return onGoTo != nil ? .generic : []
         }
+        // From the combo tree: opened, nothing else (alpha.106: whatever offersOpen says).
+        if onOpenDrop != nil && !comboFolders(info).isEmpty {
+            setChooser(false, zone: nil)
+            setDrop(nil, all: true)
+            return .generic
+        }
         if onOpenDrop != nil && offersOpen?() == true {
-            if !comboFolders(info).isEmpty {     // from the combo tree: opened, nothing else
-                setChooser(false, zone: nil)
-                setDrop(nil, all: true)
-                return .generic
-            }
             let mods = NSEvent.modifierFlags.intersection([.option, .command, .control])
             let fromHere = (dragSource(info) as? ThumbnailGrid) === self
             if mods.isEmpty && !fromHere && !FileDrag.paths(info).isEmpty {
@@ -1459,13 +1462,13 @@ final class ThumbnailGrid: NSView {
             DispatchQueue.main.async { go(c.path, c.isDir) }
             return true
         }
-        if let open = onOpenDrop, offersOpen?() == true {
+        if let open = onOpenDrop, !comboFolders(sender).isEmpty {
             let tree = comboFolders(sender)
-            if !tree.isEmpty {
-                setDrop(nil, all: false)
-                DispatchQueue.main.async { open(tree) }
-                return true
-            }
+            setDrop(nil, all: false)
+            DispatchQueue.main.async { open(tree) }
+            return true
+        }
+        if let open = onOpenDrop, offersOpen?() == true {
             let op = updateDrop(sender)
             if chooser {
                 let zone = chooserZone

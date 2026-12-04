@@ -386,8 +386,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// 3. else a floating sheet: the last active one unless minimized or on another desktop, then one
     ///    visible here, then one hidden by Esc (SheetRouting.floatingTarget); else a new one at its
     ///    remembered size (80% of the screen, centred, the first time). `newTab`: in a new tab of it.
+    /// alpha.106: a "Contact Sheet" is any pane showing thumbnails (one view again); a floating sheet window
+    /// counts only while one of its panes shows one; the combo window's pane takes rule 1 only.
     func openContactSheet(_ folder: String, select: [String] = [], newTab: Bool, recursive: Bool = false, from: BrowserPane? = nil) {
-        if let src = from, !src.isClosed, let h = src.host, !h.isCombo {
+        if let src = from, !src.isClosed, let h = src.host {
             if src.isContactSheet {
                 src.showContactSheet(folder, select: select, newTab: newTab, recursive: recursive)
                 return
@@ -400,22 +402,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         // alpha.80: combo windows keep their own contact sheet (they are not "the contact sheet window").
-        let sheets = controllers.filter { $0.isContactSheet && !$0.isCombo }
+        let sheets = controllers.filter { $0.isFloatingSheet && $0.sheetPane != nil }
         let facts = sheets.map { c -> SheetRouting.Floating in
             let w = c.window
             return SheetRouting.Floating(lastActive: c.lastActive, visible: w?.isVisible == true, minimized: w?.isMiniaturized == true,
                                          onThisDesktop: w?.isOnActiveSpace == true)
         }
-        if let i = SheetRouting.floatingTarget(facts) {
+        if let i = SheetRouting.floatingTarget(facts), let p = sheets[i].sheetPane {
             let c = sheets[i]
             // An empty sheet (its last tab closed) takes the folder in its one tab.
-            if newTab && c.pane.tabs.count == 1 && c.pane.isEmptySheet {
-                c.pane.comboOpen(folder, recursive: recursive, select: select)
+            if newTab && p.tabs.count == 1 && p.isEmptySheet {
+                p.comboOpen(folder, recursive: recursive, select: select)
             } else {
-                c.pane.showContactSheet(folder, select: select, newTab: newTab, recursive: recursive)
+                p.showContactSheet(folder, select: select, newTab: newTab, recursive: recursive)
             }
             c.window?.makeKeyAndOrderFront(nil)
-            c.window?.makeFirstResponder(c.pane.grid)
+            c.focus(p)
+            c.window?.makeFirstResponder(p.grid)
             return
         }
         let c = makeContactSheetWindow(folder)
@@ -443,7 +446,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let s = self else { return }
             s.controllers = s.controllers.filter { $0 !== ctrl }
         }
-        let other = controllers.last(where: { $0.isContactSheet && !$0.isCombo && $0.window?.isVisible == true })?.window
+        let other = controllers.last(where: { $0.isFloatingSheet && $0.window?.isVisible == true })?.window
         controllers.append(c)
         if let w = c.window {
             var f = BrowserWindowController.contactSheetFrame()
@@ -1058,9 +1061,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         view.addItem(colItem)
         view.addItem(NSMenuItem.separator())
         view.addItem(item("as List", #selector(BrowserPane.viewAsList(_:)), "1"))
-        // alpha.100 (user): Photo Mode is called Thumbnails; Contact Sheet is a pane's third view mode.
-        view.addItem(item("as Thumbnails", #selector(BrowserPane.viewPhotography(_:)), "2"))
-        view.addItem(item("as Contact Sheet", #selector(BrowserPane.viewContactSheet(_:)), "3"))
+        // alpha.106 (user): one thumbnail view again, called Contact Sheet (List / Contact Sheet, Cmd-1 / Cmd-2).
+        view.addItem(item("as Contact Sheet", #selector(BrowserPane.viewPhotography(_:)), "2"))
         view.addItem(item("Larger Thumbnails", #selector(BrowserPane.largerThumbnails(_:)), "="))
         view.addItem(item("Smaller Thumbnails", #selector(BrowserPane.smallerThumbnails(_:)), "-"))
         view.addItem(NSMenuItem.separator())

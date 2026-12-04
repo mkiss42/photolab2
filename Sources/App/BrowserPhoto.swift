@@ -62,7 +62,8 @@ extension BrowserPane {
             // alpha.97 (user): Esc hides the Contact Sheet window (its tabs kept for the next time it opens);
             // the window before it comes forward. Cmd-W still closes it.
             // alpha.100: only the floating sheet hides; Esc in a docked sheet does nothing.
-            if s.sheetFixed && !s.isCombo, let w = s.window { (NSApp.delegate as? AppDelegate)?.hideContactSheet(w); return true }
+            // alpha.106: the floating Contact Sheet window, while this pane shows a Contact Sheet.
+            if s.isContactSheet, s.host?.isFloatingSheet == true, let w = s.window { (NSApp.delegate as? AppDelegate)?.hideContactSheet(w); return true }
             return false
         }
         grid.onRename = { [weak self] in self?.tableRename() }
@@ -79,7 +80,9 @@ extension BrowserPane {
         grid.onGoTo = { [weak self] path, isDir in self?.goToShared(path, isDir: isDir) }
         // alpha.88: contact sheet and combo windows: dropped items can be opened instead of copied.
         grid.registerForDraggedTypes(FileDrag.types + [ComboSidebar.folderType])
-        grid.offersOpen = { [weak self] in return self.map { $0.isContactSheet && $0.viewMode == "photo" && $0.ftpBrowser == nil } ?? false }
+        // alpha.106 (user): no Copy / Move - Open question any more (drops on the bar open tabs); only the empty
+        // combo sheet, which has nothing to copy into, opens what is dropped on it.
+        grid.offersOpen = { [weak self] in return self?.isEmptySheet ?? false }
         grid.openOnly = { [weak self] in return self?.isEmptySheet ?? false }
         grid.onOpenDrop = { [weak self] paths in self?.openDropped(paths) }
         grid.onDraggedToTrash = { [weak self] paths in self?.trashDragged(paths) }
@@ -116,11 +119,7 @@ extension BrowserPane {
     // MARK: View mode
 
     @objc func viewButtonClicked(_ sender: Any?) {
-        switch viewButtons.selectedSegment {
-        case 1: setViewMode("photo")
-        case 2: setViewMode("sheet")
-        default: setViewMode("list")
-        }
+        setViewMode(viewButtons.selectedSegment == 1 ? "photo" : "list")
     }
 
     func applyViewMode(focus: Bool) {
@@ -132,7 +131,7 @@ extension BrowserPane {
             stopRecursive(reload: true)
         }
         let gridOn = viewMode != "list"
-        viewButtons.selectedSegment = sheetMode ? 2 : (gridOn ? 1 : 0)
+        viewButtons.selectedSegment = gridOn ? 1 : 0
         list.scroll.isHidden = gridOn
         list.viewportChanged()       // alpha.89: the list's open folders are watched only while it shows
         gridScroll.isHidden = !gridOn
@@ -165,32 +164,26 @@ extension BrowserPane {
         if list.groupSets != sets { list.groupSets = sets; list.regroup(); updateStatus() }
     }
 
-    /// "list", "photo" (Thumbnails) or "sheet" (alpha.100: Contact Sheet, the pane's third mode).
+    /// "list" or "photo" - the Contact Sheet (alpha.106, user: Thumbnails and Contact Sheet are one view
+    /// again, called Contact Sheet; "sheet" and "grid" from earlier versions mean it too). Every tab stays;
+    /// a tab's Subfolders switch is kept in List and applies again in the Contact Sheet.
     func setViewMode(_ mode: String) {
-        if sheetFixed { return }
-        if mode == "sheet" {
-            if isFTP { NSSound.beep(); viewButtons.selectedSegment = viewMode == "list" ? 0 : 1; return }
-            if !sheetMode { setSheetMode(true, leaveTo: "photo", keepTabs: false) }
-            return
-        }
-        let m = mode == "grid" ? "photo" : mode      // alpha.51 (user): no plain thumbnail view
-        if sheetMode {
-            Prefs.viewMode = m
-            setSheetMode(false, leaveTo: m, keepTabs: false)
-            return
-        }
+        let m = mode == "list" ? "list" : "photo"
         if viewMode == m { return }
         rememberScroll()
         viewMode = m
         Prefs.viewMode = m
-        Log.shared?.info("View mode: \(m)")
-        applyViewMode(focus: true)
+        Log.shared?.info("View mode: \(m == "list" ? "list" : "contact sheet")")
+        applyViewMode(focus: true)          // List: a Subfolders view ends (the tab keeps its switch)
+        updateTabBar()                      // a Contact Sheet always shows its tabs
+        if m == "photo", active < tabs.count, tabs[active].recursive, ftpBrowser == nil {
+            setContactSheetRecursive(true, folderShown: true)
+        }
     }
 
     @objc func viewAsList(_ sender: Any?) { setViewMode("list") }
     @objc func viewAsThumbnails(_ sender: Any?) { setViewMode("photo") }
     @objc func viewPhotography(_ sender: Any?) { setViewMode("photo") }
-    @objc func viewContactSheet(_ sender: Any?) { setViewMode("sheet") }
 
     // PhotoLab: while the preview shows a picture, Cmd = / Cmd - zoom it instead.
     @objc func largerThumbnails(_ sender: Any?) { if FastPreview.shared.stepZoom(up: true) { return }; stepThumbs(1.25) }
@@ -233,6 +226,7 @@ extension BrowserPane {
         var hiddenTwins = Set<String>()
         if viewMode == "photo" && Prefs.hideJPEGTwins {
             // 0.18.10: a JPEG with a RAW of the same name in its folder is shown as the RAW's "NEF+JPG" badge.
+            // alpha.106 (user): and a picture's .xmp sidecar is not a tile of its own (its XMP badge shows it).
             var byFolder: [String: [String]] = [:]
             for e in all where e.kind == .file { byFolder[Paths.parent(e.path), default: []].append(e.name) }
             for (dir, names) in byFolder {
@@ -240,6 +234,7 @@ extension BrowserPane {
                     twinBadges[Paths.join(dir, r)] = RawTwins.badge(raw: r, jpeg: j)
                     hiddenTwins.insert(Paths.join(dir, j))
                 }
+                for s in Set(Sidecars.associate(names).pairs.values) { hiddenTwins.insert(Paths.join(dir, s)) }
             }
         }
         grid.twinBadges = twinBadges
@@ -248,7 +243,7 @@ extension BrowserPane {
             photoBar.updateFormats(all.filter { !$0.isFolderLike }.map { $0.name })
             rebuildIncludeMenu(all)
             for e in all {
-                if e.isFolderLike { if !isContactSheet && include.folders { shown.append(e) }; continue }   // contact sheets: pictures only
+                if e.isFolderLike { if include.folders && recursiveRoot == nil { shown.append(e) }; continue }   // alpha.106: folders too
                 if hiddenTwins.contains(e.path) { continue }
                 let ext = Paths.fileExtension(e.name).lowercased()
                 // Contact sheets made by Find belong with the pictures (unless PDFs are switched off).
@@ -331,7 +326,7 @@ extension BrowserPane {
     /// The Include menu: Folders, Photos (every picture type), then each file type present, with counts.
     func rebuildIncludeMenu(_ all: [FileEntry]) {
         let files = all.filter { !$0.isFolderLike }
-        let folders = isContactSheet ? 0 : all.filter { $0.isFolderLike }.count
+        let folders = all.filter { $0.isFolderLike }.count
         let types = SheetInclude.typesPresent(files.map { $0.name })
         let present = types.map { $0.ext }
         let m = NSMenu()
@@ -352,7 +347,7 @@ extension BrowserPane {
             i.indentationLevel = indent
             m.addItem(i)
         }
-        if !isContactSheet { add("Folders  (\(folders))", include.folders ? .on : .off, #selector(includeToggleFolders(_:))) }
+        add("Folders  (\(folders))", include.folders ? .on : .off, #selector(includeToggleFolders(_:)))
         let picCount = types.filter { SheetInclude.isPicture($0.ext) }.reduce(0) { $0 + $1.count }
         add("Photos  (\(picCount))", ps == 1 ? .on : (ps == 0 ? .off : .mixed), #selector(includeTogglePhotos(_:)))
         for t in types where SheetInclude.isPicture(t.ext) {
@@ -391,7 +386,7 @@ extension BrowserPane {
     @objc func includeReset(_ s: Any?) { include = SheetInclude(); includeChanged() }
 
     private func includeChanged() {
-        App.log.info("Thumbnails include: folders \(include.folders), \(include.overrides.filter { $0.value }.count) type(s) on, \(include.overrides.filter { !$0.value }.count) off")
+        App.log.info("Contact Sheet include: folders \(include.folders), \(include.overrides.filter { $0.value }.count) type(s) on, \(include.overrides.filter { !$0.value }.count) off")
         refreshGrid()
     }
 

@@ -1,4 +1,4 @@
-# Layout rework: Thumbnails, docked Contact Sheets, a pane tree, drag-and-dock for everything
+# Layout rework: the Contact Sheet view, a pane tree, drag-and-dock for everything
 
 Agreed with the user on 2026-12-03. Built in four releases (below; 1 in alpha.100, 2-4 in alpha.101). Until the
 last one is on main, anyone changing `BrowserWindowController`, `BrowserPane`, `BrowserPhoto`,
@@ -6,39 +6,43 @@ last one is on main, anyone changing `BrowserWindowController`, `BrowserPane`, `
 (`SavedWindow` / `SavedPane`) should pull first, read this file and the newest CHANGES section, and
 keep their change small there: these files are being rewritten.
 
-## 1. Names
+## 1. Names and views (alpha.106: one thumbnail view again)
 
-- "Photo Mode" is now **Thumbnails** in every user-visible text (View > as Thumbnails, the view
-  button's tooltip, the status menu, Settings > Thumbnails, log lines). Internal names stay
-  (`viewMode "photo"`, `BrowserPhoto`, `photoMode` keys), as with earlier renames.
-- **Contact Sheet** stays the name of the sheet: floating (its own window) or docked (a pane in
-  Contact Sheet mode).
+History, because this went back and forth: alpha.51 had one thumbnail view called Contact Sheet; alpha.93
+called it Photo Mode; alpha.97 split "Contact Sheet" (the window) from "Photo Mode"; alpha.100 renamed Photo
+Mode to Thumbnails and made Contact Sheet a third per-pane mode. Users were confused by Thumbnails vs
+Contact Sheet, so **alpha.106 merges them again**: two views per pane, **List** and **Contact Sheet**
+(Cmd-1 / Cmd-2). Internal names stay (`viewMode "photo"`, `BrowserPhoto`, `photoMode` keys). Saved "sheet"
+and "grid" modes read as "photo".
 
-## 2. Three view modes per pane
+## 2. The Contact Sheet view (alpha.106)
 
-A pane has three buttons (Cmd-1 / Cmd-2 / Cmd-3): **List**, **Thumbnails**, **Contact Sheet**.
-
-- Contact Sheet mode is the floating sheet's behaviour moved from the window to the pane: tabs always
-  shown, no folders, no Back / Forward / Up, no path bar or search (the read-only path field instead),
-  Subfolders per tab, the Include menu without Folders. A docked sheet also shows the three view
-  buttons and the close-pane button; the floating sheet window does not show the view buttons.
-- Switching modes keeps **every tab** (alpha.105, user; alpha.100-104 kept only the front one). A pane
-  has one set of tabs; the mode only changes how they behave.
-  - Each tab keeps its Back / Forward while it is a sheet tab (unused there, back in List).
-  - Each tab keeps its Subfolders switch in List (unused: the list shows its top folder plainly, with the
-    usual triangles); back in the Contact Sheet it is on again.
-  - Thumbnails' "Include subfolders" and the front tab's Subfolders carry across both ways.
-- Internally: `BrowserPane.isContactSheet` becomes the pane's own state (viewMode "sheet"), no longer
-  asked of the window. A floating contact sheet window is a window whose one pane is fixed in sheet
-  mode. The combo window is left as it is for now (no docking into or out of it).
+- It is the thumbnail view with everything it had: folders (double-click goes in), Back / Forward / Up, path
+  bar, search, view buttons. From the old Contact Sheet mode it keeps: the tab bar is always shown,
+  **Subfolders is per tab** (BrowserTab.recursive; going into another folder turns it off for that tab), and
+  it takes "Open in Contact Sheet" (section 3). `BrowserPane.isContactSheet` = viewMode "photo" (not FTP).
+- What it shows by default: everything (folders, pictures, every other type - `SheetInclude.defaultShown`
+  true; the Include menu per pane). A RAW, its JPEG and its .xmp sidecar are one tile (Settings > Contact
+  Sheet, `Prefs.hideJPEGTwins`, on by default).
+- Drops on the thumbnails copy / move like the list (the alpha.88 Copy / Move - Open question is gone; only
+  the empty combo sheet still opens what is dropped). Drops on a pane's bar open tabs (5b).
+- Switching List <-> Contact Sheet keeps every tab (alpha.105): Back / Forward and Subfolders are kept per tab;
+  in List a Subfolders tab shows its top folder plainly, back in the Contact Sheet Subfolders applies again.
+- **Floating Contact Sheet window** (`BrowserWindowController.isFloatingSheet`): an ordinary window (full
+  bar, view buttons, splits, docking) whose sidebar is always hidden (not remembered); its frame is
+  remembered; Esc hides it (tabs kept); not reopened at launch. It counts as a floating sheet only while one
+  of its panes shows a Contact Sheet (`sheetPane`: the focused one if it does, else the first).
+- The combo window's middle column is the same Contact Sheet pane (full bar); the combo window still takes
+  no docking.
 
 ## 3. Where "Open in Contact Sheet" goes
 
 Space on a folder, Shift-Space on a file, right-click Open in Contact Sheet (and with All Subfolders,
 Enclosing Folder), the crumb menu:
 
-1. The request comes from a pane that is itself a Contact Sheet: a new tab in that pane.
-2. The source pane's window has docked sheets: a new tab in the best one, by position on screen -
+1. The request comes from a pane that is itself a Contact Sheet (Space on a folder tile in it too): a new
+   tab in that pane.
+2. The source pane's window has panes showing a Contact Sheet: a new tab in the best one, by position on screen -
    first a sheet to the right of the source pane that overlaps it vertically (nearest first), then any
    sheet to its right (nearest), then the nearest sheet anywhere.
 3. Otherwise (and for requests with no source pane: the Dock icon, Find a Person, other apps): a

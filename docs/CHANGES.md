@@ -1,5 +1,46 @@
 # Changes
 
+## 1.0.0-alpha.106 — One thumbnail view again, called Contact Sheet
+
+Thumbnails and Contact Sheet confused everyone, so they are one view again: **Contact Sheet** (List /
+Contact Sheet, Cmd-1 / Cmd-2; the third view button and Cmd-3 are gone).
+
+- **The Contact Sheet** is the thumbnail view with everything it had: folders (double-click goes in),
+  Back / Forward / Up, the path bar and search. From the old Contact Sheet it keeps: its tab bar is always
+  shown, **Subfolders is per tab** (going into another folder turns it off for that tab), and it takes
+  "Open in Contact Sheet".
+- **It shows everything by default**: folders, pictures and every other file type (Include menu, per pane).
+  A RAW, its JPEG and its .xmp sidecar are **one picture** (the RAW, with its badges) - on by default,
+  Settings > Contact Sheet.
+- **Where Space / "Open in Contact Sheet" goes** (same rules, now for every Contact Sheet pane):
+  - asked from a Contact Sheet pane (Space on a folder in it, too): a new tab in that pane;
+  - the window has a pane showing a Contact Sheet: a new tab there (the nearest on the right);
+  - otherwise the floating Contact Sheet window (the last one used...), or a new one.
+- **The floating Contact Sheet window is an ordinary window**: full bar, view buttons, splits, docking. Its
+  sidebar is always hidden. If its pane is switched to List it no longer takes "Open in Contact Sheet".
+  **Esc hides it** (as before; its tabs stay). Its size is remembered; it is not reopened at launch.
+- **Drops on the thumbnails copy / move** into the folder shown (or onto a folder tile), like the list - no
+  more Copy / Move - Open question. Drops on a pane's bar open tabs (alpha.105).
+- **The combo window's middle column** is the same Contact Sheet (full bar, view buttons).
+- Windows saved by earlier versions: Thumbnails and Contact Sheet panes both come back as Contact Sheets.
+
+Test checklist (about 5 minutes):
+[ ] 1  View menu: as List (Cmd-1), as Contact Sheet (Cmd-2), nothing else. Two view buttons per pane.
+       Settings has a "Contact Sheet" tab, with "a RAW, its JPEG and its .xmp sidecar are one picture" on.
+[ ] 2  A folder with subfolders, RAW+JPEG+XMP sets and a PDF: the Contact Sheet shows the folders, one tile
+       per set (NEF+JPG badge) and the PDF. Include > Folders off: the folders go.
+[ ] 3  Double-click a folder tile: it goes in; Back comes back. Space on a folder tile: a new tab in this pane.
+[ ] 4  Window with a list (left) and a Contact Sheet (right): Space on folders in the list - new tabs on the
+       right. Switch the right pane to List and press Space again: the floating Contact Sheet opens.
+[ ] 5  Floating Contact Sheet: no sidebar (View > Show Sidebar does nothing), full bar, Esc hides it, Space
+       in a list brings it back with its tabs. Switch it to List, Space on a folder elsewhere: a new floating
+       Contact Sheet opens.
+[ ] 6  Subfolders on in a tab; double-click a folder in it: Subfolders goes off for that tab. Another tab with
+       Subfolders on keeps it.
+[ ] 7  Drag a picture from one pane onto another pane's Contact Sheet: it is copied / moved there (no
+       question). Drag it onto that pane's bar: a tab of its folder opens.
+[ ] 8  Combo window: its middle column has the bar with Back / Forward and the two view buttons.
+
 ## 1.0.0-alpha.105 — Tabs kept when switching to Contact Sheet; files dropped on a pane's bar open as tabs
 
 - **Switching a pane to Contact Sheet (or back) keeps all its tabs** (alpha.100-104 closed all but the front

@@ -100,7 +100,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         menu.addItem(nw)
         let drop = NSMenuItem(title: "Folders Dropped on the Dock Icon Open As", action: nil, keyEquivalent: "")
         let sub = NSMenu()
-        for (t, m) in [("List", "list"), ("Thumbnails", "photo")] {
+        for (t, m) in [("List", "list"), ("Contact Sheet", "photo")] {
             let x = NSMenuItem(title: t, action: #selector(setDrop(_:)), keyEquivalent: "")
             x.target = self
             x.representedObject = m

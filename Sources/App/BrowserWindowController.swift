@@ -43,9 +43,18 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSSpl
     var currentPath: String { return pane.currentPath }
     var focusView: NSView { return pane.focusView }
 
-    /// PhotoLab: a contact sheet window - Photography mode only, tabs, no sidebar, no navigation.
-    /// alpha.80: combo windows are contact sheet windows too (their middle column).
-    let isContactSheet: Bool
+    /// alpha.106 (user): the floating Contact Sheet window - an ordinary window (full bar, view buttons,
+    /// splits) whose sidebar is always hidden; its frame is remembered, Esc hides it, and it is not reopened at
+    /// launch. It takes "Open in Contact Sheet" only while one of its panes shows a Contact Sheet.
+    let isFloatingSheet: Bool
+    /// alpha.106: the pane that takes "Open in Contact Sheet" in a floating sheet window - the focused pane if it
+    /// shows a Contact Sheet, else the first that does; nil = none does (the window then is no floating sheet).
+    var sheetPane: BrowserPane? {
+        if let f = focusedPane, f.isContactSheet { return f }
+        return panes.first { $0.isContactSheet }
+    }
+    /// No sidebar: the floating Contact Sheet and the combo window (which has its own tree).
+    var noSidebar: Bool { return isFloatingSheet || isCombo }
     /// alpha.80 (P13): the combo window - favourites over a folder tree, the tabbed contact sheet, and the
     /// inspector with a tools area under it; every column and split resizable; no sidebar.
     let isCombo: Bool
@@ -56,7 +65,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSSpl
     init(path: String, contactSheet: Bool = false, combo isCombo: Bool = false) {
         self.isCombo = isCombo
         combo = isCombo ? ComboSidebar() : nil
-        isContactSheet = contactSheet || isCombo
+        isFloatingSheet = contactSheet && !isCombo
         let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 640),
                          styleMask: [.titled, .closable, .miniaturizable, .resizable],
                          backing: .buffered, defer: false)
@@ -95,7 +104,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSSpl
         outer.pinEdges(to: content)
         sidebarPane.frame = NSRect(x: 0, y: 0, width: 190, height: 600)
         workArea.frame = NSRect(x: 0, y: 0, width: 800, height: 600)
-        if !isContactSheet { outer.addSubview(sidebarPane) }
+        if !noSidebar { outer.addSubview(sidebarPane) }
         outer.addSubview(workArea)
         sidebarPane.addSubview(sidebar.scroll)
         // alpha.53 (P23): the Plugins icon at the bottom left, under the sidebar.
@@ -197,7 +206,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSSpl
             for p in panes { p.finishLayout() }
             return
         }
-        if isContactSheet { placeAllDividers(); for p in panes { p.finishLayout() }; return }
+        if noSidebar { placeAllDividers(); for p in panes { p.finishLayout() }; return }
         let sw = CGFloat(UserDefaults.standard.double(forKey: Prefs.Key.sidebarWidth))
         lastSidebarWidth = sw >= 120 ? sw : 190
         if UserDefaults.standard.bool(forKey: "sidebarCollapsed") {
@@ -258,10 +267,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSSpl
 
     // MARK: Sidebar (collapse by dragging, or Option-Cmd-S)
 
-    var sidebarCollapsed: Bool { return isContactSheet || outer.isSubviewCollapsed(sidebarPane) || sidebarPane.frame.width < 1 }
+    var sidebarCollapsed: Bool { return noSidebar || outer.isSubviewCollapsed(sidebarPane) || sidebarPane.frame.width < 1 }
 
     @objc func toggleSidebar(_ sender: Any?) {
-        if isContactSheet { NSSound.beep(); return }
+        if noSidebar { NSSound.beep(); return }
         if sidebarCollapsed {
             outer.setPosition(lastSidebarWidth, ofDividerAt: 0)
             UserDefaults.standard.set(false, forKey: "sidebarCollapsed")
@@ -294,7 +303,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSSpl
 
     /// PhotoLab (from PhotoLab 2): the sidebar divider snaps to 160 px within 10 px of it.
     func splitView(_ splitView: NSSplitView, constrainSplitPosition proposedPosition: CGFloat, ofSubviewAt dividerIndex: Int) -> CGFloat {
-        if splitView === outer && !isContactSheet && proposedPosition > 1 && abs(proposedPosition - 160) <= 10 { return 160 }
+        if splitView === outer && !noSidebar && proposedPosition > 1 && abs(proposedPosition - 160) <= 10 { return 160 }
         return proposedPosition
     }
 
@@ -319,7 +328,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSSpl
     func splitView(_ splitView: NSSplitView, effectiveRect proposedEffectiveRect: NSRect, forDrawnRect drawnRect: NSRect, ofDividerAt dividerIndex: Int) -> NSRect {
         if isCombo { return proposedEffectiveRect }
         guard splitView === outer, dividerIndex == 0, sidebarCollapsed else { return proposedEffectiveRect }
-        if isContactSheet { return .zero }       // no sidebar to open there
+        if noSidebar { return .zero }       // no sidebar to open there
         return NSRect(x: 5, y: proposedEffectiveRect.minY, width: 4, height: proposedEffectiveRect.height)
     }
 
@@ -335,7 +344,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSSpl
             let w = Double(outer.bounds.width - 2 * outer.dividerThickness)
             if w > 300 { Prefs.comboFractions = outer.subviews.map { Double($0.frame.width) / w } }
         }
-        if sv === outer && !isContactSheet {
+        if sv === outer && !noSidebar {
             let w = sidebarPane.frame.width
             if w >= 120 {
                 lastSidebarWidth = w
@@ -548,7 +557,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSSpl
     /// area's outer edges (a new pane along that side), or the outer part of a pane (beside it). With the
     /// rectangle to light up (screen coordinates) and what letting go does. nil: nothing here.
     func dockTarget(at m: NSPoint) -> (target: DockTarget, rect: NSRect, label: String)? {
-        guard let w = window, !isContactSheet else { return nil }
+        guard let w = window, !isCombo else { return nil }
         let wp = w.convertFromScreen(NSRect(origin: m, size: .zero)).origin
         func toScreen(_ v: NSView, _ r: NSRect) -> NSRect { return w.convertToScreen(v.convert(r, to: nil)) }
         let paneFrames = panes.map { ($0, $0.view.convert($0.view.bounds, to: nil)) }
@@ -611,7 +620,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSSpl
     /// along that side of the window). False (and a message) when the window would hold too many panes.
     @discardableResult
     func dropPanes(_ cargo: [PaneCargo], tree: PaneLayout, beside q: BrowserPane?, edge e: PaneLayout.Edge) -> Bool {
-        guard !cargo.isEmpty, !isContactSheet else { NSSound.beep(); return false }
+        guard !cargo.isEmpty, !isCombo else { NSSound.beep(); return false }
         if panes.count + cargo.count > BrowserWindowController.maxPanes {
             pane.showMessage("Up to \(BrowserWindowController.maxPanes) panes", "Close a pane here to dock more. Nothing was moved.", style: .informational)
             return false
@@ -743,7 +752,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSSpl
     /// the app delegate adds those).
     func savedState() -> SavedWindow? {
         // Contact sheet windows keep only their size; alpha.81 (user): combo windows are reopened.
-        guard let w = window, !isContactSheet || isCombo else { return nil }
+        guard let w = window, !isFloatingSheet else { return nil }
         syncFractions()
         // alpha.101: the tree, its panes numbered 0, 1, 2 ... in reading order (the order of `panes`); each
         // pane's size along its split stays in SavedPane for older PhotoLabs.
@@ -931,12 +940,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSSpl
     }
 
     func windowDidMove(_ notification: Notification) {
-        if isContactSheet { saveContactSheetFrame(); return }
+        if isFloatingSheet { saveContactSheetFrame(); return }
         (NSApp.delegate as? AppDelegate)?.saveWindowsSoon()
     }
 
     func windowDidEndLiveResize(_ notification: Notification) {
-        if isContactSheet { saveContactSheetFrame(); return }
+        if isFloatingSheet { saveContactSheetFrame(); return }
         (NSApp.delegate as? AppDelegate)?.saveWindowsSoon()
     }
 
@@ -978,7 +987,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSSpl
     /// alpha.100 (docs/LAYOUT.md 3): the docked Contact Sheet of this window that takes "Open in Contact Sheet"
     /// from pane `src` - nearest on its right first (SheetRouting.dockedTarget). nil: none docked here.
     func dockedSheet(for src: BrowserPane) -> BrowserPane? {
-        guard !isContactSheet else { return nil }
+        guard !isCombo else { return nil }
         let sheets = panes.filter { $0 !== src && $0.isContactSheet }
         guard !sheets.isEmpty, let content = window?.contentView else { return sheets.first }
         func box(_ p: BrowserPane) -> SheetRouting.Box {

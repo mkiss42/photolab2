@@ -256,7 +256,9 @@ struct SheetInclude: Equatable {
     var overrides: [String: Bool] = [:]
 
     static func isPicture(_ ext: String) -> Bool { return !ext.isEmpty && PhotoFormats.isImage("x." + ext) }
-    static func defaultShown(_ ext: String) -> Bool { return isPicture(ext) }
+    /// alpha.106 (user): everything is shown at first (folders, pictures and every other type); RAW + JPEG +
+    /// sidecar as one picture is Settings' "combine" switch (Prefs.hideJPEGTwins).
+    static func defaultShown(_ ext: String) -> Bool { return true }
 
     func shows(ext: String) -> Bool { return overrides[ext] ?? SheetInclude.defaultShown(ext) }
     func shows(name: String) -> Bool { return shows(ext: Paths.fileExtension(name).lowercased()) }

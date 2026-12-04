@@ -93,7 +93,7 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
     private var moveLater: ThemedButton!
     let closeButton = NSButton(title: "", target: nil, action: nil)
     private(set) var isFocused = false
-    let viewButtons = NSSegmentedControl(images: [ViewIcons.list, ViewIcons.grid, ViewIcons.sheet],   // alpha.100: List, Thumbnails, Contact Sheet
+    let viewButtons = NSSegmentedControl(images: [ViewIcons.list, ViewIcons.sheet],   // alpha.106: List, Contact Sheet
                                          trackingMode: .selectOne, target: nil, action: nil)
     var searchEngine: SearchEngine?
     var lastSummary: SearchSummary?
@@ -164,13 +164,8 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
     private var pathBarBottom: [NSLayoutConstraint] = []
     /// PhotoLab contact sheet: where it is, read-only (selectable, so it can be copied), at the top or
     /// the bottom as Settings put the path bar.
-    let csPathField = NSTextField(labelWithString: "")
-    private var csPathTop: [NSLayoutConstraint] = []
-    private var csPathBottom: [NSLayoutConstraint] = []
-    private var csPathDocked: [NSLayoutConstraint] = []
     /// alpha.100: the search field's width; none in a docked Contact Sheet (it has no search).
     private var searchMinWidth: NSLayoutConstraint!
-    private var searchHiddenWidth: NSLayoutConstraint!
     private var navStack: NSStackView!
     private var freeSpaceText = ""
     private var observers: [NSObjectProtocol] = []
@@ -178,13 +173,10 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
 
     var currentPath: String { return tabs.isEmpty ? NSHomeDirectory() : tabs[active].path }
 
-    /// PhotoLab: this pane is a Contact Sheet (Photography mode only; tabs; no navigation, no folders).
-    /// alpha.100 (user, docs/LAYOUT.md 2): the pane's own view mode - a docked sheet in an ordinary window,
-    /// or the one pane of a floating contact sheet window (or the combo window), fixed in that mode.
-    var isContactSheet: Bool { return sheetMode }
-    private(set) var sheetMode = false   // set by setSheetMode (and init for a fixed sheet)
-    /// The pane of a floating contact sheet window or of the combo window: always a sheet (no view buttons).
-    var sheetFixed: Bool { return host?.isContactSheet ?? false }
+    /// PhotoLab: this pane shows a Contact Sheet. alpha.106 (user, docs/LAYOUT.md 2): the thumbnail view and
+    /// the Contact Sheet are one view again, called Contact Sheet (viewMode "photo"): folders, navigation and
+    /// search as before, tabs always shown, Subfolders per tab; it takes "Open in Contact Sheet" (AppDelegate).
+    var isContactSheet: Bool { return viewMode == "photo" && ftpBrowser == nil }
     /// alpha.80 (P13): this pane is a combo window's contact sheet.
     var isCombo: Bool { return host?.isCombo ?? false }
     /// alpha.80: what an empty combo contact sheet shows - a virtual place with nothing in it (no reads,
@@ -202,12 +194,7 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
         active = 0
         observe()
         applyTheme()
-        setUpSheetPathField()
-        if host.isContactSheet {
-            sheetMode = true
-            restoreViewMode("photo")
-            applySheetBar()
-        }
+        if host.isFloatingSheet || host.isCombo { restoreViewMode("photo") }   // they open as Contact Sheets
         applyPathBarPosition()
         showTab(0, select: [])
     }
@@ -219,73 +206,8 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
         set { UserDefaults.standard.set(newValue, forKey: "pathBarAtBottom") }
     }
 
-    /// The read-only path field of a Contact Sheet, made once; shown only in Contact Sheet mode.
-    private func setUpSheetPathField() {
-        csPathField.isSelectable = true
-        csPathField.lineBreakMode = .byTruncatingMiddle
-        csPathField.font = ThemeManager.shared.smallFont
-        csPathField.textColor = ThemeManager.shared.secondaryText
-        csPathField.translatesAutoresizingMaskIntoConstraints = false
-        csPathField.toolTip = "Where this Contact Sheet is (select to copy)"
-        csPathField.setContentCompressionResistancePriority(NSLayoutConstraint.Priority(rawValue: 200), for: .horizontal)
-        csPathField.isHidden = true                       // added to a bar by applyPathBarPosition when shown
-        csPathTop = [csPathField.leadingAnchor.constraint(equalTo: navRow.leadingAnchor, constant: 10),
-                     csPathField.trailingAnchor.constraint(equalTo: navRow.trailingAnchor, constant: -10),
-                     csPathField.centerYAnchor.constraint(equalTo: navRow.centerYAnchor)]
-        csPathBottom = [csPathField.leadingAnchor.constraint(equalTo: pathRow.leadingAnchor, constant: 10),
-                        csPathField.trailingAnchor.constraint(equalTo: pathRow.trailingAnchor, constant: -10),
-                        csPathField.centerYAnchor.constraint(equalTo: pathRow.centerYAnchor)]
-        // alpha.100: a docked sheet - the path on the left of the pane's bar, the view / split / close buttons right.
-        csPathDocked = [csPathField.leadingAnchor.constraint(equalTo: navRow.leadingAnchor, constant: 10),
-                        csPathField.trailingAnchor.constraint(lessThanOrEqualTo: viewButtons.leadingAnchor, constant: -10),
-                        csPathField.centerYAnchor.constraint(equalTo: viewButtons.centerYAnchor)]
-    }
-
-    /// alpha.100: which controls the pane's bar shows - a floating sheet none (only its path), a docked sheet
-    /// its path, the view buttons, the split buttons and close; List / Thumbnails everything as before.
-    func applySheetBar() {
-        let sheet = sheetMode
-        if sheet && sheetFixed {
-            for v in navRow.subviews { v.isHidden = true }   // nav buttons, path bar, views, search, close
-            csPathField.isHidden = false
-            pathBar.isHidden = true
-            return
-        }
-        navStack.isHidden = sheet
-        pathBar.isHidden = sheet
-        search.field.isHidden = sheet
-        searchMinWidth.isActive = !sheet
-        searchHiddenWidth.isActive = sheet
-        csPathField.isHidden = !sheet
-        viewButtons.isHidden = false
-        splitButton.isHidden = false
-        stackButton.isHidden = false
-        if sheet { search.show(false) }
-        panesChanged()                                    // the close button
-    }
-
     func applyPathBarPosition() {
         let bottom = BrowserPane.pathBarAtBottom
-        NSLayoutConstraint.deactivate(csPathTop + csPathBottom + csPathDocked)
-        if isContactSheet && !sheetFixed {
-            if csPathField.superview !== navRow { navRow.addSubview(csPathField) }
-            NSLayoutConstraint.activate(csPathDocked)
-            navRowHeight.constant = 30
-            navRow.isHidden = false
-            pathRowHeight.constant = 0
-            pathRow.isHidden = true
-            return
-        }
-        if isContactSheet {
-            if bottom { pathRow.addSubview(csPathField) } else { navRow.addSubview(csPathField) }
-            NSLayoutConstraint.activate(bottom ? csPathBottom : csPathTop)
-            navRowHeight.constant = bottom ? 0 : 24
-            navRow.isHidden = bottom
-            pathRowHeight.constant = bottom ? 24 : 0
-            pathRow.isHidden = !bottom
-            return
-        }
-        csPathField.removeFromSuperview()
         NSLayoutConstraint.deactivate(bottom ? pathBarTop : pathBarBottom)
         if bottom { pathRow.addSubview(pathBar) } else { navRow.addSubview(pathBar) }
         NSLayoutConstraint.activate(bottom ? pathBarBottom : pathBarTop)
@@ -350,9 +272,9 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
             setContactSheetRecursive(recursive, folderShown: true)
             if !select.isEmpty { list.select(paths: select.map { Paths.join(folder, $0) }, scroll: true); grid.setSelection(paths: select.map { Paths.join(folder, $0) }) }
         } else {
+            navigate(to: folder, select: select)                  // (navigating turns Subfolders off)
             tabs[active].recursive = recursive
             setContactSheetRecursive(recursive, folderShown: false)
-            navigate(to: folder, select: select)
         }
     }
 
@@ -417,8 +339,7 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
         viewButtons.controlSize = .small
         viewButtons.segmentStyle = .texturedRounded
         viewButtons.setToolTip("as List (Cmd-1)", forSegment: 0)
-        viewButtons.setToolTip("as Thumbnails (Cmd-2)", forSegment: 1)
-        viewButtons.setToolTip("as Contact Sheet (Cmd-3): this folder as a Contact Sheet tab here", forSegment: 2)
+        viewButtons.setToolTip("as Contact Sheet (Cmd-2)", forSegment: 1)
         viewButtons.translatesAutoresizingMaskIntoConstraints = false
         pathBar.delegate = self
         navStack.translatesAutoresizingMaskIntoConstraints = false
@@ -455,7 +376,6 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
         ])
         searchMinWidth = search.field.widthAnchor.constraint(greaterThanOrEqualToConstant: 90)
         searchMinWidth.isActive = true
-        searchHiddenWidth = search.field.widthAnchor.constraint(equalToConstant: 0)
 
         statusBar.addSubview(statusLabel)
         statusBar.addSubview(problemButton)
@@ -492,7 +412,7 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
         includePopup.controlSize = .small
         includePopup.font = NSFont.systemFont(ofSize: 11)
         includePopup.isBordered = false
-        includePopup.toolTip = "What the thumbnails show (Thumbnails and the Contact Sheet): folders, photos and each file type here"
+        includePopup.toolTip = "What the Contact Sheet shows: folders, photos and each file type here"
         includeStack = NSStackView(views: [includeLabel, includePopup])
         includeStack.orientation = .horizontal
         includeStack.spacing = 2
@@ -950,7 +870,6 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
         list.load(t.path, selectPaths: sel, showHidden: Prefs.showHidden, kept: kept, check: check)
         showLoadingSoon()
         pathBar.setPath(t.path)
-        csPathField.stringValue = t.path == BrowserPane.emptySheet ? "" : t.path
         if isFocused { host?.paneChangedFolder(self) }
         updateTabBar()
         updateNavButtons()
@@ -976,51 +895,12 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
         showTab(active + 1, select: [])
     }
 
-    /// alpha.100 (user, docs/LAYOUT.md 2): Contact Sheet as this pane's view mode, or back to List /
-    /// Thumbnails (`leaveTo`). alpha.105 (user): every tab stays - the pane has one set of tabs and the mode
-    /// only changes how they behave. Each tab keeps its Back / Forward (unused in a sheet) and its
-    /// Subfolders switch (unused in List, which shows the top folder plainly; on again back in the sheet).
-    /// Thumbnails' "Include subfolders" and the front tab's Subfolders carry across both ways.
-    func setSheetMode(_ on: Bool, leaveTo: String, keepTabs: Bool) {
-        guard on != sheetMode, !sheetFixed, ftpBrowser == nil, active < tabs.count else { return }
-        endSearchUI(reload: recursiveRoot == nil)   // search results: the folder again (a Subfolders view stays)
-        if !list.filterText.isEmpty || !filterBar.isHidden { closeFilter(focusList: false) }
-        rememberScroll()
-        let front = tabs[active]
-        let fromList = viewMode == "list"
-        if on {
-            if !keepTabs && !fromList { front.recursive = subfoldersOn }   // Thumbnails' "Include subfolders"
-            sheetMode = true
-            viewMode = "photo"
-        } else {
-            sheetMode = false
-            viewMode = leaveTo == "list" ? "list" : "photo"
-            if viewMode == "list" && (subfoldersOn || recursiveRoot != nil) {
-                subfoldersOn = false
-                photoBar.setSubfolders(false)
-                stopRecursive(reload: true)                      // the tab's own (top) folder, read plainly
-            }
-            // To Thumbnails, a Subfolders view stays as it is ("Include subfolders" on).
-        }
-        applySheetBar()
-        applyPathBarPosition()
-        csPathField.stringValue = isEmptySheet ? "" : currentPath
-        pathBar.setPath(currentPath)
-        updateTabBar()
-        updateNavButtons()
-        App.log.info("View mode: \(on ? "contact sheet" : viewMode), \(tabs.count) tab\(tabs.count == 1 ? "" : "s")")
-        applyViewMode(focus: !keepTabs)
-        // From List, the front tab's own Subfolders switch (kept while it was a list) applies again.
-        if on && !keepTabs && fromList && front.recursive { setContactSheetRecursive(true, folderShown: true) }
-        updateStatus()
-    }
-
     // MARK: Reopening (0.13)
 
     /// This pane as saved for the next start of Find.
     func savedState(size: Double) -> SavedPane {
         return SavedPane(tabs: tabs.map { SavedTab(path: $0.path, recursive: $0.recursive ? true : nil) },
-                         active: active, viewMode: sheetMode && !sheetFixed ? "sheet" : viewMode, size: size)
+                         active: active, viewMode: viewMode, size: size)
     }
 
     /// Put back saved tabs. The pane was made showing the active tab's folder, so nothing is read twice.
@@ -1044,9 +924,8 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
 
     /// Put back a saved view mode without changing the default for new windows.
     func restoreViewMode(_ mode: String) {
-        // alpha.100: a docked Contact Sheet, with all its tabs (restoreRecursive gives them their Subfolders).
-        if mode == "sheet" { if !sheetFixed { setSheetMode(true, leaveTo: "photo", keepTabs: true) }; return }
-        let m = mode == "grid" ? "photo" : mode      // alpha.51: the thumbnail view is gone
+        // alpha.106: "sheet" (alpha.100-105) and "grid" are the Contact Sheet ("photo") too.
+        let m = mode == "grid" || mode == "sheet" ? "photo" : mode
         guard ["list", "photo"].contains(m), m != viewMode else { return }
         viewMode = m
         applyViewMode(focus: false)
@@ -1058,7 +937,7 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
     func cargo() -> PaneCargo {
         saveTabState()
         return PaneCargo(tabs: tabs.map { $0.path }, recursive: tabs.map { $0.recursive },
-                         active: active, mode: sheetMode ? "sheet" : viewMode)
+                         active: active, mode: viewMode)
     }
 
     /// One tab, with this pane's view.
@@ -1066,7 +945,7 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
         guard i >= 0 && i < tabs.count else { return nil }
         if i == active { saveTabState() }
         return PaneCargo(tabs: [tabs[i].path], recursive: [tabs[i].recursive], active: 0,
-                         mode: sheetMode ? "sheet" : viewMode)
+                         mode: viewMode)
     }
 
     /// A new pane takes what another one carried.
@@ -1134,7 +1013,7 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
     /// The pane's bar pressed where there is no control: a click focuses the pane, a drag moves it
     /// (docs/LAYOUT.md 5). A floating sheet's bar is not a handle: the window's title bar moves it.
     private func barMouseDown(_ event: NSEvent) -> Bool {
-        guard let w = window, ftpBrowser == nil, !sheetFixed else { return false }
+        guard let w = window, ftpBrowser == nil, host?.isCombo != true else { return false }
         let start = event.locationInWindow
         while let e = w.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) {
             if e.type == .leftMouseUp { tookFocus(); return true }
@@ -1280,11 +1159,11 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
     /// The active tab in a window of its own (with this pane's view); the tab leaves this pane. With one
     /// tab, the whole pane moves (when the window has other panes).
     @objc func moveTabToNewWindow(_ sender: Any?) {
-        guard ftpBrowser == nil, !sheetFixed, let ad = NSApp.delegate as? AppDelegate else { NSSound.beep(); return }
+        guard ftpBrowser == nil, host?.isCombo != true, let ad = NSApp.delegate as? AppDelegate else { NSSound.beep(); return }
         if tabs.count < 2 { movePaneToNewWindow(sender); return }
         saveTabState()
         let path = currentPath, mode = viewMode, i = active
-        if sheetMode {
+        if isContactSheet {
             // alpha.100: a docked Contact Sheet's tab becomes a floating sheet of its own.
             ad.newFloatingSheet(tabs: [path], recursive: [tabs[i].recursive], active: 0)
             tabBarClose(i)
@@ -1300,14 +1179,14 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
 
     /// This pane (its tabs, history of tabs and view) in a window of its own; it leaves this window.
     @objc func movePaneToNewWindow(_ sender: Any?) {
-        guard ftpBrowser == nil, !sheetFixed, let h = host, h.panes.count > 1, let ad = NSApp.delegate as? AppDelegate else {
+        guard ftpBrowser == nil, let h = host, !h.isCombo, h.panes.count > 1, let ad = NSApp.delegate as? AppDelegate else {
             NSSound.beep(); return
         }
         saveTabState()
         let st = savedState(size: 0)
         guard !st.tabs.isEmpty else { NSSound.beep(); return }
         let a = min(max(0, st.active), st.tabs.count - 1)
-        if sheetMode {
+        if isContactSheet {
             // alpha.100: a docked Contact Sheet comes out as a floating sheet (a second one if one is open).
             ad.newFloatingSheet(tabs: st.tabs.map { $0.path }, recursive: st.tabs.map { $0.recursive == true }, active: a)
             h.closePane(self)
@@ -1397,11 +1276,15 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
         }
         tab.path = path
         tab.selection = []
+        // alpha.106 (user): going into another folder turns the tab's Subfolders off (no surprise trees).
+        if tab.recursive || subfoldersOn {
+            tab.recursive = false
+            setContactSheetRecursive(false, folderShown: false)
+        }
         restoreScroll(for: path)
         list.load(path, select: select, showHidden: Prefs.showHidden)
         showLoadingSoon()
         pathBar.setPath(path)
-        csPathField.stringValue = path
         if !ArchiveCatalog.isArchive(path) && path != BrowserPane.emptySheet { Prefs.noteVisit(path) }   // alpha.22: Archives stay out of Recent / Frequent
         if isFocused { host?.paneChangedFolder(self) }
         updateNavButtons()
@@ -1410,7 +1293,6 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
     }
 
     @objc func goBack(_ sender: Any?) {
-        if isContactSheet { NSSound.beep(); return }
         if let b = ftpBrowser {
             // FTP: the previous FTP folder; at the first one, back to this pane's local folder.
             if !b.goBack() { leaveFTP(reload: true) }
@@ -1424,7 +1306,6 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
     }
 
     @objc func goForward(_ sender: Any?) {
-        if isContactSheet { NSSound.beep(); return }
         if let b = ftpBrowser { b.goForward(); return }
         let tab = tabs[active]
         guard let next = tab.forward.popLast() else { NSSound.beep(); return }
@@ -1437,7 +1318,6 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
             tv.moveToBeginningOfDocument(nil)
             return
         }
-        if isContactSheet { NSSound.beep(); return }
         if let b = ftpBrowser { b.goUp(); return }
         let p = currentPath
         // 1.0.0-alpha.26 (user): Up ends at the top of Archives (all indexes), not the disk.
@@ -1556,7 +1436,6 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
             restoreScroll(for: np)
             list.load(np, select: sel, showHidden: Prefs.showHidden)
             pathBar.setPath(np)
-            csPathField.stringValue = np
             if isFocused { host?.paneChangedFolder(self) }
             updateNavButtons()
             updateTabBar()

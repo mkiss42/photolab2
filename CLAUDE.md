@@ -10,10 +10,13 @@ verdicts, the phases and the Decision Log. `docs/PROTOCOL.md` holds the peer (Ph
 - **Layout rework** (since 2026-12-03, the PhotoLab owner's Claude): see `docs/LAYOUT.md`. The pane /
   window / tab / contact-sheet code (`BrowserWindowController`, `BrowserPane`, `BrowserPhoto`,
   `WindowDocking`, `PathAndTabBars`, `AppDelegate.openContactSheet`, `SavedWindow`) was rewritten in
-  alpha.100-101 and is waiting for the user's test. Pull first, read LAYOUT.md and the newest CHANGES
-  sections, and keep changes in those files small until the user has tested alpha.101. Panes are now a
-  tree (`PaneLayout`, `BrowserWindowController.layout`), Contact Sheet is a pane view mode
-  (`BrowserPane.sheetMode`), and "Photo Mode" is called **Thumbnails**.
+  alpha.100-106 and is still being tested by the user. Pull first, read LAYOUT.md and the newest CHANGES
+  sections, and keep changes in those files small. Panes are a tree (`PaneLayout`,
+  `BrowserWindowController.layout`). **alpha.106: there is ONE thumbnail view again, called Contact Sheet**
+  (viewMode "photo", `BrowserPane.isContactSheet`); "Thumbnails" and the separate sheet mode
+  (`sheetMode`, `sheetFixed`) are gone. The floating sheet is an ordinary window with
+  `isFloatingSheet` (no sidebar). The naming has gone back and forth - see the Decision Log before
+  renaming anything.
 
 ## Ground rules
 

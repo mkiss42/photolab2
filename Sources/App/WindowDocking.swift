@@ -21,7 +21,7 @@ struct PaneCargo {
     var tabs: [String]
     var recursive: [Bool]
     var active: Int
-    /// "list", "photo" (Thumbnails) or "sheet".
+    /// "list" or "photo" (the Contact Sheet; alpha.106).
     var mode: String
 }
 
@@ -57,7 +57,7 @@ final class WindowDocking {
     // MARK: Window drags (the system moves the window; we follow the pointer)
 
     func dragBegan(_ c: BrowserWindowController) {
-        guard !c.isCombo, c.isContactSheet || c.panes.contains(where: { !$0.isFTP }) else { return }
+        guard !c.isCombo, c.panes.contains(where: { !$0.isFTP }) else { return }
         stop()
         source = c
         let t = Timer(timeInterval: 0.05, repeats: true) { [weak self] _ in self?.tick() }
@@ -149,10 +149,7 @@ final class WindowDocking {
         for w in NSApp.orderedWindows where w !== skip && w !== overlay && w !== ghost && w.isVisible && !w.isMiniaturized {
             guard w.frame.contains(m) else { continue }
             guard let c = w.windowController as? BrowserWindowController, !c.isCombo else { return nil }
-            if c.isContactSheet {
-                if case .pane(let p) = s, p.host === c { return nil }
-                return (.sheet(c), w.frame, "Let go to add the tabs to this Contact Sheet")
-            }
+            // alpha.106: a floating Contact Sheet is an ordinary window - its edges and bars take drops as any.
             guard let f = c.dockTarget(at: m) else { return nil }
             return WindowDocking.sensible(f.target, for: s) ? f : nil
         }
@@ -207,7 +204,7 @@ final class WindowDocking {
     }
 
     private static func dropWindow(_ src: BrowserWindowController, on t: DockTarget) {
-        let moving = src.isContactSheet ? [src.pane] : src.panes.filter { !$0.isFTP }
+        let moving = src.panes.filter { !$0.isFTP }
         guard !moving.isEmpty else { NSSound.beep(); return }
         switch t {
         case .paneEdge(let dst, let q, let e):
@@ -289,7 +286,7 @@ final class WindowDocking {
             done = { p.tabBarClose(i) }
         }
         let made: BrowserWindowController?
-        if c.mode == "sheet" {
+        if c.mode == "photo" {          // alpha.106: a Contact Sheet comes out as a floating sheet
             made = ad.newFloatingSheet(tabs: c.tabs, recursive: c.recursive, active: c.active)
         } else {
             let w = ad.newWindow(path: c.tabs[max(0, min(c.active, c.tabs.count - 1))])
@@ -307,7 +304,7 @@ final class WindowDocking {
             win.makeKeyAndOrderFront(nil)
         }
         done()
-        App.log.info("Undocked: " + (c.mode == "sheet" ? "a floating Contact Sheet" : "a new window"))
+        App.log.info("Undocked: " + (c.mode == "photo" ? "a floating Contact Sheet" : "a new window"))
     }
 
     // MARK: The highlight and the ghost
