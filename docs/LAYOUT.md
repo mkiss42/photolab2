@@ -22,10 +22,12 @@ A pane has three buttons (Cmd-1 / Cmd-2 / Cmd-3): **List**, **Thumbnails**, **Co
   shown, no folders, no Back / Forward / Up, no path bar or search (the read-only path field instead),
   Subfolders per tab, the Include menu without Folders. A docked sheet also shows the three view
   buttons and the close-pane button; the floating sheet window does not show the view buttons.
-- Switching modes transforms **only the front tab**; the pane's other tabs are dropped.
-  - List / Thumbnails -> Contact Sheet: the tab's folder becomes a sheet tab.
-  - Contact Sheet -> List / Thumbnails: the tab's folder; a Subfolders tab shows its top folder (the
-    one whose subfolders the sheet showed) as a plain listing (the list's usual triangles).
+- Switching modes keeps **every tab** (alpha.105, user; alpha.100-104 kept only the front one). A pane
+  has one set of tabs; the mode only changes how they behave.
+  - Each tab keeps its Back / Forward while it is a sheet tab (unused there, back in List).
+  - Each tab keeps its Subfolders switch in List (unused: the list shows its top folder plainly, with the
+    usual triangles); back in the Contact Sheet it is on again.
+  - Thumbnails' "Include subfolders" and the front tab's Subfolders carry across both ways.
 - Internally: `BrowserPane.isContactSheet` becomes the pane's own state (viewMode "sheet"), no longer
   asked of the window. A floating contact sheet window is a window whose one pane is fixed in sheet
   mode. The combo window is left as it is for now (no docking into or out of it).
@@ -82,6 +84,15 @@ pane and tab drags light their target at once (Esc cancels). The lit area shows 
 Undocking a sheet while a floating sheet is already open makes a second floating sheet (the user
 joins them by dragging one onto the other). The last tab dragged out of a pane closes the pane (or the
 window, if it was its only pane). Esc in a docked sheet does nothing (Esc hides only a floating sheet).
+
+## 5b. Files dropped on a pane's bar (alpha.105, user)
+
+Files and folders dragged from anywhere (Finder, PhotoLab, other apps) onto a pane's tab bar or the
+empty part of its bar open as tabs, in the pane's view: a folder a tab each, files their folder (one tab per
+folder, the files selected). A folder already open in a tab: that tab. At most 20 tabs per drop. Never a
+copy or a move (the drop answers "generic"/"link"). The path bar's folders keep their own drop (copy /
+move into that folder). Folder or file is taken from the dragged URLs (folders end with "/"); only paths
+without a URL (a big drag's names list) are looked at, off the main thread. Not the window title bar.
 
 ## 6. Releases
 

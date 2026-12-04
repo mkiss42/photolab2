@@ -139,6 +139,23 @@ enum FileDrag {
     /// pasteboard once, not again at every mouse move over a pane (thousands of URLs each time).
     private static var pathsCache: (stamp: Int, extra: Int, paths: [String])?
 
+    /// alpha.105: the dragged items with whether each is a folder, from the items themselves - Finder and
+    /// PhotoLab end folder URLs with "/" (as Comm, alpha.84), so nothing is read; nil = not known (paths
+    /// only in a big drag's names list).
+    static func items(_ info: NSDraggingInfo) -> [(path: String, isDir: Bool?)] {
+        let objs = pasteboard(info).readObjects(forClasses: [NSURL.self],
+                                                options: [NSPasteboard.ReadingOptionKey.urlReadingFileURLsOnly: true]) ?? []
+        var out: [(path: String, isDir: Bool?)] = []
+        var seen = Set<String>()
+        for o in objs {
+            guard let u = o as? URL, u.isFileURL else { continue }
+            let p = u.path
+            if seen.insert(p).inserted { out.append((p, u.hasDirectoryPath)) }
+        }
+        for p in paths(info) where seen.insert(p).inserted { out.append((p, nil)) }
+        return out
+    }
+
     /// The file paths being dragged (file URLs only).
     static func paths(_ info: NSDraggingInfo) -> [String] {
         let stamp = pasteboard(info).changeCount

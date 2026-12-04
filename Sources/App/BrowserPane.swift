@@ -665,6 +665,7 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
         list.sheetSource = { [weak self] in self }
         navRow.onMouseDownInEmptyPart = { [weak self] e in self?.barMouseDown(e) ?? false }
         tabBar.onMouseDownInEmptyPart = navRow.onMouseDownInEmptyPart
+        setUpBarDrops()
         list.table.onFocus = { [weak self] in self?.tookFocus() }
         list.table.onOptionClick = { [weak self] row in
             guard let s = self, let n = s.list.table.item(atRow: row) as? FileNode, n.entry.isFolderLike else { return false }
@@ -976,33 +977,30 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
     }
 
     /// alpha.100 (user, docs/LAYOUT.md 2): Contact Sheet as this pane's view mode, or back to List /
-    /// Thumbnails (`leaveTo`). Only the front tab carries over (the others are dropped) unless `keepTabs`
-    /// (reopening, docking). A Subfolders sheet tab leaving the mode shows its top folder as a plain folder.
+    /// Thumbnails (`leaveTo`). alpha.105 (user): every tab stays - the pane has one set of tabs and the mode
+    /// only changes how they behave. Each tab keeps its Back / Forward (unused in a sheet) and its
+    /// Subfolders switch (unused in List, which shows the top folder plainly; on again back in the sheet).
+    /// Thumbnails' "Include subfolders" and the front tab's Subfolders carry across both ways.
     func setSheetMode(_ on: Bool, leaveTo: String, keepTabs: Bool) {
         guard on != sheetMode, !sheetFixed, ftpBrowser == nil, active < tabs.count else { return }
         endSearchUI(reload: recursiveRoot == nil)   // search results: the folder again (a Subfolders view stays)
         if !list.filterText.isEmpty || !filterBar.isHidden { closeFilter(focusList: false) }
         rememberScroll()
         let front = tabs[active]
-        if !keepTabs && tabs.count > 1 {
-            for (i, t) in tabs.enumerated() where i != active { t.forgetKept() }
-            tabs = [front]
-            active = 0
-        }
+        let fromList = viewMode == "list"
         if on {
-            for t in tabs { t.back = []; t.forward = [] }     // a sheet has no Back / Forward
-            if !keepTabs { front.recursive = subfoldersOn }      // Thumbnails with subfolders: a Subfolders tab
+            if !keepTabs && !fromList { front.recursive = subfoldersOn }   // Thumbnails' "Include subfolders"
             sheetMode = true
             viewMode = "photo"
         } else {
             sheetMode = false
-            for t in tabs { t.recursive = false }
-            if subfoldersOn || recursiveRoot != nil {
+            viewMode = leaveTo == "list" ? "list" : "photo"
+            if viewMode == "list" && (subfoldersOn || recursiveRoot != nil) {
                 subfoldersOn = false
                 photoBar.setSubfolders(false)
                 stopRecursive(reload: true)                      // the tab's own (top) folder, read plainly
             }
-            viewMode = leaveTo == "list" ? "list" : "photo"
+            // To Thumbnails, a Subfolders view stays as it is ("Include subfolders" on).
         }
         applySheetBar()
         applyPathBarPosition()
@@ -1010,8 +1008,10 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
         pathBar.setPath(currentPath)
         updateTabBar()
         updateNavButtons()
-        App.log.info("View mode: \(on ? "contact sheet" : viewMode)\(keepTabs ? " (tabs kept)" : "")")
+        App.log.info("View mode: \(on ? "contact sheet" : viewMode), \(tabs.count) tab\(tabs.count == 1 ? "" : "s")")
         applyViewMode(focus: !keepTabs)
+        // From List, the front tab's own Subfolders switch (kept while it was a list) applies again.
+        if on && !keepTabs && fromList && front.recursive { setContactSheetRecursive(true, folderShown: true) }
         updateStatus()
     }
 
@@ -1019,7 +1019,7 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
 
     /// This pane as saved for the next start of Find.
     func savedState(size: Double) -> SavedPane {
-        return SavedPane(tabs: tabs.map { SavedTab(path: $0.path, recursive: isContactSheet && $0.recursive ? true : nil) },
+        return SavedPane(tabs: tabs.map { SavedTab(path: $0.path, recursive: $0.recursive ? true : nil) },
                          active: active, viewMode: sheetMode && !sheetFixed ? "sheet" : viewMode, size: size)
     }
 
@@ -1034,8 +1034,9 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
 
     /// alpha.81: a reopened combo window's tabs get their Subfolders back (the active one applied now).
     func restoreRecursive(_ flags: [Bool]) {
-        guard isContactSheet, flags.count == tabs.count else { return }
-        for (t, f) in zip(tabs, flags) { t.recursive = f }
+        guard flags.count == tabs.count else { return }
+        for (t, f) in zip(tabs, flags) { t.recursive = f }   // alpha.105: kept in List too, used in a sheet
+        guard isContactSheet else { return }
         if active < tabs.count && tabs[active].recursive && !isEmptySheet {
             showContactSheet(currentPath, select: [], newTab: false, recursive: true)
         }
@@ -1056,7 +1057,7 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
     /// What this pane carries to another place: its tabs (Subfolders as a sheet), the front one, its view.
     func cargo() -> PaneCargo {
         saveTabState()
-        return PaneCargo(tabs: tabs.map { $0.path }, recursive: tabs.map { isContactSheet && $0.recursive },
+        return PaneCargo(tabs: tabs.map { $0.path }, recursive: tabs.map { $0.recursive },
                          active: active, mode: sheetMode ? "sheet" : viewMode)
     }
 
@@ -1064,7 +1065,7 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
     func cargo(tab i: Int) -> PaneCargo? {
         guard i >= 0 && i < tabs.count else { return nil }
         if i == active { saveTabState() }
-        return PaneCargo(tabs: [tabs[i].path], recursive: [isContactSheet && tabs[i].recursive], active: 0,
+        return PaneCargo(tabs: [tabs[i].path], recursive: [tabs[i].recursive], active: 0,
                          mode: sheetMode ? "sheet" : viewMode)
     }
 
@@ -1073,7 +1074,7 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
         guard !c.tabs.isEmpty else { return }
         restoreTabs(c.tabs, active: max(0, min(c.active, c.tabs.count - 1)))
         restoreViewMode(c.mode)
-        if c.mode == "sheet" || sheetFixed { restoreRecursive(c.recursive) }
+        restoreRecursive(c.recursive)                     // alpha.105: kept by every tab, used in a sheet
     }
 
     /// Tabs dropped on this pane's bar join it at `index` (nil: after the front tab), in this pane's view: a
@@ -1083,7 +1084,7 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
         saveTabState()
         let new = c.tabs.enumerated().map { i, path -> BrowserTab in
             let t = BrowserTab(path: path)
-            t.recursive = isContactSheet && i < c.recursive.count && c.recursive[i]
+            t.recursive = i < c.recursive.count && c.recursive[i]   // alpha.105: unused outside a sheet
             return t
         }
         if tabs.count == 1 && isEmptySheet {
@@ -1144,6 +1145,134 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
             }
         }
         return true
+    }
+
+    // MARK: Files dropped on the tab bar or the pane's bar (alpha.105, user)
+    // Dropped files and folders open as tabs - never a copy or a move (the drop answers "generic" or "link",
+    // so a source treating it as a move removes nothing). The path bar's folders keep their own drop
+    // (copy / move into that folder): they are drop targets of their own, in front of the bar.
+
+    static let maxDropTabs = 20
+    private var barDropSaved: (NSColor, NSColor)?
+
+    private func setUpBarDrops() {
+        for v in [navRow, tabBar] as [FillView] {
+            v.registerForDraggedTypes([.fileURL])
+            v.onDragOver = { [weak self] info in self?.barDropOperation(info) ?? [] }
+            v.onDragExit = { [weak self] in self?.highlightBar(false) }
+            v.onDrop = { [weak self] info in self?.barDrop(info) ?? false }
+        }
+    }
+
+    private func barDropOperation(_ info: NSDraggingInfo) -> NSDragOperation {
+        guard ftpBrowser == nil, !FileDrag.paths(info).isEmpty else { highlightBar(false); return [] }
+        let mask = FileDrag.sourceMask(info)
+        let op: NSDragOperation = mask.contains(.generic) ? .generic : mask.contains(.link) ? .link : mask.contains(.copy) ? .copy : []
+        highlightBar(!op.isEmpty)
+        return op
+    }
+
+    /// The whole bar (tabs and the row under them) lit while files hover over it.
+    private func highlightBar(_ on: Bool) {
+        if on, barDropSaved == nil {
+            barDropSaved = (navRow.fillColor, tabBar.fillColor)
+            let c = ThemeManager.shared.selection.withAlphaComponent(0.55)
+            navRow.fillColor = c
+            tabBar.fillColor = c
+        } else if !on, let saved = barDropSaved {
+            navRow.fillColor = saved.0
+            tabBar.fillColor = saved.1
+            barDropSaved = nil
+        }
+    }
+
+    private func barDrop(_ info: NSDraggingInfo) -> Bool {
+        highlightBar(false)
+        guard ftpBrowser == nil else { return false }
+        let items = FileDrag.items(info)
+        guard !items.isEmpty else { return false }
+        var gap: Int? = nil
+        if !tabBar.isHidden {
+            let p = tabBar.convert(FileDrag.location(info), from: nil)
+            if tabBar.bounds.contains(p) { gap = tabBar.gap(at: p) }
+        }
+        openDroppedAsTabs(items, at: gap)
+        return true
+    }
+
+    /// Folders: a tab each; files: their folder, one tab per folder, the files selected. Folder or file comes
+    /// from the drag; only items it does not say are looked at (lstat, off the main thread). A folder already
+    /// open in a tab: that tab. At most 20 tabs per drop.
+    func openDroppedAsTabs(_ items: [(path: String, isDir: Bool?)], at gap: Int?) {
+        let unknown = items.filter { $0.isDir == nil }.map { $0.path }
+        let finish: ([String: Bool]) -> Void = { [weak self] dirs in
+            guard let s = self else { return }
+            var groups: [(folder: String, select: [String])] = []
+            for it in items {
+                let isDir = (it.isDir ?? dirs[it.path] ?? false) && !ComboPlaces.isPackage(Paths.lastComponent(it.path))
+                if isDir {
+                    groups.append((it.path, []))
+                } else {
+                    let parent = Paths.parent(it.path)
+                    if let i = groups.firstIndex(where: { $0.folder == parent && !$0.select.isEmpty }) {
+                        groups[i].select.append(Paths.lastComponent(it.path))
+                    } else {
+                        groups.append((parent, [Paths.lastComponent(it.path)]))
+                    }
+                }
+            }
+            let left = groups.count - BrowserPane.maxDropTabs
+            s.openAsTabs(Array(groups.prefix(BrowserPane.maxDropTabs)), at: gap)
+            if left > 0 {
+                DispatchQueue.main.async {
+                    s.showMessage("\(BrowserPane.maxDropTabs) tabs opened", "The drop held \(groups.count) folders; the first \(BrowserPane.maxDropTabs) were opened as tabs. Nothing was copied or moved.", style: .informational)
+                }
+            }
+        }
+        if unknown.isEmpty { finish([:]); return }
+        DispatchQueue.global(qos: .userInitiated).async {
+            var dirs: [String: Bool] = [:]
+            for p in unknown.prefix(200) {
+                var e: Int32 = 0
+                dirs[p] = Sys.statInfo(p, &e)?.isDirectory ?? false
+            }
+            DispatchQueue.main.async { finish(dirs) }
+        }
+    }
+
+    /// New tabs at `gap` (nil: after the front tab), in this pane's view; only the one brought to the front is
+    /// read. The first new tab comes to the front - or, when every folder was open already, the first of those.
+    func openAsTabs(_ groups: [(folder: String, select: [String])], at gap: Int?) {
+        guard ftpBrowser == nil, !groups.isEmpty, active < tabs.count else { return }
+        saveTabState()
+        var at = max(0, min(gap ?? active + 1, tabs.count))
+        if tabs.count == 1 && isEmptySheet {
+            tabs[0].forgetKept()
+            tabs.removeAll()
+            at = 0
+        }
+        var firstNew: (BrowserTab, [String])?
+        var firstOld: (BrowserTab, [String])?
+        for g in groups {
+            if let old = tabs.first(where: { $0.path == g.folder && (!isContactSheet || !$0.recursive) }) {
+                if firstOld == nil { firstOld = (old, g.select) }
+                continue
+            }
+            let t = BrowserTab(path: g.folder)
+            t.selection = g.select.map { Paths.join(g.folder, $0) }
+            tabs.insert(t, at: at)
+            at += 1
+            if firstNew == nil { firstNew = (t, g.select) }
+        }
+        if let pick = firstNew ?? firstOld, let i = tabs.firstIndex(where: { $0 === pick.0 }) {
+            showTab(i, select: pick.1)
+        } else {
+            updateTabBar()
+        }
+        window?.makeKeyAndOrderFront(nil)
+        host?.focus(self)
+        window?.makeFirstResponder(focusView)
+        App.log.info("Dropped on a pane's bar: \(groups.count) folder(s) as tabs")
     }
 
     // MARK: Undocking (alpha.93, user)

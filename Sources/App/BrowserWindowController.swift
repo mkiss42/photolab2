@@ -822,7 +822,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSSpl
             p.restoreTabs(ps, active: max(0, min(sp.active, ps.count - 1)))
             p.restoreViewMode(sp.viewMode)
             // alpha.100: a docked Contact Sheet's tabs get their Subfolders back.
-            if sp.viewMode == "sheet" && sp.tabs.count == ps.count { p.restoreRecursive(sp.tabs.map { $0.recursive == true }) }
+            if sp.tabs.count == ps.count { p.restoreRecursive(sp.tabs.map { $0.recursive == true }) }   // alpha.105: every pane
         }
         let f = max(0, min(s.focused, panes.count - 1))
         focus(panes[f])

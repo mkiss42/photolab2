@@ -53,6 +53,17 @@ class FillView: NSView {
         if let h = onMouseDownInEmptyPart, h(event) { return }
         super.mouseDown(with: event)
     }
+
+    /// alpha.105: files dragged over the view, when its owner registered drag types (a pane's bars).
+    var onDragOver: ((NSDraggingInfo) -> NSDragOperation)?
+    var onDragExit: (() -> Void)?
+    var onDrop: ((NSDraggingInfo) -> Bool)?
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { return onDragOver?(sender) ?? [] }
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { return onDragOver?(sender) ?? [] }
+    override func draggingExited(_ sender: NSDraggingInfo?) { onDragExit?() }
+    override func concludeDragOperation(_ sender: NSDraggingInfo?) { onDragExit?() }
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool { return onDrop?(sender) ?? false }
     /// Optional 1-point line along the bottom (or top) edge.
     var bottomLine: NSColor? = nil {
         didSet { needsDisplay = true }

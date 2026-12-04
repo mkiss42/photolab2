@@ -1,5 +1,30 @@
 # Changes
 
+## 1.0.0-alpha.105 — Tabs kept when switching to Contact Sheet; files dropped on a pane's bar open as tabs
+
+- **Switching a pane to Contact Sheet (or back) keeps all its tabs** (alpha.100-104 closed all but the front
+  one). Each tab keeps its Back / Forward while it is a sheet tab, for when it is a list again, and its
+  Subfolders switch while it is a list (the list shows the top folder; back in the sheet, Subfolders is on
+  again). Thumbnails' Include subfolders carries over to the sheet and back.
+- **Drop files or folders on a pane's tab bar or the empty part of its bar** (from Finder, PhotoLab or other
+  apps): they open as tabs - a folder a tab each, files their folder with the files selected (one tab per
+  folder). A folder already open in a tab goes to that tab. Up to 20 tabs per drop (a message says if more
+  were left). The bar lights up while files are over it. Nothing is ever copied or moved this way - a drop
+  on a folder of the path bar still copies / moves into that folder, as before.
+
+Test checklist (about 5 minutes):
+[ ] 1  A pane with three tabs in List. Click the Contact Sheet button: three sheet tabs, the same one in
+       front. Back to List: three tabs, and Back in a tab still goes where it went before.
+[ ] 2  In the sheet, turn Subfolders on in one tab; switch to List (the top folder, plain); switch back to
+       the sheet on that tab: Subfolders is on again.
+[ ] 3  Drag two folders from Finder onto a pane's tab bar: two new tabs, the first in front; the folders are
+       still in Finder (nothing moved). Drop one of them again: its tab comes to the front, no third tab.
+[ ] 4  Drag three pictures from one folder (Finder or a PhotoLab list) onto the empty part of a pane's bar:
+       one tab of their folder, the three selected. Do it on a docked and on a floating Contact Sheet.
+[ ] 5  Drag a file onto a folder of the path bar: it is copied / moved there, as before (no tab).
+[ ] 6  Quit with a list pane holding a tab whose Subfolders was on in the sheet; start again; switch the
+       pane to Contact Sheet: that tab has Subfolders on.
+
 ## 1.0.0-alpha.104 — A window dragged past a docking area stays in front; custom icons in the sidebar; Applications icon well
 
 - Dragging a window over another window's docking area and on past it (without letting go) sent the dragged
