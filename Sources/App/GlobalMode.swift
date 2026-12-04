@@ -546,7 +546,10 @@ final class GlobalDesktopWindow: NSWindow, NSWindowDelegate {
     }
 
     override var canBecomeKey: Bool { return true }
-    override var canBecomeMain: Bool { return false }
+    // alpha.103 (user, dangerous): the Desktop becomes the main window when clicked (as Finder's), so menu
+    // commands that act on "the selection" (File > Move to Trash...) look no further than the Desktop and
+    // never reach a PhotoLab window's selection behind it.
+    override var canBecomeMain: Bool { return true }
 
     func windowWillReturnUndoManager(_ window: NSWindow) -> UndoManager? { return GlobalMode.shared.undo }
 }
@@ -584,6 +587,7 @@ final class GlobalDesktopView: NSView, NSDraggingSource, NSTextFieldDelegate {
         // their selection changes.
         wantsLayer = true
         layerContentsRedrawPolicy = .onSetNeedsDisplay
+        layer?.drawsAsynchronously = true
         bandLayer.fillColor = NSColor(white: 1, alpha: 0.12).cgColor
         bandLayer.strokeColor = NSColor(white: 1, alpha: 0.55).cgColor
         bandLayer.lineWidth = 1
@@ -594,6 +598,7 @@ final class GlobalDesktopView: NSView, NSDraggingSource, NSTextFieldDelegate {
     required init?(coder: NSCoder) { fatalError("not used") }
 
     private let bandLayer = CAShapeLayer()
+    private var bandHits: [(path: String, icon: NSRect, text: NSRect, dirty: NSRect)] = []
     private func showBand(_ r: NSRect?) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -787,6 +792,7 @@ final class GlobalDesktopView: NSView, NSDraggingSource, NSTextFieldDelegate {
             let c = cellRect(s)
             let tr = textRect(it, c)
             if !c.union(tr).intersects(dirtyRect) { continue }
+            if liveHidden.contains(it.path) { continue }      // alpha.103: shown by its moving layer
             let sel = selected.contains(it.path), hot = dropHighlight == it.path
             let ir = iconRect(c)
             if sel || hot {
@@ -815,6 +821,7 @@ final class GlobalDesktopView: NSView, NSDraggingSource, NSTextFieldDelegate {
         // alpha.98: PhotoLab becomes the active app, so the Desktop gets its keys (Space, Cmd-Delete, Return)
         if !NSApp.isActive { NSApp.activate(ignoringOtherApps: true) }
         window?.makeKey()
+        window?.makeMain()
         window?.makeFirstResponder(self)
         endRename(commit: true)
         let p = convert(event.locationInWindow, from: nil)
@@ -836,8 +843,8 @@ final class GlobalDesktopView: NSView, NSDraggingSource, NSTextFieldDelegate {
             if event.clickCount == 2 && !flags.contains(.command) {
                 for q in selected { GlobalMode.open(q) }
                 downItem = nil
-            } else if FastPreview.shared.showsExternal && selected.count == 1 && !it.isVolume {
-                let order = readingOrder().filter { !$0.isVolume }.compactMap { entry($0) }   // the preview follows
+            } else if FastPreview.shared.showsExternal && selected.count == 1 {
+                let order = readingOrder().compactMap { entry($0) }   // the preview follows
                 FastPreview.shared.showExternal(order, index: order.firstIndex { $0.path == it.path } ?? 0)
             }
         } else {
@@ -846,6 +853,7 @@ final class GlobalDesktopView: NSView, NSDraggingSource, NSTextFieldDelegate {
             bandBase = flags.contains(.command) || flags.contains(.shift) ? selected : []
             selected = bandBase
             band = NSRect(origin: p, size: .zero)
+            bandHits = []
             showBand(nil)
         }
         needsDisplay = true
@@ -858,32 +866,140 @@ final class GlobalDesktopView: NSView, NSDraggingSource, NSTextFieldDelegate {
             downItem = nil
             if !selected.contains(it.path) { selected = [it.path] }
             dragGrab = slotOf[it.key]
-            startDrag(event)
+            beginLive(at: downPoint)
+            mouseDragged(with: event)
             return
         }
-        if let old = band {
+        if live != nil {
+            // alpha.103: the icons follow the pointer as layers (no drag session) while it is over the Desktop;
+            // over any other window (PhotoLab, Finder, the Dock) it becomes a real drag
+            let over = NSWindow.windowNumber(at: NSEvent.mouseLocation, belowWindowWithWindowNumber: 0)
+            if let w = window, over != w.windowNumber && over > 0 {
+                let shift = NSPoint(x: p.x - (live?.start.x ?? p.x), y: p.y - (live?.start.y ?? p.y))
+                endLive()
+                startDrag(event, shift: shift)
+                return
+            }
+            moveLive(to: p)
+            return
+        }
+        if band != nil {
             let r = NSRect(x: min(p.x, bandStart.x), y: min(p.y, bandStart.y), width: abs(p.x - bandStart.x), height: abs(p.y - bandStart.y))
             band = r
+            showBand(r)                                   // the box: a layer, nothing redrawn for it
+            if bandHits.isEmpty {
+                // alpha.103: each item's areas worked out once per box, not at every mouse move
+                for it in items {
+                    guard let sl = slotOf[it.key] else { continue }
+                    let c = cellRect(sl), tr = textRect(it, c)
+                    bandHits.append((it.path, iconRect(c), tr, c.union(tr).insetBy(dx: -8, dy: -8)))
+                }
+            }
             var s = bandBase
             var changed: [NSRect] = []
-            for it in items {
-                guard let sl = slotOf[it.key] else { continue }
-                let c = cellRect(sl)
-                let tr = textRect(it, c)
-                let inside = r.intersects(iconRect(c)) || r.intersects(tr)
-                if inside { s.insert(it.path) }
-                if s.contains(it.path) != selected.contains(it.path) { changed.append(c.union(tr).insetBy(dx: -8, dy: -8)) }
+            for h in bandHits {
+                if r.intersects(h.icon) || r.intersects(h.text) { s.insert(h.path) }
+                if s.contains(h.path) != selected.contains(h.path) { changed.append(h.dirty) }
             }
-            selected = s
-            _ = old
-            showBand(r)                                   // the box: a layer, nothing redrawn for it
-            for c in changed { setNeedsDisplay(c) }       // only items whose selection changed
+            if !changed.isEmpty {
+                selected = s
+                for c in changed { setNeedsDisplay(c) }   // only items whose selection changed
+            }
         }
     }
 
     override func mouseUp(with event: NSEvent) {
-        if band != nil { band = nil; showBand(nil) }
+        if band != nil { band = nil; showBand(nil); bandHits = [] }
         downItem = nil
+        if live != nil {
+            let p = convert(event.locationInWindow, from: nil)
+            let paths = selectedItems().map { $0.path }
+            endLive()
+            dropLive(paths, at: p, copy: event.modifierFlags.contains(.option))
+        }
+    }
+
+    // MARK: Moving icons on the Desktop (alpha.103, user: "should feel totally native")
+
+    private var live: (layers: [(CALayer, NSRect)], start: NSPoint)?
+    private var liveHidden = Set<String>()          // drawn by the moving layers meanwhile
+
+    private func beginLive(at start: NSPoint) {
+        let scale = window?.backingScaleFactor ?? 2
+        var ls: [(CALayer, NSRect)] = []
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for it in selectedItems() {
+            guard let sl = slotOf[it.key], ls.count < 60 else { continue }
+            let (pic, box) = dragPicture(it, cellRect(sl))
+            let l = CALayer()
+            l.contents = GlobalDesktopView.bitmap(pic, scale: scale) ?? pic
+            l.contentsScale = scale
+            l.frame = box
+            l.opacity = 0.8
+            l.zPosition = 5
+            l.actions = ["position": NSNull(), "bounds": NSNull(), "frame": NSNull()]
+            layer?.addSublayer(l)
+            ls.append((l, box))
+        }
+        CATransaction.commit()
+        live = (ls, start)
+        liveHidden = selected
+        for q in liveHidden { redraw(q) }
+        App.log.info("GLOBAL moving \(ls.count) icon(s) on the Desktop")
+    }
+
+    private func moveLive(to p: NSPoint) {
+        guard let l = live else { return }
+        let dx = p.x - l.start.x, dy = p.y - l.start.y
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for (layer, box) in l.layers { layer.frame = box.offsetBy(dx: dx, dy: dy) }
+        CATransaction.commit()
+        // a folder or drive under the pointer lights up (not one being moved)
+        var hot: String? = nil
+        if let it = item(at: p), it.isFolder, !liveHidden.contains(it.path) { hot = it.path }
+        if hot != dropHighlight { let was = dropHighlight; dropHighlight = hot; redraw(was); redraw(hot) }
+    }
+
+    /// A picture rendered at the screen's resolution (sharp in a layer).
+    static func bitmap(_ img: NSImage, scale: CGFloat) -> CGImage? {
+        let pw = max(1, Int(img.size.width * scale)), ph = max(1, Int(img.size.height * scale))
+        guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: pw, pixelsHigh: ph, bitsPerSample: 8, samplesPerPixel: 4,
+                                         hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { return nil }
+        rep.size = img.size
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        img.draw(in: NSRect(origin: .zero, size: img.size), from: .zero, operation: .copy, fraction: 1)
+        NSGraphicsContext.restoreGraphicsState()
+        return rep.cgImage
+    }
+
+    private func endLive() {
+        guard let l = live else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for (layer, _) in l.layers { layer.removeFromSuperlayer() }
+        CATransaction.commit()
+        live = nil
+        let was = liveHidden
+        liveHidden = []
+        for q in was { redraw(q) }
+        let hot = dropHighlight
+        dropHighlight = nil
+        redraw(hot)
+    }
+
+    /// Let go on the Desktop: onto a folder or drive = into it (moved on the same volume, else copied;
+    /// Option copies); anywhere else = the icons take their new places.
+    private func dropLive(_ paths: [String], at p: NSPoint, copy: Bool) {
+        if let it = item(at: p), it.isFolder, !paths.contains(it.path) {
+            let sameVolume = paths.allSatisfyCompat { VolumeRegistry.volumeRoot($0) == VolumeRegistry.volumeRoot(it.path) }
+            GlobalMode.shared.transfer(paths, into: it.path, move: sameVolume && !copy) { _ in GlobalMode.shared.reloadDesktop() }
+            return
+        }
+        arrange(from: self, at: slot(at: p))
+        dragGrab = nil
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {
@@ -1097,6 +1213,26 @@ final class GlobalDesktopView: NSView, NSDraggingSource, NSTextFieldDelegate {
 
     // MARK: Keys
 
+    /// alpha.103 (user, dangerous): Cmd-Delete on the Desktop sent the selection of a PhotoLab window to the
+    /// Trash - the menu's Move to Trash went to that window. While the Desktop is the key window its own
+    /// keys come here first and never reach another window: Cmd-Delete, Cmd-O, Cmd-I, Cmd-C, Cmd-A.
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        guard window?.isKeyWindow == true, editor == nil else { return super.performKeyEquivalent(with: event) }
+        let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        let ch = event.charactersIgnoringModifiers?.lowercased() ?? ""
+        if flags == .command && (event.keyCode == 51 || event.keyCode == 117) { trashSel(nil); return true }
+        if flags == .command && ch == "o" { openSel(nil); return true }
+        if flags == .command && ch == "i" { infoSel(nil); return true }
+        if flags == .command && ch == "c" { copy(nil); return true }
+        if flags == .command && ch == "a" { selectAllItems(); return true }
+        return super.performKeyEquivalent(with: event)
+    }
+
+    private func selectAllItems() {
+        selected = Set(items.map { $0.path })
+        needsDisplay = true
+    }
+
     override func keyDown(with event: NSEvent) {
         let cmd = event.modifierFlags.contains(.command)
         let chars = event.charactersIgnoringModifiers ?? ""
@@ -1127,7 +1263,7 @@ final class GlobalDesktopView: NSView, NSDraggingSource, NSTextFieldDelegate {
     private func readingOrder() -> [Item] {
         return items.filter { slotOf[$0.key] != nil }.sorted { a, b in
             let ca = cellRect(slotOf[a.key]!), cb = cellRect(slotOf[b.key]!)
-            if abs(ca.midY - cb.midY) > 2 { return ca.midY > cb.midY }
+            if abs(ca.midY - cb.midY) > 2 { return ca.midY < cb.midY }      // the view is flipped: top = small y
             return ca.midX < cb.midX
         }
     }
@@ -1142,9 +1278,9 @@ final class GlobalDesktopView: NSView, NSDraggingSource, NSTextFieldDelegate {
     private func togglePreview() {
         let fp = FastPreview.shared
         if fp.showsExternal { fp.close(); return }
-        let sel = selectedItems().filter { !$0.isVolume }
+        let sel = selectedItems()                      // alpha.103: drives and shares too (their info card)
         guard !sel.isEmpty else { NSSound.beep(); return }
-        let order = readingOrder().filter { !$0.isVolume }
+        let order = readingOrder()
         let list = sel.count > 1 ? order.filter { selected.contains($0.path) } : order
         let entries = list.compactMap { entry($0) }
         let start = entries.firstIndex { $0.path == (sel.count > 1 ? list.first?.path : sel[0].path) } ?? 0
@@ -1178,8 +1314,8 @@ final class GlobalDesktopView: NSView, NSDraggingSource, NSTextFieldDelegate {
             switch key {
             case 123: ok = dx < -2 && abs(dy) <= abs(dx) * 1.5 + 4      // left
             case 124: ok = dx > 2 && abs(dy) <= abs(dx) * 1.5 + 4       // right
-            case 126: ok = dy > 2 && abs(dx) <= abs(dy) * 1.5 + 4       // up
-            default:  ok = dy < -2 && abs(dx) <= abs(dy) * 1.5 + 4      // down
+            case 126: ok = dy < -2 && abs(dx) <= abs(dy) * 1.5 + 4      // up (flipped view: up = smaller y)
+            default:  ok = dy > 2 && abs(dx) <= abs(dy) * 1.5 + 4       // down
             }
             if !ok { continue }
             let main = (key == 123 || key == 124) ? abs(dx) : abs(dy)
@@ -1194,7 +1330,7 @@ final class GlobalDesktopView: NSView, NSDraggingSource, NSTextFieldDelegate {
         lastMoved = to.path
         for p in redraw { self.redraw(p) }
         if fp.showsExternal, let e = entry(to) {
-            let order = readingOrder().filter { !$0.isVolume }.compactMap { entry($0) }
+            let order = readingOrder().compactMap { entry($0) }
             fp.showExternal(order, index: order.firstIndex { $0.path == e.path } ?? 0)
         }
     }
@@ -1315,7 +1451,7 @@ final class GlobalDesktopView: NSView, NSDraggingSource, NSTextFieldDelegate {
         return (pic, box)
     }
 
-    private func startDrag(_ event: NSEvent) {
+    private func startDrag(_ event: NSEvent, shift: NSPoint = .zero) {
         let t0 = Date()
         let sel = selectedItems()
         var dragItems: [NSDraggingItem] = []
@@ -1324,7 +1460,7 @@ final class GlobalDesktopView: NSView, NSDraggingSource, NSTextFieldDelegate {
             let di = NSDraggingItem(pasteboardWriter: URL(fileURLWithPath: it.path) as NSURL)
             if dragItems.count < 40 {
                 let (pic, box) = dragPicture(it, cellRect(s))
-                di.setDraggingFrame(box, contents: pic)
+                di.setDraggingFrame(box.offsetBy(dx: shift.x, dy: shift.y), contents: pic)
             } else {
                 di.setDraggingFrame(iconRect(cellRect(s)), contents: nil)
             }
@@ -1397,8 +1533,21 @@ final class GlobalDesktopView: NSView, NSDraggingSource, NSTextFieldDelegate {
         let L = layout
         let at = slot(at: p)
         if let src = desktopSource(info), t.item == nil {
-            // arranging (on this display, or brought over from another): the dragged items take new slots
-            // here, keeping their places relative to each other
+            arrange(from: src, at: at)
+            return true
+        }
+        let op = FileDrag.operation(info, sources: sources, dest: t.path)
+        guard !op.isEmpty, !sources.isEmpty else { return false }
+        if t.item == nil { for q in sources { GlobalMode.shared.wantSlot[Paths.lastComponent(q)] = (screenKey, at) } }
+        GlobalMode.shared.transfer(sources, into: t.path, move: op == .move) { _ in GlobalMode.shared.reloadDesktop() }
+        return true
+    }
+
+    /// Arranging (on this display, or brought over from another): the dragged items take new slots here,
+    /// keeping their places relative to each other.
+    fileprivate func arrange(from src: GlobalDesktopView, at: DesktopSlot) {
+        let L = layout
+        do {
             let dragged = src.selectedItems()
             let moving = dragged.compactMap { it -> (name: String, from: DesktopSlot)? in
                 guard let s = src.slotOfItem(it.key) else { return nil }
@@ -1414,13 +1563,7 @@ final class GlobalDesktopView: NSView, NSDraggingSource, NSTextFieldDelegate {
             if src !== self { src.select([]) }
             selected = Set(dragged.map { $0.path })
             GlobalMode.shared.arrange()
-            return true
         }
-        let op = FileDrag.operation(info, sources: sources, dest: t.path)
-        guard !op.isEmpty, !sources.isEmpty else { return false }
-        if t.item == nil { for q in sources { GlobalMode.shared.wantSlot[Paths.lastComponent(q)] = (screenKey, at) } }
-        GlobalMode.shared.transfer(sources, into: t.path, move: op == .move) { _ in GlobalMode.shared.reloadDesktop() }
-        return true
     }
 }
 

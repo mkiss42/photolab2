@@ -1,5 +1,33 @@
 # Changes
 
+## 1.0.0-alpha.103 — Big drags start at once; Desktop: Cmd-Delete fixed (safety), native icon moving, arrows, drives in the preview
+
+- **Safety fix:** with a PhotoLab window open, Cmd-Delete on the Desktop sent that window's selection to the
+  Trash. The Desktop now becomes the main window when clicked (as Finder's), so File menu commands never reach
+  a window behind it, and its own keys (Cmd-Delete, Cmd-O, Cmd-I, Cmd-C, Cmd-A) are handled by the Desktop
+  first.
+- Dragging 200 or more files: the drag carries one item with the list of every file (the form Finder and
+  older apps read; drops in PhotoLab read it too). The log showed PhotoLab ready in 0.4 s but the drag
+  moving only ~13 s later - macOS and the other apps were reading 1,433 separate items.
+- Desktop: icons being moved follow the pointer as layers (no drag session): sharp, with their names, at
+  once. Letting go on the Desktop places them; on a folder or drive moves them in (copies to another volume;
+  Option copies). Over any other window (PhotoLab, Finder, the Dock) it turns into a normal drag.
+- Desktop: the selection box works out each icon's area once per box (not at every mouse move) and redraws
+  only when an icon's selection changes; drawing runs off the main thread.
+- Desktop: Up and Down arrows were swapped - fixed. Drives and shares open in the preview (their info card).
+- Preview: an alias to a folder shows the custom icon of the folder it points to, with the alias arrow.
+
+Test checklist (about 5 minutes):
+[ ] 1  SAFETY: open a PhotoLab window with a file selected; click a Desktop item, Cmd-Delete: only the Desktop item
+       goes to the Trash. Edit > Undo. Also File > Move to Trash from the menu with the Desktop clicked.
+[ ] 2  Drag 1,400 files to another pane: the drag moves at once; all 1,400 arrive. Drag 300 to a Finder window:
+       all 300 arrive (if Finder takes only one, say so).
+[ ] 3  Desktop: move icons around - sharp, names shown, following at once; drop one on a folder: moved in.
+       Drag one onto a PhotoLab window: becomes a normal drag and is moved/copied there.
+[ ] 4  Desktop: selection box across many icons: smooth.
+[ ] 5  Desktop: Up / Down / Left / Right move as expected. Select a drive, Space: its info card.
+[ ] 6  Desktop: preview an alias of a folder: the custom icon with the arrow.
+
 ## 1.0.0-alpha.102 — Remember Last Sorting Method; metadata reads only what it needs; big drops answer at once; Desktop: preview, arrows, smooth box and drags, alias icons
 
 - Settings > General: **Remember Last Sorting Method**. On: each folder opens in the order last chosen in it

@@ -5,7 +5,7 @@ import AppKit
 import CoreServices
 
 enum App {
-    static let version = "1.0.0-alpha.102"   // must match VERSION (the build checks: E-BUILD-14)
+    static let version = "1.0.0-alpha.103"   // must match VERSION (the build checks: E-BUILD-14)
     static var files: AppFiles!
     static var log: Log!
     static var ops: FileOperations!
@@ -301,6 +301,8 @@ final class IconCache {
     /// asking macOS for that item's own icon reads it from the server on the main thread (this was a
     /// beachball each time a folder on a share was selected, e.g. coming back out of it).
     func largeIcon(for e: FileEntry) -> NSImage {
+        // alpha.103: an alias to a folder - the custom icon of that place with the alias arrow (as its icon)
+        if e.kind == .file && e.ext.isEmpty, let ai = CustomIcons.shared.aliasIcon(forPath: e.path) { return (ai.copy() as? NSImage) ?? ai }
         if (e.kind == .directory || e.linkToDirectory) && e.ext != "app",
             let ci = CustomIcons.shared.icon(forPath: e.path, isDirectory: true),
             VolumeRegistry.shared.treatAsNetwork(e.path) || e.kind == .symlink || !KindCache.shared.isPackage(e) {

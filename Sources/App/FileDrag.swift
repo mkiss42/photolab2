@@ -27,7 +27,8 @@ enum FileDrag {
         let opts: [NSPasteboard.ReadingOptionKey: Any] = [.urlReadingFileURLsOnly: true]
         var out: [String] = []
         for u in (pb.readObjects(forClasses: [NSURL.self], options: opts) as? [URL]) ?? [] where !out.contains(u.path) { out.append(u.path) }
-        return out
+        let list = namesList(pb)
+        return list.count > out.count ? list : out
     }
 
     // MARK: Big drags (alpha.97b, user: 1,000+ files were still slow to start dragging)
@@ -72,9 +73,21 @@ enum FileDrag {
     }
 
     /// The other files of a big drag, put on its pasteboard (as file URLs and as the file-names list).
+    /// alpha.103 (user: 1,433 files still took ~13 s before the drag moved, though PhotoLab had them on the
+    /// pasteboard in 0.4 s - macOS and other apps were reading 1,433 separate items): from this many files,
+    /// the drag carries one item whose file-names list holds them all (the form Finder and older apps
+    /// read; drops inside PhotoLab read it too - see readPaths).
+    static let listOnlyFrom = 200
+
     static func addRest(_ pb: NSPasteboard, _ paths: [String]) {
-        if paths.count > 1 { _ = pb.writeObjects(paths.dropFirst().map { NSURL(fileURLWithPath: $0) }) }
+        if paths.count > 1 && paths.count < listOnlyFrom { _ = pb.writeObjects(paths.dropFirst().map { NSURL(fileURLWithPath: $0) }) }
         addFilenames(pb, paths)
+    }
+
+    /// The file-names list of a drag, when it holds more than its file URLs (a big drag).
+    static func namesList(_ pb: NSPasteboard) -> [String] {
+        guard pb.types?.contains(filenamesType) == true else { return [] }
+        return (pb.propertyList(forType: filenamesType) as? [String]) ?? []
     }
 
     /// The older "list of file paths" form some apps still read (VLC and other long-lived apps; Finder
@@ -143,6 +156,9 @@ enum FileDrag {
         for o in objs {
             if let u = o as? URL, u.isFileURL { out.append(u.path) } else if let u = o as? NSURL, let p = u.path { out.append(p) }
         }
+        // alpha.103: a big drag's file-names list (it holds every file; the URLs only the first)
+        let list = namesList(pasteboard(info))
+        if list.count > out.count { out = list }
         // PhotoLab sets: the other files of dragged set rows (this drag only).
         if let x = setDragExtra, x.stamp == pasteboard(info).changeCount {
             for p in x.paths where !out.contains(p) { out.append(p) }
