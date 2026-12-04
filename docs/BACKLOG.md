@@ -95,3 +95,17 @@ early even if its feature comes late, so nothing has to be rebuilt.
 | 16 | Sidebar button as an icon | user 2026-11-25 | UI | done 0.1.6 |
 | 17 | "/" shown as Computer; computer icon only in the path bar | user 2026-11-25 | UI | done 0.1.6 |
 | 18 | Cmd-Option-C copies selected paths; path bar right-click: Copy Path / Copy Full Path | user 2026-11-25 | UI | done 0.1.6 |
+
+## Open after alpha.109 (note for the other side, 2026-12-04)
+
+- alpha.109's CI run (build 47411931537) was still running when the session ended: check it is green
+  before handing it over; fix if red.
+- Desktop (GlobalMode): spring-loaded folders (hovering over a folder while dragging opens it) and Finder
+  tags are not done yet.
+- Rotated thumbnail shown squeezed into its old shape: cause not found in the code; alpha.109 only guards
+  (picture layer .resizeAspect, frame from the CGImage's pixels, cell cache cleared on turn). If the user
+  still sees it, ask for the file type and whether it was a RAW+JPEG set.
+- Desktop icon drag lag: alpha.103 moved arranging to layers; if the user still reports a delay, the log
+  line "GLOBAL drag ... began in N ms" says where it is.
+- Big drags (200+ files) carry one pasteboard item with the file-names list (alpha.103): the user confirmed
+  PhotoLab-to-PhotoLab; confirm Finder takes all files too.
