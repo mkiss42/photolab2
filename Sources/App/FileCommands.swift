@@ -814,40 +814,72 @@ extension BrowserPane {
 
     /// Copy or move items into a folder. Name clashes are decided up front, then the work runs in the background.
     /// `withSidecars`: Photography mode - the XMP sidecars of the pictures go along (Sidecars.companions).
+    /// Copy or move items into a folder. Name clashes are decided up front, then the work runs in the background.
+    /// `withSidecars`: Photography mode - the XMP sidecars of the pictures go along (Sidecars.companions).
+    /// alpha.102 (user: a drop of 1,400 files took 10 s before anything happened): the look-ups before the
+    /// questions (twins, sidecars, name clashes, Trash on each volume) run in the background - the drop
+    /// returns at once and a share is never read on the main thread; only the questions come back to it.
     func transfer(_ picked: [String], into dest: String, move: Bool, withSidecars: Bool = false,
                   then: ((BatchReport) -> Void)? = nil) {
         if Lockdown.refuses(move: move) { return }
-        var sources = picked
-        var sidecarNotes: [String] = []
-        // alpha.30: how long each step before the move takes (ASCII, no names) - a slow drop shows where.
         let t0 = Date()
         func ms() -> Int { return Int(Date().timeIntervalSince(t0) * 1000) }
         App.log.info("DROP-T start: \(picked.count) item(s), sidecars \(withSidecars ? "yes" : "no"), folders in memory \(FileDrag.photoDragFolders.count)")
-        if withSidecars && Prefs.hideJPEGTwins {
-            // 0.18.10: the hidden JPEG twins of the RAWs go along.
-            let t = RawTwins.twins(of: picked) { d in FileDrag.namesIn(d) }   // alpha.28: listing in memory
-            for x in t { App.log.info("JPEG twin goes along (\(move ? "move" : "copy")): \(x)") }
-            sources += t
-            App.log.info("DROP-T twins: \(t.count) at \(ms()) ms")
-        }
-        if withSidecars {
-            let (extra, kept) = Sidecars.companions(of: sources, move: move, list: { d in FileDrag.namesIn(d) })
-            for x in extra { App.log.info("SIDECAR goes along (\(move ? "move" : "copy")): \(x)") }
-            sources += extra
-            App.log.info("DROP-T sidecars: \(extra.count) at \(ms()) ms")
-            for k in kept {
-                App.log.info("SIDECAR kept back (not all its pictures are moved): \(k)")
-                sidecarNotes.append("XMP sidecar \"\(Paths.lastComponent(k))\" stayed in \"\(Paths.lastComponent(Paths.parent(k)))\": a picture with the same name (e.g. the RAW) was not moved, and the sidecar stays with it.")
+        let folderNames = FileDrag.photoDragFolders          // the drag's listings (cleared when the drop returns)
+        if picked.count >= 50 { statusNote("Preparing to \(move ? "move" : "copy") \(picked.count) items\u{2026}") }   // shown at once
+        let hideTwins = Prefs.hideJPEGTwins
+        func namesIn(_ d: String) -> [String] { return folderNames[d] ?? ((try? FileManager.default.contentsOfDirectory(atPath: d)) ?? []) }
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            var sources = picked
+            var sidecarNotes: [String] = []
+            if withSidecars && hideTwins {
+                // 0.18.10: the hidden JPEG twins of the RAWs go along.
+                let t = RawTwins.twins(of: picked) { d in namesIn(d) }   // alpha.28: listing in memory
+                sources += t
+                App.log.info("DROP-T twins: \(t.count) at \(ms()) ms")
+            }
+            if withSidecars {
+                let (extra, kept) = Sidecars.companions(of: sources, move: move, list: { d in namesIn(d) })
+                sources += extra
+                App.log.info("DROP-T sidecars: \(extra.count) go along, \(kept.count) kept back at \(ms()) ms")
+                for k in kept {
+                    sidecarNotes.append("XMP sidecar \"\(Paths.lastComponent(k))\" stayed in \"\(Paths.lastComponent(Paths.parent(k)))\": a picture with the same name (e.g. the RAW) was not moved, and the sidecar stays with it.")
+                }
+            }
+            let inSources = Set(sources)
+            let clashes = FileOperations.conflicts(sources, into: dest).map { Paths.lastComponent($0) }
+                .filter { n in !(move && inSources.contains(Paths.join(dest, n))) }
+            App.log.info("DROP-T name check: \(clashes.count) clash(es) at \(ms()) ms")
+            // PhotoLab S1: a share has no Trash - Replace then deletes the old FILE permanently.
+            let destNoTrash = !App.ops.hasTrash(dest)
+            // S2: the Trash asked once per volume, not once per file
+            let destRoot = VolumeRegistry.volumeRoot(dest)
+            var trashOf: [String: Bool] = [:]
+            let noTrashOrigins: [String] = move ? sources.filter { p in
+                let root = VolumeRegistry.volumeRoot(p)
+                if root == destRoot { return false }
+                if let h = trashOf[root] { return !h }
+                let h = App.ops.hasTrash(p)
+                trashOf[root] = h
+                return !h
+            } : []
+            App.log.info("DROP-T trash check at \(ms()) ms")
+            DispatchQueue.main.async {
+                guard let s = self else { return }
+                if picked.count >= 50 { s.statusNote(nil) }
+                s.transferAsked(sources: sources, sidecarNotes: sidecarNotes, clashes: clashes, destNoTrash: destNoTrash,
+                                noTrashOrigins: noTrashOrigins, dest: dest, move: move, t0: t0, then: then)
             }
         }
-        let clashes = FileOperations.conflicts(sources, into: dest).map { Paths.lastComponent($0) }
-            .filter { n in !(move && sources.contains(Paths.join(dest, n))) }
-        App.log.info("DROP-T name check: \(clashes.count) clash(es) at \(ms()) ms")
+    }
+
+    /// The questions (name clashes, a volume without a Trash), then the transfer itself.
+    private func transferAsked(sources: [String], sidecarNotes: [String], clashes: [String], destNoTrash: Bool,
+                               noTrashOrigins: [String], dest: String, move: Bool, t0: Date, then: ((BatchReport) -> Void)?) {
         var decisions: [String: ConflictChoice] = [:]
         var applyAll: ConflictChoice? = nil
         // PhotoLab S1: a share has no Trash - Replace then deletes the old FILE permanently, after the new
         // one is in place and verified. The dialog says so; choosing Replace there is the confirmation.
-        let destNoTrash = !App.ops.hasTrash(dest)
         for name in clashes {
             if let all = applyAll {
                 decisions[name] = all
@@ -888,9 +920,6 @@ extension BrowserPane {
         // after their copies are verified (if they did not change meanwhile). Asked once.
         var moveNow = move
         var deleteOriginals = false
-        let destRoot = VolumeRegistry.volumeRoot(dest)
-        let noTrashOrigins = move ? sources.filter { VolumeRegistry.volumeRoot($0) != destRoot && !App.ops.hasTrash($0) } : []
-        App.log.info("DROP-T trash check at \(ms()) ms")
         if !noTrashOrigins.isEmpty {
             let a = ThemedAlert()
             let vol = Paths.lastComponent(VolumeRegistry.volumeRoot(noTrashOrigins[0]))

@@ -142,6 +142,7 @@ final class FastPreview: NSObject, NSWindowDelegate {
         }
         if panel == nil { build() }
         owner = list
+        ext = []
         applyTheme()
         if !isVisible {
             if let f = savedFrame() { panel.setFrame(f, display: false) } else { defaultFrame() }
@@ -151,8 +152,43 @@ final class FastPreview: NSObject, NSWindowDelegate {
         Log.shared?.info("Fast preview opened")
     }
 
+    // MARK: Outside a list (alpha.102, user: the Desktop's Space preview is this one, not Quick Look)
+
+    private var ext: [FileEntry] = []
+    private var extIndex = 0
+    var showsExternal: Bool { return isVisible && owner == nil && !ext.isEmpty }
+
+    /// Show `items[index]`; the arrows (stepExternal) move through `items`.
+    func showExternal(_ items: [FileEntry], index: Int) {
+        guard !items.isEmpty else { NSSound.beep(); return }
+        if panel == nil { build() }
+        owner = nil
+        rangePaths = []
+        ext = items
+        extIndex = max(0, min(items.count - 1, index))
+        applyTheme()
+        if !isVisible {
+            if let f = savedFrame() { panel.setFrame(f, display: false) } else { defaultFrame() }
+            panel.orderFront(nil)
+        }
+        show(force: true)
+        Log.shared?.info("Fast preview opened (Desktop, \(items.count) item(s))")
+    }
+
+    /// One step; false at an end (beeps). Returns the entry now shown.
+    @discardableResult
+    func stepExternal(_ d: Int) -> FileEntry? {
+        guard showsExternal else { return nil }
+        let to = extIndex + d
+        guard to >= 0, to < ext.count else { NSSound.beep(); return nil }
+        extIndex = to
+        show(force: true)
+        return ext[to]
+    }
+
     func close() {
         guard isVisible else { return }
+        ext = []
         rangePaths = []
         stopMedia()
         if normalFrame == nil && !shapedForPDF { saveFrame() }
@@ -376,9 +412,10 @@ final class FastPreview: NSObject, NSWindowDelegate {
     }
 
     private func show(force: Bool) {
-        guard let list = owner else { return }
-        let entries = list.selectedRowEntries()   // a set row: its RAW (or JPEG)
-        guard let e = rangeEntry(list, entries) else { return }
+        let list = owner
+        if list == nil && ext.isEmpty { return }
+        let entries = list.map { $0.selectedRowEntries() } ?? [ext[extIndex]]   // a set row: its RAW (or JPEG)
+        guard let e = list.map({ rangeEntry($0, entries) }) ?? entries.first else { return }
         if !force && e.path == currentPath { return }
         currentPath = e.path
         generation += 1
@@ -386,9 +423,10 @@ final class FastPreview: NSObject, NSWindowDelegate {
         let gen = generation
         stopMedia()
         if InfoPresets.previewShowsInfo { info.show(e) }     // alpha.95: read once the selection has rested
-        let index = rangePaths.count > 1 ? nil : list.selectedRowIndex()
-        let position = rangePaths.count > 1 ? "\(rangeIndex + 1) of \(rangePaths.count) selected"
-            : (index.map { "\($0 + 1) of \(list.table.numberOfRows)" } ?? "")
+        let index = rangePaths.count > 1 ? nil : list?.selectedRowIndex()
+        let position = list == nil ? "\(extIndex + 1) of \(ext.count)"
+            : rangePaths.count > 1 ? "\(rangeIndex + 1) of \(rangePaths.count) selected"
+            : (index.map { "\($0 + 1) of \(list!.table.numberOfRows)" } ?? "")
         let extra = entries.count > 1 && rangePaths.count < 2 ? "  \u{00B7}  \(entries.count) selected" : ""
         panel.title = e.name
         let sizeText = e.size >= 0 ? Listing.sizeText(e.size) : ""
@@ -453,11 +491,11 @@ final class FastPreview: NSObject, NSWindowDelegate {
             DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(delay)) { [weak self] in
                 guard let s = self, s.generation == gen else { return }
                 s.startLoad(e, px: px, gen: gen, sizeText: sizeText, position: position, extra: extra, finalKey: finalKey)
-                s.prefetch(list, around: index, px: px, gen: gen)
+                if let l = list { s.prefetch(l, around: index, px: px, gen: gen) }
             }
             return
         }
-        prefetch(list, around: index, px: px, gen: gen)
+        if let l = list { prefetch(l, around: index, px: px, gen: gen) }
     }
 
     /// Settings > Preview delay (ms, default 150; 0 = none).

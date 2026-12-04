@@ -39,6 +39,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     /// alpha.90: Settings > Lockdown, one box per kind of file change (LockdownOp.all order).
     private let lockdownChecks: [NSButton] = LockdownOp.all.map { NSButton(checkboxWithTitle: "No " + $0.title, target: nil, action: nil) }
     private let foldersCheck = NSButton(checkboxWithTitle: "Keep folders on top when sorting by name or kind", target: nil, action: nil)
+    private let rememberSortCheck = NSButton(checkboxWithTitle: "Remember Last Sorting Method (each folder opens in the order last chosen in it; otherwise by name)", target: nil, action: nil)
     // alpha.78 (user): folder sizes in lists, by kind of place (counted in the background after the list appears)
     private let sizesCheck = NSButton(checkboxWithTitle: "Calculate sizes for local folders (this Mac's startup disk)", target: nil, action: nil)
     private let sizesMountedCheck = NSButton(checkboxWithTitle: "Calculate folder sizes for locally mounted drives (external disks, card readers)", target: nil, action: nil)
@@ -813,6 +814,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         hiddenCheck.action = #selector(hiddenChanged(_:))
         foldersCheck.target = self
         foldersCheck.action = #selector(foldersChanged(_:))
+        rememberSortCheck.target = self
+        rememberSortCheck.action = #selector(rememberSortChanged(_:))
         sizesCheck.target = self
         sizesCheck.action = #selector(sizesChanged(_:))
         for c in [sizesMountedCheck, sizesShareCheck] { c.target = self; c.action = #selector(sizesChanged(_:)) }
@@ -863,6 +866,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
             row([NSTextField(labelWithString: "Cmd-N opens:"), cmdNPopup, NSTextField(labelWithString: "(Cmd-Option-N: the other one)")]),
             hiddenCheck,
             foldersCheck,
+            rememberSortCheck,
             sizesCheck,
             sizesMountedCheck,
             sizesShareCheck,
@@ -900,6 +904,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         startPathLabel.isHidden = mode != "custom"
         hiddenCheck.state = Prefs.showHidden ? .on : .off
         foldersCheck.state = Prefs.foldersFirst ? .on : .off
+        rememberSortCheck.state = Prefs.rememberSort ? .on : .off
         sizesCheck.state = Prefs.calculateFolderSizes ? .on : .off
         sizesMountedCheck.state = Prefs.mountedFolderSizes ? .on : .off
         sizesShareCheck.state = Prefs.shareFolderSizes ? .on : .off
@@ -1179,6 +1184,11 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
 
     @objc private func foldersChanged(_ sender: NSButton) {
         Prefs.foldersFirst = sender.state == .on
+    }
+
+    @objc private func rememberSortChanged(_ sender: NSButton) {
+        Prefs.rememberSort = sender.state == .on
+        App.log.info("SETTINGS remember sorting per folder \(Prefs.rememberSort ? "on" : "off")")
     }
 
     // MARK: Appearance

@@ -328,8 +328,10 @@ final class FileTableView: NSOutlineView {
         let paths = items.compactMap { ($0.item as? NSURL)?.path ?? ($0.item as? URL)?.path }
         guard paths.count == items.count, !paths.isEmpty else { return super.beginDraggingSession(with: items, event: event, source: source) }
         let p = convert(event.locationInWindow, from: nil)
+        let t0 = Date()
         let session = super.beginDraggingSession(with: [FileDrag.bigDragItem(paths, at: p)], event: event, source: source)
         FileDrag.addRest(session.draggingPasteboard, paths)
+        App.log.info("DRAG-T \(paths.count) item(s) on the pasteboard in \(Int(Date().timeIntervalSince(t0) * 1000)) ms")
         return session
     }
 

@@ -85,6 +85,40 @@ final class CustomIcons {
         return images[k]
     }
 
+    /// alpha.102 (user): an alias (or symbolic link) to a folder shows the custom icon of the place it points
+    /// to with macOS's little alias arrow on top - no icon of its own needed. Local items only (resolving
+    /// an alias reads it); remembered per path. nil: not an alias to a folder, or no custom icon for it.
+    private var aliasIcons: [String: NSImage?] = [:]
+    func aliasIcon(forPath p: String) -> NSImage? {
+        load()
+        guard any, !VolumeRegistry.shared.treatAsNetwork(p) else { return nil }
+        if let c = aliasIcons[p] { return c }
+        var out: NSImage? = nil
+        let url = URL(fileURLWithPath: p)
+        if let v = try? url.resourceValues(forKeys: [.isAliasFileKey]), v.isAliasFile == true,
+            let t = try? URL(resolvingAliasFileAt: url, options: [.withoutUI, .withoutMounting]) {
+            var isDir: ObjCBool = false
+            if FileManager.default.fileExists(atPath: t.path, isDirectory: &isDir), isDir.boolValue,
+                let ci = icon(forPath: t.path, isDirectory: true) {
+                out = CustomIcons.withAliasArrow(ci)
+            }
+        }
+        if aliasIcons.count > 2000 { aliasIcons.removeAll() }
+        aliasIcons[p] = out
+        return out
+    }
+
+    /// An icon with macOS's alias arrow (bottom left) drawn on top.
+    static func withAliasArrow(_ base: NSImage) -> NSImage {
+        let badge = NSWorkspace.shared.icon(forFileType: NSFileTypeForHFSTypeCode(OSType(0x61626467)))   // 'abdg'
+        let size = NSSize(width: 512, height: 512)
+        return NSImage(size: size, flipped: false) { r in
+            base.draw(in: r, from: .zero, operation: .sourceOver, fraction: 1)
+            badge.draw(in: r, from: .zero, operation: .sourceOver, fraction: 1)
+            return true
+        }
+    }
+
     /// Plain folders: the custom one or macOS's.
     var folderIcon: NSImage {
         return image(.folder) ?? NSWorkspace.shared.icon(forFileType: "public.folder")
@@ -149,6 +183,7 @@ final class CustomIcons {
 
     private func changedNow() {
         loaded = false
+        aliasIcons.removeAll()
         load()
         IconCache.shared.clear()
         NotificationCenter.default.post(name: CustomIcons.changed, object: nil)

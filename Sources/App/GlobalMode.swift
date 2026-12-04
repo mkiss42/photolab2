@@ -17,7 +17,6 @@
 // Files change only through FileOperations (App.ops); a name clash keeps both items.
 
 import AppKit
-import Quartz
 
 final class GlobalMode: NSObject {
     static let shared = GlobalMode()
@@ -552,7 +551,7 @@ final class GlobalDesktopWindow: NSWindow, NSWindowDelegate {
     func windowWillReturnUndoManager(_ window: NSWindow) -> UndoManager? { return GlobalMode.shared.undo }
 }
 
-final class GlobalDesktopView: NSView, NSDraggingSource, NSTextFieldDelegate, QLPreviewPanelDataSource, QLPreviewPanelDelegate {
+final class GlobalDesktopView: NSView, NSDraggingSource, NSTextFieldDelegate {
     typealias Item = DeskItem
 
     var screenKey = "main"
@@ -580,8 +579,34 @@ final class GlobalDesktopView: NSView, NSDraggingSource, NSTextFieldDelegate, QL
     override init(frame: NSRect) {
         super.init(frame: frame)
         registerForDraggedTypes([.fileURL])
+        // alpha.102 (user: the selection box was still not smooth): the view draws into a layer and the box is
+        // a layer of its own on top - moving it is only compositing; the icons are drawn again only where
+        // their selection changes.
+        wantsLayer = true
+        layerContentsRedrawPolicy = .onSetNeedsDisplay
+        bandLayer.fillColor = NSColor(white: 1, alpha: 0.12).cgColor
+        bandLayer.strokeColor = NSColor(white: 1, alpha: 0.55).cgColor
+        bandLayer.lineWidth = 1
+        bandLayer.isHidden = true
+        bandLayer.actions = ["path": NSNull(), "hidden": NSNull(), "position": NSNull(), "bounds": NSNull()]
+        layer?.addSublayer(bandLayer)
     }
     required init?(coder: NSCoder) { fatalError("not used") }
+
+    private let bandLayer = CAShapeLayer()
+    private func showBand(_ r: NSRect?) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if let r = r {
+            if bandLayer.superlayer == nil { layer?.addSublayer(bandLayer) }
+            bandLayer.zPosition = 10
+            bandLayer.path = CGPath(rect: r.insetBy(dx: 0.5, dy: 0.5), transform: nil)
+            bandLayer.isHidden = false
+        } else {
+            bandLayer.isHidden = true
+        }
+        CATransaction.commit()
+    }
 
     // MARK: Geometry
 
@@ -692,7 +717,9 @@ final class GlobalDesktopView: NSView, NSDraggingSource, NSTextFieldDelegate, QL
 
     private func icon(_ it: Item) -> NSImage {
         if let i = icons[it.path] { return i }
-        let i = CustomIcons.shared.icon(forPath: it.path, isDirectory: it.isFolder) ?? NSWorkspace.shared.icon(forFile: it.path)
+        let i = CustomIcons.shared.icon(forPath: it.path, isDirectory: it.isFolder)
+            ?? (it.isFolder ? nil : CustomIcons.shared.aliasIcon(forPath: it.path))      // alpha.102: aliases too
+            ?? NSWorkspace.shared.icon(forFile: it.path)
         icons[it.path] = i
         if !it.isFolder && PhotoFormats.isImage(it.name) && !thumbsAsked.contains(it.path) {
             thumbsAsked.insert(it.path)
@@ -780,12 +807,6 @@ final class GlobalDesktopView: NSView, NSDraggingSource, NSTextFieldDelegate, QL
             }
             (it.name as NSString).draw(with: tr, options: [.usesLineFragmentOrigin], attributes: attrs)
         }
-        if let b = band {
-            NSColor(white: 1, alpha: 0.12).setFill()
-            b.fill()
-            NSColor(white: 1, alpha: 0.55).setStroke()
-            NSBezierPath(rect: b.insetBy(dx: 0.5, dy: 0.5)).stroke()
-        }
     }
 
     // MARK: Mouse
@@ -815,6 +836,9 @@ final class GlobalDesktopView: NSView, NSDraggingSource, NSTextFieldDelegate, QL
             if event.clickCount == 2 && !flags.contains(.command) {
                 for q in selected { GlobalMode.open(q) }
                 downItem = nil
+            } else if FastPreview.shared.showsExternal && selected.count == 1 && !it.isVolume {
+                let order = readingOrder().filter { !$0.isVolume }.compactMap { entry($0) }   // the preview follows
+                FastPreview.shared.showExternal(order, index: order.firstIndex { $0.path == it.path } ?? 0)
             }
         } else {
             downItem = nil
@@ -822,6 +846,7 @@ final class GlobalDesktopView: NSView, NSDraggingSource, NSTextFieldDelegate, QL
             bandBase = flags.contains(.command) || flags.contains(.shift) ? selected : []
             selected = bandBase
             band = NSRect(origin: p, size: .zero)
+            showBand(nil)
         }
         needsDisplay = true
     }
@@ -850,15 +875,14 @@ final class GlobalDesktopView: NSView, NSDraggingSource, NSTextFieldDelegate, QL
                 if s.contains(it.path) != selected.contains(it.path) { changed.append(c.union(tr).insetBy(dx: -8, dy: -8)) }
             }
             selected = s
-            // alpha.97b (user: the selection box was jerky): only what changed is drawn again - the box's
-            // old and new area and the items that were (de)selected - not the whole screen every move
-            setNeedsDisplay(old.union(r).insetBy(dx: -2, dy: -2))
-            for c in changed { setNeedsDisplay(c) }
+            _ = old
+            showBand(r)                                   // the box: a layer, nothing redrawn for it
+            for c in changed { setNeedsDisplay(c) }       // only items whose selection changed
         }
     }
 
     override func mouseUp(with event: NSEvent) {
-        if let b = band { band = nil; setNeedsDisplay(b.insetBy(dx: -2, dy: -2)) }
+        if band != nil { band = nil; showBand(nil) }
         downItem = nil
     }
 
@@ -1084,10 +1108,12 @@ final class GlobalDesktopView: NSView, NSDraggingSource, NSTextFieldDelegate, QL
             openSel(nil)
         } else if cmd && chars == "i" {
             infoSel(nil)
-        } else if event.keyCode == 49 && !cmd {                                 // Space: Quick Look
-            toggleQuickLook()
+        } else if event.keyCode == 49 && !cmd {                                 // Space: the preview
+            togglePreview()
+        } else if !cmd && [123, 124, 125, 126].contains(event.keyCode) {        // arrows: move between items
+            moveSelection(event.keyCode, extend: event.modifierFlags.contains(.shift))
         } else if event.keyCode == 53 {                                         // Esc
-            if let ql = QLPreviewPanel.shared(), ql.isVisible { ql.orderOut(nil); return }
+            if FastPreview.shared.showsExternal { FastPreview.shared.close(); return }
             selected = []
             needsDisplay = true
         } else {
@@ -1095,30 +1121,84 @@ final class GlobalDesktopView: NSView, NSDraggingSource, NSTextFieldDelegate, QL
         }
     }
 
-    // MARK: Quick Look (alpha.98, user: Space on the Desktop shows a preview, as in Finder)
+    // MARK: Preview and arrow keys (alpha.102, user)
 
-    private var qlItems: [URL] = []
-
-    private func toggleQuickLook() {
-        guard let ql = QLPreviewPanel.shared() else { return }
-        if ql.isVisible { ql.orderOut(nil); return }
-        let paths = selectedItems().filter { !$0.isVolume }.map { $0.path }
-        guard !paths.isEmpty else { NSSound.beep(); return }
-        qlItems = paths.map { URL(fileURLWithPath: $0) }
-        App.log.info("GLOBAL Quick Look \(paths.count) item(s)")
-        ql.makeKeyAndOrderFront(nil)
-        ql.reloadData()
+    /// The items in reading order (top row first, left to right).
+    private func readingOrder() -> [Item] {
+        return items.filter { slotOf[$0.key] != nil }.sorted { a, b in
+            let ca = cellRect(slotOf[a.key]!), cb = cellRect(slotOf[b.key]!)
+            if abs(ca.midY - cb.midY) > 2 { return ca.midY > cb.midY }
+            return ca.midX < cb.midX
+        }
     }
 
-    override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel!) -> Bool { return true }
-    override func beginPreviewPanelControl(_ panel: QLPreviewPanel!) { panel.dataSource = self; panel.delegate = self }
-    override func endPreviewPanelControl(_ panel: QLPreviewPanel!) { panel.dataSource = nil; panel.delegate = nil }
-    func numberOfPreviewItems(in panel: QLPreviewPanel!) -> Int { return qlItems.count }
-    func previewPanel(_ panel: QLPreviewPanel!, previewItemAt index: Int) -> QLPreviewItem! { return qlItems[index] as NSURL }
-    func previewPanel(_ panel: QLPreviewPanel!, handle event: NSEvent!) -> Bool {
-        if event.type == .keyDown && event.keyCode == 49 { panel.orderOut(nil); return true }   // Space again: close
-        return false
+    private func entry(_ it: Item) -> FileEntry? {
+        var e: Int32 = 0
+        return FileEntry.make(path: it.path, err: &e)
     }
+
+    /// Space: PhotoLab's own preview (as in a folder). One item selected: the arrows go through the whole
+    /// Desktop; several: through those.
+    private func togglePreview() {
+        let fp = FastPreview.shared
+        if fp.showsExternal { fp.close(); return }
+        let sel = selectedItems().filter { !$0.isVolume }
+        guard !sel.isEmpty else { NSSound.beep(); return }
+        let order = readingOrder().filter { !$0.isVolume }
+        let list = sel.count > 1 ? order.filter { selected.contains($0.path) } : order
+        let entries = list.compactMap { entry($0) }
+        let start = entries.firstIndex { $0.path == (sel.count > 1 ? list.first?.path : sel[0].path) } ?? 0
+        App.log.info("GLOBAL preview \(entries.count) item(s)")
+        fp.showExternal(entries, index: start)
+    }
+
+    /// The arrows: the nearest item in that direction becomes the selection (Shift adds it); with the
+    /// preview open it follows.
+    private func moveSelection(_ key: UInt16, extend: Bool) {
+        let fp = FastPreview.shared
+        if fp.showsExternal && selected.count > 1 && !extend {
+            // the preview goes through the selected items
+            if let e = fp.stepExternal(key == 123 || key == 126 ? -1 : 1) { _ = e }
+            return
+        }
+        let all = items.filter { slotOf[$0.key] != nil }
+        guard !all.isEmpty else { return }
+        let curPath = lastMoved.flatMap { p in selected.contains(p) ? p : nil } ?? selectedItems().last?.path
+        guard let cur = all.first(where: { $0.path == curPath }) else {
+            let first = readingOrder().first!
+            selected = [first.path]; lastMoved = first.path; needsDisplay = true
+            return
+        }
+        let c = cellRect(slotOf[cur.key]!)
+        var best: (Item, CGFloat)? = nil
+        for it in all where it.path != cur.path {
+            let o = cellRect(slotOf[it.key]!)
+            let dx = o.midX - c.midX, dy = o.midY - c.midY
+            let ok: Bool
+            switch key {
+            case 123: ok = dx < -2 && abs(dy) <= abs(dx) * 1.5 + 4      // left
+            case 124: ok = dx > 2 && abs(dy) <= abs(dx) * 1.5 + 4       // right
+            case 126: ok = dy > 2 && abs(dx) <= abs(dy) * 1.5 + 4       // up
+            default:  ok = dy < -2 && abs(dx) <= abs(dy) * 1.5 + 4      // down
+            }
+            if !ok { continue }
+            let main = (key == 123 || key == 124) ? abs(dx) : abs(dy)
+            let cross = (key == 123 || key == 124) ? abs(dy) : abs(dx)
+            let d = main + cross * 3
+            if best == nil || d < best!.1 { best = (it, d) }
+        }
+        guard let to = best?.0 else { NSSound.beep(); return }
+        var redraw: [String] = Array(selected)
+        if extend { selected.insert(to.path) } else { selected = [to.path] }
+        redraw.append(to.path)
+        lastMoved = to.path
+        for p in redraw { self.redraw(p) }
+        if fp.showsExternal, let e = entry(to) {
+            let order = readingOrder().filter { !$0.isVolume }.compactMap { entry($0) }
+            fp.showExternal(order, index: order.firstIndex { $0.path == e.path } ?? 0)
+        }
+    }
+    private var lastMoved: String?
 
     // MARK: Rename in place
 
@@ -1212,19 +1292,50 @@ final class GlobalDesktopView: NSView, NSDraggingSource, NSTextFieldDelegate, QL
 
     // MARK: Dragging out (and arranging)
 
+    /// alpha.102 (user: a dragged icon lagged, lost its name and looked low-resolution): each item is
+    /// dragged as it looks - its icon at the screen's resolution with its name under / beside it - from a
+    /// picture made at once from the ready-sized icon (no full-size icon to scale first).
+    private func dragPicture(_ it: Item, _ c: NSRect) -> (NSImage, NSRect) {
+        let ir = iconRect(c), tr = textRect(it, c)
+        let box = ir.union(tr).insetBy(dx: -4, dy: -2)
+        let (img, r) = sizedIcon(it, ir)
+        let attrs = nameAttrs()
+        let shadow = NSShadow()
+        shadow.shadowColor = NSColor(white: 0, alpha: 0.85)
+        shadow.shadowOffset = NSSize(width: 0, height: -1)
+        shadow.shadowBlurRadius = 2.5
+        let name = it.name
+        let pic = NSImage(size: box.size, flipped: false) { _ in
+            img.draw(in: r.offsetBy(dx: -box.minX, dy: -box.minY), from: .zero, operation: .sourceOver, fraction: 1)
+            var a = attrs
+            a[.shadow] = shadow
+            (name as NSString).draw(with: tr.offsetBy(dx: -box.minX, dy: -box.minY), options: [.usesLineFragmentOrigin], attributes: a)
+            return true
+        }
+        return (pic, box)
+    }
+
     private func startDrag(_ event: NSEvent) {
+        let t0 = Date()
         let sel = selectedItems()
         var dragItems: [NSDraggingItem] = []
         for it in sel {
             guard let s = slotOf[it.key] else { continue }
             let di = NSDraggingItem(pasteboardWriter: URL(fileURLWithPath: it.path) as NSURL)
-            di.setDraggingFrame(iconRect(cellRect(s)), contents: icon(it))
+            if dragItems.count < 40 {
+                let (pic, box) = dragPicture(it, cellRect(s))
+                di.setDraggingFrame(box, contents: pic)
+            } else {
+                di.setDraggingFrame(iconRect(cellRect(s)), contents: nil)
+            }
             dragItems.append(di)
         }
         guard !dragItems.isEmpty else { return }
         let session = beginDraggingSession(with: dragItems, event: event, source: self)
         session.animatesToStartingPositionsOnCancelOrFail = true
+        session.draggingFormation = .none
         FileDrag.addFilenames(session.draggingPasteboard, sel.map { $0.path })
+        App.log.info("GLOBAL drag of \(dragItems.count) item(s) began in \(Int(Date().timeIntervalSince(t0) * 1000)) ms")
     }
 
     func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {

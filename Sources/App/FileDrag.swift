@@ -261,7 +261,6 @@ extension BrowserPane {
         DispatchQueue.main.async { [weak self] in
             guard let s = self else { return }
             App.log.info("DROP \(move ? "move" : "copy") \(sources.count) item(s) into \(dest)")
-            for p in sources { App.log.info("DROP item \(p)") }
             let folders = Array(Set(sources.map { Paths.parent($0) } + [dest]))
             let fromPhotoMode = FileDrag.photoDrag.map { $0 == Set(sources) } ?? false
             if !fromPhotoMode { FileDrag.photoDragFolders = [:] }

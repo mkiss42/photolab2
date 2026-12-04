@@ -739,6 +739,26 @@ final class PhotoSelfTest {
                   mlr.done.count == 1 && mlr.failed.isEmpty && ExifToolPool.shared.served > 0,
                   "served=\(ExifToolPool.shared.served) " + mlr.summaryLines.joined(separator: " | "))
             if let u = mlr.undo { _ = try? ops.undo(u) }
+            // alpha.102: PhotoLab's own reader reads pieces (pread), byte for byte what is in the file - across
+            // the 64 KB piece boundaries and at the end - and says when a range is outside the file
+            do {
+                _ = DarwinPlatform()
+                var bytes = [UInt8](repeating: 0, count: 200_003)
+                for i in 0..<bytes.count { bytes[i] = UInt8((i * 7 + i / 300) & 0xFF) }
+                let bf = p("pieces.bin")
+                _ = files.writeData(Data(bytes), to: bf)
+                var ok = FileBytes.source != nil
+                if let fb = FileBytes(path: bf) {
+                    ok = ok && fb.size == bytes.count
+                    for r in [0..<10, 65_530..<65_545, 131_000..<140_000, 199_990..<200_003, 0..<200_003] {
+                        ok = ok && fb.read(r) == Array(bytes[r])
+                    }
+                    ok = ok && fb.byte(65_536) == bytes[65_536] && fb.byte(200_002) == bytes[200_002] && !fb.failed
+                    _ = fb.read(199_999..<200_010)
+                    ok = ok && fb.failed
+                } else { ok = false }
+                check("T-PHOTO-109", "metadata reader reads only pieces, byte for byte (piece boundaries, end of file)", ok, "", safety: true)
+            }
             // alpha.94: groups written side by side - 14 pictures (three groups at once and a fourth), every one
             // written once and checked, progress counted 1, 2 ... 14 in order, nothing left behind.
             do {

@@ -513,6 +513,19 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
         return Listing.sorted(entries, by: sort, kindOf: KindCache.shared.kind).map { FileNode($0, parent: parent) }
     }
 
+    /// alpha.102: Remember Last Sorting Method - the order last chosen in this folder, else by name.
+    private var applyingFolderSort = false
+    private func applyFolderSort(_ folder: String) {
+        var col = SortColumn.name, asc = true
+        if let (k, a) = Prefs.folderSort(folder, thumbnails: false), let c = SortColumn(rawValue: k) { col = c; asc = a }
+        if spec.column == col && spec.ascending == asc { return }
+        spec.column = col
+        spec.ascending = asc
+        applyingFolderSort = true
+        table.sortDescriptors = [NSSortDescriptor(key: col.rawValue, ascending: asc)]
+        applyingFolderSort = false
+    }
+
     func setSort(_ column: SortColumn, ascending: Bool) {
         table.sortDescriptors = [NSSortDescriptor(key: column.rawValue, ascending: ascending)]
     }
@@ -567,6 +580,7 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
     /// date change (user).
     func load(_ newPath: String, selectPaths: [String], showHidden: Bool, kept: KeptListing? = nil, check: KeptCheck = .full) {
         if newPath != path { wantSelected = []; pendingSelect = [] }
+        if newPath != path && Prefs.rememberSort { applyFolderSort(newPath) }
         // alpha.80 (P13): the combo window's empty contact sheet - nothing to read or watch.
         if newPath == BrowserPane.emptySheet {
             loadVirtual(newPath, selectPaths: [], source: EmptySheetSource.shared)
@@ -1737,6 +1751,7 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
         spec.column = col
         spec.ascending = d.ascending
         Prefs.sortSpec = spec
+        if Prefs.rememberSort && !path.isEmpty && !applyingFolderSort { Prefs.setFolderSort(path, thumbnails: false, col.rawValue, d.ascending) }
         resort()
     }
 

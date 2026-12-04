@@ -12,6 +12,17 @@ import Security
 final class DarwinPlatform: FilePlatform {
     var log: ((String) -> Void)?
 
+    init() { _ = DarwinPlatform.fileBytesReader }
+
+    /// alpha.102: PhotoLab's own metadata reader/checker reads only the pieces it needs (pread, O_RDONLY,
+    /// a fresh reader each time so it sees the file as it is now), never the whole file.
+    private static let fileBytesReader: Void = {
+        FileBytes.source = { path in
+            guard let r = BlockReader(path) else { return nil }
+            return (Int(r.size), { off, n in r.read(Int64(off), n) })
+        }
+    }()
+
     /// renamex_np with RENAME_EXCL (0x4): the kernel refuses atomically if `dst` exists.
     func exclusiveRename(_ src: String, _ dst: String) throws {
         FileReads.forget([src, dst])   // PhotoLab: let go of a shared reader first (and its cached bytes)

@@ -1677,6 +1677,11 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
     }
     private var loadingShown = false
 
+    /// alpha.102: a short note in the status bar at once (e.g. a big drop being prepared); nil = the usual text.
+    func statusNote(_ text: String?) {
+        if let t = text { statusLabel.stringValue = t } else { updateStatus() }
+    }
+
     func updateStatus() {
         if loadingShown && (!list.loading || list.rootCount > 0) {
             loadingShown = false

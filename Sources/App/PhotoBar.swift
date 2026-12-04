@@ -284,7 +284,23 @@ final class PhotoBar: FillView, NSTextFieldDelegate {
         sortChanged()
     }
 
+    /// alpha.102: the folder shown (for Remember Last Sorting Method).
+    var folder = ""
+
+    /// Remember Last Sorting Method: this folder's last order in Thumbnails, else by file name.
+    func applyFolderSort(_ f: String) {
+        folder = f
+        guard Prefs.rememberSort else { return }
+        var k = PhotoSortKey.filename, desc = false
+        if let (raw, dsc) = Prefs.folderSort(f, thumbnails: true), let kk = PhotoSortKey(rawValue: raw) { k = kk; desc = dsc }
+        if k == sortKey && desc == sortDescending { return }
+        sortKey = k
+        sortDescending = desc
+        refreshSortMenu()
+    }
+
     private func sortChanged() {
+        if Prefs.rememberSort && !folder.isEmpty { Prefs.setFolderSort(folder, thumbnails: true, sortKey.rawValue, sortDescending) }
         refreshSortMenu()
         onSortChanged?()
         // alpha.73: the order is this pane's own (other panes keep theirs).

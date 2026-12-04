@@ -1,5 +1,41 @@
 # Changes
 
+## 1.0.0-alpha.102 — Remember Last Sorting Method; metadata reads only what it needs; big drops answer at once; Desktop: preview, arrows, smooth box and drags, alias icons
+
+- Settings > General: **Remember Last Sorting Method**. On: each folder opens in the order last chosen in it
+  (list columns and the Thumbnails Sort menu, each kept per folder); a folder never sorted opens by name.
+- Metadata writes: the timing showed PhotoLab's own reader taking ~0.27 s a file and the disk log 5.9 GB read
+  for 621 files - opening a file "mapped" read whole RAWs from the share. PhotoLab now reads only the pieces it
+  needs (64 KB at a time, a fresh reader each time so it always sees the file as it is). This speeds the old
+  values (for Undo), the in-place plan and the check.
+- Dropping a big selection: the look-ups before the copy or move (twins, sidecars, name clashes, a Trash on
+  each volume) run in the background - the drop answers at once and the pane's status bar says
+  "Preparing to move 1400 items..." until the Copies window takes over. Before, they ran in the window's own
+  thread (on a share that froze it for seconds). The Trash is asked once per volume instead of once per file;
+  the log no longer lists each dropped file (counts only).
+- Desktop:
+  - Space opens PhotoLab's own preview (the one used in folders; theme, name and position in its caption,
+    custom icons). With one item selected the arrows go through the whole Desktop; with several, through those.
+    Clicking another item while it is open shows that one. Space or Esc closes it.
+  - The arrow keys move the selection to the nearest item in that direction (Shift adds).
+  - The selection box is a layer of its own: moving it redraws nothing; icons redraw only when their
+    selection changes.
+  - Dragging icons: each is dragged as it looks - icon at the screen's resolution with its name - from a
+    picture made at once. The log has "GLOBAL drag ... began in N ms" (send it if the start still lags).
+  - Aliases (and symbolic links) to folders show the custom icon of the place they point to, with macOS's
+    alias arrow on top - also in lists.
+
+Test checklist (about 5 minutes):
+[ ] 1  Settings > General: tick Remember Last Sorting Method. Folder A: sort by Date Modified descending; folder B:
+       by Size. Go to A: Date Modified descending; B: Size; a new folder C: by name. Thumbnails: same with its Sort menu.
+[ ] 2  Apply a template to the same 621 files; send the METADATA TIMING line (and the disk log's MINUTE line).
+[ ] 3  Drag 1,400 files to another pane: the drop answers at once with "Preparing to move 1400 items..." in the
+       status bar, then the Copies window. Send the log's DROP-T and DRAG-T lines if it still feels slow.
+[ ] 4  Desktop: select a picture, Space: PhotoLab's preview with its name; arrows move through the Desktop; Esc closes.
+[ ] 5  Desktop: arrows move the selection; Shift-arrow adds.
+[ ] 6  Desktop: selection box across many icons, and dragging icons around: smooth, sharp, names shown while dragging.
+[ ] 7  Make an alias of a folder (with a custom folder icon set): the alias shows the custom icon with the arrow.
+
 ## 1.0.0-alpha.101 — Panes split any way; drag and dock windows, Contact Sheets, panes and tabs
 
 Releases 2 to 4 of the layout rework (docs/LAYOUT.md), in one.

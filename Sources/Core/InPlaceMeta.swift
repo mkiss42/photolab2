@@ -802,25 +802,63 @@ enum IIMBlock {
 /// file is paged in by macOS with read-ahead). `failed`: a look outside the file (nothing worked out
 /// from such bytes is used).
 final class FileBytes {
-    private let d: Data
+    /// alpha.102 (user's disk log: 5.9 GB read to write metadata into 621 files): a reader of only the
+    /// parts asked for, set by the Mac side (pread in 64 KB pieces). A memory-mapped file on a share was
+    /// read whole the first time it was touched (a 25 MB RAW for a few KB of metadata). nil: mapped.
+    static var source: ((String) -> (size: Int, read: (Int, Int) -> Data?)?)?
+
+    private let d: Data?
+    private let src: ((Int, Int) -> Data?)?
     let size: Int
     private(set) var failed = false
+    private var chunks: [Int: [UInt8]] = [:]
+    private static let chunk = 64 << 10
 
     init?(path: String) {
+        if let make = FileBytes.source {
+            guard let s = make(path) else { return nil }
+            d = nil; src = s.read; size = s.size
+            return
+        }
         guard let m = try? Data(contentsOf: URL(fileURLWithPath: path), options: .alwaysMapped) else { return nil }
-        d = m
+        d = m; src = nil
         size = m.count
+    }
+
+    private func piece(_ k: Int) -> [UInt8]? {
+        if let c = chunks[k] { return c }
+        guard let s = src, let data = s(k * FileBytes.chunk, min(FileBytes.chunk, size - k * FileBytes.chunk)) else { return nil }
+        let c = [UInt8](data)
+        if chunks.count > 512 { chunks.removeAll() }
+        chunks[k] = c
+        return c
     }
 
     /// Exactly the bytes of `r` (zeros and `failed` if outside the file).
     func read(_ r: Range<Int>) -> [UInt8] {
         if r.isEmpty { return [] }
         guard r.lowerBound >= 0, r.upperBound <= size else { failed = true; return [UInt8](repeating: 0, count: r.count) }
-        return [UInt8](d[(d.startIndex + r.lowerBound)..<(d.startIndex + r.upperBound)])
+        if let d = d { return [UInt8](d[(d.startIndex + r.lowerBound)..<(d.startIndex + r.upperBound)]) }
+        var out: [UInt8] = []
+        out.reserveCapacity(r.count)
+        var pos = r.lowerBound
+        while pos < r.upperBound {
+            let k = pos / FileBytes.chunk
+            guard let c = piece(k) else { failed = true; return [UInt8](repeating: 0, count: r.count) }
+            let a = pos - k * FileBytes.chunk
+            let e = min(c.count, a + (r.upperBound - pos))
+            if a >= e { failed = true; return [UInt8](repeating: 0, count: r.count) }
+            out.append(contentsOf: c[a..<e])
+            pos += e - a
+        }
+        return out
     }
     func byte(_ i: Int) -> UInt8 {
         guard i >= 0, i < size else { failed = true; return 0 }
-        return d[d.startIndex + i]
+        if let d = d { return d[d.startIndex + i] }
+        let k = i / FileBytes.chunk
+        guard let c = piece(k), i - k * FileBytes.chunk < c.count else { failed = true; return 0 }
+        return c[i - k * FileBytes.chunk]
     }
 }
 

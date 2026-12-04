@@ -193,6 +193,27 @@ enum Prefs {
         set { d.set(newValue, forKey: Key.foldersFirst); NotificationCenter.default.post(name: .findPrefsChanged, object: nil) }
     }
 
+    /// alpha.102 (user): "Remember Last Sorting Method" - each folder keeps the order last chosen in it
+    /// (list and Thumbnails); a folder never sorted opens sorted by name.
+    static var rememberSort: Bool {
+        get { return d.bool(forKey: "rememberSortPerFolder") }
+        set { d.set(newValue, forKey: "rememberSortPerFolder") }
+    }
+    /// folder -> "column|1" (list) and "key|1" (Thumbnails); 1 = ascending (list) / descending (Thumbnails)
+    static func folderSort(_ folder: String, thumbnails: Bool) -> (String, Bool)? {
+        guard let v = (d.dictionary(forKey: thumbnails ? "folderSortsThumbs" : "folderSortsList") as? [String: String])?[folder] else { return nil }
+        let p = v.split(separator: "|").map(String.init)
+        guard p.count == 2 else { return nil }
+        return (p[0], p[1] == "1")
+    }
+    static func setFolderSort(_ folder: String, thumbnails: Bool, _ key: String, _ flag: Bool) {
+        let k = thumbnails ? "folderSortsThumbs" : "folderSortsList"
+        var all = (d.dictionary(forKey: k) as? [String: String]) ?? [:]
+        all[folder] = key + "|" + (flag ? "1" : "0")
+        if all.count > 5000 { all.removeAll() }       // kept small
+        d.set(all, forKey: k)
+    }
+
     static var sortSpec: SortSpec {
         get {
             let col = SortColumn(rawValue: d.string(forKey: Key.sortColumn) ?? "name") ?? .name

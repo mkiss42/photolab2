@@ -5,7 +5,7 @@ import AppKit
 import CoreServices
 
 enum App {
-    static let version = "1.0.0-alpha.101"   // must match VERSION (the build checks: E-BUILD-14)
+    static let version = "1.0.0-alpha.102"   // must match VERSION (the build checks: E-BUILD-14)
     static var files: AppFiles!
     static var log: Log!
     static var ops: FileOperations!
@@ -256,10 +256,19 @@ final class IconCache {
         let isDir = e.kind == .directory || e.linkToDirectory
         if isDir && e.ext != "app", let k = CustomIcons.kind(forPath: e.path, isDirectory: true), let ci = CustomIcons.shared.image(k),
             e.kind == .symlink || remote || !KindCache.shared.isPackage(e) {
-            let ck = "custom:" + k.rawValue
+            let link = e.kind == .symlink
+            let ck = "custom:" + k.rawValue + (link ? ":alias" : "")
             if let c = cache[ck] { return c }
-            let img = sized(ci)
+            let img = sized(link ? CustomIcons.withAliasArrow(ci) : ci)
             cache[ck] = img
+            return img
+        }
+        // alpha.102: a Finder alias to a folder: the custom icon of that place with the alias arrow
+        if e.kind == .file && e.ext.isEmpty && !remote, let ai = CustomIcons.shared.aliasIcon(forPath: e.path) {
+            let ak = "alias:" + e.path
+            if let c = cache[ak] { return c }
+            let img = sized(ai)
+            cache[ak] = img
             return img
         }
         switch e.kind {

@@ -1340,9 +1340,11 @@ final class ThumbnailGrid: NSView {
         FileDrag.photoDrag = photoMode ? Set(idx.map { entries[$0].path }) : nil
         FileDrag.photoDragFolders = photoMode ? (onFolderNames?() ?? [:]) : [:]
         App.log.info("DRAG \(items.count) item(s) from the contact sheet" + (photoMode ? " (XMP sidecars go along)" : ""))
+        let t0 = Date()
         let session = beginDraggingSession(with: items, event: event, source: self)
         if big { FileDrag.addRest(session.draggingPasteboard, idx.map { entries[$0].path }) }
         else { FileDrag.addFilenames(session.draggingPasteboard, idx.map { entries[$0].path }) }
+        App.log.info("DRAG-T \(idx.count) item(s) on the pasteboard in \(Int(Date().timeIntervalSince(t0) * 1000)) ms")
     }
 
     // MARK: Dropping files in

@@ -214,6 +214,7 @@ extension BrowserPane {
 
     func refreshGrid() {
         guard viewMode != "list" else { return }
+        if photoBar.folder != currentPath { photoBar.applyFolderSort(currentPath) }   // alpha.102: per-folder order
         let all = list.shownRootEntries   // PhotoLab: the filter (Cmd-F) applies to the thumbnails too
         // Sidecars pair with pictures in their own folder (search results and Include subfolders mix folders).
         let withSidecar: Set<String>
