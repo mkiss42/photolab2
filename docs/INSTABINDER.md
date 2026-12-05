@@ -327,3 +327,26 @@ custom layouts (release 5). Missing pictures already show red with "Missing: nam
   sends `files.changed`; those are read again and redrawn. Binder > Check Links (Cmd-R) looks at every
   picture's size and date (what PhotoLab cannot see: another Mac's changes outside PhotoLab).
 - Self-test T-IB-16 (label from an IDML made in CI, rebuilt layouts, Relink).
+
+## 17. Release 5 as built (alpha.114): custom layouts
+
+- Library: ~/Library/Application Support/PhotoLab InstaBinder/Layouts, per layout `<id>.idml`, `<id>.jpg`,
+  `<id>.json`, all written by InDesign (engine action "import_layouts", told the exact files; nothing written
+  over). Each page of a dropped .indd / .idml with at least one empty non-text frame becomes a layout: its
+  empty frames are the picture slots (labelled `ib_slot` in reading order), a text frame whose text or name
+  is "caption" takes the global caption (and the custom one when there is no "custom caption" frame),
+  "custom caption" the custom caption (labelled `ib_caption`). Frames holding a picture, lines and other
+  text are the layout's decoration: in its preview (drawn under the page in the grid) and in its IDML.
+  Pages without an empty frame are left out (said so). Deleting: the three files to the Trash through
+  PhotoLab. Export to a Folder...: copied through PhotoLab. Export PhotoLab Data carries the folder
+  (AppFiles.sharedToolFolders; brought in on another Mac only where it has no file of that name).
+- Pages: a layout dragged from the shelf into the binder is an empty page of it - only a US Letter
+  landscape layout ("This template is not the same size as the binder you are making." otherwise; the shelf
+  marks such layouts orange). The page keeps a copy of the layout's slots and caption boxes (IBCustomRef),
+  so it keeps its shape if the layout leaves the library. Pictures are dragged (as pages or out of other
+  pages) onto a slot (lit; a taken slot's picture gets its own page right after). Taking a picture out
+  empties its slot; Break Up empties every slot into pages after it. Pictures fill their slots; the crop
+  tool only moves and scales them.
+- Export: InDesign brings the layout's spread into the binder from the library's IDML, places each picture
+  into its labelled slot (turned, then at the bounds drawn) and fills the caption frames.
+- Self-test T-IB-17.

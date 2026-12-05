@@ -1,5 +1,32 @@
 # Changes
 
+## 1.0.0-alpha.114 — InstaBinder (release 5): custom layouts
+
+- **Custom Layouts** shelf in InstaBinder's tools. Drop a single- or multi-page **.indd / .idml** on it: InDesign
+  imports each page as a layout. In the layout file, **empty frames are picture slots**; a text frame that says
+  (or is named) **caption** gets the captions, one that says **custom caption** gets the custom caption alone.
+  Everything else (logos, lines, other text) stays as the layout's design.
+- **Drag a layout into the binder**: an empty page of it (dashed slots). Drag pictures (pages, or pictures out of
+  other pages) onto its slots; a slot that has a picture gives it its own page right after. Only US Letter
+  landscape layouts go into a binder ("This template is not the same size as the binder you are making.";
+  such layouts have an orange edge on the shelf).
+- Taking a picture out empties its slot; Break Up empties all of them. The crop tool moves and scales pictures
+  in their slots (the slots stay as the layout has them).
+- Right-click layouts on the shelf: **Export to a Folder...** (to share them), **Delete Layout** (to the Trash).
+  Export PhotoLab Data takes the layouts along.
+- Export through InDesign brings each layout page in with its design, the pictures in its slots and the captions
+  in its caption frames.
+
+Test checklist (about 5 minutes; a Mac with InDesign):
+[ ] 1  Make a 1-page US Letter landscape InDesign file: a logo (placed picture), two empty frames, a text frame
+       saying "caption". Drop it on the Custom Layouts shelf: a layout with its preview and 2 dashed slots.
+[ ] 2  Drag it into the binder: an empty page. Drag two single pages onto its slots: they fill them; the caption
+       shows in the caption frame. Drag a third onto a full slot: it replaces it, the old picture gets its own page.
+[ ] 3  Crop Tool on that page: the picture moves inside its slot; the frame does not change.
+[ ] 4  Export Full Binder: the PDF page has the logo, the pictures in their slots and the caption.
+[ ] 5  Right-click the layout > Export to a Folder...: .idml, .jpg, .json there. Delete Layout: gone from the shelf;
+       the page in the binder keeps its shape.
+
 ## 1.0.0-alpha.113 — InstaBinder (release 4): open InDesign binders, Relink, pictures that change
 
 - **Open Binder...** (or drop the file) now also takes **.indd** and **.idml**. A binder InstaBinder exported comes

@@ -54,11 +54,32 @@ enum IBRender {
     }
 
     /// Draws `page` in page points (0,0 at the top left; the current context must be flipped).
-    static func draw(_ page: IBPage, settings s: IBSettings, caption: NSAttributedString, turns: [String: Int], large: Bool = false) {
+    static func draw(_ page: IBPage, settings s: IBSettings, caption: NSAttributedString, turns: [String: Int], large: Bool = false,
+                     customCaption: NSAttributedString? = nil, onScreen: Bool = true) {
         let spec = s.spec
         let pics = IBPictures.shared
         NSColor.white.setFill()
         NSRect(x: 0, y: 0, width: spec.pageWidth, height: spec.pageHeight).fill()
+        if let ref = page.customRef {
+            // the layout's own page (decorations), as InDesign drew it when it was imported
+            if let pv = usable(IBLayoutLibrary.shared.preview(ref.id)) {
+                pv.draw(in: NSRect(x: 0, y: 0, width: ref.width, height: ref.height), from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+            }
+            if onScreen {
+                for (k, r) in ref.slots.enumerated() where k < page.cslots.count && page.cslots[k].isEmpty {
+                    NSColor(white: 0.93, alpha: 1).setFill()
+                    r.fill()
+                    let b = NSBezierPath(rect: r.insetBy(dx: 1, dy: 1))
+                    b.lineWidth = 2
+                    b.setLineDash([8, 6], count: 2, phase: 0)
+                    NSColor(white: 0.6, alpha: 1).setStroke()
+                    b.stroke()
+                }
+            }
+            if let cc = customCaption, cc.length > 0, let r = ref.customCaption {
+                cc.draw(with: r.insetBy(dx: 2, dy: 2), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+            }
+        }
         let geo = IBGeometry.page(page, settings: s, aspect: { pics.aspect($0) }, turns: { turns[$0] ?? 0 })
         for (i, slot) in geo.slots.enumerated() where i < page.images.count {
             let path = page.images[i]
@@ -76,7 +97,7 @@ enum IBRender {
             }
             NSGraphicsContext.restoreGraphicsState()
         }
-        guard caption.length > 0 else { return }
+        guard caption.length > 0, geo.caption.width > 0 else { return }
         let box = geo.caption
         if geo.captionRotated {
             NSGraphicsContext.saveGraphicsState()

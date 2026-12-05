@@ -5,7 +5,7 @@ import AppKit
 import CoreServices
 
 enum App {
-    static let version = "1.0.0-alpha.113"   // must match VERSION (the build checks: E-BUILD-14)
+    static let version = "1.0.0-alpha.114"   // must match VERSION (the build checks: E-BUILD-14)
     static var files: AppFiles!
     static var log: Log!
     static var ops: FileOperations!
@@ -43,6 +43,8 @@ enum App {
             Paths.join(NSHomeDirectory(), "Library/Application Support/PhotoLab Deliver"): ["settings.json"],
             // alpha.110: InstaBinder's settings and its presets (carried by Export PhotoLab Data)
             Paths.join(NSHomeDirectory(), "Library/Application Support/PhotoLab InstaBinder"): ["settings.json", "presets.json"]]
+        // alpha.114: InstaBinder's custom layouts (each an IDML and a preview InDesign wrote)
+        files.sharedToolFolders = [Paths.join(NSHomeDirectory(), "Library/Application Support/PhotoLab InstaBinder/Layouts")]
         log = Log(files: files)
         Log.shared = log
         let platform = DarwinPlatform()

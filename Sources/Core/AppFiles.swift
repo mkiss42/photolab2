@@ -121,6 +121,9 @@ final class AppFiles {
     /// the app. Only those files, directly in their folder, can be written - never anything else there,
     /// never user files.
     var sharedTools: [String: Set<String>] = [:]
+    /// alpha.114: folders a plugin keeps files of its own in (InstaBinder's custom layouts: made by InDesign,
+    /// removed to the Trash through PhotoLab). Export / Import PhotoLab Data carry their files (not subfolders).
+    var sharedToolFolders: [String] = []
 
     /// The real path of a shared file PhotoLab may write, or nil. Makes its folder if missing.
     private func sharedToolTarget(_ path: String) -> String? {

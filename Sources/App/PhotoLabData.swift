@@ -130,6 +130,17 @@ final class PhotoLabData: NSObject {
                         index.append(["dir": String(dir.dropFirst(home.count + 1)), "name": name, "stored": stored])
                     }
                 }
+                // alpha.114: plugin folders (InstaBinder's custom layouts): their files as they are
+                for dir in files.sharedToolFolders where dir.hasPrefix(home + "/") {
+                    for name in files.list(dir).sorted() where !name.hasPrefix(".") {
+                        let src = Paths.join(dir, name)
+                        var e: Int32 = 0
+                        guard let i = Sys.lstatInfo(src, &e), i.isRegular else { continue }
+                        let stored = "\(index.count)-" + name
+                        _ = try App.ops.copyVerified(src, to: Paths.join(dd, stored))
+                        index.append(["dir": String(dir.dropFirst(home.count + 1)), "name": name, "stored": stored, "file": "1"])
+                    }
+                }
                 let id = try JSONSerialization.data(withJSONObject: index)
                 guard files.writeData(id, to: Paths.join(dd, "index.json")) else { throw FileOpError.refused("plugin data") }
                 parts.append("\(n) plugin\(n == 1 ? "" : "s") and \(index.count) plugin settings file\(index.count == 1 ? "" : "s")")
@@ -368,6 +379,18 @@ final class PhotoLabData: NSObject {
                 guard let rel = e["dir"], let name = e["name"], let stored = e["stored"], !rel.contains(".."), !stored.contains("/") else { continue }
                 let src = Paths.join(ddir, stored)
                 let here = Paths.join(Paths.join(NSHomeDirectory(), rel), name)
+                if e["file"] == "1" {
+                    // alpha.114: a plugin folder's file: brought in only when this Mac does not have it (never replaced)
+                    let folder = Paths.join(NSHomeDirectory(), rel)
+                    guard files.sharedToolFolders.contains(folder), !name.contains("/"), !name.hasPrefix("."), !Sys.exists(here) else { continue }
+                    items.append(Item(kind: "Plugin files", name: Paths.lastComponent(rel) + " / " + name, status: .new, here: "-", imported: mb(size(src))) { ch in
+                        guard ch == .take else { return nil }
+                        try App.ops.ensureFolders(folder)
+                        _ = try App.ops.copyVerified(src, to: here)
+                        return "plugin file"
+                    })
+                    continue
+                }
                 let exists = Sys.exists(here)
                 if exists && same(src, here) { continue }
                 guard let text = try? String(contentsOfFile: src, encoding: .utf8) else { continue }

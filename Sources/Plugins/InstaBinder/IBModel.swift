@@ -142,6 +142,42 @@ enum IBCrop: Equatable {
     }
 }
 
+/// A custom layout as a page uses it (release 5): a copy of the layout's slots and caption boxes (page
+/// points), so the page keeps its shape even if the layout leaves this Mac's library; the layout's own
+/// IDML (decorations, its frames) is in the library under `id`.
+struct IBCustomRef: Equatable {
+    var id: String
+    var name: String
+    var width: CGFloat
+    var height: CGFloat
+    var slots: [CGRect]
+    var caption: CGRect?            // the global caption (and the custom one, when there is no custom box)
+    var customCaption: CGRect?
+
+    var json: [String: Any] {
+        var j: [String: Any] = ["id": id, "name": name, "width": Double(width), "height": Double(height), "slots": slots.map { ibRectJSON($0) }]
+        if let c = caption { j["caption"] = ibRectJSON(c) }
+        if let c = customCaption { j["customCaption"] = ibRectJSON(c) }
+        return j
+    }
+
+    init(id: String, name: String, width: CGFloat, height: CGFloat, slots: [CGRect], caption: CGRect?, customCaption: CGRect?) {
+        self.id = id; self.name = name; self.width = width; self.height = height; self.slots = slots
+        self.caption = caption; self.customCaption = customCaption
+    }
+
+    init?(json j: [String: Any]) {
+        guard let i = j["id"] as? String, !i.isEmpty, let w = ibNumber(j["width"]), let h = ibNumber(j["height"]) else { return nil }
+        let sl = (j["slots"] as? [Any] ?? []).compactMap { ibRect($0) }
+        guard !sl.isEmpty else { return nil }
+        id = i; name = j["name"] as? String ?? i; width = w; height = h; slots = sl
+        caption = ibRect(j["caption"]); customCaption = ibRect(j["customCaption"])
+    }
+
+    /// The binder's page size (US Letter landscape) within a point.
+    var fitsBinder: Bool { return abs(width - 792) < 1 && abs(height - 612) < 1 }
+}
+
 /// One page: its pictures (paths, in cell order), how they are arranged, its captions.
 struct IBPage: Equatable {
     var id = ibNewID()
@@ -156,6 +192,30 @@ struct IBPage: Equatable {
     var customStyle = IBStyle.regular
     /// Crops by picture (the crop tool). Changing the page's pictures or layout drops them.
     var crops: [String: IBCrop] = [:]
+    /// A custom layout page (release 5): the layout, and the picture in each of its slots ("" = empty).
+    /// `images` is then the filled slots in slot order.
+    var customRef: IBCustomRef?
+    var cslots: [String] = []
+
+    var isCustom: Bool { return customRef != nil }
+
+    /// A custom layout page with its slots empty.
+    init(custom ref: IBCustomRef) {
+        customRef = ref
+        cslots = Array(repeating: "", count: ref.slots.count)
+        images = []
+    }
+
+    /// The slot a picture of a custom page is in.
+    func slot(of path: String) -> Int? { return cslots.firstIndex(of: path) }
+
+    mutating func syncImages() {
+        if isCustom {
+            images = cslots.filter { !$0.isEmpty }
+            let keep = Set(images)
+            for k in Array(crops.keys) where !keep.contains(k) { crops.removeValue(forKey: k) }
+        }
+    }
 
     init(image: String) { images = [image] }
     init() {}
@@ -169,11 +229,18 @@ struct IBPage: Equatable {
     var json: [String: Any] {
         return ["id": id, "layout": layout.rawValue, "images": images, "fit": fit, "override": overrideGlobal, "global": global,
                 "custom": custom, "customNewLine": customNewLine, "customAlign": customAlign.rawValue, "customStyle": customStyle.rawValue,
-                "crops": crops.mapValues { $0.json }]
+                "crops": crops.mapValues { $0.json }, "customLayout": customRef.map { $0.json as Any } ?? NSNull(), "cslots": cslots]
     }
 
     init?(json j: [String: Any]) {
-        guard let imgs = j["images"] as? [String], !imgs.isEmpty, imgs.count <= 4 else { return nil }
+        if let cj = j["customLayout"] as? [String: Any], let ref = IBCustomRef(json: cj) {
+            customRef = ref
+            var sl = (j["cslots"] as? [String] ?? []).prefix(ref.slots.count).map { $0 }
+            while sl.count < ref.slots.count { sl.append("") }
+            cslots = sl
+        }
+        let imgs = j["images"] as? [String] ?? []
+        guard customRef != nil || (!imgs.isEmpty && imgs.count <= 4) else { return nil }
         if let i = j["id"] as? String, !i.isEmpty { id = i }
         images = imgs
         let l = (j["layout"] as? String).flatMap(IBLayout.init(rawValue:)) ?? IBLayout.defaultFor(count: imgs.count)
@@ -186,10 +253,12 @@ struct IBPage: Equatable {
         customNewLine = ibBool(j["customNewLine"], true)
         customAlign = (j["customAlign"] as? String).flatMap(IBAlign.init(rawValue:)) ?? .center
         customStyle = (j["customStyle"] as? String).flatMap(IBStyle.init(rawValue:)) ?? .regular
+        if customRef != nil { layout = .one; syncImages() }
+        let custom = customRef != nil
         for (k, v) in j["crops"] as? [String: Any] ?? [:] {
-            guard imgs.contains(k), let d = v as? [String: Any], let c = IBCrop(json: d) else { continue }
-            if case .single = c, imgs.count != 1 { continue }
-            if case .multi = c, imgs.count == 1 { continue }
+            guard images.contains(k), let d = v as? [String: Any], let c = IBCrop(json: d) else { continue }
+            if case .single = c, custom || images.count != 1 { continue }
+            if case .multi = c, !custom && images.count == 1 { continue }
             crops[k] = c
         }
     }
@@ -258,15 +327,26 @@ struct IBState: Equatable {
 
     /// One picture taken out of a multi-picture page (which lays itself out again); its new page.
     mutating func takeOut(page id: String, index: Int) -> IBPage? {
-        guard let p = page(id), p.images.count >= 2, index >= 0, index < p.images.count else { return nil }
+        guard let p = page(id), p.images.count >= (p.isCustom ? 1 : 2), index >= 0, index < p.images.count else { return nil }
         let img = p.images[index]
+        removeImage(page: id, index: index)
+        return IBPage(image: img)
+    }
+
+    /// A picture leaves a page: a custom page's slot is emptied; any other page lays itself out again.
+    mutating func removeImage(page id: String, index: Int) {
         update(id) { q in
+            guard index >= 0, index < q.images.count else { return }
+            if q.isCustom {
+                if let k = q.slot(of: q.images[index]) { q.cslots[k] = "" }
+                q.syncImages()
+                return
+            }
             let r = IBDrop.removing(q.layout, q.images, at: index)
             q.layout = r.layout
             q.images = r.items
             q.crops = [:]
         }
-        return IBPage(image: img)
     }
 
     /// A picture of a multi-picture page moved out to its own page at `index` of `l`.
@@ -280,6 +360,16 @@ struct IBState: Equatable {
         guard let w = find(id) else { return }
         var a = list(w.list)
         let p = a[w.index]
+        if p.isCustom {
+            guard !p.images.isEmpty else { return }
+            var emptied = p
+            emptied.cslots = emptied.cslots.map { _ in "" }
+            emptied.syncImages()
+            a[w.index] = emptied
+            a.insert(contentsOf: p.images.map { IBPage(image: $0) }, at: w.index + 1)
+            set(w.list, a)
+            return
+        }
         guard p.images.count > 1 else { return }
         var singles: [IBPage] = []
         for (i, img) in p.images.enumerated() {
@@ -297,6 +387,7 @@ struct IBState: Equatable {
         if map.isEmpty { return }
         func fix(_ p: inout IBPage) {
             p.images = p.images.map { map[$0] ?? $0 }
+            p.cslots = p.cslots.map { map[$0] ?? $0 }
             var c: [String: IBCrop] = [:]
             for (k, v) in p.crops { c[map[k] ?? k] = v }
             p.crops = c
@@ -311,7 +402,8 @@ struct IBState: Equatable {
     /// Can `payload` be dropped on a zone of page `target`? (One picture: a one-picture page, or a picture
     /// of a multi-picture page; never onto itself.)
     func canDropOnPage(_ payload: IBPayload, target: String) -> Bool {
-        guard let t = page(target), t.images.count >= 1, t.images.count <= 4 else { return false }
+        guard let t = page(target) else { return false }
+        if !t.isCustom && !(t.images.count >= 1 && t.images.count <= 4) { return false }
         switch payload {
         case .pages(let ids):
             guard ids.count == 1, ids[0] != target, let p = page(ids[0]) else { return false }
@@ -339,16 +431,26 @@ struct IBState: Equatable {
         case .image(page: let pid, index: let idx):
             guard let p = page(pid), idx >= 0, idx < p.images.count else { return nil }
             incoming = p.images[idx]
-            update(pid) { q in
-                let r = IBDrop.removing(q.layout, q.images, at: idx)
-                q.layout = r.layout
-                q.images = r.items
-                q.crops = [:]
-            }
+            removeImage(page: pid, index: idx)
         }
         guard let w = find(target) else { return nil }
         var a = list(w.list)
         var t = a[w.index]
+        if t.isCustom {
+            // a custom layout's slot: the picture goes in (filling it); a picture that was there gets its own page
+            guard case .slot(let k) = zone, k >= 0, k < t.cslots.count else { return nil }
+            let old = t.cslots[k]
+            t.cslots[k] = incoming
+            t.crops.removeValue(forKey: old)
+            t.syncImages()
+            if t.custom.isEmpty, let c = carried, !c.custom.isEmpty {
+                t.custom = c.custom; t.customNewLine = c.customNewLine; t.customAlign = c.customAlign; t.customStyle = c.customStyle
+            }
+            a[w.index] = t
+            if !old.isEmpty { a.insert(IBPage(image: old), at: w.index + 1) }
+            set(w.list, a)
+            return t.images.firstIndex(of: incoming)
+        }
         let r = IBDrop.apply(t.layout, t.images, zone, incoming)
         t.layout = r.layout
         t.images = r.items

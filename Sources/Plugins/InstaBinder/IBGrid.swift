@@ -8,6 +8,7 @@ import AppKit
 enum IBGridDrag {
     case inside(IBPayload)
     case files([String])
+    case layout(String)            // a custom layout from the shelf (release 5)
 }
 
 enum IBGridTarget: Equatable {
@@ -21,6 +22,7 @@ protocol IBGridHost: AnyObject {
     var turns: [String: Int] { get }
     func pages(_ list: IBList) -> [IBPage]
     func caption(_ page: IBPage) -> NSAttributedString
+    func customCaption(_ page: IBPage) -> NSAttributedString?
     func canDropOnPage(_ payload: IBPayload, target: String) -> Bool
     func gridDrop(_ grid: IBGridView, _ drag: IBGridDrag, _ target: IBGridTarget)
     func gridSelectionChanged(_ grid: IBGridView)
@@ -51,7 +53,7 @@ final class IBGridView: NSView, NSDraggingSource {
     init(list: IBList) {
         self.list = list
         super.init(frame: NSRect(x: 0, y: 0, width: 400, height: 400))
-        registerForDraggedTypes([IBGridView.dragType, IBGridView.filenamesType, IBGridView.fileURLType])
+        registerForDraggedTypes([IBGridView.dragType, IBGridView.filenamesType, IBGridView.fileURLType, IBLayoutShelf.dragType])
         autoresizingMask = [.width]
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
@@ -148,7 +150,7 @@ final class IBGridView: NSView, NSDraggingSource {
             t.translateX(by: r.minX, yBy: r.minY)
             t.scale(by: r.width / 792)
             t.concat()
-            IBRender.draw(page, settings: s, caption: host.caption(page), turns: host.turns)
+            IBRender.draw(page, settings: s, caption: host.caption(page), turns: host.turns, customCaption: host.customCaption(page))
             NSGraphicsContext.restoreGraphicsState()
             if page.images.contains(where: { IBPictures.shared.isMissing($0) }) {
                 NSColor(srgbRed: 0.9, green: 0.1, blue: 0.1, alpha: 1).setStroke()
@@ -169,6 +171,21 @@ final class IBGridView: NSView, NSDraggingSource {
 
     private func drawZone(_ zone: IBZone, on page: IBPage, in r: NSRect, accent: NSColor) {
         guard let host = host else { return }
+        if let ref = page.customRef, case .slot(let k) = zone, k < ref.slots.count {
+            let lit = fromPage(ref.slots[k], r)
+            accent.withAlphaComponent(0.35).setFill()
+            lit.fill()
+            accent.setStroke()
+            let b = NSBezierPath(rect: lit.insetBy(dx: 1, dy: 1))
+            b.lineWidth = 2
+            b.stroke()
+            if k < page.cslots.count && !page.cslots[k].isEmpty {
+                let a: [NSAttributedString.Key: Any] = [.font: NSFont.boldSystemFont(ofSize: max(10, r.width / 30)), .foregroundColor: NSColor.white,
+                                                        .backgroundColor: accent.withAlphaComponent(0.85)]
+                (" replaces this one " as NSString).draw(at: NSPoint(x: lit.minX + 4, y: lit.minY + 4), withAttributes: a)
+            }
+            return
+        }
         let incoming = "\u{1}incoming"
         let res = IBDrop.apply(page.layout, page.images, zone, incoming)
         guard res.newIndex >= 0 else { return }
@@ -349,12 +366,13 @@ final class IBGridView: NSView, NSDraggingSource {
             let item = NSDraggingItem(pasteboardWriter: pb)
             let s = host.settings
             let cap = host.caption(page)
+            let cc = host.customCaption(page)
             let tu = host.turns
             let img = NSImage(size: rect.size, flipped: true) { r in
                 let t = NSAffineTransform()
                 t.scale(by: r.width / 792)
                 t.concat()
-                IBRender.draw(page, settings: s, caption: cap, turns: tu)
+                IBRender.draw(page, settings: s, caption: cap, turns: tu, customCaption: cc)
                 return true
             }
             item.setDraggingFrame(rect, contents: img)
@@ -374,6 +392,7 @@ final class IBGridView: NSView, NSDraggingSource {
 
     private func drag(from info: NSDraggingInfo) -> IBGridDrag? {
         let pb = info.draggingPasteboard
+        if let id = pb.string(forType: IBLayoutShelf.dragType), !id.isEmpty { return list == .main ? .layout(id) : nil }
         if let s = pb.string(forType: IBGridView.dragType), let d = s.data(using: .utf8),
             let j = (try? JSONSerialization.jsonObject(with: d, options: [])) as? [String: Any] {
             guard (j["binder"] as? String) == host?.binderID else { return nil }   // another binder's pages: not here
@@ -397,6 +416,13 @@ final class IBGridView: NSView, NSDraggingSource {
         autoscrollNear(p)
         if case .inside(let pl) = d, let i = index(at: p) {
             let page = pages[i]
+            if let ref = page.customRef, host.canDropOnPage(pl, target: page.id) {
+                // the slot under the pointer, else the nearest one
+                let q = toPage(p, cellRect(i))
+                let k = ref.slots.firstIndex(where: { $0.contains(q) })
+                    ?? ref.slots.indices.min(by: { hypot(ref.slots[$0].midX - q.x, ref.slots[$0].midY - q.y) < hypot(ref.slots[$1].midX - q.x, ref.slots[$1].midY - q.y) }) ?? 0
+                return .zone(page: page.id, zone: .slot(k))
+            }
             if host.canDropOnPage(pl, target: page.id) {
                 let alt = NSEvent.modifierFlags.contains(.option)
                 return .zone(page: page.id, zone: IBDrop.zone(page.layout, at: toPage(p, cellRect(i)).applying(CGAffineTransform(scaleX: 1 / 792, y: 1 / 612)), alt: alt))
@@ -422,6 +448,7 @@ final class IBGridView: NSView, NSDraggingSource {
         target = computeTarget(sender)
         guard target != nil, let d = targetDrag else { return [] }
         if case .files = d { return .copy }
+        if case .layout = d { return .copy }
         return .move
     }
 

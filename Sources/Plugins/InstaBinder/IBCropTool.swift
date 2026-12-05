@@ -36,7 +36,9 @@ final class IBCropTool: NSObject, NSWindowDelegate, NSTextFieldDelegate {
 
     var isOpen: Bool { return window?.isVisible ?? false }
     var page: IBPage { return pages[current] }
-    var isSingle: Bool { return page.images.count == 1 }
+    var isSingle: Bool { return !page.isCustom && page.images.count == 1 }
+    /// A custom layout's frames are the layout's: its pictures are only moved and scaled.
+    var framesFixed: Bool { return page.isCustom }
 
     func open(pages ps: [IBPage], turns t: [String: Int], settings s: IBSettings, commit: @escaping ([IBPage], [String: Int]) -> Void) {
         guard !ps.isEmpty else { return }
@@ -181,10 +183,13 @@ final class IBCropTool: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         for u in unitLabels.dropFirst() { u.stringValue = single ? "%" : "in" }
         fitButton.isHidden = single
         fillButton.isHidden = single
+        for (i, f) in fields.enumerated() where i > 0 { f.isEnabled = !framesFixed; steppers[i].isEnabled = !framesFixed }
         hint.stringValue = single
             ? "Drag the box's edges or corners to size it, its middle to move it. Picture size scales the picture behind the box. Arrows: fine, Shift: coarse."
-            : "Click a picture to work on it. Drag a frame's edges (the neighbour follows, keeping the gap) or the picture inside it. Arrows: fine, Shift: coarse."
-        window?.title = "Crop \u{2014} page \(current + 1) of \(pages.count)" + (page.images.count > 1 ? " (\(page.images.count) pictures)" : " (" + IBNames.base(page.images[0]) + ")")
+            : (framesFixed ? "A custom layout: its frames stay as the layout has them. Click a picture, drag it inside its frame; Picture size scales it. Arrows: fine, Shift: coarse."
+                           : "Click a picture to work on it. Drag a frame's edges (the neighbour follows, keeping the gap) or the picture inside it. Arrows: fine, Shift: coarse.")
+        let what = page.images.count > 1 ? " (\(page.images.count) pictures)" : (page.images.first.map { " (" + IBNames.base($0) + ")" } ?? " (no pictures yet)")
+        window?.title = "Crop \u{2014} page \(current + 1) of \(pages.count)" + what
         refreshFields()
         canvas.needsDisplay = true
         strip.needsDisplay = true
@@ -263,6 +268,7 @@ final class IBCropTool: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     }
 
     func apply(_ tag: Int, _ v: Double) {
+        if framesFixed && tag > 0 { return }
         if isSingle {
             var (b, k) = singleCrop
             switch tag {
@@ -324,6 +330,7 @@ final class IBCropTool: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     // MARK: Buttons
 
     private func rotate(_ dir: Int) {
+        if page.images.isEmpty { return }
         let path = isSingle ? page.images[0] : (active < page.images.count ? page.images[active] : page.images[0])
         let frame = isSingle ? nil : (active < geo.slots.count ? geo.slots[active].frame : nil)
         turns[path] = ((turn(path) + dir) % 4 + 4) % 4
@@ -513,7 +520,7 @@ final class IBCropCanvas: NSView {
             return
         }
         let g = t.geo
-        if t.active < g.slots.count, let e = edges(toCanvas(g.slots[t.active].frame), p) {
+        if !t.framesFixed, t.active < g.slots.count, let e = edges(toCanvas(g.slots[t.active].frame), p) {
             grab = .edges(left: e.0, right: e.1, top: e.2, bottom: e.3)
         } else if let i = g.slots.firstIndex(where: { toCanvas($0.frame).contains(p) }) {
             if i != t.active { t.active = i; t.refreshFields() }

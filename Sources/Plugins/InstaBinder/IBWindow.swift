@@ -34,7 +34,7 @@ final class IBDoc {
     /// The folder the working file goes to before an export location is set: the first page's picture's.
     var homeFolder: String? {
         if !exportFolder.isEmpty { return exportFolder }
-        guard let img = (state.pages.first ?? state.outs.first)?.images.first else { return nil }
+        guard let img = (state.pages + state.outs).lazy.flatMap({ $0.images }).first else { return nil }
         return IBNames.folder(img)
     }
 
@@ -102,6 +102,7 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
     private var indesignCopies: [IBInDesign.Copy] = []
     private var exporting = false
     private let stopFlag = PluginAtomicInt()
+    private let shelf = IBLayoutShelf(frame: NSRect(x: 0, y: 0, width: 340, height: 150))
 
     private var renderCache: [String: String] = [:]
     private var renderPending: [String: (path: String, text: String, seq: Int)] = [:]
@@ -127,6 +128,7 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
 
     private func build() {
         IBStore.shared.load()
+        IBLayoutLibrary.shared.reload()
         docs = [IBDoc(settings: IBStore.shared.defaults)]
         let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1360, height: 880), styleMask: [.titled, .closable, .miniaturizable, .resizable],
                          backing: .buffered, defer: false)
@@ -389,6 +391,17 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
 
         pageLabel.font = NSFont.systemFont(ofSize: 11)
         pageLabel.textColor = .secondaryLabelColor
+        let shelfScroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 340, height: 150))
+        shelfScroll.hasVerticalScroller = true
+        shelfScroll.autohidesScrollers = true
+        shelfScroll.borderType = .bezelBorder
+        shelfScroll.documentView = shelf
+        shelf.frame = NSRect(x: 0, y: 0, width: shelfScroll.contentSize.width, height: 150)
+        shelfScroll.translatesAutoresizingMaskIntoConstraints = false
+        shelfScroll.heightAnchor.constraint(equalToConstant: 150).isActive = true
+        shelf.onImport = { [weak self] paths in self?.importLayouts(paths) }
+        shelf.onDelete = { [weak self] ids in self?.deleteLayouts(ids) }
+        shelf.onExport = { [weak self] ids in self?.exportLayouts(ids) }
         let sep1 = NSBox(), sep2 = NSBox(), sep3 = NSBox(), sep4 = NSBox()
         for s in [sep1, sep2, sep3, sep4] { s.boxType = .separator }
         setUpExportControls()
@@ -414,6 +427,8 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
             row([label("Single pictures"), singleFitPopup, label("Several"), multiFitPopup], spacing: 6),
             sep3,
             row([presets, label("Settings of this binder: save, recall, use for new binders")]),
+            label("Custom Layouts (drag one into the binder)", bold: true),
+            shelfScroll,
             row([button("Crop Tool\u{2026}", #selector(openCrop(_:))), label("the selected pages (also: right-click > Crop)")]),
             sep4,
             row([label("Export", bold: true), indesignPopup]),
@@ -440,7 +455,7 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
             stack.topAnchor.constraint(equalTo: docView.topAnchor),
             stack.bottomAnchor.constraint(equalTo: docView.bottomAnchor),
         ])
-        for v in [gsv, osv, csv, sep1, sep2, sep3, sep4, folderLabel] as [NSView] {
+        for v in [gsv, osv, csv, sep1, sep2, sep3, sep4, folderLabel, shelfScroll] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             v.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -24).isActive = true
         }
@@ -976,7 +991,18 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
         global = rendered(global, page: page, seq: n)
         var p = page
         if IBCaptions.hasToken(p.custom) { p.custom = rendered(IBCaptions.own(p.custom, page: page, number: n, total: total), page: page, seq: n) }
+        if page.customRef?.customCaption != nil { p.custom = "" }      // a layout with its own custom caption box
         return IBRender.caption(global: global, page: p, settings: d.settings)
+    }
+
+    /// A custom layout's own custom caption box gets the custom caption alone.
+    func customCaption(_ page: IBPage) -> NSAttributedString? {
+        guard page.customRef?.customCaption != nil, !page.custom.isEmpty else { return nil }
+        let d = doc
+        let n = pageNumber(page), total = d.state.pages.count
+        var p = page
+        p.custom = IBCaptions.hasToken(p.custom) ? rendered(IBCaptions.own(p.custom, page: page, number: n, total: total), page: page, seq: n) : p.custom
+        return IBRender.caption(global: "", page: p, settings: d.settings)
     }
 
     /// PhotoLab's variables ({headline}, {datesort}...) worked out for the page's first picture; shown as typed
@@ -1038,6 +1064,10 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
                 }
                 if let n = newID { grid.select([n]) }
             }
+        case (.layout(let id), .insert(let at)):
+            insertLayout(id, into: grid, at: at)
+        case (.layout(let id), .zone):
+            insertLayout(id, into: grid, at: grid.pages.count)
         case (.inside(let pl), .zone(page: let page, zone: let zone)):
             change("Combine Pages") { d in d.state.drop(pl, onto: page, zone: zone) }
             grid.select([page])
@@ -1752,6 +1782,104 @@ extension IBWindowController {
                         a.runModal()
                     }
                 }
+            }
+        }
+    }
+}
+
+// MARK: - Custom layouts (release 5)
+
+extension IBWindowController {
+    /// A layout from the shelf becomes an empty page of that layout (only one of the binder's page size).
+    fileprivate func insertLayout(_ id: String, into grid: IBGridView, at index: Int) {
+        guard let ref = IBLayoutLibrary.shared.layout(id) else { return }
+        if !ref.fitsBinder {
+            let a = PluginAlert()
+            a.messageText = "This template is not the same size as the binder you are making."
+            a.informativeText = "\u{201C}\(ref.name)\u{201D} is \(Int(ref.width.rounded())) x \(Int(ref.height.rounded())) pt; the binder's pages are 792 x 612 pt (US Letter landscape). Nothing was added."
+            a.alertStyle = .warning
+            a.runModal()
+            return
+        }
+        let page = IBPage(custom: ref)
+        change("Add Layout Page") { d in d.state.insert([page], into: grid.list, at: index) }
+        grid.select([page.id], scrollTo: page.id)
+        statusLabel.stringValue = "Drag pictures (pages) onto the slots of \u{201C}\(ref.name)\u{201D}."
+    }
+
+    /// .indd / .idml dropped on the shelf: InDesign makes a layout of each page that has an empty frame.
+    fileprivate func importLayouts(_ paths: [String]) {
+        guard needInDesign() else { return }
+        let eng = engine()
+        let folder = IBExport.layoutsFolder
+        statusLabel.stringValue = "InDesign is importing \(paths.count == 1 ? "the layout" : "\(paths.count) layout files")\u{2026}"
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            var made = 0, skipped = 0, wrongSize = 0
+            var problems: [String] = []
+            let mk = PluginKit.shared.callAndWait("host.files.makeFolders", ["paths": [folder]], timeout: 30)
+            if let m = mk.message { problems.append("The layouts folder could not be made: \(m)") }
+            if problems.isEmpty {
+                for p in paths {
+                    let r = eng.run(["action": "import_layouts", "path": p, "folder": folder, "prefix": ibNewID()], timeout: 900)
+                    if let res = r.result, (res["ok"] as? Bool) == true {
+                        let ls = res["layouts"] as? [[String: Any]] ?? []
+                        made += ls.count
+                        skipped += (res["skipped"] as? NSNumber)?.intValue ?? 0
+                        wrongSize += ls.compactMap { IBCustomRef(json: $0) }.filter { !$0.fitsBinder }.count
+                    } else {
+                        problems.append(IBNames.base(p) + ": " + (r.error ?? (r.result?["error"] as? String ?? "no answer")))
+                    }
+                }
+            }
+            DispatchQueue.main.async {
+                guard let s = self else { return }
+                IBLayoutLibrary.shared.reload()
+                s.shelf.reload()
+                s.statusLabel.stringValue = "Imported \(made) layout\(made == 1 ? "" : "s")."
+                var notes = problems
+                if skipped > 0 { notes.append("\(skipped) page\(skipped == 1 ? " has" : "s have") no empty frame (no picture slot) and \(skipped == 1 ? "was" : "were") left out.") }
+                if wrongSize > 0 { notes.append("\(wrongSize) layout\(wrongSize == 1 ? " is" : "s are") not US Letter landscape (orange edge): \(wrongSize == 1 ? "it" : "they") can't go into a binder.") }
+                if !notes.isEmpty {
+                    let a = PluginAlert()
+                    a.messageText = made > 0 ? "Layouts imported, with notes" : "No layout was imported"
+                    a.informativeText = notes.joined(separator: "\n\n")
+                    a.alertStyle = problems.isEmpty ? .informational : .warning
+                    a.runModal()
+                }
+            }
+        }
+    }
+
+    fileprivate func deleteLayouts(_ ids: [String]) {
+        let names = ids.compactMap { IBLayoutLibrary.shared.layout($0)?.name }
+        let a = PluginAlert()
+        a.messageText = ids.count == 1 ? "Delete the layout \u{201C}\(names.first ?? "")\u{201D}?" : "Delete \(ids.count) layouts?"
+        a.informativeText = "They go to the Trash. Pages already made with them keep their shape, but can't be exported on this Mac until the layout is imported again."
+        a.addButton(withTitle: "Delete")
+        a.addButton(withTitle: "Cancel")
+        guard a.runModal().rawValue == 1000 else { return }
+        let files = ids.flatMap { IBLayoutLibrary.shared.files($0) }
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let r = PluginKit.shared.callAndWait("host.files.trash", ["paths": files], timeout: 60)
+            DispatchQueue.main.async {
+                IBLayoutLibrary.shared.reload()
+                self?.shelf.reload()
+                if let m = r.message { self?.statusLabel.stringValue = "Not deleted: " + m }
+            }
+        }
+    }
+
+    fileprivate func exportLayouts(_ ids: [String]) {
+        let chosen = PluginKit.shared.choose(["title": "Export Layouts", "prompt": "Export Here", "message": "Where the layouts go (each is an .idml with its preview and description; drop the .idml on another Mac's shelf, or copy all three into its Layouts folder)",
+                                              "folders": true, "files": false])
+        guard let f = chosen.first else { return }
+        let files = ids.flatMap { IBLayoutLibrary.shared.files($0) }
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let r = PluginKit.shared.callAndWait("host.files.copy", ["sources": files, "into": f, "conflict": "keepBoth"], timeout: 600)
+            DispatchQueue.main.async {
+                let n = (r.result?["done"] as? [Any])?.count ?? 0
+                self?.statusLabel.stringValue = r.message.map { "Not exported: " + $0 } ?? "Exported \(ids.count) layout\(ids.count == 1 ? "" : "s") (\(n) files)."
+                if r.message == nil { PluginKit.shared.foldersChanged([f]) }
             }
         }
     }

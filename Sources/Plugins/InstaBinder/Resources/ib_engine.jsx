@@ -116,6 +116,15 @@ function placeCaption(doc, page, layer, cap) {
     plainFrame(doc, tf, true);
     tf.textFramePreferences.insetSpacing = [2, 2, 2, 2];
     tf.textFramePreferences.firstBaselineOffset = FirstBaseline.LEADING_OFFSET;
+    fillText(doc, tf, cap.paragraphs);
+    if (cap.rotated) rotateCW90(tf);
+    if (tf.overflows) L("A caption is too long for its frame (page " + (page.documentOffset + 1) + ")");
+}
+
+// A text frame's text: paragraphs (alignment) of runs (family, style, size); [] empties it.
+function fillText(doc, tf, paragraphs) {
+    if (!paragraphs || paragraphs.length === 0) { tf.contents = ""; return; }
+    var cap = { paragraphs: paragraphs };
     var text = "";
     for (var i = 0; i < cap.paragraphs.length; i++) {
         if (i > 0) text += "\r";
@@ -140,8 +149,34 @@ function placeCaption(doc, page, layer, cap) {
         }
         try { story.characters.item(paraStart).paragraphs[0].justification = justification(para.align); } catch (e4) {}
     }
-    if (cap.rotated) rotateCW90(tf);
-    if (tf.overflows) L("A caption is too long for its frame (page " + (page.documentOffset + 1) + ")");
+}
+
+// A custom layout page (its spread brought in from the layout's IDML): pictures into the slots labelled
+// "ib_slot" (turned, then the picture's bounds as InstaBinder drew it), captions into the frames labelled
+// "ib_caption" (global / custom). Placeholder text is replaced (or emptied).
+function placeCustom(doc, page, pg) {
+    page.insertLabel("ib_id", pg.id || "");
+    var items = page.allPageItems, slots = {}, gFrame = null, cFrame = null;
+    for (var k = 0; k < items.length; k++) {
+        var it = items[k], lab = "", cl = "";
+        try { lab = it.extractLabel("ib_slot"); } catch (e1) {}
+        try { cl = it.extractLabel("ib_caption"); } catch (e2) {}
+        if (lab !== "") slots[lab] = it;
+        if (cl === "global") gFrame = it; else if (cl === "custom") cFrame = it;
+    }
+    for (var i = 0; i < pg.frames.length; i++) {
+        var fr = pg.frames[i], it2 = slots[String(fr.slot)];
+        if (!it2) { L("A slot of the layout was not found (page " + (page.documentOffset + 1) + ")"); continue; }
+        var f = File(fr.image);
+        if (!f.exists) throw new Error("A picture is missing: " + fr.image);
+        var placed = it2.place(f)[0];
+        var q = ((fr.quarters || 0) % 4 + 4) % 4;
+        for (var r = 0; r < q; r++) rotateCW90(placed);
+        try { placed.geometricBounds = fr.imageBounds; } catch (e3) { try { it2.fit(FitOptions.FILL_PROPORTIONALLY); it2.fit(FitOptions.CENTER_CONTENT); } catch (e4) {} }
+        it2.label = fr.image;
+    }
+    if (gFrame) fillText(doc, gFrame, pg.captionGlobal);
+    if (cFrame) fillText(doc, cFrame, pg.captionCustom);
 }
 
 // One page: frames [{bounds, imageBounds, image, quarters}], caption, id. The picture is turned, fitted into
@@ -188,8 +223,23 @@ function exportBinder(job) {
         var layer = doc.layers.itemByName("Layer 1");
         if (!layer.isValid) layer = doc.layers[0];
         if (layer.locked) layer.locked = false;
-        while (doc.pages.length < job.pages.length) doc.pages.add(LocationOptions.AT_END);
-        for (var i = 0; i < job.pages.length; i++) placePage(doc, doc.pages[i], layer, job.pages[i]);
+        var first = doc.pages[0], usedFirst = false;
+        for (var i = 0; i < job.pages.length; i++) {
+            var pg = job.pages[i];
+            if (pg.custom) {
+                var lf = File(pg.custom.idml);
+                if (!lf.exists) throw new Error("The custom layout \u201C" + pg.custom.name + "\u201D is not in this Mac's InstaBinder library");
+                var lay = app.open(lf, false);
+                try { lay.spreads[0].duplicate(LocationOptions.AFTER, doc.spreads[doc.spreads.length - 1]); } finally { try { lay.close(SaveOptions.NO); } catch (eL) {} }
+                placeCustom(doc, doc.pages[doc.pages.length - 1], pg);
+            } else if (i === 0) {
+                usedFirst = true;
+                placePage(doc, first, layer, pg);
+            } else {
+                placePage(doc, doc.pages.add(LocationOptions.AT_END), layer, pg);
+            }
+        }
+        if (!usedFirst && doc.pages.length > 1) first.remove();
         if (job.binder) doc.insertLabel("instabinder", job.binder);
         app.pdfExportPreferences.pageRange = PageRange.ALL_PAGES;
         try { app.pdfExportPreferences.viewPDF = false; } catch (eV) {}
@@ -248,6 +298,104 @@ function readBinder(job) {
     }
 }
 
+// Imports the pages of a layout file into the custom layout library: for each page with at least one empty
+// (non-text) frame - its slots - InDesign writes <id>.idml (the page alone; slots labelled ib_slot in reading
+// order, caption frames ib_caption global / custom), <id>.jpg (a preview without the caption frames) and
+// <id>.json (slots and caption boxes as [x, y, width, height] points). Nothing is written over.
+function importLayouts(job) {
+    var src = File(job.path);
+    if (!src.exists) throw new Error("The file is not there: " + job.path);
+    var base = String(src.name).replace(/\.(indd|idml)$/i, "");
+    var probe = app.open(src, false), count = 0;
+    try { count = probe.pages.length; } finally { try { probe.close(SaveOptions.NO); } catch (e0) {} }
+    R.layouts = []; R.skipped = 0;
+    var jp = snapshotPrefs(app.jpegExportPreferences);
+    try {
+        for (var p = 0; p < count; p++) {
+            var id = job.prefix + "_" + (p + 1);
+            var outs = [job.folder + "/" + id + ".idml", job.folder + "/" + id + ".jpg", job.folder + "/" + id + ".json"];
+            checkFree(outs);
+            var doc = app.open(src, false);
+            try {
+                doc.viewPreferences.rulerOrigin = RulerOrigin.PAGE_ORIGIN;
+                doc.zeroPoint = [0, 0];
+                for (var j = doc.pages.length - 1; j >= 0; j--) if (j !== p) doc.pages[j].remove();
+                var page = doc.pages[0], pb = page.bounds;
+                var items = page.allPageItems, slots = [], gCap = null, cCap = null, hide = [];
+                for (var k = 0; k < items.length; k++) {
+                    var it = items[k], kind = it.constructor.name;
+                    if (kind === "TextFrame") {
+                        var t = "", nm = "";
+                        try { t = String(it.contents).replace(/^\s+|\s+$/g, "").toLowerCase(); } catch (eT) {}
+                        try { nm = String(it.name || it.label || "").replace(/^\s+|\s+$/g, "").toLowerCase(); } catch (eN) {}
+                        if (t === "custom caption" || nm === "custom caption") { it.insertLabel("ib_caption", "custom"); cCap = it.geometricBounds; hide.push(it); }
+                        else if (t === "caption" || nm === "caption") { it.insertLabel("ib_caption", "global"); gCap = it.geometricBounds; hide.push(it); }
+                    } else if (kind === "Rectangle" || kind === "Polygon" || kind === "Oval") {
+                        var g = 0;
+                        try { g = it.graphics.length; } catch (eG) {}
+                        if (g === 0) slots.push(it);
+                    }
+                }
+                if (slots.length === 0) { R.skipped++; continue; }
+                slots.sort(function (a, b) {
+                    var ab = a.geometricBounds, bb = b.geometricBounds;
+                    if (Math.abs(ab[0] - bb[0]) > 12) return ab[0] - bb[0];
+                    return ab[1] - bb[1];
+                });
+                var rects = [];
+                for (var s = 0; s < slots.length; s++) {
+                    slots[s].insertLabel("ib_slot", String(s));
+                    var gb = slots[s].geometricBounds;
+                    rects.push([gb[1] - pb[1], gb[0] - pb[0], gb[3] - gb[1], gb[2] - gb[0]]);
+                }
+                doc.exportFile(ExportFormat.INDESIGN_MARKUP, File(outs[0]));
+                for (var h = 0; h < hide.length; h++) { try { hide[h].visible = false; } catch (eH) {} }
+                app.jpegExportPreferences.jpegExportRange = ExportRangeOrAllPages.EXPORT_ALL;
+                try { app.jpegExportPreferences.exportResolution = 96; } catch (eR) {}
+                try { app.jpegExportPreferences.jpegQuality = JPEGOptionsQuality.MEDIUM; } catch (eQ) {}
+                doc.exportFile(ExportFormat.JPG, File(outs[1]));
+                var box = function (b) { return b ? [b[1] - pb[1], b[0] - pb[0], b[3] - b[1], b[2] - b[0]] : null; };
+                var info = { id: id, name: count > 1 ? base + " " + (p + 1) : base, width: pb[3] - pb[1], height: pb[2] - pb[0],
+                             slots: rects, caption: box(gCap), customCaption: box(cCap) };
+                if (!info.caption) delete info.caption;
+                if (!info.customCaption) delete info.customCaption;
+                var jf = File(outs[2]);
+                jf.encoding = "UTF-8";
+                if (!jf.open("w")) throw new Error("The layout's description could not be written");
+                jf.write(ser(info));
+                jf.close();
+                R.layouts.push(info);
+            } finally {
+                try { doc.close(SaveOptions.NO); } catch (eC) {}
+            }
+        }
+    } finally {
+        try { restorePrefs(app.jpegExportPreferences, jp); } catch (eP) {}
+    }
+}
+
+function snapshotPrefs(obj) {
+    var snap = {};
+    for (var k in obj) {
+        try {
+            var v = obj[k];
+            if (typeof v === "function") continue;
+            snap[k] = v;
+        } catch (e2) {}
+    }
+    return snap;
+}
+
+function restorePrefs(obj, snap) {
+    if (!obj || !snap) return;
+    for (var pass = 0; pass < 2; pass++) {
+        for (var k in snap) {
+            if (!snap.hasOwnProperty(k)) continue;
+            try { if (obj[k] !== snap[k]) obj[k] = snap[k]; } catch (e) {}
+        }
+    }
+}
+
 function presetInfo(name) {
     var p = app.pdfExportPresets.itemByName(name);
     if (!p.isValid) throw new Error("PDF preset not found in InDesign: " + name);
@@ -283,6 +431,8 @@ try {
         if (!added) throw new Error("InDesign did not report a new preset after import");
         R.preset = added;
         R.presets = after;
+    } else if (job.action === "import_layouts") {
+        importLayouts(job);
     } else if (job.action === "read") {
         readBinder(job);
     } else if (job.action === "export") {

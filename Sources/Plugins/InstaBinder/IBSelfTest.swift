@@ -266,6 +266,41 @@ enum IBSelfTest {
         check("T-IB-16", "opening binders: InstaBinder's label from an IDML without InDesign; others rebuilt (layouts, captions, missing, pages left out); Relink moves crops and turns",
               importOK, "label \(String(describing: labFile?.name)) \(lay) skipped \(got.skipped) missing \(got.missing) relinked \(relinked)")
 
+        // T-IB-17 custom layouts: slots take pictures (a taken slot gives its picture its own page), pictures leave
+        // slots empty, Break Up, the working file, the geometry and the InDesign job
+        let ref = IBCustomRef(id: "lay1", name: "Three", width: 792, height: 612,
+                              slots: [CGRect(x: 36, y: 36, width: 360, height: 240), CGRect(x: 420, y: 36, width: 336, height: 240), CGRect(x: 36, y: 300, width: 720, height: 240)],
+                              caption: CGRect(x: 36, y: 560, width: 720, height: 30), customCaption: nil)
+        var ks = IBState()
+        let cpage = IBPage(custom: ref)
+        ks.insert([cpage, pg("k1"), pg("k2"), pg("k3")], into: .main, at: 0)
+        let canEmpty = ks.canDropOnPage(.pages(["k1"]), target: cpage.id)
+        ks.drop(.pages(["k1"]), onto: cpage.id, zone: .slot(1))
+        ks.drop(.pages(["k2"]), onto: cpage.id, zone: .slot(0))
+        let k1 = ks.page(cpage.id).map { $0.cslots.map { IBNames.base($0) } } ?? []
+        ks.drop(.pages(["k3"]), onto: cpage.id, zone: .slot(1))
+        let k2 = ks.pages.map { $0.isCustom ? "C:" + $0.cslots.map { IBNames.base($0) }.joined(separator: ",") : IBNames.base($0.images[0]) }
+        let geoC = IBGeometry.page(ks.page(cpage.id)!, settings: sset, aspect: { _ in 1.5 }, turns: { _ in 0 })
+        let jobC = IBExport.pageJob(ks.page(cpage.id)!, global: "G", custom: "", settings: sset, aspect: { _ in 1.5 })
+        let ksBefore = ks
+        var fc = IBBinderFile()
+        fc.state = ks
+        let fileC = IBBinderFile.read(fc.data() ?? Data())
+        _ = ks.takeOut(page: cpage.id, index: 0)
+        let k3 = ks.page(cpage.id).map { $0.cslots.map { IBNames.base($0) } } ?? []
+        ks.breakUp(cpage.id)
+        let k4 = ks.pages.map { $0.isCustom ? "C:" + $0.cslots.map { IBNames.base($0) }.joined(separator: ",") : IBNames.base($0.images[0]) }
+        let jframes = jobC["frames"] as? [[String: Any]] ?? []
+        let customOK = canEmpty && k1 == ["k2.jpg", "k1.jpg", ""] && k2 == ["C:k2.jpg,k3.jpg,", "k1.jpg"]
+            && geoC.slots.count == 2 && near(geoC.slots[0].frame, ref.slots[0]) && near(geoC.slots[1].frame, ref.slots[1])
+            && near(geoC.slots[0].image, IBGeometry.place(1.5, in: ref.slots[0], fill: true)) && near(geoC.caption, ref.caption!)
+            && ((jobC["custom"] as? [String: Any])?["idml"] as? String)?.hasSuffix("/Layouts/lay1.idml") == true
+            && jframes.count == 2 && (jframes[1]["slot"] as? Int) == 1 && (jobC["captionGlobal"] as? [Any])?.count == 1
+            && fileC?.state == ksBefore && k3 == ["", "k3.jpg", ""] && k4 == ["C:,,", "k3.jpg", "k1.jpg"]
+            && ref.fitsBinder && !IBCustomRef(id: "a", name: "a", width: 612, height: 792, slots: ref.slots, caption: nil, customCaption: nil).fitsBinder
+        check("T-IB-17", "custom layouts: pictures into slots (a taken slot gives its picture its own page), taking out empties the slot, Break Up, working file, geometry, InDesign job",
+              customOK, "\(canEmpty) \(k1) \(k2) \(k3) \(k4) slots \(geoC.slots.count) job \(jframes.count) file \(fileC != nil)")
+
         print("PASSED \(passed) FAILED \(failed)")
         return failed == 0 ? 0 : 1
     }

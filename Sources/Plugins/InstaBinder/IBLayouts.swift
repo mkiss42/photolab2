@@ -70,6 +70,7 @@ enum IBZone: Equatable {
     case column(Int), row(Int)             // insert as column / row 0-2 (two pictures)
     case corner(top: Bool, left: Bool)     // splits that half (two pictures)
     case quadrant(Int)                     // 0 TL, 1 TR, 2 BL, 3 BR (three: 4-up; four: replaces)
+    case slot(Int)                         // a custom layout's slot (taken: replaces)
 }
 
 enum IBDrop {
@@ -265,6 +266,17 @@ extension IBGeometry {
         for i in 0..<page.images.count {
             let a = aspect(page.images[i]) ?? 1.5
             shown.append(t[i] % 2 == 1 ? 1 / a : a)
+        }
+        if let ref = page.customRef {
+            // A custom layout: each picture fills its slot; the crop tool only moves and scales it there.
+            var slots: [IBSlotGeo] = []
+            for (i, path) in page.images.enumerated() {
+                let f = page.slot(of: path).flatMap { $0 < ref.slots.count ? ref.slots[$0] : nil } ?? .zero
+                var im = IBGeometry.place(shown[i], in: f, fill: true)
+                if case .multi(_, let ci)? = page.crops[path] { im = ci }
+                slots.append(IBSlotGeo(frame: f, image: im, rotated: false, quarters: t[i]))
+            }
+            return IBPageGeo(slots: slots, caption: ref.caption ?? .zero, captionRotated: false)
         }
         if page.layout == .one, let path = page.images.first {
             if case .single(let box, let scale)? = page.crops[path] {

@@ -35,6 +35,10 @@ struct IBExportReport {
 
 enum IBExport {
     static let outputEndings = [".indd", ".idml", ".pdf", "_View.pdf"]
+    /// The custom layouts' folder (IBLayoutLibrary): <id>.idml, .jpg, .json, written by InDesign.
+    static var layoutsFolder: String {
+        return (NSHomeDirectory() as NSString).appendingPathComponent("Library/Application Support/PhotoLab InstaBinder/Layouts")
+    }
 
     /// A typed or chosen name without the endings InstaBinder adds (".pdf", "_View.pdf"...).
     static func cleanName(_ typed: String) -> String {
@@ -48,7 +52,9 @@ enum IBExport {
 
     /// A page's shots for the name of its own files: "DSC1234", or "DSC1234-DSC1240" for several pictures.
     static func shotsName(_ page: IBPage) -> String {
-        return page.images.map { IBNames.shot(IBNames.base($0)) }.joined(separator: "-")
+        let s = page.images.map { IBNames.shot(IBNames.base($0)) }.joined(separator: "-")
+        if s.isEmpty, let ref = page.customRef { return IBNames.safeFileName(ref.name) }
+        return s
     }
 
     /// The files of a set: indd, idml, pdf, view (nil where not made).
@@ -104,6 +110,20 @@ enum IBExport {
     static func pageJob(_ page: IBPage, global: String, custom: String, settings s: IBSettings, aspect: (String) -> CGFloat?,
                         turns: (String) -> Int = { _ in 0 }) -> [String: Any] {
         let geo = IBGeometry.page(page, settings: s, aspect: aspect, turns: turns)
+        if let ref = page.customRef {
+            // the layout's own page is brought in by InDesign; the pictures go into its labelled slots
+            var frames: [[String: Any]] = []
+            for (i, slot) in geo.slots.enumerated() where i < page.images.count {
+                guard let k = page.slot(of: page.images[i]) else { continue }
+                frames.append(["slot": k, "bounds": bounds(slot.frame), "imageBounds": bounds(slot.image), "image": page.images[i], "quarters": slot.quarters])
+            }
+            let split = ref.customCaption != nil
+            let g = captionParagraphs(global: global, custom: split ? "" : custom, page: page, settings: s)
+            let c = split ? captionParagraphs(global: "", custom: custom, page: page, settings: s) : []
+            return ["id": page.id, "frames": frames,
+                    "custom": ["id": ref.id, "name": ref.name, "idml": (layoutsFolder as NSString).appendingPathComponent(ref.id + ".idml")],
+                    "captionGlobal": g, "captionCustom": c]
+        }
         var frames: [[String: Any]] = []
         for (i, slot) in geo.slots.enumerated() where i < page.images.count {
             frames.append(["bounds": bounds(slot.frame), "imageBounds": bounds(slot.image), "image": page.images[i], "quarters": slot.quarters])
