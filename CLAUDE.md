@@ -75,11 +75,11 @@ point to this file. The folder path is the lab's real one; the user agreed to it
 (Decision Log 2026-12-03, Updates).
 
 > **To put PhotoLab <VERSION> on every Mac:**
-> 1. Open the CI run: <RUN LINK>. At the bottom, under **Artifacts**, download **PhotoLab-update**.
-> 2. Unzip that download once. Inside is **PhotoLab-<VERSION>.zip**. Don't unzip that one: copy it as it
->    is into **/Volumes/Stills/Z_SOFTWARE/PhotoLabApp** (make the PhotoLabApp folder the first time).
->    If Safari unzipped it into a folder or a PhotoLab.app, download it again with "Open safe files after
->    downloading" off (Safari > Settings > General), or use another browser.
+> 1. Open the CI run: <RUN LINK>. At the bottom, under **Artifacts**, download **PhotoLab-<VERSION>**.
+>    It arrives as **PhotoLab-<VERSION>.zip**.
+> 2. Don't unzip it and don't rename it: copy it as it is into **/Volumes/Stills/Z_SOFTWARE/PhotoLabApp**
+>    (make the PhotoLabApp folder the first time). If Safari unzipped it into a folder, download it again
+>    with "Open safe files after downloading" off (Safari > Settings > General), or use another browser.
 > 3. Leave the older PhotoLab-*.zip files there or move them to an "old" folder. Only the newest counts,
 >    and older ones stay there for rolling back by hand.
 > 4. On each Mac, within about 2 minutes, PhotoLab shows a toast "PhotoLab <VERSION> is available" and
@@ -90,6 +90,13 @@ point to this file. The folder path is the lab's real one; the user agreed to it
 >    Update Now again. Keychain or privacy prompts may come once more after an update (ad-hoc signing;
 >    BACKLOG "Stable code signing" fixes this).
 > 6. If it says it can't update, it says why and the old PhotoLab is unchanged. Nothing to clean up.
+
+**Only while a Mac still runs 1.0.0-alpha.108 to alpha.115** (their updater can't open GitHub's extra
+zip layer), replace step 2 with this, done once on one Mac; those Macs then update as in step 4:
+
+> 2. Open Terminal and run (drag the downloaded file onto the Terminal window to fill in its path):
+>    `ditto -x -k ~/Downloads/PhotoLab-<VERSION>.zip /Volumes/Stills/Z_SOFTWARE/PhotoLabApp/`
+>    This puts the zip that was inside the download into the folder, under the same name.
 
 **Only while a Mac still runs a PhotoLab older than 1.0.0-alpha.108** (no Settings > Updates there yet),
 add this, because that Mac has to be updated by hand once:

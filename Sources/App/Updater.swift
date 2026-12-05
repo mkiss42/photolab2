@@ -1,8 +1,8 @@
 // Updater.swift  (PhotoLab alpha.108, user)
 // PhotoLab updates itself from a folder on a share - no update server, no download from the internet.
 //
-// The user downloads the CI build's update file (PhotoLab-<version>.zip, the "PhotoLab-update" artifact)
-// and drops it in <update path>/PhotoLabApp (Settings > Updates; one path for the lab, in the repo by the
+// The user downloads the CI build's update artifact "PhotoLab-<version>" (GitHub hands it over as
+// PhotoLab-<version>.zip, a zip around our zip; alpha.116) and drops it as it is in <update path>/PhotoLabApp (Settings > Updates; one path for the lab, in the repo by the
 // user's choice). Every PhotoLab looks in that folder once a minute (one folder listing on a background
 // queue; nothing when the share is not mounted - the folder is never made), and when a newer version has
 // settled there (same size and date at two looks) it shows ONE toast and a badge in every pane's status bar.
@@ -240,11 +240,23 @@ final class Updater: NSObject {
         } catch {
             return "The update file could not be copied from the share (\((error as? FileOpError)?.code ?? "E-COPY"))."
         }
-        let unpacked = Paths.join(dir, "unpacked")
-        guard App.files.unzipToOwned(zip, into: unpacked) else { return "The update file could not be unpacked (is it a whole PhotoLab-update zip?)." }
-        let apps = App.files.list(unpacked).filter { $0.hasSuffix(".app") && !$0.hasPrefix(".") }
-        guard apps.count == 1 else { return "The update file does not hold exactly one app." }
-        let app = Paths.join(unpacked, apps[0])
+        // alpha.116: GitHub's download is a zip around our zip - unpack at most two levels.
+        var archive = zip
+        var app = ""
+        for level in 1...2 {
+            let unpacked = Paths.join(dir, "unpacked\(level)")
+            guard App.files.unzipToOwned(archive, into: unpacked) else { return "The update file could not be unpacked (is it the whole download?)." }
+            let names = App.files.list(unpacked)
+            switch UpdateDrop.inside(names) {
+            case .app(let n): app = Paths.join(unpacked, n)
+            case .zip(let n) where level == 1: archive = Paths.join(unpacked, n)
+            default:
+                App.log.warn("W-UPDATE-4 update file level \(level) holds \(names.count) items, no single app")
+                return "The update file does not hold one PhotoLab app (download the PhotoLab-<version> artifact again and drop it as it is)."
+            }
+            if !app.isEmpty { break }
+        }
+        guard !app.isEmpty else { return "The update file does not hold one PhotoLab app." }
         if let why = check(app, version) { return why }
         App.files.clearQuarantine(app)
         if let why = App.files.stageAppUpdate(app, bundle: bundle) { return "Could not finish: " + why + "." }
@@ -506,7 +518,7 @@ final class UpdateSettingsController: NSObject, NSTextFieldDelegate {
 
     override init() {
         super.init()
-        let intro = NSTextField(wrappingLabelWithString: "PhotoLab looks for a new version of itself once a minute in a folder on a share. To update every Mac: download the build's PhotoLab-update file (PhotoLab-<version>.zip) and drop it in the PhotoLabApp folder there. Each PhotoLab then shows a note and an Update button in its status bar.")
+        let intro = NSTextField(wrappingLabelWithString: "PhotoLab looks for a new version of itself once a minute in a folder on a share. To update every Mac: download the build's PhotoLab-<version> artifact (PhotoLab-<version>.zip) and drop it as it is in the PhotoLabApp folder there. Each PhotoLab then shows a note and an Update button in its status bar.")
         intro.widthAnchor.constraint(equalToConstant: 540).isActive = true
         let label = NSTextField(labelWithString: "Check for updates in:")
         pathField.placeholderString = UpdateDrop.defaultRoot

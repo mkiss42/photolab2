@@ -132,6 +132,24 @@ enum UpdateDrop {
         return p == now && now.size > 0
     }
 
+    /// alpha.116: what an unpacked update holds. GitHub wraps every artifact in a zip of its own, so the
+    /// file the user downloads is a zip holding PhotoLab-<version>.zip holding PhotoLab.app: one zip
+    /// inside is unpacked once more. Apple's "__MACOSX" and dot files are ignored.
+    enum Inside: Equatable {
+        case app(String)
+        case zip(String)
+        case bad
+    }
+
+    static func inside(_ names: [String]) -> Inside {
+        let real = names.filter { !$0.hasPrefix(".") && $0 != "__MACOSX" }
+        let apps = real.filter { $0.hasSuffix(".app") }
+        let zips = real.filter { $0.lowercased().hasSuffix(".zip") }
+        if apps.count == 1 { return .app(apps[0]) }
+        if apps.isEmpty && zips.count == 1 { return .zip(zips[0]) }
+        return .bad
+    }
+
     /// "10.13" / "11.0" / "12.0.1" -> (major, minor, patch).
     static func systemVersion(_ s: String) -> (Int, Int, Int)? {
         let parts = s.split(separator: ".", omittingEmptySubsequences: false)

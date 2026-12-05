@@ -347,6 +347,10 @@ final class SafetySelfCheck {
             let s0 = UpdateDrop.Seen(name: "PhotoLab-1.0.0-alpha.110.zip", size: 0, modified: 6)
             let d = !UpdateDrop.isSettled(previous: nil, now: s1) && !UpdateDrop.isSettled(previous: s1, now: s2)
                 && UpdateDrop.isSettled(previous: s2, now: s2) && !UpdateDrop.isSettled(previous: s0, now: s0)
+            let h = UpdateDrop.inside(["PhotoLab.app", "__MACOSX", ".DS_Store"]) == .app("PhotoLab.app")
+                && UpdateDrop.inside(["PhotoLab-1.0.0-alpha.116.zip"]) == .zip("PhotoLab-1.0.0-alpha.116.zip")
+                && UpdateDrop.inside(["a.zip", "b.zip"]) == .bad && UpdateDrop.inside([]) == .bad
+                && UpdateDrop.inside(["A.app", "B.app"]) == .bad && UpdateDrop.inside(["readme.txt"]) == .bad
             let mins = [UpdateDrop.systemVersion("10.13"), UpdateDrop.systemVersion("11.0"), UpdateDrop.systemVersion("12.0.1")]
             let e = mins.allSatisfyCompat { $0 != nil } && UpdateDrop.systemVersion("x") == nil
                 && UpdateDrop.systemMeets((10, 13, 6), minimum: (10, 13, 0)) && !UpdateDrop.systemMeets((10, 15, 7), minimum: (12, 0, 0))
@@ -361,8 +365,8 @@ final class SafetySelfCheck {
             files.ownBundle = "/private/var/folders/x/AppTranslocation/ABC/d/PhotoLab.app"
             let g = files.updateSibling(of: "/private/var/folders/x/AppTranslocation/ABC/d/PhotoLab.app") == nil
             files.ownBundle = saved
-            check("T-SAFE-105", "Updates: version order, only PhotoLab-<version>.zip, newer only, settled files only, macOS minimum, only the running PhotoLab replaced",
-                  a && b && c && d && e && f && g, "\(a) \(b) \(c) \(d) \(e) \(f) \(g) \(String(describing: pick?.name))")
+            check("T-SAFE-105", "Updates: version order, only PhotoLab-<version>.zip, one app or one zip inside, newer only, settled files only, macOS minimum, only the running PhotoLab replaced",
+                  a && b && c && d && e && f && g && h, "\(a) \(b) \(c) \(d) \(e) \(f) \(g) \(h) \(String(describing: pick?.name))")
         }
 
         // T-SAFE-106 (alpha.110, plugin protocol 4): a plugin's working file replaced whole - only the allowed

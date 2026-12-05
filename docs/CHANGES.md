@@ -1,5 +1,25 @@
 # Changes
 
+## 1.0.0-alpha.116 — Updates: drop GitHub's download as it is
+
+- **The update download is dropped as it is.** GitHub wraps every artifact in a zip of its own, so
+  the old "PhotoLab-update" download was a zip around PhotoLab-<version>.zip around the app (Finder can
+  open both layers at once and show just the app). Renamed and dropped, it failed with "does not hold
+  exactly one app". Now the artifact is called **PhotoLab-<version>**, its download is
+  **PhotoLab-<version>.zip**, and the updater opens one zip inside another. Download it, don't unzip, don't
+  rename, drop it in PhotoLabApp.
+- **This one time** (Macs on alpha.108-115 have the old updater): on one Mac, run in Terminal
+  `ditto -x -k ~/Downloads/PhotoLab-1.0.0-alpha.116.zip /Volumes/Stills/Z_SOFTWARE/PhotoLabApp/`
+  (that puts the inner zip in the folder), then Update Now on each Mac. From alpha.117 on, drop the
+  download as it is.
+
+Test checklist (about 3 minutes):
+[ ] 1  Download artifact PhotoLab-1.0.0-alpha.116 from the run; it is PhotoLab-1.0.0-alpha.116.zip.
+[ ] 2  Remove the renamed zip from your last try from PhotoLabApp. Run the ditto line above. Within ~2 min:
+       the toast and the status-bar Update button. Update Now: PhotoLab quits and opens as alpha.116
+       (About).
+[ ] 3  Next release (alpha.117): drop its download as it is (no Terminal); it updates.
+
 ## 1.0.0-alpha.115 — InstaBinder: the first test's notes
 
 - **Tools in sections** that open and close - Captions, Layout, Custom Layouts, Presets, Export - all closed the

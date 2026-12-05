@@ -117,11 +117,13 @@ jobs:
             build/faceattrs-*.json
             build/selfcheck-*.txt
           if-no-files-found: ignore
-      # alpha.108: the file to drop in the update folder (Settings > Updates). Unzip the download once;
-      # drop the PhotoLab-<version>.zip inside it as it is.
+      # alpha.108/116: the file to drop in the update folder (Settings > Updates). Named with the version, so
+      # GitHub's download is PhotoLab-<version>.zip: dropped as it is (the Updater unpacks GitHub's zip too).
+      - name: Update artifact name
+        run: echo "PL_VERSION=$(tr -d ' \n' < VERSION)" >> "$GITHUB_ENV"
       - uses: actions/upload-artifact@v4
         with:
-          name: PhotoLab-update
+          name: PhotoLab-${{ env.PL_VERSION }}
           path: build/PhotoLab-*.zip
           compression-level: 0
           if-no-files-found: error
