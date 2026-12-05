@@ -105,11 +105,18 @@ final class LabNetwork: NSObject, NetServiceDelegate, NetServiceBrowserDelegate 
     private(set) var sharingListWorked = false
 
     /// The shares this Mac serves now (any thread); empty when server mode is off.
-    var servedShares: [ServedShare] { servedLock.lock(); defer { servedLock.unlock() }; return served }
+    var servedShares: [ServedShare] {
+        if !serverOn { return [] }
+        servedLock.lock(); defer { servedLock.unlock() }; return served
+    }
+
+    /// alpha.121: the folders this Mac shares, known whenever the lab network is on (server mode or not) - for
+    /// files others open from this Mac's disk while it has them open too (InstaBinder's shared binders).
+    var sharedFolders: [ServedShare] { servedLock.lock(); defer { servedLock.unlock() }; return served }
 
     /// Re-reads the shared folders (off the main thread): `sharing -l`, then the picked folders.
     private func refreshServed() {
-        let on = isOn && serverOn
+        let on = isOn         // alpha.121: also without server mode (sharedFolders); servedShares still needs it
         let picked = serverFolders
         DispatchQueue.global(qos: .utility).async {
             var list: [ServedShare] = []
@@ -684,6 +691,10 @@ final class LabNetworkWindow: NSWindowController, NSWindowDelegate {
                 + (lab.sharingListWorked ? "" : " (macOS did not list this Mac's shared folders - it may need an administrator; add them with Add Shared Folder.)")
         } else {
             serverInfo.stringValue = "Turn on only on the Mac whose disks the lab's shares are."
+            // alpha.121: the folders this Mac shares count for shared binders even without server mode
+            let sh = lab.sharedFolders
+            if lab.isOn && !sh.isEmpty { serverInfo.stringValue += " Shared from this Mac: " + sh.map { $0.name }.joined(separator: ", ") + "." }
+            else if lab.isOn && !lab.sharingListWorked { serverInfo.stringValue += " If this Mac shares folders of its own, add them with Add Shared Folder (macOS may not list them without an administrator)." }
         }
         onBox.state = lab.isOn ? .on : .off
         codeField.placeholderString = lab.code.isEmpty ? "the same on every Mac of the lab" : "set (type to change)"

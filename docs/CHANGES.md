@@ -1,5 +1,22 @@
 # Changes
 
+## 1.0.0-alpha.121 — Shared binders from a Mac's own shared folder
+
+- **A binder in a folder (or on a drive) a Mac shares itself** now works as a shared binder too: the Mac
+  sharing the folder opens it from its own disk, the others through the share, and they find each other. The
+  pictures in that folder show on every Mac. Before, the sharing Mac counted it as "only on this disk".
+- PhotoLab now learns which folders this Mac shares whenever the Lab Network is on, not only in server mode.
+  Window > Lab Network lists them ("Shared from this Mac: ..."). If macOS won't list them (it may need an
+  administrator), add them there with Add Shared Folder.
+- A binder in a folder nobody else can reach says so in its status line.
+
+Test checklist (two Macs, about 3 minutes):
+[ ] 1  On Mac A, share a folder (System Settings > General > Sharing > File Sharing). Window > Lab Network on A lists
+       it under "Shared from this Mac".
+[ ] 2  Make a binder in that folder on A (pictures from that folder). On Mac B, connect to A's share and open the same
+       binder: both status lines say "shared with ...", and B shows the pictures.
+[ ] 3  Change a caption on B: it shows on A. A binder in a folder A doesn't share: A's status line says it isn't shared.
+
 ## 1.0.0-alpha.120 — InstaBinder: several people on one binder
 
 - **Work on one binder together.** Open the same .instabinder on several Macs (Lab Network on): every change shows

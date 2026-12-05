@@ -2673,7 +2673,9 @@ extension IBWindowController {
         }
         guard r.result?["ok"] as? Bool == true else {
             switch r.result?["reason"] as? String {
-            case "local"?: d.labNote = nil                     // on this Mac's own disk: nobody else can open it
+            case "local"?:
+                // alpha.121: on this Mac's own disk, in a folder it doesn't share (as far as PhotoLab knows)
+                d.labNote = "Not shared: this folder isn't shared from this Mac (if it is: PhotoLab > Window > Lab Network > Add Shared Folder)."
             case "off"?: d.labNote = "Lab Network is off: nobody else can work on this binder with you (PhotoLab: Window > Lab Network)."
             default: d.labNote = "Shared work is not available: did you enable your Lab Network? (PhotoLab: Window > Lab Network)"
             }

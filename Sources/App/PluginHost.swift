@@ -924,13 +924,13 @@ final class PluginProcess {
         case "host.paths.lab", "host.paths.local":
             // alpha.120: paths as other Macs can find them ({host, share, rel}; null for a local disk) and back
             // (this Mac's path; "" when no mounted volume has it) - for paths sent to the same plugin elsewhere.
-            let vols = VolumeRegistry.shared.volumes
+            // alpha.121: also files in folders this Mac shares (its own disk, an attached drive)
             if method == "host.paths.lab" {
                 guard let ps = strings(params["paths"]), ps.count <= 100000 else { fail(id, PluginProtocol.Code.badParams, "paths"); return }
-                reply(id, ["items": ps.map { p -> Any in LabSharePath.from(p, volumes: vols).map { $0.dict as Any } ?? NSNull() }])
+                reply(id, ["items": ps.map { p -> Any in PluginRooms.labPath(p).map { $0.dict as Any } ?? NSNull() }])
             } else {
                 guard let items = params["items"] as? [Any], items.count <= 100000 else { fail(id, PluginProtocol.Code.badParams, "items"); return }
-                reply(id, ["paths": items.map { ($0 as? [String: Any]).flatMap(LabSharePath.init)?.local(volumes: vols) ?? "" }])
+                reply(id, ["paths": items.map { ($0 as? [String: Any]).flatMap(LabSharePath.init).flatMap(PluginRooms.localPath) ?? "" }])
             }
 
         case "host.template.menu":

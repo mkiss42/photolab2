@@ -53,6 +53,30 @@ final class PluginRooms {
         return Thread.isMainThread ? LabNetwork.shared.isOn : DispatchQueue.main.sync { LabNetwork.shared.isOn }
     }
 
+    // MARK: Naming a file for the other Macs
+
+    /// How the other Macs find `path`: on a mounted share as server / share / rest; inside a folder this Mac
+    /// shares (its own disk or a drive attached to it - alpha.121) under that share's name. nil: nobody else
+    /// can reach it.
+    static func labPath(_ path: String) -> LabSharePath? {
+        if let sp = LabSharePath.from(path, volumes: VolumeRegistry.shared.volumes) { return sp }
+        var best: (ServedShare, String)?
+        for s in LabNetwork.shared.sharedFolders {
+            var root = s.path
+            while root.count > 1 && root.hasSuffix("/") { root.removeLast() }
+            guard path == root || path.hasPrefix(root + "/") else { continue }
+            if best == nil || root.count > best!.1.count { best = (s, root) }     // the innermost shared folder
+        }
+        guard let b = best else { return nil }
+        let s = b.0, root = b.1
+        return LabSharePath(host: ArchiveSharing.computerName, share: s.name, rel: path == root ? "" : String(path.dropFirst(root.count + 1)))
+    }
+
+    /// This Mac's path for a file another Mac named: a mounted share, else a folder this Mac shares.
+    static func localPath(_ sp: LabSharePath) -> String? {
+        return sp.local(volumes: VolumeRegistry.shared.volumes) ?? ServedShares.local(sp, in: LabNetwork.shared.sharedFolders)
+    }
+
     // MARK: The plugin's side (called from PluginHost, off the main thread)
 
     /// {ok, reason?, me {id, name, since}, members [{id, name, since}]} - reason: "off" (lab network off),
@@ -61,7 +85,7 @@ final class PluginRooms {
         let id = me()
         let who: [String: Any] = ["id": id.id, "name": id.name, "since": 0]
         guard labOn() else { return ["ok": false, "reason": "off", "me": who] }
-        guard let sp = LabSharePath.from(file, volumes: VolumeRegistry.shared.volumes) else { return ["ok": false, "reason": "local", "me": who] }
+        guard let sp = PluginRooms.labPath(file) else { return ["ok": false, "reason": "local", "me": who] }
         // who has it open already (their answer: since when)
         let found = ask(peers(), method: "room.hello", params: ["room": sp.dict])
         let now = Date().timeIntervalSince1970
@@ -130,7 +154,7 @@ final class PluginRooms {
 
     func answer(_ method: String, _ params: [String: Any], peerID: String, peerName: String) -> [String: Any] {
         guard let sp = (params["room"] as? [String: Any]).flatMap(LabSharePath.init),
-            let file = sp.local(volumes: VolumeRegistry.shared.volumes) else { return ["here": NSNull()] }
+            let file = PluginRooms.localPath(sp) else { return ["here": NSNull()] }
         lock.lock()
         let room = rooms[file]
         lock.unlock()

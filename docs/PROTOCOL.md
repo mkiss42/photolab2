@@ -74,7 +74,8 @@ sender lists it as not reached.
 
 `room.hello` / `room.bye` / `room.msg` (alpha.120, plugin rooms - Sources/App/PluginRooms.swift): a plugin
 working on one file together with the same plugin on other Macs. `room` = the file's {host, share, rel}; each
-Mac finds it under its own mount. `room.hello` {room, since?} -> {here: since or null}: without `since` it only
+Mac finds it under its own mount - or, alpha.121, in a folder it shares itself (`sharing -l` and Add Shared
+Folder, known whenever the lab network is on; host = its computer name, share = the share's name). `room.hello` {room, since?} -> {here: since or null}: without `since` it only
 asks whether that Mac has the file open (and since when); with it, it also says this Mac has (the receiver adds
 it to the room and tells its plugin). Members say hello to each other every 5 s; one silent for 15 s or not
 answering has left; every 30 s the other Macs are asked again (a room split by the network comes together).

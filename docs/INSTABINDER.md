@@ -455,3 +455,6 @@ database, no server.
   reach saved it - it stops saving (read only) and offers Save a Copy (its version as "<name> (<Mac>)").
   Followers never save. Messages ask "Did you enable your Lab Network?".
 - Self-tests T-IB-27 (merge), T-IB-28 (writer, names, stamps).
+- alpha.121: a binder in a folder a Mac shares itself (its own disk or an attached drive): that Mac names the file
+  and its pictures by the share (PluginRooms.labPath / localPath: mounted shares first, then this Mac's shared
+  folders, known whenever the lab network is on), so it meets the Macs that open the same file over SMB.
