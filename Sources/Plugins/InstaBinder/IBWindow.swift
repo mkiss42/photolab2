@@ -590,14 +590,31 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
             numberedStack,
             row([button("Check Spelling\u{2026}", #selector(openSpelling(_:))), label("every caption, American English")]),
         ], fullWidth: [gsv, osv, csv, numberedStack])
+        // alpha.118 (user): the two boxes named underneath, a line between them; the explanations wrap
+        let intro = IBWrapLabel("Type a text, pick a colour, then drag a box into the binder.")
+        let explain = IBWrapLabel("Placeholder: a picture still to come - zones, splits, exported with its text; drop a picture on it to replace it. Marker: goes between pages to mark a spot; not exported, not counted.")
+        func tileColumn(_ t: IBNewTile, _ name: String) -> NSStackView {
+            let l = NSTextField(labelWithString: name)
+            l.font = NSFont.boldSystemFont(ofSize: 11)
+            let c = NSStackView(views: [t, l])
+            c.orientation = .vertical
+            c.alignment = .centerX
+            c.spacing = 2
+            return c
+        }
+        let divider = NSBox()
+        divider.boxType = .separator
+        divider.translatesAutoresizingMaskIntoConstraints = false
+        divider.widthAnchor.constraint(equalToConstant: 1).isActive = true
+        divider.heightAnchor.constraint(equalToConstant: 90).isActive = true
         let markSection = section("Placeholders and Markers", [
-            label("Type a text, pick a colour, drag a box into the binder."),
+            intro,
             markText,
             markSwatches,
-            row([label("Placeholder"), markShape], spacing: 6),
-            row([placeholderTile, markerTile], spacing: 12),
-            label("Placeholder: like a picture (zones, splits), exported. Marker: between pages, not exported."),
-        ], fullWidth: [markText])
+            row([label("Placeholder shape"), markShape], spacing: 6),
+            row([tileColumn(placeholderTile, "Placeholder"), divider, tileColumn(markerTile, "Marker")], spacing: 12),
+            explain,
+        ], fullWidth: [markText, intro, explain])
         let layoutSection = section("Layout", [
             row([label("Pictures of the selected pages"), fitPopup]),
             label("Spacing and Margins (inches)", bold: true),
@@ -1115,6 +1132,9 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
         switchTo(min(current, docs.count - 1))
     }
 
+    /// alpha.118: binders double-clicked in PhotoLab or Finder (PhotoLab starts InstaBinder for them).
+    func openFromHost(_ paths: [String]) { openFiles(paths) }
+
     private func openFiles(_ paths: [String]) {
         let indesign = paths.filter { $0.lowercased().hasSuffix(".indd") || $0.lowercased().hasSuffix(".idml") }
         if !indesign.isEmpty { openInDesignFiles(indesign) }
@@ -1398,17 +1418,12 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
     func gridDelete(_ grid: IBGridView) {
         let ids = grid.selectedIDsInOrder
         if ids.isEmpty { return }
-        if grid.list == .main {
-            // alpha.117: a marker is simply removed (nothing to keep); pages go to Outs
-            let markers = Set(grid.pages.filter { ids.contains($0.id) && $0.isMarker }.map { $0.id })
-            let rest = ids.filter { !markers.contains($0) }
-            change(rest.isEmpty ? "Remove Marker" : (ids.count == 1 ? "Move Page to Outs" : "Move Pages to Outs")) { d in
-                d.state.pages.removeAll { markers.contains($0.id) }
-                if !rest.isEmpty { d.state.move(rest, to: .outs, at: d.state.outs.count) }
-            }
-        } else {
-            NSSound.beep()
-        }
+        // alpha.117/118: markers and placeholders are removed (nothing to keep); pages with pictures go to Outs
+        var probe = doc.state
+        let r = probe.delete(ids, from: grid.list)
+        if r.removed == 0 && r.toOuts == 0 { NSSound.beep(); return }
+        let list = grid.list
+        change(r.toOuts == 0 ? "Delete" : (r.toOuts == 1 ? "Move Page to Outs" : "Move Pages to Outs")) { d in d.state.delete(ids, from: list) }
     }
 
     func gridMenu(_ grid: IBGridView) -> NSMenu? {
@@ -1456,20 +1471,32 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
         let a = PluginAlert()
         a.messageText = "Highlight \u{201C}\(IBPlaceholder.displayName(path))\u{201D}"
         a.informativeText = "A thick edge, a see-through wash of the colour and the text over the picture, in the binder and in the export. Dropping a picture on it replaces it (the old one goes to Outs)."
-        let box = NSView(frame: NSRect(x: 0, y: 0, width: 340, height: 64))
-        let f = NSTextField(frame: NSRect(x: 0, y: 36, width: 340, height: 24))
-        f.stringValue = old?.text ?? st.highlightText
-        f.placeholderString = "Text (e.g. Reject, replace)"
+        // alpha.118 (user): a text box of several lines (Return starts a new line)
+        let box = NSView(frame: NSRect(x: 0, y: 0, width: 340, height: 136))
+        let sv = NSScrollView(frame: NSRect(x: 0, y: 36, width: 340, height: 96))
+        sv.hasVerticalScroller = true
+        sv.borderType = .bezelBorder
+        let f = NSTextView(frame: NSRect(x: 0, y: 0, width: 336, height: 96))
+        f.isRichText = false
+        f.font = NSFont.systemFont(ofSize: 13)
+        f.minSize = NSSize(width: 0, height: 96)
+        f.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        f.isVerticallyResizable = true
+        f.autoresizingMask = [.width]
+        f.textContainer?.widthTracksTextView = true
+        f.string = old?.text ?? st.highlightText
+        f.selectAll(nil)
+        sv.documentView = f
         let row = IBSwatchRow(frame: NSRect(x: 0, y: 4, width: 240, height: 24))
         row.selected = old?.color ?? st.highlightColor
-        box.addSubview(f)
+        box.addSubview(sv)
         box.addSubview(row)
         a.accessoryView = box
         a.addButton(withTitle: "Highlight")
         a.addButton(withTitle: "Cancel")
         a.window.initialFirstResponder = f
         guard a.runModal().rawValue == 1000 else { return }
-        let h = IBHighlight(text: f.stringValue.trimmingCharacters(in: .whitespacesAndNewlines), color: row.selected)
+        let h = IBHighlight(text: f.string.trimmingCharacters(in: .whitespacesAndNewlines), color: row.selected)
         st.highlightText = h.text
         st.highlightColor = h.color
         st.saveSettings()

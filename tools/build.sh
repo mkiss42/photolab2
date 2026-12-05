@@ -152,6 +152,11 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>NSHumanReadableCopyright</key><string>Internal tool. Based on Find 0.18.16.</string>
   <key>CFBundleDocumentTypes</key>
   <array><dict>
+    <key>CFBundleTypeName</key><string>InstaBinder Binder</string>
+    <key>CFBundleTypeRole</key><string>Editor</string>
+    <key>LSHandlerRank</key><string>Owner</string>
+    <key>LSItemContentTypes</key><array><string>com.smp.photolab.instabinder</string></array>
+  </dict><dict>
     <key>CFBundleTypeName</key><string>Folder or file</string>
     <key>CFBundleTypeRole</key><string>Viewer</string>
     <key>LSHandlerRank</key><string>Alternate</string>
@@ -168,6 +173,11 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <key>UTTypeDescription</key><string>PhotoLab Plugin</string>
     <key>UTTypeConformsTo</key><array><string>com.apple.package</string><string>public.directory</string></array>
     <key>UTTypeTagSpecification</key><dict><key>public.filename-extension</key><array><string>photolabplugin</string></array></dict>
+  </dict><dict>
+    <key>UTTypeIdentifier</key><string>com.smp.photolab.instabinder</string>
+    <key>UTTypeDescription</key><string>InstaBinder Binder</string>
+    <key>UTTypeConformsTo</key><array><string>public.json</string><string>public.data</string></array>
+    <key>UTTypeTagSpecification</key><dict><key>public.filename-extension</key><array><string>instabinder</string></array></dict>
   </dict></array>
   <key>NSSupportsAutomaticGraphicsSwitching</key><true/>
 </dict>

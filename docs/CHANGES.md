@@ -1,5 +1,25 @@
 # Changes
 
+## 1.0.0-alpha.119 — InstaBinder: double-click a binder, tidier tools
+
+- **Double-click an .instabinder** in PhotoLab or in Finder: InstaBinder opens (starting if needed) with that binder.
+  Finder learns that PhotoLab opens these files when this version is installed (if Finder still offers another
+  app: right-click > Get Info > Open with: PhotoLab > Change All...).
+- **Delete** on a placeholder removes it instead of moving it to Outs (on a page with pictures too: the pictures go
+  to Outs, the placeholders don't). Dragging a placeholder into Outs still keeps it there; Delete in Outs removes it.
+- **Placeholders and Markers**: the explanations wrap onto more lines instead of being cut short; the two boxes have
+  their names underneath and a line between them.
+- **Highlight...**: the text box has four lines (Return starts a new line).
+
+Test checklist (about 3 minutes):
+[ ] 1  Quit InstaBinder. Double-click a binder's .instabinder in PhotoLab: InstaBinder opens with it. With InstaBinder
+       open, double-click another one: it opens in a new tab. Double-click one in Finder: the same.
+[ ] 2  Make the tools pane narrow and wide: the Placeholders and Markers explanations wrap, nothing is cut. The
+       boxes read "Placeholder" and "Marker".
+[ ] 3  Select a page with only a placeholder > Delete: it is gone, not in Outs. A 2-up with a picture and a placeholder
+       > Delete: the picture is in Outs alone. Drag a placeholder into Outs: it stays there.
+[ ] 4  Highlight... a picture with two lines of text: both show, as large as fits.
+
 ## 1.0.0-alpha.118 — FTP stays in its own tab
 
 - **FTP belongs to one tab now.** Connecting to an FTP server in a tab no longer takes over the pane's other

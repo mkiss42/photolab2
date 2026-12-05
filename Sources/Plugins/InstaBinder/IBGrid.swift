@@ -317,7 +317,7 @@ final class IBGridView: NSView, NSDraggingSource {
         guard let n = name else { tip.isHidden = true; return }
         var t = IBPlaceholder.isPlaceholder(n) ? "Placeholder: " + IBPlaceholder.displayName(n) : IBNames.base(n)
         if IBPictures.shared.isMissing(n) { t += "  (missing)" }
-        if let h = host.highlights[n] { t += "  \u{2014} " + (h.text.isEmpty ? "highlighted" : h.text) }
+        if let h = host.highlights[n] { t += "  \u{2014} " + (h.text.isEmpty ? "highlighted" : h.text.replacingOccurrences(of: "\n", with: " / ")) }
         tip.stringValue = " " + t + " "
         tip.sizeToFit()
         var f = tip.frame

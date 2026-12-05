@@ -31,6 +31,9 @@ enum PluginProtocol {
         let executable: String  // in Contents/MacOS
         let icon: String?       // in Contents/Resources (png or icns)
         let summary: String
+        /// alpha.118: file extensions (lower case, no dot) the plugin opens when such a file is double-clicked in
+        /// PhotoLab or Finder (InstaBinder: "instabinder"). The files arrive in "run"'s inputs as "open".
+        let opens: [String]
 
         init?(json: [String: Any]) {
             guard let id = json["id"] as? String, !id.isEmpty, let name = json["name"] as? String, !name.isEmpty,
@@ -43,11 +46,13 @@ enum PluginProtocol {
             let ic = json["icon"] as? String
             self.icon = (ic?.contains("/") ?? false) ? nil : ic
             self.summary = (json["summary"] as? String) ?? ""
+            self.opens = (json["opens"] as? [String] ?? []).map { $0.lowercased() }.filter { !$0.isEmpty && !$0.contains("/") && !$0.contains(".") }
         }
 
         var json: [String: Any] {
             var d: [String: Any] = ["id": id, "name": name, "version": version, "protocol": proto, "executable": executable, "summary": summary]
             if let i = icon { d["icon"] = i }
+            if !opens.isEmpty { d["opens"] = opens }
             return d
         }
 

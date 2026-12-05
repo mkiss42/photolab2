@@ -213,7 +213,10 @@ extension BrowserPane {
                         "Connect \(names) to open \(offline.count == 1 ? "it" : "them"). Archives shows what Find Anything indexed; nothing was changed.")
         }
         if files.isEmpty { return }
-        let paths = files.map { $0.path }
+        var paths = files.map { $0.path }
+        // alpha.118: double-clicked files a plugin opens (.instabinder: InstaBinder) go to that plugin
+        if chosenApp == nil { paths = PluginStore.shared.openWithPlugins(paths) }
+        if paths.isEmpty { return }
         let groups = chosenApp.map { OpenGroups.all(paths, app: $0) }
             ?? OpenGroups.group(paths, appForExtension: BrowserPane.defaultApp(forExtension:))
         var failed: [String] = []

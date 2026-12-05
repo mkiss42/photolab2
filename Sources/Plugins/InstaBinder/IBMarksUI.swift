@@ -128,3 +128,26 @@ final class IBNewTile: NSView, NSDraggingSource {
         return context == .withinApplication ? .copy : []
     }
 }
+
+/// alpha.118 (user): an explanation that wraps onto more lines as the tools pane gets narrower or wider (never
+/// cut short, never widening the pane).
+final class IBWrapLabel: NSTextField {
+    convenience init(_ s: String) {
+        self.init(wrappingLabelWithString: s)
+        font = NSFont.systemFont(ofSize: 11)
+        textColor = .secondaryLabelColor
+        lineBreakMode = .byWordWrapping
+        setContentCompressionResistancePriority(NSLayoutConstraint.Priority(rawValue: 200), for: .horizontal)
+        setContentHuggingPriority(NSLayoutConstraint.Priority(rawValue: 200), for: .horizontal)
+        preferredMaxLayoutWidth = 200
+    }
+
+    override func layout() {
+        super.layout()
+        let w = bounds.width
+        if w > 20 && abs(preferredMaxLayoutWidth - w) > 0.5 {
+            preferredMaxLayoutWidth = w
+            invalidateIntrinsicContentSize()
+        }
+    }
+}

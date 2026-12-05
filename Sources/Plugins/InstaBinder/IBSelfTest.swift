@@ -422,6 +422,26 @@ enum IBSelfTest {
                 && pt3.title == "Preflight pass, all clean." && pt3.lines.isEmpty,
               "\(pt1) | \(pt2)")
 
+        // T-IB-26 (alpha.118) Delete: markers and placeholder pages go, placeholders leave picture pages, the rest
+        // goes to Outs; in Outs only placeholders go. The manifest's "opens" sends .instabinder files to InstaBinder.
+        var ds = IBState()
+        let dPh = IBPage(image: IBPlaceholder(text: "To come", color: "red", vertical: false).path)
+        var dMix = IBPage(image: "/Volumes/Share/Job/d_DSC_0001.jpg")
+        dMix.layout = .h2
+        dMix.images = ["/Volumes/Share/Job/d_DSC_0001.jpg", IBPlaceholder(text: "B", color: "blue", vertical: false).path]
+        let dMk = IBPage(marker: IBMarker(text: "here", color: "yellow"))
+        let dPic = IBPage(image: "/Volumes/Share/Job/d_DSC_0002.jpg")
+        ds.pages = [dPh, dMix, dMk, dPic]
+        let dr = ds.delete([dPh.id, dMix.id, dMk.id], from: .main)
+        let outPh = IBPage(image: IBPlaceholder(text: "Out", color: "grey", vertical: true).path)
+        ds.outs.append(outPh)
+        let dr2 = ds.delete([outPh.id, dMix.id], from: .outs)
+        let man = PluginProtocol.Manifest(json: ["id": "x.y", "name": "X", "executable": "X", "opens": ["InstaBinder", "a/b", ".x", ""]])
+        check("T-IB-26", "Delete: markers and placeholders removed, picture pages to Outs without their placeholders; manifest opens",
+              dr.removed == 2 && dr.toOuts == 1 && ds.pages.map { $0.id } == [dPic.id] && ds.outs.first?.images == ["/Volumes/Share/Job/d_DSC_0001.jpg"]
+                && dr2.removed == 1 && dr2.toOuts == 0 && ds.outs.count == 1 && man?.opens == ["instabinder"],
+              "\(dr) \(dr2) outs \(ds.outs.map { $0.images })")
+
         print("PASSED \(passed) FAILED \(failed)")
         return failed == 0 ? 0 : 1
     }

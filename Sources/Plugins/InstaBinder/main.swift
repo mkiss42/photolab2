@@ -7,5 +7,9 @@
 import AppKit
 
 let version = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1"
-PluginApp.run(name: "InstaBinder", version: version, onRun: { _ in IBWindowController.shared.show() },
+PluginApp.run(name: "InstaBinder", version: version, onRun: { inputs in
+    IBWindowController.shared.show()
+    // alpha.118: an .instabinder double-clicked in PhotoLab or Finder
+    if let open = inputs["open"] as? [String], !open.isEmpty { IBWindowController.shared.openFromHost(open) }
+},
               selfTest: { IBSelfTest.run(CommandLine.arguments.last ?? "") })

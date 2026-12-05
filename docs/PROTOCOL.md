@@ -156,6 +156,10 @@ reading files itself repeats reads PhotoLab has made).
 
 - `run` inputs: `{folder, selection}` - the front PhotoLab window's folder and its selected items
   (absolute paths, at most 5000; empty in FTP and Archives).
+  alpha.118: plus `open` (absolute paths) when PhotoLab started or called the plugin because files it opens
+  were double-clicked - in PhotoLab, or in Finder (PhotoLab owns the type). A manifest lists such extensions as
+  `"opens": ["instabinder"]` (lower case, no dot); the first installed plugin that lists an extension gets it.
+  Plugins that don't know `open` ignore it.
 
 | Method | Params | Result | Notes |
 |---|---|---|---|

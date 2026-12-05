@@ -240,7 +240,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         openPaths(filenames)
     }
 
-    func openPaths(_ filenames: [String]) {
+    func openPaths(_ filenames0: [String]) {
+        // alpha.118: files a plugin opens (an .instabinder double-clicked in Finder) go to that plugin
+        let filenames = PluginStore.shared.openWithPlugins(filenames0)
+        if filenames.isEmpty { return }
         DispatchQueue.global(qos: .userInitiated).async {
             var e: Int32 = 0
             let kinds = filenames.map { ($0, Sys.statInfo($0, &e)?.isDirectory ?? false) }

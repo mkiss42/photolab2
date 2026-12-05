@@ -414,6 +414,28 @@ struct IBState: Equatable {
         }
     }
 
+    /// alpha.118 (user): Delete. Markers and pages of nothing but placeholders are removed (there is nothing to
+    /// keep); placeholders leave the other pages, which go to Outs as before. In Outs only those can be deleted
+    /// (pictures in Outs stay). Dragging a placeholder into Outs still keeps it. Returns (removed, moved to Outs).
+    @discardableResult
+    mutating func delete(_ ids: [String], from l: IBList) -> (removed: Int, toOuts: Int) {
+        let src = list(l)
+        let want = Set(ids)
+        var gone = Set<String>(), keep: [String] = []
+        for p in src where want.contains(p.id) {
+            let onlyPlaceholders = !p.isCustom && !p.images.isEmpty && p.images.allSatisfy { IBPlaceholder.isPlaceholder($0) }
+            if p.isMarker || onlyPlaceholders { gone.insert(p.id); continue }
+            if l == .main { keep.append(p.id) }
+        }
+        set(l, src.filter { !gone.contains($0.id) })
+        for id in keep {
+            guard let p = page(id) else { continue }
+            for k in p.images.indices.reversed() where IBPlaceholder.isPlaceholder(p.images[k]) { removeImage(page: id, index: k) }
+        }
+        if !keep.isEmpty { move(keep, to: .outs, at: outs.count) }
+        return (gone.count, keep.count)
+    }
+
     /// A picture of a multi-picture page moved out to its own page at `index` of `l`.
     mutating func moveImage(page id: String, index: Int, to l: IBList, at at: Int) {
         guard let new = takeOut(page: id, index: index) else { return }

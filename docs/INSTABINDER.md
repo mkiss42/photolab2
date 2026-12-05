@@ -410,3 +410,16 @@ custom layouts (release 5). Missing pictures already show red with "Missing: nam
   Exporting with missing pictures leaves their frames empty (InDesign notes each); before, missing pictures
   stopped the export.
 - Self-tests T-IB-20..25.
+
+## 20. Third notes (alpha.119)
+
+- Double-clicking an .instabinder (PhotoLab or Finder) opens it in InstaBinder: the manifest's `"opens":
+  ["instabinder"]`, PhotoLab's document type `com.smp.photolab.instabinder` (Owner), and `open` in `run`'s inputs
+  (docs/PROTOCOL.md). An already open binder becomes the front tab.
+- Delete (`IBState.delete`): markers and pages of nothing but placeholders are removed; placeholders leave other
+  pages, which go to Outs; in Outs only placeholder pages and markers can be deleted. Dragging into Outs is unchanged.
+- Placeholders and Markers: wrapping explanations (`IBWrapLabel`), the boxes named underneath with a divider.
+- Highlight...: four-line text box; the text may have several lines (grid, preview and export fit them).
+- T-IB-26.
+- Shared binders (several people on one binder at once): discussed, not built - see the conversation of
+  2026-12-05; a design goes here once decided.

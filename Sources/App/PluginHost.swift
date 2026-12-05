@@ -90,7 +90,7 @@ final class PluginStore {
 
     // MARK: Opening
 
-    func open(_ p: InstalledPlugin) {
+    func open(_ p: InstalledPlugin, files: [String] = []) {
         if let why = p.manifest.incompatibility {
             alert("\u{201C}\(p.manifest.name)\u{201D} can\u{2019}t be opened", "PhotoLab can\u{2019}t run this plugin: \(why). Nothing was changed.")
             return
@@ -101,7 +101,7 @@ final class PluginStore {
             proc = PluginProcess(p)
             running[p.manifest.id] = proc
         }
-        proc.open { problem in
+        proc.open(files: files) { problem in
             guard let problem = problem else { return }
             DispatchQueue.main.async {
                 self.alert("\u{201C}\(p.manifest.name)\u{201D} did not open", problem + "\n\nPhotoLab itself is not affected. Nothing was changed.")
@@ -110,6 +110,31 @@ final class PluginStore {
     }
 
     func quitAll() { for (_, r) in running { r.shutdown() } }
+
+    /// alpha.118 (user): files a plugin opens (its manifest's "opens", e.g. InstaBinder's .instabinder) go to it -
+    /// started if needed - instead of their default application. Returns the paths no installed plugin opens.
+    @discardableResult
+    func openWithPlugins(_ paths: [String]) -> [String] {
+        let plugins = list().filter { !$0.manifest.opens.isEmpty && $0.manifest.incompatibility == nil }
+        if plugins.isEmpty { return paths }
+        var rest: [String] = []
+        var byPlugin: [String: (InstalledPlugin, [String])] = [:]
+        for p in paths {
+            let ext = (p as NSString).pathExtension.lowercased()
+            if let pl = plugins.first(where: { !ext.isEmpty && $0.manifest.opens.contains(ext) }) {
+                var e = byPlugin[pl.manifest.id] ?? (pl, [])
+                e.1.append(p)
+                byPlugin[pl.manifest.id] = e
+            } else {
+                rest.append(p)
+            }
+        }
+        for (_, e) in byPlugin {
+            App.log.info("PLUGIN-6 \(ascii(e.0.manifest.name)) opens \(e.1.count) file(s)")
+            open(e.0, files: e.1)
+        }
+        return rest
+    }
 
     // MARK: Adding and removing
 
@@ -256,7 +281,7 @@ final class PluginProcess {
     private var tag: String { return ascii(plugin.manifest.name) }
 
     /// Starts it if needed, then asks it to show its window. `done(nil)` = fine, else the problem.
-    func open(_ done: @escaping (String?) -> Void) {
+    func open(files: [String] = [], _ done: @escaping (String?) -> Void) {
         if !isRunning {
             if let p = launch() { done(p); return }
             described = false
@@ -264,7 +289,8 @@ final class PluginProcess {
         let appearance = PluginProcess.appearanceName
         let theme = PluginProcess.themeColors
         // alpha.57 (protocol 3): what the front window shows - its folder and the selected items.
-        let inputs = PluginProcess.frontSelection()
+        var inputs = PluginProcess.frontSelection()
+        if !files.isEmpty { inputs["open"] = files }          // alpha.118: double-clicked files it opens
         let run = { [weak self] in
             self?.request("run", ["capability": "window", "appearance": appearance, "theme": theme, "inputs": inputs], timeout: 10) { _, err in done(err) }
         }
