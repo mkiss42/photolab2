@@ -57,7 +57,7 @@ final class WindowDocking {
     // MARK: Window drags (the system moves the window; we follow the pointer)
 
     func dragBegan(_ c: BrowserWindowController) {
-        guard !c.isCombo, c.panes.contains(where: { !$0.isFTP }) else { return }
+        guard !c.isCombo, c.panes.contains(where: { !$0.hasFTPTab }) else { return }
         stop()
         source = c
         let t = Timer(timeInterval: 0.05, repeats: true) { [weak self] _ in self?.tick() }
@@ -204,7 +204,7 @@ final class WindowDocking {
     }
 
     private static func dropWindow(_ src: BrowserWindowController, on t: DockTarget) {
-        let moving = src.panes.filter { !$0.isFTP }
+        let moving = src.panes.filter { !$0.hasFTPTab }
         guard !moving.isEmpty else { NSSound.beep(); return }
         switch t {
         case .paneEdge(let dst, let q, let e):

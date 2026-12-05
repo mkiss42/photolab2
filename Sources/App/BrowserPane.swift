@@ -27,6 +27,9 @@ final class BrowserTab {
     var watchSet: FolderWatchSet?
     var changed = false
     var watchToken = 0
+    /// alpha.118: the FTP server this tab shows (nil: its local folder). Each tab has its own; the pane shows
+    /// the front tab's. `path` stays the tab's local folder (Back at the FTP top goes there).
+    var ftp: FTPBrowser?
 
     func stopWatch() { watchToken += 1; watchSet?.cancelAll(); watchSet = nil }
     func forgetKept() { kept = nil; keptRecursive = nil; facts = nil; changed = false; stopWatch() }
@@ -101,8 +104,16 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
     var lastSummary: SearchSummary?
     /// 0.16 Include subfolders: on/off, the folder whose tree is shown, and the current walk.
     var subfoldersOn = false
-    /// 0.16: the FTP server this pane shows (nil: a local folder).
-    var ftpBrowser: FTPBrowser?
+    /// The FTP server the front tab shows (nil: a local folder). alpha.118: kept per tab (BrowserTab.ftp) - before,
+    /// it was the pane's, so its view covered every tab of the pane.
+    var ftpBrowser: FTPBrowser? {
+        get { return active < tabs.count ? tabs[active].ftp : nil }
+        set { if active < tabs.count { tabs[active].ftp = newValue } }
+    }
+    /// alpha.118: the FTP browser whose view is in the pane now (taken down when another tab comes to the front).
+    var shownFTP: FTPBrowser?
+    /// alpha.118: some tab of this pane shows an FTP server (the pane can't be moved or docked then).
+    var hasFTPTab: Bool { return tabs.contains { $0.ftp != nil } }
     var recursiveRoot: String?
     var recursiveToken = 0
     var searchStatus = ""
@@ -264,7 +275,7 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
             return
         }
         // alpha.107 (user): an empty Contact Sheet tab in front takes the folder itself ("show this").
-        if newTab && isEmptySheet && active < tabs.count {
+        if newTab && isEmptySheet && !isFTP && active < tabs.count {
             tabs[active].forgetKept()
             let t = BrowserTab(path: folder)
             t.recursive = recursive
@@ -857,6 +868,19 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
         active = i
         let t = tabs[i]
         endSearchUI(reload: false)
+        // alpha.118: FTP is per tab. Another tab's FTP view comes down (its connection stays open)...
+        if let s = shownFTP, s !== t.ftp {
+            hideFTPView(s)
+            if t.ftp == nil { applyViewMode(focus: false) }
+        }
+        // ... and an FTP tab shows its own server again, as it was left (nothing is read).
+        if let b = t.ftp {
+            if recursiveRoot != nil { stopRecursive(reload: false) }
+            if shownFTP !== b { showFTPView(b) }
+            ftpChanged()
+            updateNavButtons()
+            return
+        }
         // alpha.80: contact sheet tabs keep their own "with all subfolders".
         if isContactSheet { setContactSheetRecursive(t.recursive, folderShown: false) }
         let sel = select.isEmpty ? t.selection : select.map { Paths.join(t.path, $0) }
@@ -894,8 +918,8 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
     }
 
     func updateTabBar() {
-        let titles = tabs.map { $0.path == BrowserPane.emptySheet ? "Empty" : ArchiveCatalog.isArchive($0.path) ? ArchiveCatalog.shared.title($0.path)
-            : (Paths.lastComponent($0.path) == "/" ? "Computer" : Paths.lastComponent($0.path)) }
+        let titles = tabs.map { $0.ftp.map { "FTP - " + $0.title } ?? ($0.path == BrowserPane.emptySheet ? "Empty" : ArchiveCatalog.isArchive($0.path) ? ArchiveCatalog.shared.title($0.path)
+            : (Paths.lastComponent($0.path) == "/" ? "Computer" : Paths.lastComponent($0.path))) }
         tabBar.setTabs(titles, active: active)
         // A contact sheet window always shows its tabs (they name the folders); an empty one has none.
         let show = tabs.count > 1 || (isContactSheet && !isEmptySheet)
@@ -1021,7 +1045,7 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
     }
 
     func tabBarDrag(_ index: Int, event: NSEvent) {
-        guard ftpBrowser == nil, index < tabs.count else { return }
+        guard index < tabs.count, tabs[index].ftp == nil else { return }
         let title = Paths.lastComponent(tabs[index].path)
         WindowDocking.shared.track(.tab(self, index), title: title.isEmpty ? "Tab" : title)
     }
@@ -1029,7 +1053,7 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
     /// The pane's bar pressed where there is no control: a click focuses the pane, a drag moves it
     /// (docs/LAYOUT.md 5). A floating sheet's bar is not a handle: the window's title bar moves it.
     private func barMouseDown(_ event: NSEvent) -> Bool {
-        guard let w = window, ftpBrowser == nil, host?.isCombo != true else { return false }
+        guard let w = window, !hasFTPTab, host?.isCombo != true else { return false }
         let start = event.locationInWindow
         while let e = w.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) {
             if e.type == .leftMouseUp { tookFocus(); return true }
@@ -1196,7 +1220,7 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
 
     /// This pane (its tabs, history of tabs and view) in a window of its own; it leaves this window.
     @objc func movePaneToNewWindow(_ sender: Any?) {
-        guard ftpBrowser == nil, let h = host, !h.isCombo, h.panes.count > 1, let ad = NSApp.delegate as? AppDelegate else {
+        guard !hasFTPTab, let h = host, !h.isCombo, h.panes.count > 1, let ad = NSApp.delegate as? AppDelegate else {
             NSSound.beep(); return
         }
         saveTabState()
@@ -1248,6 +1272,7 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
         }
         saveTabState()
         tabs[index].forgetKept()
+        if let b = tabs[index].ftp { endFTP(b); tabs[index].ftp = nil }   // alpha.118: its view comes down in showTab
         tabs.remove(at: index)
         var next = active
         if index < active { next = active - 1 } else if index == active { next = min(index, tabs.count - 1) }
@@ -1890,9 +1915,9 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
     func teardown() {
         for t in tabs { t.stopWatch() }       // alpha.82: tabs' folder watchers
         stopRecursiveWatch()
-        ftpBrowser?.stopRequested = true
         searchEngine?.cancel()
-        if let b = ftpBrowser {
+        for b in tabs.compactMap({ $0.ftp }) {   // alpha.118: every tab's FTP server
+            b.stopRequested = true
             b.table.delegate = nil
             b.table.dataSource = nil
             b.onChange = nil

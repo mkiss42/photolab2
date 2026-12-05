@@ -1,5 +1,27 @@
 # Changes
 
+## 1.0.0-alpha.118 — FTP stays in its own tab
+
+- **FTP belongs to one tab now.** Connecting to an FTP server in a tab no longer takes over the pane's other
+  tabs: before, clicking another tab changed its path bar and title but still showed the FTP listing (the FTP
+  view belonged to the pane, not the tab). Now each tab shows its own folder or server; coming back to the FTP
+  tab shows it as you left it, with the same connection and console (nothing is read again).
+- The FTP tab is called "FTP - " and its folder on the server (at the top, the server's name). Closing the FTP tab logs out of that server; the other
+  tabs stay as they are. Cmd-T in an FTP tab opens a tab of the local folder you were in before connecting.
+- A pane with an FTP tab (in front or not) can't be dragged, docked or moved to a new window (as an FTP pane
+  before). Its other tabs can still be dragged out.
+
+Test checklist (about 3 minutes):
+[ ] 1  A window with 3 tabs of different folders. In the middle tab, connect to an FTP server: that tab shows
+       the server and its console; its tab title is "FTP - <folder>".
+[ ] 2  Click the first and third tabs: each shows its own folder (list or Contact Sheet), path bar and title
+       match. Back to the FTP tab: the same server folder and console, no new login in the console.
+[ ] 3  In the FTP tab, open a folder on the server, switch away and back: still there. Back at the server's
+       top goes to the local folder in that tab only.
+[ ] 4  Close the FTP tab: the console's server logs out (log line "FTP ...: tab closed"); the other tabs work.
+[ ] 5  Two FTP tabs on different servers in one pane: switching between them shows each one's own listing
+       and console.
+
 ## 1.0.0-alpha.117 — InstaBinder: placeholders, markers, highlights, preflight
 
 - **Placeholders and Markers** (new tools section): type a text, pick a colour, drag a box into the binder.

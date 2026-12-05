@@ -925,7 +925,8 @@ final class FTPTableView: NSTableView {
 extension BrowserPane {
     var isFTP: Bool { return ftpBrowser != nil }
 
-    /// Show an FTP server in this pane (its local folder and tabs stay, for Back at the top).
+    /// Show an FTP server in this pane's front tab (its local folder stays, for Back at the top). alpha.118:
+    /// only this tab shows it; the pane's other tabs keep their own folders or servers.
     func enterFTP(_ server: FTPServer, name: String, start: [String]) {
         endSearchUI(reload: false)
         if recursiveRoot != nil { stopRecursive(reload: false) }
@@ -943,12 +944,6 @@ extension BrowserPane {
         b.console = console
         b.client.traffic = { [weak console] line in DispatchQueue.main.async { console?.append(line) } }
         console.append("* PhotoLab FTP: \(Ascii.clean(name))")
-        list.scroll.isHidden = true
-        gridScroll.isHidden = true
-        photoOutline.isHidden = true
-        photoBar.isHidden = true
-        photoBarHeight.constant = 0
-        viewButtons.isEnabled = false
         // The listing and the console in a split view: drag the divider to size them (remembered).
         let split = FTPSplit()
         split.isVertical = false
@@ -957,6 +952,21 @@ extension BrowserPane {
         split.addSubview(b.scroll)
         split.addSubview(console.scroll)
         b.split = split
+        showFTPView(b)
+        b.load(start)
+        ftpChanged()
+    }
+
+    /// alpha.118: put an FTP browser's listing and console over the pane's local views.
+    func showFTPView(_ b: FTPBrowser) {
+        guard let split = b.split else { return }
+        if let s = shownFTP, s !== b { hideFTPView(s) }
+        list.scroll.isHidden = true
+        gridScroll.isHidden = true
+        photoOutline.isHidden = true
+        photoBar.isHidden = true
+        photoBarHeight.constant = 0
+        viewButtons.isEnabled = false
         mainPane.addSubview(split, positioned: .below, relativeTo: paneOverlay)
         NSLayoutConstraint.activate([
             split.topAnchor.constraint(equalTo: list.scroll.topAnchor),
@@ -964,38 +974,50 @@ extension BrowserPane {
             split.leadingAnchor.constraint(equalTo: list.scroll.leadingAnchor),
             split.trailingAnchor.constraint(equalTo: list.scroll.trailingAnchor),
         ])
+        shownFTP = b
         mainPane.layoutSubtreeIfNeeded()
         split.setPosition(max(80, split.bounds.height - FTPSplit.consoleHeight), ofDividerAt: 0)
         window?.makeFirstResponder(b.table)
         mainPane.layoutSubtreeIfNeeded()
         b.fitColumns(nil)
-        b.load(start)
-        ftpChanged()
     }
 
-    /// Back to this pane's local folder.
-    func leaveFTP(reload: Bool) {
-        guard let b = ftpBrowser else { return }
-        b.stopRequested = true
-        b.client.traffic = nil
-        // The kept-open connection says goodbye (off the main thread: it may wait for the server).
-        let client = b.client
-        DispatchQueue.global(qos: .utility).async { client.session.quit() }
-        b.console?.scroll.removeFromSuperview()
-        b.scroll.removeFromSuperview()
-        b.split?.removeFromSuperview()
-        ftpBrowser = nil
+    /// alpha.118: take an FTP browser's view out of the pane (its connection stays open). The caller puts the
+    /// local view back (applyViewMode).
+    func hideFTPView(_ b: FTPBrowser) {
+        b.split?.removeFromSuperview()     // its listing and console stay inside it, for when the tab comes back
+        if shownFTP === b { shownFTP = nil }
         viewButtons.isEnabled = true
         list.scroll.isHidden = false
+    }
+
+    /// alpha.118: an FTP tab is done: its kept-open connection says goodbye.
+    func endFTP(_ b: FTPBrowser) {
+        b.stopRequested = true
+        b.client.traffic = nil
+        // Off the main thread: it may wait for the server.
+        let client = b.client
+        DispatchQueue.global(qos: .utility).async { client.session.quit() }
+        App.log.info("FTP \(Ascii.clean(b.serverName)): tab closed")
+    }
+
+    /// Back to the front tab's local folder.
+    func leaveFTP(reload: Bool) {
+        guard let b = ftpBrowser else { return }
+        endFTP(b)
+        hideFTPView(b)
+        ftpBrowser = nil
         applyViewMode(focus: false)
         pathBar.setPath(currentPath)
         if reload { list.load(currentPath, selectPaths: [], showHidden: Prefs.showHidden) }
+        updateTabBar()
         updateStatus()
         updateTitle()
         App.log.info("FTP \(Ascii.clean(b.serverName)): pane closed, back to \(currentPath)")
     }
 
     func ftpChanged() {
+        updateTabBar()                     // alpha.118: an FTP tab is named after its folder on the server
         guard let b = ftpBrowser else { return }
         pathBar.setCrumbs(b.crumbs, editText: b.addressText)
         updateStatus()
