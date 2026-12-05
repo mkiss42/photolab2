@@ -10,6 +10,12 @@ early even if its feature comes late, so nothing has to be rebuilt.
 
 ## Open
 
+- **Next release: tab commands in an FTP tab** (user 2026-12-05, found after alpha.118; ship with the next
+  release, not on its own). While an FTP tab is in front, Next Tab / Previous Tab (Cmd-Shift-] / [), New Tab
+  (Cmd-T) and Close Tab (Cmd-W) are disabled: `BrowserPane.ftpCommands` (FTPPane.swift) doesn't list
+  `nextTab:`, `previousTab:`, `newTabCommand:`, `closeTabCommand:`. Add them (clicking a tab already works).
+  Checklist line: in an FTP tab, Cmd-Shift-] goes to the next tab, Cmd-T opens a tab, Cmd-W closes the FTP tab.
+
 - **TODO: Stable code signing (self-signed certificate)** (user 2026-12-03; not started - parked on
   purpose). *Why:* every build is signed ad hoc (`codesign --sign -`), so to macOS each new build is a new
   app: the Keychain asks again for the saved server passwords, and the privacy prompts (Desktop folder,
