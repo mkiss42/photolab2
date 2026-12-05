@@ -28,7 +28,7 @@ final class IBSectionHeader: NSView {
     override var intrinsicContentSize: NSSize { return NSSize(width: NSView.noIntrinsicMetric, height: 28) }
 
     override func draw(_ dirtyRect: NSRect) {
-        NSColor.separatorColor.setFill()
+        PluginKit.shared.color("separator", NSColor(white: 0.5, alpha: 0.5)).setFill()
         NSRect(x: 0, y: 0, width: bounds.width, height: 1).fill()
         NSColor.labelColor.withAlphaComponent(0.05).setFill()
         NSRect(x: 0, y: 1, width: bounds.width, height: bounds.height - 1).fill()
