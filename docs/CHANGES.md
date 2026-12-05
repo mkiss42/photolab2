@@ -1,5 +1,25 @@
 # Changes
 
+## 1.0.0-alpha.113 — InstaBinder (release 4): open InDesign binders, Relink, pictures that change
+
+- **Open Binder...** (or drop the file) now also takes **.indd** and **.idml**. A binder InstaBinder exported comes
+  back exactly as it was (crops, captions, settings) - from an IDML even without InDesign. Other binders
+  (BinderDrop's, hand-made) are rebuilt: pages with 1-4 pictures in the layout they stand in, each page's text
+  kept as its own caption; pages without a picture or with more than 4 are left out (InstaBinder says so).
+- **Missing pictures** show red with "Missing: name"; the Page line in the tools says where they were.
+  Right-click > **Relink...**: point at where it is now; other missing pictures in that folder are relinked too.
+- **Pictures that change** while a binder is open are redrawn by themselves (PhotoLab watches them: changes
+  made on this Mac, by PhotoLab, or reported by the lab network). **Cmd-R** (Binder > Check Links) checks every
+  picture - for changes another Mac made outside PhotoLab.
+
+Test checklist (about 5 minutes):
+[ ] 1  Open Binder... > an .idml InstaBinder exported (on a Mac without InDesign too): pages, crops and captions as exported.
+[ ] 2  Open a BinderDrop binder (.indd): its pages appear (4-ups as 4-ups), captions kept; a note says it was rebuilt.
+[ ] 3  Rename a picture used in a binder in the Finder: its page turns red, the Page line names it. Right-click >
+       Relink... > the renamed file: back to normal; Cmd-Z undoes it.
+[ ] 4  Open a picture of the binder in Photoshop, change it, save: within a few seconds the page shows the change.
+[ ] 5  Cmd-R: "Links checked: nothing changed".
+
 ## 1.0.0-alpha.112 — InstaBinder (release 3): the crop tool
 
 - **Crop tool** in InstaBinder: select pages, then **Crop Tool...** (in the tools, under Presets) or right-click >

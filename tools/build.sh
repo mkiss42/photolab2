@@ -438,6 +438,8 @@ if [ "$WITH_SELFTEST" = 1 ]; then
   # InstaBinder's made-up drop (alpha.110): pictures, a text file, a hidden file and a subfolder (not read)
   IBF="$BUILD/ib-fixture"; rm -rf "$IBF"; mkdir -p "$IBF/in/sub"
   for x in "in/20261204_Job_DSC_0002.jpg" "in/20261204_Job_DSC_0001.JPG" "in/20261204_Job_DSC_0010.tif" in/notes.txt in/.hidden.jpg in/sub/inner.jpg; do printf x > "$IBF/$x"; done
+  # alpha.113: an IDML (a zip) whose designmap.xml carries InstaBinder's label, read without InDesign
+  ( cd "$IBF" && printf '<?xml version="1.0" encoding="UTF-8"?><Document><Properties><Label><KeyValuePair Key="instabinder" Value="{&quot;instabinder&quot;:1,&quot;name&quot;:&quot;Label Test&quot;,&quot;pages&quot;:[{&quot;id&quot;:&quot;p1&quot;,&quot;images&quot;:[&quot;/x/a.jpg&quot;]}]}"/></Label></Properties></Document>' > designmap.xml && zip -q label.idml designmap.xml && rm designmap.xml )
   for PB in "$BUILD"/Plugins/*.photolabplugin; do
     [ -d "$PB" ] || continue
     PNM="$(basename "$PB" .photolabplugin)"; PEXE="$(plutil -extract executable raw -o - "$PB/Contents/Resources/plugin.json")"

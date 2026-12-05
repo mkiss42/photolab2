@@ -247,6 +247,8 @@ final class PluginProcess {
     private var described = false
     private var errTail: [String] = []          // the last lines the plugin wrote to its error output
     private var errPartial = Data()
+    /// alpha.113 (protocol 4): the files a plugin asked PhotoLab to watch (host.watch).
+    private var watch: PluginFileWatch?
 
     init(_ p: InstalledPlugin) { plugin = p }
 
@@ -324,6 +326,7 @@ final class PluginProcess {
             let w = s.waiting
             s.waiting.removeAll()
             for (_, f) in s.cancelFlags { f.value = 1 }
+            s.watch = nil
             s.lock.unlock()
             for (_, f) in w { f(nil, "the plugin ended") }
         }
@@ -849,6 +852,20 @@ final class PluginProcess {
                 out.append(tmpl.render(t, rec: recs[p] ?? [:], path: p, seq: seq))
             }
             reply(id, ["texts": out])
+
+        case "host.watch":
+            // alpha.113: {files} (replaces the earlier list; [] stops) -> ok. PhotoLab then sends the notice
+            // "files.changed" {files} when any of them changes or goes missing (PluginWatch.swift).
+            guard let files = strings(params["files"]), files.count <= 50000 else { fail(id, PluginProtocol.Code.badParams, "files (at most 50000)"); return }
+            let wanted = files.filter { $0.hasPrefix("/") && !ArchiveCatalog.isArchive($0) }
+            lock.lock()
+            if watch == nil && !wanted.isEmpty {
+                watch = PluginFileWatch { [weak self] changed in self?.send(["method": "files.changed", "params": ["files": changed]]) }
+            }
+            let w = watch
+            lock.unlock()
+            w?.set(wanted)
+            reply(id, ["ok": true, "watching": wanted.count])
 
         case "host.template.menu":
             // The Variables menu's groups, as PhotoLab's own windows show them.

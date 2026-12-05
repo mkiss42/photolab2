@@ -310,3 +310,20 @@ custom layouts (release 5). Missing pictures already show red with "Missing: nam
 - Not in this release: crops on custom layouts (release 5: position and scale only).
 - Self-test T-IB-15 (crop and turn geometry; crops kept on moves, dropped on a new layout); T-IB-9 now
   round-trips crops and turns; T-IB-13 checks the frames' picture bounds and quarter turns.
+
+## 16. Release 4 as built (alpha.113): opening binders, links
+
+- Open Binder... (or a drop) takes `.instabinder`, `.indd` and `.idml`. InstaBinder's own exports carry the
+  binder as their "instabinder" label: from an IDML it is read without InDesign (IBImport.idmlLabel: unzip -p
+  designmap.xml, nothing written); from an .indd InDesign reads it (engine action "read"; a document the user
+  has open is read as it is and left open). Other binders (BinderDrop's, hand-made) are rebuilt: pages with
+  1-4 picture frames in the layout they stand in (side by side, stacked, three in a row, big + two, 2 x 2),
+  their text kept as the page's own caption; pages with no picture or more than 4 are left out (said so).
+  The opened binder's File Name and Export Location are the opened file's; its working file is made there.
+- Missing pictures: red, "Missing: name"; the Page line in the tools says which and where they were.
+  Right-click > Relink...: choose where the first missing one is now; every other missing picture of the
+  binder found in that folder under its name follows (crops and turns follow). One Undo step.
+- Changed pictures: PhotoLab watches every picture of the open binders (host.watch, PluginWatch.swift) and
+  sends `files.changed`; those are read again and redrawn. Binder > Check Links (Cmd-R) looks at every
+  picture's size and date (what PhotoLab cannot see: another Mac's changes outside PhotoLab).
+- Self-test T-IB-16 (label from an IDML made in CI, rebuilt layouts, Relink).

@@ -238,6 +238,34 @@ enum IBSelfTest {
         check("T-IB-15", "crops: the box shows its part of the picture, picture size crops in to the centre, a turned picture turns the page, multi-picture frames kept; moving keeps crops, a new layout drops them",
               cropOK, "\(cg1.slots[0].image) \(cg3.slots[0].frame) q\(cg3.slots[0].quarters) \(cg4.slots[0].frame) \(cg4.slots[0].image) kept \(kept) dropped \(dropped)")
 
+        // T-IB-16 opening InDesign binders: InstaBinder's label read from an IDML without InDesign; others rebuilt
+        let lab = IBImport.idmlLabel((fixture as NSString).appendingPathComponent("label.idml"))
+        let labFile = lab.flatMap { IBImport.fromLabel($0) }
+        func fr(_ p: String, _ y: Double, _ x: Double, _ h: Double, _ w: Double, missing: Bool = false) -> [String: Any] {
+            return ["path": p, "bounds": [y, x, y + h, x + w], "missing": missing]
+        }
+        let read: [[String: Any]] = [
+            ["frames": [fr("/x/1.jpg", 48, 9, 516, 774)], "texts": ["20261204_Job_DSC_0001.jpg"]],
+            ["frames": [fr("/x/b.jpg", 48, 400, 516, 383), fr("/x/a.jpg", 48, 9, 516, 383)], "texts": []],
+            ["frames": [fr("/x/t1.jpg", 48, 400, 253, 383), fr("/x/big.jpg", 48, 9, 516, 383), fr("/x/t2.jpg", 310, 400, 253, 383, missing: true)], "texts": ["A\rB"]],
+            ["frames": [fr("/x/q4.jpg", 310, 400, 253, 383), fr("/x/q1.jpg", 48, 9, 253, 383), fr("/x/q2.jpg", 48, 400, 253, 383), fr("/x/q3.jpg", 310, 9, 253, 383)], "texts": []],
+            ["frames": [], "texts": ["cover"]],
+        ]
+        let got = IBImport.pages(fromRead: read)
+        let lay = got.pages.map { "\($0.layout.rawValue):\($0.images.map { IBNames.base($0) }.joined(separator: ","))" }
+        var rs = IBState()
+        var rp = IBPage(image: "/old/a.jpg")
+        rp.crops["/old/a.jpg"] = .single(box: CGRect(x: 0, y: 0, width: 0.5, height: 0.5), scale: 1)
+        rs.insert([rp], into: .main, at: 0)
+        rs.turns["/old/a.jpg"] = 1
+        rs.relink(["/old/a.jpg": "/new/a.jpg"])
+        let relinked = rs.pages[0].images == ["/new/a.jpg"] && rs.pages[0].crops["/new/a.jpg"] != nil && rs.turns["/new/a.jpg"] == 1 && rs.turns["/old/a.jpg"] == nil
+        let importOK = labFile?.name == "Label Test" && labFile?.state.pages.first?.images == ["/x/a.jpg"]
+            && lay == ["1:1.jpg", "2h:a.jpg,b.jpg", "3L:big.jpg,t1.jpg,t2.jpg", "4:q1.jpg,q2.jpg,q3.jpg,q4.jpg"] && got.skipped == 1 && got.missing == 1
+            && got.pages[0].overrideGlobal && got.pages[0].global == "20261204_Job_DSC_0001.jpg" && got.pages[2].global == "A\nB" && relinked
+        check("T-IB-16", "opening binders: InstaBinder's label from an IDML without InDesign; others rebuilt (layouts, captions, missing, pages left out); Relink moves crops and turns",
+              importOK, "label \(String(describing: labFile?.name)) \(lay) skipped \(got.skipped) missing \(got.missing) relinked \(relinked)")
+
         print("PASSED \(passed) FAILED \(failed)")
         return failed == 0 ? 0 : 1
     }

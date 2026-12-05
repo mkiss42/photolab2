@@ -37,6 +37,9 @@ final class PluginKit {
     var version = "1"
     /// Called on the main thread when PhotoLab asks to open the plugin (its window).
     var onRun: (([String: Any]) -> Void)?
+    /// alpha.113: notices from PhotoLab this kit does not handle itself (e.g. "files.changed" {files} after
+    /// host.watch), on the main thread.
+    var onNotice: ((String, [String: Any]) -> Void)?
     /// "dark" / "light", from PhotoLab.
     private(set) var appearance: String?
     /// alpha.64: PhotoLab's theme colours (hex), from describe/run and the "appearance" notice.
@@ -117,6 +120,7 @@ final class PluginKit {
                 reply(id, ["ok": true])
             default:
                 if let id = id { send(["id": id, "error": ["code": PluginProtocol.Code.unknownMethod, "message": "unknown method " + method]]) }
+                else { DispatchQueue.main.async { [weak self] in self?.onNotice?(method, params) } }
             }
             return
         }

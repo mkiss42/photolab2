@@ -109,6 +109,8 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
     private var editRegistered = false
     private var redrawScheduled = false
     private var fontsReady = false
+    private var watched = Set<String>()
+    private var watchScheduled = false
     private let saveQueue = DispatchQueue(label: "instabinder.save")
 
     var binderID: String { return doc.id }
@@ -229,6 +231,16 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
         if !w.setFrameUsingName("InstaBinderWindow") { w.center() }
 
         IBPictures.shared.onLoaded = { [weak self] _ in self?.scheduleRedraw() }
+        PluginKit.shared.onNotice = { [weak self] method, params in
+            if method == "files.changed" { self?.filesChanged(params["files"] as? [String] ?? [], checked: false) }
+        }
+        let binderMenu = NSMenu(title: "Binder")
+        let check = NSMenuItem(title: "Check Links", action: #selector(checkLinks(_:)), keyEquivalent: "r")
+        check.target = self
+        binderMenu.addItem(check)
+        let bm = NSMenuItem(title: "Binder", action: nil, keyEquivalent: "")
+        bm.submenu = binderMenu
+        NSApp.mainMenu?.addItem(bm)
         NotificationCenter.default.addObserver(self, selector: #selector(willTerminate(_:)), name: NSApplication.willTerminateNotification, object: nil)
         refreshAll()
         startBackgroundWork()
@@ -548,6 +560,10 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
             return
         }
         pageLabel.stringValue = sel.count == 1 ? (p.images.count == 1 ? IBNames.base(p.images[0]) : "\(p.images.count) pictures") : "\(sel.count) pages (changes apply to all)"
+        let gone = sel.flatMap { $0.images }.filter { IBPictures.shared.isMissing($0) }
+        if let g = gone.first {
+            pageLabel.stringValue = "Missing: \(IBNames.base(g)) (was in \(IBNames.base(IBNames.folder(g))))" + (gone.count > 1 ? " and \(gone.count - 1) more" : "") + " \u{2014} right-click > Relink"
+        }
         overrideCheck.state = p.overrideGlobal ? .on : .off
         overrideText.isEditable = p.overrideGlobal
         set(overrideText, p.overrideGlobal ? p.global : IBCaptions.own(doc.settings.globalCaption, page: p, number: pageNumber(p), total: doc.state.pages.count))
@@ -619,6 +635,7 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
         scheduleSave(d)
         refreshTabs()
         refreshStatus()
+        scheduleWatch()
     }
 
     func windowWillReturnUndoManager(_ window: NSWindow) -> UndoManager? { return docs.isEmpty ? nil : doc.undo }
@@ -815,6 +832,7 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
     }
 
     private func switchTo(_ i: Int) {
+        scheduleWatch()
         window.makeFirstResponder(nil)
         current = i
         mainGrid.select([])
@@ -830,8 +848,8 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
     }
 
     @objc private func openBinder(_ sender: Any?) {
-        let paths = PluginKit.shared.choose(["title": "Open Binder", "prompt": "Open", "message": "Choose InstaBinder working files (.instabinder)",
-                                             "files": true, "folders": false, "types": ["instabinder"], "multiple": true])
+        let paths = PluginKit.shared.choose(["title": "Open Binder", "prompt": "Open", "message": "InstaBinder working files (.instabinder) or binders made in InDesign (.indd, .idml)",
+                                             "files": true, "folders": false, "types": ["instabinder", "indd", "idml"], "multiple": true])
         openFiles(paths)
     }
 
@@ -844,6 +862,8 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
     }
 
     private func openFiles(_ paths: [String]) {
+        let indesign = paths.filter { $0.lowercased().hasSuffix(".indd") || $0.lowercased().hasSuffix(".idml") }
+        if !indesign.isEmpty { openInDesignFiles(indesign) }
         let wanted = paths.filter { $0.lowercased().hasSuffix(".instabinder") }
         if wanted.isEmpty { return }
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
@@ -1029,9 +1049,10 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
 
     /// Dropped files: pictures become pages (a folder: its pictures, not its subfolders); .instabinder files open.
     private func addFiles(_ paths: [String], to list: IBList, at index: Int) {
-        let binders = paths.filter { $0.lowercased().hasSuffix(".instabinder") }
+        func isBinder(_ p: String) -> Bool { let l = p.lowercased(); return l.hasSuffix(".instabinder") || l.hasSuffix(".indd") || l.hasSuffix(".idml") }
+        let binders = paths.filter { isBinder($0) }
         if !binders.isEmpty { openFiles(binders) }
-        let rest = paths.filter { !$0.lowercased().hasSuffix(".instabinder") }
+        let rest = paths.filter { !isBinder($0) }
         if rest.isEmpty { return }
         let target = doc
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
@@ -1090,6 +1111,7 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
         add("Crop\u{2026}", #selector(openCrop(_:)))
         m.addItem(NSMenuItem.separator())
         add("Break Up", #selector(menuBreakUp(_:)), sel.contains { $0.images.count > 1 })
+        add("Relink\u{2026}", #selector(menuRelink(_:)), sel.contains { $0.images.contains { IBPictures.shared.isMissing($0) } })
         add(grid.list == .main ? "Move to Outs" : "Move to the Binder", #selector(menuMoveOther(_:)))
         m.addItem(NSMenuItem.separator())
         add("Pictures: As the Binder Is Set", #selector(menuFitDefault(_:)))
@@ -1573,6 +1595,164 @@ extension IBWindowController {
             a.informativeText = lines.joined(separator: "\n") + (r.failed.isEmpty ? "" : "\n\nNothing was written over; files made before the failure are kept.")
             a.alertStyle = r.failed.isEmpty ? .informational : .warning
             a.runModal()
+        }
+    }
+}
+
+// MARK: - Links (release 4): opening InDesign binders, missing pictures, Relink, changed pictures
+
+extension IBWindowController {
+    /// PhotoLab watches every picture of the open binders (host.watch) and says when one changes.
+    fileprivate func scheduleWatch() {
+        if watchScheduled { return }
+        watchScheduled = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+            guard let s = self else { return }
+            s.watchScheduled = false
+            var all = Set<String>()
+            for d in s.docs { all.formUnion(d.state.allImages) }
+            if all == s.watched { return }
+            s.watched = all
+            let list = Array(all)
+            DispatchQueue.global(qos: .utility).async {
+                let r = PluginKit.shared.callAndWait("host.watch", ["files": list], timeout: 30)
+                if let m = r.message { PluginKit.shared.log("W-IB-3 InstaBinder: PhotoLab is not watching the pictures: \(m)", warn: true) }
+            }
+        }
+    }
+
+    /// Pictures that changed (PhotoLab's notice, or Check Links): drawn again from PhotoLab.
+    fileprivate func filesChanged(_ files: [String], checked: Bool) {
+        let mine = files.filter { f in docs.contains { $0.state.allImages.contains(f) } }
+        if mine.isEmpty {
+            if checked { statusLabel.stringValue = "Links checked: nothing changed." }
+            return
+        }
+        IBPictures.shared.forget(mine)
+        scheduleRedraw()
+        refreshPageTools()
+        statusLabel.stringValue = "\(mine.count) picture\(mine.count == 1 ? "" : "s") changed and \(mine.count == 1 ? "was" : "were") read again."
+    }
+
+    /// Cmd-R: every picture of this binder looked at (size and date); changed or missing ones read again.
+    @objc fileprivate func checkLinks(_ sender: Any?) {
+        let images = Array(doc.state.allImages)
+        let stamps = IBPictures.shared.stamps
+        let missing = images.filter { IBPictures.shared.isMissing($0) }
+        statusLabel.stringValue = "Checking \(images.count) picture\(images.count == 1 ? "" : "s")\u{2026}"
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            var changed: [String] = []
+            for p in images {
+                let now = IBPictures.stamp(p)
+                if now == nil { if !missing.contains(p) { changed.append(p) }; continue }
+                if missing.contains(p) || (stamps[p] != nil && stamps[p] != now) { changed.append(p) }
+            }
+            DispatchQueue.main.async { self?.filesChanged(changed, checked: true) }
+        }
+    }
+
+    /// Relink: choose where the first missing picture of the selection is now; every other missing picture
+    /// of the binder that is in that folder under its name follows. One Undo step.
+    @objc fileprivate func menuRelink(_ sender: Any?) {
+        let d = doc
+        let all = Array(d.state.allImages)
+        guard let first = selectedPages.flatMap({ $0.images }).first(where: { IBPictures.shared.isMissing($0) }) else { return }
+        let start = IBNames.folder(first)
+        let chosen = PluginKit.shared.choose(["title": "Relink \(IBNames.base(first))", "prompt": "Relink",
+                                              "message": "Where \u{201C}\(IBNames.base(first))\u{201D} is now. Other missing pictures found in the same folder under their names are relinked too.",
+                                              "files": true, "folders": false, "types": Array(IBNames.pictureExtensions), "start": start])
+        guard let target = chosen.first else { return }
+        statusLabel.stringValue = "Relinking\u{2026}"
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            var map: [String: String] = [first: target]
+            let folder = IBNames.folder(target)
+            for p in all where p != first && !FileManager.default.fileExists(atPath: p) {
+                let candidate = (folder as NSString).appendingPathComponent(IBNames.base(p))
+                if FileManager.default.fileExists(atPath: candidate) { map[p] = candidate }
+            }
+            DispatchQueue.main.async {
+                guard let s = self, s.docs.contains(where: { $0 === d }) else { return }
+                if d !== s.doc, let i = s.docs.firstIndex(where: { $0 === d }) { s.switchTo(i) }
+                IBPictures.shared.forget(Array(map.keys) + Array(map.values))
+                s.change(map.count == 1 ? "Relink" : "Relink \(map.count) Pictures") { dd in dd.state.relink(map) }
+                s.statusLabel.stringValue = "Relinked \(map.count) picture\(map.count == 1 ? "" : "s")."
+            }
+        }
+    }
+
+    /// .indd / .idml: InstaBinder's own (its label: exactly as exported) or rebuilt from what InDesign reads.
+    fileprivate func openInDesignFiles(_ paths: [String]) {
+        let copies = indesignCopies
+        let eng = engine()
+        for path in paths {
+            if let i = docs.firstIndex(where: { $0.exportFolder == IBNames.folder(path) && $0.exportName == IBExport.cleanName(IBNames.base(path)) }) {
+                switchTo(i)
+                continue
+            }
+            statusLabel.stringValue = "Opening \(IBNames.base(path))\u{2026}"
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                var file: IBBinderFile? = nil
+                var notes: [String] = []
+                var problem = ""
+                if path.lowercased().hasSuffix(".idml"), let l = IBImport.idmlLabel(path) { file = IBImport.fromLabel(l) }
+                if file == nil {
+                    if copies.isEmpty {
+                        problem = "Opening this binder needs InDesign (it was not made by InstaBinder, or it is an .indd). InDesign is not on this Mac. Nothing was changed."
+                    } else {
+                        let r = eng.run(["action": "read", "path": path], timeout: 600)
+                        if let res = r.result, (res["ok"] as? Bool) == true {
+                            if let l = res["label"] as? String, let f = IBImport.fromLabel(l) {
+                                file = f
+                            } else {
+                                let got = IBImport.pages(fromRead: res["pages"] as? [[String: Any]] ?? [])
+                                var f = IBBinderFile()
+                                f.settings = IBStore.shared.defaults
+                                f.state.pages = got.pages
+                                file = f
+                                notes.append("Rebuilt from the InDesign file (not made by InstaBinder): \(got.pages.count) page\(got.pages.count == 1 ? "" : "s"); the text of each page is kept as its own caption. Crops made in InDesign are not carried over.")
+                                if got.skipped > 0 { notes.append("\(got.skipped) page\(got.skipped == 1 ? "" : "s") with no picture or more than 4 were left out.") }
+                                if got.missing > 0 { notes.append("\(got.missing) picture\(got.missing == 1 ? " is" : "s are") missing (red): select the page, right-click > Relink.") }
+                            }
+                        } else {
+                            problem = "InDesign could not read it: " + (r.error ?? (r.result?["error"] as? String ?? "no answer")) + ". Nothing was changed."
+                        }
+                    }
+                }
+                DispatchQueue.main.async {
+                    guard let s = self else { return }
+                    guard let f = file else {
+                        s.statusLabel.stringValue = ""
+                        let a = PluginAlert()
+                        a.messageText = "\u{201C}\(IBNames.base(path))\u{201D} could not be opened"
+                        a.informativeText = problem
+                        a.alertStyle = .warning
+                        a.runModal()
+                        return
+                    }
+                    let stem = (IBNames.base(path) as NSString).deletingPathExtension
+                    let d = IBDoc(settings: f.settings)
+                    d.name = f.name.isEmpty ? stem : f.name
+                    d.state = f.state
+                    d.exportFolder = IBNames.folder(path)
+                    d.exportName = IBExport.cleanName(stem)
+                    IBPictures.shared.learn(f.aspects)
+                    if s.docs.count == 1, s.docs[0].savePath == nil, s.docs[0].state.pages.isEmpty, s.docs[0].state.outs.isEmpty {
+                        s.docs[0] = d
+                        s.switchTo(0)
+                    } else {
+                        s.docs.append(d)
+                        s.switchTo(s.docs.count - 1)
+                    }
+                    s.scheduleSave(d)
+                    s.statusLabel.stringValue = "Opened \(IBNames.base(path)): its working file is made next to it."
+                    if !notes.isEmpty {
+                        let a = PluginAlert()
+                        a.messageText = "Opened \u{201C}\(IBNames.base(path))\u{201D}"
+                        a.informativeText = notes.joined(separator: "\n\n")
+                        a.runModal()
+                    }
+                }
+            }
         }
     }
 }

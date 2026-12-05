@@ -15,6 +15,16 @@ final class IBPictures {
     private var pending = Set<String>()
     private(set) var aspects: [String: CGFloat] = [:]
     private(set) var missing = Set<String>()
+    /// Size and date of each picture when it was shown (Cmd-R compares).
+    private(set) var stamps: [String: String] = [:]
+
+    /// "size|date" of a file, or nil when it is not there (off the main thread: may be on a share).
+    static func stamp(_ path: String) -> String? {
+        guard let a = try? FileManager.default.attributesOfItem(atPath: path) else { return nil }
+        let size = (a[.size] as? NSNumber)?.int64Value ?? -1
+        let date = (a[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+        return "\(size)|\(Int(date * 1000))"
+    }
     private let queue: OperationQueue = {
         let q = OperationQueue()
         q.maxConcurrentOperationCount = 3
@@ -48,10 +58,12 @@ final class IBPictures {
         pending.insert(key)
         queue.addOperation { [weak self] in
             let img = PluginKit.shared.picture(path, maxPixels: px)
-            let gone = img == nil && !FileManager.default.fileExists(atPath: path)
+            let st = IBPictures.stamp(path)
+            let gone = img == nil && st == nil
             DispatchQueue.main.async {
                 guard let s = self else { return }
                 s.pending.remove(key)
+                if let st = st { s.stamps[path] = st }
                 if let i = img {
                     var w = i.size.width, h = i.size.height
                     if let r = i.representations.first, r.pixelsWide > 0, r.pixelsHigh > 0 { w = CGFloat(r.pixelsWide); h = CGFloat(r.pixelsHigh) }
@@ -79,7 +91,7 @@ final class IBPictures {
 
     /// Forgets pictures so they are read again (changed files; Cmd-R).
     func forget(_ paths: [String]) {
-        for p in paths { small.removeValue(forKey: p); large.removeValue(forKey: p); missing.remove(p) }
+        for p in paths { small.removeValue(forKey: p); large.removeValue(forKey: p); missing.remove(p); stamps.removeValue(forKey: p); aspects.removeValue(forKey: p) }
         largeOrder.removeAll { paths.contains($0) }
     }
 }

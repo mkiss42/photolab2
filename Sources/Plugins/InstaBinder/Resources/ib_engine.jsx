@@ -204,6 +204,50 @@ function exportBinder(job) {
     }
 }
 
+// Reads a binder: InstaBinder's own label if it has one, else every page's picture frames (their links:
+// path, missing) and texts. A document the user has open is read as it is and left open; one opened here is
+// closed without saving.
+function readBinder(job) {
+    var f = File(job.path);
+    if (!f.exists) throw new Error("The file is not there: " + job.path);
+    var doc = null, mine = false;
+    for (var i = 0; i < app.documents.length; i++) {
+        try { if (app.documents[i].saved && app.documents[i].fullName.fsName === f.fsName) { doc = app.documents[i]; break; } } catch (e0) {}
+    }
+    if (!doc) { doc = app.open(f, false); mine = true; }
+    try {
+        if (mine) { try { doc.viewPreferences.rulerOrigin = RulerOrigin.PAGE_ORIGIN; doc.zeroPoint = [0, 0]; } catch (eR) {} }
+        var label = "";
+        try { label = doc.extractLabel("instabinder"); } catch (eL) {}
+        if (label) { R.label = label; return; }
+        R.pages = [];
+        for (var p = 0; p < doc.pages.length; p++) {
+            var page = doc.pages[p], item = { frames: [], texts: [] };
+            var items = page.allPageItems;
+            for (var k = 0; k < items.length; k++) {
+                var it = items[k];
+                try {
+                    var kind = it.constructor.name, gr = null;
+                    if (kind === "Rectangle" || kind === "Polygon" || kind === "Oval") { try { gr = it.graphics; } catch (eG) { gr = null; } }
+                    if (gr && gr.length > 0) {
+                        var g = gr[0], link = null;
+                        try { link = g.itemLink; } catch (eK) {}
+                        if (!link) continue;
+                        var path = "";
+                        try { path = File(link.filePath).fsName; } catch (eP) { path = String(link.filePath); }
+                        item.frames.push({ path: path, name: link.name, missing: link.status === LinkStatus.LINK_MISSING, bounds: it.geometricBounds });
+                    } else if (kind === "TextFrame") {
+                        if (it.contents) item.texts.push(String(it.contents));
+                    }
+                } catch (eI) {}
+            }
+            R.pages.push(item);
+        }
+    } finally {
+        if (mine) { try { doc.close(SaveOptions.NO); } catch (eC) {} }
+    }
+}
+
 function presetInfo(name) {
     var p = app.pdfExportPresets.itemByName(name);
     if (!p.isValid) throw new Error("PDF preset not found in InDesign: " + name);
@@ -239,6 +283,8 @@ try {
         if (!added) throw new Error("InDesign did not report a new preset after import");
         R.preset = added;
         R.presets = after;
+    } else if (job.action === "read") {
+        readBinder(job);
     } else if (job.action === "export") {
         exportBinder(job);
     } else {

@@ -292,6 +292,22 @@ struct IBState: Equatable {
         set(w.list, a)
     }
 
+    /// Pictures that moved: every page, Outs, crops and turns follow (Relink).
+    mutating func relink(_ map: [String: String]) {
+        if map.isEmpty { return }
+        func fix(_ p: inout IBPage) {
+            p.images = p.images.map { map[$0] ?? $0 }
+            var c: [String: IBCrop] = [:]
+            for (k, v) in p.crops { c[map[k] ?? k] = v }
+            p.crops = c
+        }
+        for i in pages.indices { fix(&pages[i]) }
+        for i in outs.indices { fix(&outs[i]) }
+        var t: [String: Int] = [:]
+        for (k, v) in turns { t[map[k] ?? k] = v }
+        turns = t
+    }
+
     /// Can `payload` be dropped on a zone of page `target`? (One picture: a one-picture page, or a picture
     /// of a multi-picture page; never onto itself.)
     func canDropOnPage(_ payload: IBPayload, target: String) -> Bool {
