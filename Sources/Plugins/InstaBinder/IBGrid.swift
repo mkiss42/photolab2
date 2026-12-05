@@ -25,6 +25,8 @@ protocol IBGridHost: AnyObject {
     func caption(_ page: IBPage) -> NSAttributedString
     func customCaption(_ page: IBPage) -> NSAttributedString?
     func numbered(_ page: IBPage) -> [NSAttributedString]
+    /// alpha.120: the other Macs that have this page selected (a shared binder).
+    func presence(_ pageID: String) -> [String]
     var highlights: [String: IBHighlight] { get }
     func canDropOnPage(_ payload: IBPayload, target: String) -> Bool
     func gridDrop(_ grid: IBGridView, _ drag: IBGridDrag, _ target: IBGridTarget)
@@ -38,6 +40,16 @@ final class IBGridView: NSView, NSDraggingSource {
     static let dragType = NSPasteboard.PasteboardType(rawValue: "com.smp.photolab.instabinder.drag")
     static let filenamesType = NSPasteboard.PasteboardType(rawValue: "NSFilenamesPboardType")
     static let fileURLType = NSPasteboard.PasteboardType(rawValue: "public.file-url")
+
+    /// alpha.120: a steady colour per Mac name (who-is-where tags).
+    static func macColor(_ name: String) -> NSColor {
+        let palette: [(CGFloat, CGFloat, CGFloat)] = [(0.85, 0.33, 0.10), (0.13, 0.55, 0.13), (0.55, 0.27, 0.75), (0.10, 0.45, 0.80),
+                                                      (0.80, 0.15, 0.45), (0.00, 0.55, 0.55), (0.60, 0.45, 0.05)]
+        var h: UInt32 = 5381
+        for b in name.utf8 { h = (h &* 33) &+ UInt32(b) }
+        let c = palette[Int(h % UInt32(palette.count))]
+        return NSColor(srgbRed: c.0, green: c.1, blue: c.2, alpha: 1)
+    }
     /// alpha.117: a new placeholder or marker dragged from the sidebar ({kind, path} / {kind, text, color})
     static let newType = NSPasteboard.PasteboardType(rawValue: "com.smp.photolab.instabinder.new")
     /// The page and picture last right-clicked (the menu's Highlight acts on it).
@@ -180,7 +192,25 @@ final class IBGridView: NSView, NSDraggingSource {
                 let b = NSBezierPath(rect: r.insetBy(dx: -3, dy: -3))
                 b.lineWidth = 6
                 b.stroke()
-            } else if page.images.contains(where: { IBPlaceholder.isPlaceholder($0) }) {
+            }
+            // alpha.120: who else is on this page (a shared binder): a tag per Mac, in its own colour
+            var tagX = r.minX + 2
+            for name in host.presence(page.id).prefix(3) {
+                let col = IBGridView.macColor(name)
+                let a: [NSAttributedString.Key: Any] = [.font: NSFont.boldSystemFont(ofSize: 10), .foregroundColor: NSColor.white]
+                let sz = (name as NSString).size(withAttributes: a)
+                let tag = NSRect(x: tagX, y: r.minY - 9, width: min(sz.width + 8, r.width - 4), height: sz.height + 2)
+                if tag.maxX > r.maxX { break }
+                col.setFill()
+                NSBezierPath(roundedRect: tag, xRadius: 3, yRadius: 3).fill()
+                (name as NSString).draw(with: tag.insetBy(dx: 4, dy: 1), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: a)
+                col.setStroke()
+                let edge = NSBezierPath(rect: r.insetBy(dx: -1.5, dy: -1.5))
+                edge.lineWidth = 2
+                edge.stroke()
+                tagX = tag.maxX + 3
+            }
+            if page.images.contains(where: { IBPlaceholder.isPlaceholder($0) }) && page.images.allSatisfy({ host.highlights[$0] == nil }) {
                 NSColor(white: 0.85, alpha: 1).setStroke()
                 for inset: CGFloat in [-2, -5] {
                     let b = NSBezierPath(rect: r.insetBy(dx: inset, dy: inset))

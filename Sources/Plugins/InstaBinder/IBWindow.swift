@@ -68,6 +68,16 @@ final class IBDoc {
     var lastError = ""
     var exportName = ""                  // File Name ("" = asked when exporting)
     var exportFolder = ""                // Export Location ("" = asked when exporting)
+    // alpha.120: shared binders (IBShare.swift)
+    var share: IBShare?
+    var readOnly: String?                // why it can't be changed now (nil: it can)
+    var frozen: (state: IBState, settings: IBSettings)?
+    var knownSaves = Set<String>()       // save stamps this Mac knows (its own, read, heard from the writer)
+    var lastSaveID = ""
+    var editingOnDisk: [String: Any]?    // the "editing" stamp the file had when opened
+    var labNote: String?                 // lab network off / not answering
+    var shareTimer: Timer?
+    var hereTimer: Timer?
 
     init(settings: IBSettings) { self.settings = settings }
 
@@ -169,6 +179,10 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
     private var renderPending: [String: (path: String, text: String, seq: Int)] = [:]
     private var renderScheduled = false
     private var editRegistered = false
+    /// alpha.120: what a running text edit's Undo goes back from (updated as the edit goes on).
+    private var editAfter: IBUndoBox?
+    /// alpha.120: a change that came from another Mac (or a reverted one) is being shown: not sent, not undoable.
+    fileprivate var applyingRemote = false
     private var redrawScheduled = false
     private var fontsReady = false
     private var watched = Set<String>()
@@ -338,6 +352,7 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
         IBPictures.shared.onLoaded = { [weak self] _ in self?.scheduleRedraw() }
         PluginKit.shared.onNotice = { [weak self] method, params in
             if method == "files.changed" { self?.filesChanged(params["files"] as? [String] ?? [], checked: false) }
+            if method == "room.members" || method == "room.msg" { self?.shareNotice(method, params) }
         }
         let binderMenu = NSMenu(title: "Binder")
         let check = NSMenuItem(title: "Check Links", action: #selector(checkLinks(_:)), keyEquivalent: "r")
@@ -739,8 +754,16 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
         if !d.lastError.isEmpty { t += " \u{2014} " + d.lastError }
         else if let p = d.savePath { t += " \u{2014} " + (d.dirty || d.saving ? "saving\u{2026}" : "saved as " + IBNames.base(p)) }
         else if !d.state.pages.isEmpty || !d.state.outs.isEmpty { t += " \u{2014} saved next to its pictures in a moment" }
+        // alpha.120: shared with other Macs / read only / lab network off
+        var warn = !d.lastError.isEmpty
+        if let r = d.readOnly { t = r + " \u{2014} " + t; warn = true }
+        else if let sh = d.share, sh.isShared {
+            let names = sh.others.map { $0.name }.joined(separator: ", ")
+            t += " \u{2014} shared with " + names + (sh.isWriter ? " (this Mac saves it)" : " (" + (sh.writer?.name ?? "") + " saves it)")
+        } else if let n = d.labNote { t += " \u{2014} " + n }
         statusLabel.stringValue = t
-        statusLabel.textColor = d.lastError.isEmpty ? .labelColor : .systemRed
+        statusLabel.toolTip = t
+        statusLabel.textColor = warn ? .systemRed : .labelColor
     }
 
     private func set(_ tv: NSTextView, _ s: String) { if tv.string != s { tv.string = s } }
@@ -871,20 +894,34 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
 
     private typealias Snapshot = (state: IBState, settings: IBSettings)
 
-    private func registerUndo(_ d: IBDoc, _ before: Snapshot, _ name: String) {
+    @discardableResult
+    private func registerUndo(_ d: IBDoc, _ before: Snapshot, _ name: String) -> IBUndoBox {
+        let after = IBUndoBox(d.state, d.settings)
         d.undo.registerUndo(withTarget: self) { me in
             let now: Snapshot = (d.state, d.settings)
-            d.state = before.state
-            d.settings = before.settings
+            if d.share?.isShared == true {
+                // alpha.120: a shared binder - Undo takes back this Mac's change only; what other Macs changed
+                // since stays (and where they changed the same thing, theirs stays)
+                var c: [[String]] = []
+                let m = IBMerge.merge(base: me.shareContent(d, state: after.state, settings: after.settings), mine: me.shareContent(d),
+                                      theirs: me.shareContent(d, state: before.state, settings: before.settings), conflicts: &c)
+                if let j = m as? [String: Any], let f = IBBinderFile(json: j) { d.state = f.state; d.settings = f.settings }
+                if !c.isEmpty { d.lastError = "Part of it was changed on another Mac meanwhile and was kept." }
+            } else {
+                d.state = before.state
+                d.settings = before.settings
+            }
             me.registerUndo(d, now, name)
             me.changed(d, tools: true)
         }
         d.undo.setActionName(name)
+        return after
     }
 
     /// A change to the binder, undoable as one step.
     private func change(_ name: String, tools: Bool = true, _ f: (IBDoc) -> Void) {
         let d = doc
+        if let r = d.readOnly { NSSound.beep(); statusLabel.stringValue = r; return }
         let before: Snapshot = (d.state, d.settings)
         f(d)
         if d.state == before.state && d.settings == before.settings { return }
@@ -892,15 +929,26 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
         changed(d, tools: tools)
     }
 
-    private func changed(_ d: IBDoc, tools: Bool) {
-        d.lastError = ""
+    private func changed(_ d: IBDoc, tools tools0: Bool) {
+        var local = !applyingRemote, tools = tools0
+        if local, d.readOnly != nil, let fz = d.frozen {
+            // alpha.120: read only (open on another Mac, or still joining it): the change is taken back
+            d.state = fz.state
+            d.settings = fz.settings
+            NSSound.beep()
+            local = false
+            tools = true
+        }
+        if local { d.lastError = "" }
         if d === doc {
             mainGrid.reload()
             outsGrid.reload()
             if tools { refreshTools() }
             IBPreview.shared.redraw()
         }
-        scheduleSave(d)
+        let follower = d.share.map { $0.isShared && !$0.isWriter } ?? false
+        if d.readOnly == nil && !follower { scheduleSave(d) }      // only the writer saves
+        if local { shareLocalChange(d) }
         refreshTabs()
         refreshStatus()
         scheduleWatch()
@@ -1006,7 +1054,11 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
             }
         }
         if d.state == before.state && d.settings == before.settings { return }
-        if !editRegistered { registerUndo(d, before, tv === globalText ? "Edit Global Caption" : "Edit Caption"); editRegistered = true }
+        if d.readOnly == nil {
+            if !editRegistered { editAfter = registerUndo(d, before, tv === globalText ? "Edit Global Caption" : "Edit Caption"); editRegistered = true }
+            editAfter?.state = d.state
+            editAfter?.settings = d.settings
+        }
         changed(d, tools: false)
     }
 
@@ -1126,7 +1178,7 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
 
     @objc private func closeBinder(_ sender: Any?) {
         let d = doc
-        if d.dirty { save(d) }
+        if d.share != nil { stopShare(d) } else if d.dirty { save(d) }
         docs.remove(at: current)
         if docs.isEmpty { docs.append(IBDoc(settings: IBStore.shared.defaults)) }
         switchTo(min(current, docs.count - 1))
@@ -1162,6 +1214,8 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
                     d.savePath = p
                     d.exportName = file.exportName
                     d.exportFolder = file.exportFolder
+                    if !file.saveID.isEmpty { d.knownSaves.insert(file.saveID); d.lastSaveID = file.saveID }
+                    d.editingOnDisk = file.editing
                     IBPictures.shared.learn(file.aspects)
                     // An empty new binder that was never touched gives its place to the opened one.
                     if s.docs.count == 1, s.docs[0].savePath == nil, s.docs[0].state.pages.isEmpty, s.docs[0].state.outs.isEmpty {
@@ -1173,6 +1227,7 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
                     }
                 }
                 if let l = last { s.switchTo(l) }
+                for d in s.docs where d.share == nil && d.savePath != nil { s.startShare(d) }
             }
         }
     }
@@ -1188,9 +1243,11 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
         }
     }
 
-    private func save(_ d: IBDoc, wait: Bool = false) {
+    private func save(_ d: IBDoc, wait: Bool = false, closing: Bool = false) {
         d.saveTimer?.invalidate()
         guard d.dirty else { return }
+        // alpha.120: only the writer saves a shared binder; nothing saves a read-only one
+        if d.readOnly != nil || (d.share.map { $0.isShared && !$0.isWriter } ?? false) { d.dirty = false; return }
         if d.state.pages.isEmpty && d.state.outs.isEmpty && d.savePath == nil { d.dirty = false; return }
         if d.saving { d.saveAgain = true; return }
         var file = IBBinderFile()
@@ -1201,7 +1258,12 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
         file.exportName = d.exportName
         file.exportFolder = d.exportFolder
         for img in d.state.allImages { if let a = IBPictures.shared.aspect(img) { file.aspects[img] = a } }
+        // alpha.120: a stamp per save, and who is writing it (cleared when the writer closes it)
+        file.saveID = ibNewID()
+        if !closing, let me = d.share?.me, !me.id.isEmpty { file.editing = ["id": me.id, "name": me.name, "at": Date().timeIntervalSince1970] }
         guard let data = file.data() else { return }
+        let saveID = file.saveID, known = d.knownSaves, checkPath = d.savePath
+        let shareFile = (d.share?.isShared ?? false) ? d.share?.file : nil
         var params: [String: Any] = ["data": data.base64EncodedString()]
         if let p = d.savePath { params["path"] = p }
         else if let folder = d.homeFolder { params["folder"] = folder; params["name"] = IBNames.safeFileName(d.name) + ".instabinder" }
@@ -1210,12 +1272,31 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
         d.saving = true
         let done = DispatchSemaphore(value: 0)
         saveQueue.async { [weak self] in
+            // alpha.120: a save stamp this Mac never heard of: another Mac wrote the file meanwhile - not overwritten
+            if let p = checkPath, let disk = FileManager.default.contents(atPath: p).flatMap({ IBBinderFile.read($0) }),
+                !disk.saveID.isEmpty, !known.contains(disk.saveID) {
+                DispatchQueue.main.async {
+                    d.saving = false
+                    d.dirty = true
+                    self?.savedElsewhere(d, by: disk.editing?["name"] as? String)
+                }
+                done.signal()
+                return
+            }
             let r = PluginKit.shared.callAndWait("host.files.writeState", params, timeout: 60)
+            // the other Macs learn the new stamp (one of them may write the file next)
+            if r.result?["path"] != nil, let f = shareFile {
+                _ = PluginKit.shared.callAndWait("host.room.send", ["file": f, "to": "", "msg": ["t": "saved", "id": saveID]], timeout: 8)
+            }
             DispatchQueue.main.async {
                 d.saving = false
                 if let path = r.result?["path"] as? String {
+                    let first = d.savePath == nil
                     d.savePath = path
                     d.lastError = ""
+                    d.knownSaves.insert(saveID)
+                    d.lastSaveID = saveID
+                    if first { self?.startShare(d) }
                 } else {
                     d.dirty = true
                     d.lastError = "The binder could not be saved: " + (r.message ?? "no answer") + ". Nothing was lost; it is tried again with the next change."
@@ -1232,10 +1313,12 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
 
     /// Quitting (the window closed, or PhotoLab quits): every binder with changes is saved first.
     @objc private func willTerminate(_ n: Notification) {
-        for d in docs where d.dirty {
+        for d in docs {
             d.saveTimer?.invalidate()
             if d.saving { continue }          // already on its way to PhotoLab
-            save(d, wait: true)
+            // alpha.120: the writer of a shared binder clears its "editing" stamp (PhotoLab tells the other Macs it left)
+            if let sh = d.share, sh.joined, sh.isWriter, d.readOnly == nil { d.dirty = true; save(d, wait: true, closing: true); continue }
+            if d.dirty { save(d, wait: true) }
         }
     }
 
@@ -1411,6 +1494,7 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
         }
         editRegistered = false
         refreshPageTools()
+        sendPresence(doc)
     }
 
     func gridPreview(_ grid: IBGridView) { IBPreview.shared.show(from: grid, host: self) }
@@ -2507,5 +2591,460 @@ enum IBFiles {
             }
         }
         return out
+    }
+}
+
+// MARK: - Shared binders (alpha.120, IBShare.swift; docs/INSTABINDER.md 21)
+
+/// What an Undo step goes back from (a running text edit updates it as it goes).
+final class IBUndoBox {
+    var state: IBState
+    var settings: IBSettings
+    init(_ state: IBState, _ settings: IBSettings) { self.state = state; self.settings = settings }
+}
+
+/// Paths are turned into how other Macs find them on one queue each way (each keeps its own memory).
+enum IBShareQ {
+    static let out = DispatchQueue(label: "instabinder.share.out", qos: .userInitiated)
+    static let inbox = DispatchQueue(label: "instabinder.share.in", qos: .userInitiated)
+    static var toLab: [String: String] = [:]          // out only
+    static var fromLab: [String: String] = [:]        // inbox only
+
+    /// content -> the same with "lab:" names for pictures on shares (out queue).
+    static func labify(_ c: [String: Any]) -> [String: Any] {
+        guard var f = IBBinderFile(json: c) else { return c }
+        let unknown = f.paths.filter { toLab[$0] == nil && !$0.hasPrefix("lab:") }.sorted()
+        if !unknown.isEmpty, let items = PluginKit.shared.callAndWait("host.paths.lab", ["paths": unknown], timeout: 20).result?["items"] as? [Any],
+            items.count == unknown.count {
+            for (i, p) in unknown.enumerated() { toLab[p] = (items[i] as? [String: Any]).flatMap(IBShare.token) ?? p }
+        }
+        var map: [String: String] = [:]
+        for p in f.paths { if let t = toLab[p], t != p { map[p] = t } }
+        f.mapPaths(map)
+        return IBMerge.normalize(f.content) as? [String: Any] ?? c
+    }
+
+    /// "lab:" names -> this Mac's paths (inbox queue); a picture on a share this Mac doesn't have keeps its name.
+    static func localize(_ c: [String: Any]) -> [String: Any] {
+        guard var f = IBBinderFile(json: c) else { return c }
+        let unknown = f.paths.filter { $0.hasPrefix("lab:") && fromLab[$0] == nil }.sorted()
+        if !unknown.isEmpty {
+            let items = unknown.map { IBShare.shareDict($0) ?? [:] }
+            if let ps = PluginKit.shared.callAndWait("host.paths.local", ["items": items], timeout: 20).result?["paths"] as? [String], ps.count == unknown.count {
+                for (i, t) in unknown.enumerated() where !ps[i].isEmpty { fromLab[t] = ps[i] }
+            }
+        }
+        var map: [String: String] = [:]
+        for p in f.paths { if let l = fromLab[p] { map[p] = l } }
+        f.mapPaths(map)
+        return IBMerge.normalize(f.content) as? [String: Any] ?? c
+    }
+}
+
+extension IBWindowController {
+    /// The binder as it is shared and merged (this Mac's paths).
+    func shareContent(_ d: IBDoc, state: IBState? = nil, settings: IBSettings? = nil) -> [String: Any] {
+        var f = IBBinderFile()
+        f.name = d.name
+        f.settings = settings ?? d.settings
+        f.state = state ?? d.state
+        f.exportName = d.exportName
+        f.exportFolder = d.exportFolder
+        return IBMerge.normalize(f.content) as? [String: Any] ?? [:]
+    }
+
+    private func shareDoc(_ file: String) -> IBDoc? { return docs.first { $0.share?.file == file } }
+
+    /// Opened or first saved: does any other Mac have it open? (PhotoLab asks the lab network.)
+    func startShare(_ d: IBDoc) {
+        guard d.share == nil, let path = d.savePath else { return }
+        let sh = IBShare(file: path)
+        d.share = sh
+        IBShareQ.out.async { [weak self] in
+            let r = PluginKit.shared.callAndWait("host.room.join", ["file": path], timeout: 25)
+            DispatchQueue.main.async { self?.joined(d, r) }
+        }
+    }
+
+    private func joined(_ d: IBDoc, _ r: PluginReply) {
+        guard let sh = d.share, docs.contains(where: { $0 === d }) else { return }
+        if let me = r.result?["me"] as? [String: Any] {
+            sh.me = IBShare.Member(id: me["id"] as? String ?? "", name: me["name"] as? String ?? "", since: (me["since"] as? NSNumber)?.doubleValue ?? 0)
+        }
+        guard r.result?["ok"] as? Bool == true else {
+            switch r.result?["reason"] as? String {
+            case "local"?: d.labNote = nil                     // on this Mac's own disk: nobody else can open it
+            case "off"?: d.labNote = "Lab Network is off: nobody else can work on this binder with you (PhotoLab: Window > Lab Network)."
+            default: d.labNote = "Shared work is not available: did you enable your Lab Network? (PhotoLab: Window > Lab Network)"
+            }
+            let myID = sh.me.id
+            d.share = nil
+            refreshStatus()
+            checkEditing(d, reachable: [], me: myID)
+            return
+        }
+        sh.members = (r.result?["members"] as? [[String: Any]] ?? []).map {
+            IBShare.Member(id: $0["id"] as? String ?? "", name: $0["name"] as? String ?? "", since: ($0["since"] as? NSNumber)?.doubleValue ?? 0)
+        }
+        sh.joined = true
+        PluginKit.shared.log("IB-SHARE-1 InstaBinder: binder opened with \(sh.others.count) other Mac(s)")
+        if sh.isWriter {
+            sh.rev = 0
+            sh.remember(history: shareContent(d), at: 0)
+            checkEditing(d, reachable: sh.members.map { $0.id }, me: sh.me.id)
+            if d.readOnly == nil, d.share != nil { d.dirty = true; scheduleSave(d) }        // the "editing" stamp
+        } else {
+            beginJoining(d)
+        }
+        refreshStatus()
+        refreshTabs()
+    }
+
+    /// A follower waits for the writer's binder (read only meanwhile).
+    private func beginJoining(_ d: IBDoc) {
+        guard let sh = d.share, let w = sh.writer else { return }
+        sh.waitingForWriter = true
+        d.readOnly = "Joining " + w.name + "\u{2026}"
+        d.frozen = (d.state, d.settings)
+        sendShare(d, to: w.id, ["t": "hello"])
+    }
+
+    /// The file says another Mac is writing it, and that Mac is not in the room (lab network off there or
+    /// here, or it stopped without saying so): read only, or edit anyway.
+    private func checkEditing(_ d: IBDoc, reachable: [String], me: String) {
+        guard let e = d.editingOnDisk, let id = e["id"] as? String, !id.isEmpty, id != me,
+            !reachable.contains(id), let name = e["name"] as? String else { return }
+        d.editingOnDisk = nil
+        var when = ""
+        if let at = (e["at"] as? NSNumber)?.doubleValue {
+            let f = DateFormatter()
+            f.dateStyle = Calendar.current.isDateInToday(Date(timeIntervalSince1970: at)) ? .none : .medium
+            f.timeStyle = .short
+            when = " (last saved there " + f.string(from: Date(timeIntervalSince1970: at)) + ")"
+        }
+        let a = PluginAlert()
+        a.messageText = "\u{201C}\(d.title)\u{201D} is open on \(name)"
+        a.informativeText = "\(name) has this binder open\(when), but this Mac can't reach \(name) on the lab network, so your changes and theirs would overwrite each other.\n\nDid you enable your Lab Network? It has to be on on both Macs (PhotoLab: Window > Lab Network).\n\nIf \(name) closed InstaBinder without saying so (it crashed or went to sleep), you can edit it anyway."
+        a.alertStyle = .warning
+        a.addButton(withTitle: "Open Read Only")
+        a.addButton(withTitle: "Edit Anyway")
+        if a.runModal().rawValue == 1000 {
+            d.readOnly = "Read only: open on " + name
+            d.frozen = (d.state, d.settings)
+            d.dirty = false
+            if let sh = d.share {             // not a member of the room: nobody waits for this Mac
+                let f = sh.file
+                d.share = nil
+                IBShareQ.out.async { _ = PluginKit.shared.callAndWait("host.room.leave", ["file": f], timeout: 5) }
+            }
+        }
+        refreshStatus()
+    }
+
+    /// Another Mac saved the file and this Mac never heard of it: two writers that can't see each other.
+    fileprivate func savedElsewhere(_ d: IBDoc, by name0: String?) {
+        let name = name0 ?? "another Mac"
+        d.readOnly = "Read only: saved on " + name + " meanwhile"
+        d.frozen = (d.state, d.settings)
+        refreshStatus()
+        PluginKit.shared.log("W-IB-3 InstaBinder: the working file was saved by a Mac this one can't reach; not overwritten", warn: true)
+        let a = PluginAlert()
+        a.messageText = "\u{201C}\(d.title)\u{201D} was saved on \(name)"
+        a.informativeText = "While you worked, \(name) saved this binder, and this Mac can't reach it on the lab network. Your version was not saved over theirs.\n\nDid you enable your Lab Network? (PhotoLab: Window > Lab Network, on both Macs.)\n\nSave a Copy keeps your version as a binder of its own, next to theirs; open the binder again to see theirs."
+        a.alertStyle = .warning
+        a.addButton(withTitle: "Save a Copy")
+        a.addButton(withTitle: "Not Now")
+        if a.runModal().rawValue == 1000 { saveCopy(d) }
+    }
+
+    /// This Mac's version as a new working file next to the old one; the binder goes on as that file.
+    private func saveCopy(_ d: IBDoc) {
+        guard let old = d.savePath else { return }
+        var file = IBBinderFile()
+        let me = d.share?.me.name ?? ""
+        file.name = d.name + (me.isEmpty ? " copy" : " (" + me + ")")
+        file.settings = d.settings
+        file.state = d.state
+        file.exportName = d.exportName
+        file.exportFolder = d.exportFolder
+        file.saveID = ibNewID()
+        guard let data = file.data() else { return }
+        let params: [String: Any] = ["data": data.base64EncodedString(), "folder": IBNames.folder(old), "name": IBNames.safeFileName(file.name) + ".instabinder"]
+        let sid = file.saveID
+        saveQueue.async { [weak self] in
+            let r = PluginKit.shared.callAndWait("host.files.writeState", params, timeout: 60)
+            DispatchQueue.main.async {
+                guard let s = self else { return }
+                guard let path = r.result?["path"] as? String else {
+                    d.lastError = "The copy could not be saved: " + (r.message ?? "no answer") + ". Nothing was lost; this window still has your version."
+                    s.refreshStatus()
+                    return
+                }
+                if let sh = d.share { let f = sh.file; IBShareQ.out.async { _ = PluginKit.shared.callAndWait("host.room.leave", ["file": f], timeout: 5) } }
+                d.share = nil
+                d.savePath = path
+                d.name = file.name
+                d.knownSaves = [sid]
+                d.lastSaveID = sid
+                d.readOnly = nil
+                d.dirty = false
+                s.startShare(d)
+                s.refreshStatus()
+                s.refreshTabs()
+            }
+        }
+    }
+
+    /// Closing the binder: the writer saves (clearing its "editing" stamp) and tells the others first.
+    func stopShare(_ d: IBDoc) {
+        guard let sh = d.share else { if d.dirty { save(d) }; return }
+        if sh.joined && sh.isWriter && d.readOnly == nil {
+            d.dirty = true
+            save(d, wait: true, closing: true)
+        }
+        d.share = nil
+        d.shareTimer?.invalidate()
+        let f = sh.file
+        IBShareQ.out.async { _ = PluginKit.shared.callAndWait("host.room.leave", ["file": f], timeout: 5) }
+    }
+
+    // MARK: Sending
+
+    /// A message to one Mac of the room (`to` = its id) or all (""); `content` goes with "lab:" picture names.
+    private func sendShare(_ d: IBDoc, to: String, _ msg: [String: Any], content: [String: Any]? = nil) {
+        guard let sh = d.share, sh.joined else { return }
+        let file = sh.file
+        IBShareQ.out.async {
+            var m = msg
+            if let c = content { m["file"] = IBShareQ.labify(c) }
+            _ = PluginKit.shared.callAndWait("host.room.send", ["file": file, "to": to, "msg": m], timeout: 30)
+        }
+    }
+
+    /// A change made here: the writer sends everyone the new binder; another Mac sends its binder to the writer.
+    func shareLocalChange(_ d: IBDoc) {
+        guard let sh = d.share, sh.joined else { return }
+        d.shareTimer?.invalidate()
+        d.shareTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: false) { [weak self, weak d] _ in
+            guard let s = self, let dd = d else { return }
+            s.sharePush(dd)
+        }
+    }
+
+    private func sharePush(_ d: IBDoc) {
+        guard let sh = d.share, sh.joined, d.readOnly == nil else { return }
+        let now = shareContent(d)
+        if sh.isWriter {
+            if recordOwnChanges(d, now) { publish(d, now) }
+        } else if let w = sh.writer {
+            sh.seq += 1
+            sendShare(d, to: w.id, ["t": "edit", "seq": sh.seq, "base": sh.rev], content: now)
+        }
+    }
+
+    /// The writer: the places it changed itself since its last revision are its own (for "X changed...").
+    @discardableResult
+    private func recordOwnChanges(_ d: IBDoc, _ now: [String: Any]) -> Bool {
+        guard let sh = d.share else { return false }
+        let prev = sh.history[sh.rev] ?? [:]
+        if IBMerge.same(prev, now) { return false }
+        var ch: [[String]] = []
+        IBMerge.changedPaths(prev, now, into: &ch)
+        for p in ch { sh.authors[p.joined(separator: "/")] = sh.me.name }
+        return true
+    }
+
+    /// The writer: a new revision, to everyone.
+    private func publish(_ d: IBDoc, _ now: [String: Any]) {
+        guard let sh = d.share else { return }
+        sh.rev += 1
+        sh.remember(history: now, at: sh.rev)
+        if sh.isShared { sendSnapshot(d, to: "") }
+    }
+
+    private func sendSnapshot(_ d: IBDoc, to: String) {
+        guard let sh = d.share else { return }
+        let c = sh.history[sh.rev] ?? shareContent(d)
+        sendShare(d, to: to, ["t": "snap", "rev": sh.rev, "acked": sh.ackedBy, "saved": d.lastSaveID], content: c)
+    }
+
+    /// Which pages this Mac has selected, for the others' "who is where" (after a short pause).
+    func sendPresence(_ d: IBDoc) {
+        guard let sh = d.share, sh.isShared else { return }
+        d.hereTimer?.invalidate()
+        d.hereTimer = Timer.scheduledTimer(withTimeInterval: 0.3, repeats: false) { [weak self, weak d] _ in
+            guard let s = self, let dd = d, dd.share != nil else { return }
+            let ids = dd === s.doc ? (s.mainGrid.selectedIDsInOrder + s.outsGrid.selectedIDsInOrder) : []
+            s.sendShare(dd, to: "", ["t": "here", "pages": Array(ids.prefix(200))])
+        }
+    }
+
+    /// Names of the other Macs that have this page selected.
+    func presence(_ pageID: String) -> [String] {
+        guard !docs.isEmpty, let sh = doc.share, sh.isShared else { return [] }
+        return sh.presence.values.filter { $0.pages.contains(pageID) }.map { $0.name }.sorted()
+    }
+
+    // MARK: Receiving
+
+    fileprivate func shareNotice(_ method: String, _ params: [String: Any]) {
+        guard let file = params["file"] as? String else { return }
+        if method == "room.members" {
+            roomMembers(file, params["members"] as? [[String: Any]] ?? [])
+            return
+        }
+        guard var msg = params["msg"] as? [String: Any], let from = params["from"] as? [String: Any],
+            let fromID = from["id"] as? String else { return }
+        let fromName = from["name"] as? String ?? "Another Mac"
+        IBShareQ.inbox.async { [weak self] in
+            if let c = msg["file"] as? [String: Any] { msg["file"] = IBShareQ.localize(c) }
+            DispatchQueue.main.async { self?.roomMessage(file, fromID, fromName, msg) }
+        }
+    }
+
+    private func roomMembers(_ file: String, _ list: [[String: Any]]) {
+        guard let d = shareDoc(file), let sh = d.share, sh.joined else { return }
+        let wasWriter = sh.isWriter, oldWriter = sh.writer?.id
+        sh.members = list.map {
+            IBShare.Member(id: $0["id"] as? String ?? "", name: $0["name"] as? String ?? "", since: ($0["since"] as? NSNumber)?.doubleValue ?? 0)
+        }
+        let ids = Set(sh.members.map { $0.id })
+        for k in sh.presence.keys where !ids.contains(k) { sh.presence.removeValue(forKey: k) }
+        if sh.isWriter && !wasWriter {
+            // the writer left: this Mac takes over (it holds the whole binder)
+            PluginKit.shared.log("IB-SHARE-2 InstaBinder: this Mac now saves a shared binder")
+            if sh.waitingForWriter { sh.waitingForWriter = false; d.readOnly = nil }
+            sh.ackedBy = [:]
+            sh.rev += 1
+            sh.remember(history: shareContent(d), at: sh.rev)
+            sendSnapshot(d, to: "")
+            d.dirty = true
+            scheduleSave(d)
+        } else if !sh.isWriter, let w = sh.writer, w.id != oldWriter {
+            if d.readOnly == nil || sh.waitingForWriter { beginJoining(d) }
+        }
+        sendPresence(d)
+        refreshStatus()
+        mainGrid.needsDisplay = true
+        outsGrid.needsDisplay = true
+    }
+
+    private func roomMessage(_ file: String, _ fromID: String, _ fromName: String, _ msg: [String: Any]) {
+        guard let d = shareDoc(file), let sh = d.share, sh.joined else { return }
+        let t = msg["t"] as? String ?? ""
+        let num = { (k: String) -> Int in (msg[k] as? NSNumber)?.intValue ?? 0 }
+        switch t {
+        case "hello":
+            if sh.isWriter { sendSnapshot(d, to: fromID) }
+            sendPresence(d)
+        case "snap":
+            guard !sh.isWriter, let c = msg["file"] as? [String: Any] else { return }
+            let r = num("rev")
+            if r <= sh.rev && sh.confirmed != nil && !sh.waitingForWriter { return }
+            if let a = (msg["acked"] as? [String: Any])?[sh.me.id] as? NSNumber { sh.ackedSeq = max(sh.ackedSeq, a.intValue) }
+            if let s = msg["saved"] as? String, !s.isEmpty { d.knownSaves.insert(s) }
+            var next = c
+            if sh.ackedSeq < sh.seq, let base = sh.confirmed {
+                // changes of this Mac the writer has not taken yet stay on top of its binder
+                var x: [[String]] = []
+                next = IBMerge.merge(base: base, mine: shareContent(d), theirs: c, conflicts: &x) as? [String: Any] ?? c
+            }
+            let resend = sh.waitingForWriter && sh.ackedSeq < sh.seq
+            sh.confirmed = c
+            sh.rev = r
+            if sh.waitingForWriter { sh.waitingForWriter = false; d.readOnly = nil }
+            applyShared(d, next)
+            if resend { sharePush(d) }
+        case "edit":
+            guard sh.isWriter, d.readOnly == nil, let c = msg["file"] as? [String: Any] else { return }
+            let seq = num("seq")
+            guard let base = sh.history[num("base")] else {
+                // made on a revision too old to merge: that Mac gets the binder again and resends
+                sendSnapshot(d, to: fromID)
+                sendShare(d, to: fromID, ["t": "resync"])
+                return
+            }
+            let mine = shareContent(d)
+            recordOwnChanges(d, mine)
+            var conflicts: [[String]] = []
+            let merged = IBMerge.merge(base: base, mine: mine, theirs: c, conflicts: &conflicts) as? [String: Any] ?? mine
+            var ch: [[String]] = []
+            IBMerge.changedPaths(mine, merged, into: &ch)
+            if !conflicts.isEmpty {
+                var lines: [String] = []
+                for p in conflicts {
+                    let l = conflictText(p, by: sh.author(of: p) ?? "Another Mac", d)
+                    if !lines.contains(l) { lines.append(l) }
+                }
+                sendShare(d, to: fromID, ["t": "rejected", "seq": seq, "items": lines])
+            }
+            sh.ackedBy[fromID] = max(sh.ackedBy[fromID] ?? 0, seq)
+            if !ch.isEmpty {
+                applyShared(d, merged)
+                for p in ch { sh.authors[p.joined(separator: "/")] = fromName }
+            }
+            publish(d, shareContent(d))
+        case "resync":
+            if !sh.isWriter { sharePush(d) }
+        case "rejected":
+            let lines = msg["items"] as? [String] ?? []
+            if lines.isEmpty { return }
+            let a = PluginAlert()
+            a.messageText = lines.count == 1 ? "Your change was not applied" : "Some of your changes were not applied"
+            a.informativeText = lines.joined(separator: "\n")
+            a.alertStyle = .informational
+            a.runModal()
+        case "saved":
+            if let s = msg["id"] as? String, !s.isEmpty { d.knownSaves.insert(s); d.lastSaveID = s }
+        case "here":
+            sh.presence[fromID] = (fromName, msg["pages"] as? [String] ?? [])
+            if d === doc { mainGrid.needsDisplay = true; outsGrid.needsDisplay = true }
+        default:
+            break
+        }
+    }
+
+    /// Another Mac's binder (or the merge of it) shown here: not sent back, not an Undo step. The writer saves it.
+    private func applyShared(_ d: IBDoc, _ j: [String: Any]) {
+        guard let f = IBBinderFile(json: j) else { return }
+        d.state = f.state
+        d.settings = f.settings
+        d.exportName = f.exportName
+        d.exportFolder = f.exportFolder
+        if !f.name.isEmpty { d.name = f.name }
+        d.frozen = (d.state, d.settings)
+        applyingRemote = true
+        changed(d, tools: true)
+        applyingRemote = false
+        if d === doc { refreshPageTools() }
+    }
+
+    /// "iMac3 changed the same custom caption on page 12 at the same time, so your change was not applied."
+    private func conflictText(_ p: [String], by: String, _ d: IBDoc) -> String {
+        var what = "thing", place = ""
+        if let first = p.first, first == "pages" || first == "outs", p.count >= 2 {
+            let n = d.state.pageNumber(p[1])
+            place = n > 0 ? " on page \(n)" : (first == "outs" ? " in Outs" : "")
+            switch p.count >= 3 ? p[2] : "" {
+            case "custom", "customAlign", "customStyle", "customNewLine": what = "custom caption"
+            case "global", "override": what = "global caption of that page"
+            case "customs": what = "numbered custom caption"
+            case "images", "layout", "cslots", "customLayout": what = "pictures"
+            case "crops", "fit": what = "crop"
+            case "marker": what = "marker"
+            default: what = "page"
+            }
+        } else {
+            switch p.first ?? "" {
+            case "settings": what = p.count > 1 && p[1] == "globalCaption" ? "global caption" : "binder settings"
+            case "highlights": what = "highlight"
+            case "turns": what = "rotation of a picture"
+            case "exportName": what = "file name"
+            case "exportFolder": what = "export location"
+            case "name": what = "binder name"
+            default: what = "thing"
+            }
+        }
+        return "\(by) changed the same \(what)\(place) at the same time, so your change was not applied."
     }
 }

@@ -1,5 +1,31 @@
 # Changes
 
+## 1.0.0-alpha.120 — InstaBinder: several people on one binder
+
+- **Work on one binder together.** Open the same .instabinder on several Macs (Lab Network on): every change shows
+  on the others within a moment. The Mac that opened it first saves it; the others send it their changes. When
+  that Mac closes the binder or quits, the next one takes over without anyone noticing.
+- **Who is where**: a tag with the other Mac's name, and an edge in its colour, on the pages it has selected.
+- **The same thing changed on two Macs at once**: the change that arrived first stays; the other Mac is told, for
+  example "iMac3 changed the same custom caption on page 12 at the same time, so your change was not applied."
+- **Undo** takes back only your own change; what others changed meanwhile stays.
+- **Safety**: a binder open on a Mac this one can't reach (Lab Network off there or here, or that Mac crashed)
+  opens with "... is open on iMac3" - Open Read Only or Edit Anyway, and the question "Did you enable your Lab
+  Network?". If another Mac saves the binder while this one can't see it, this Mac stops saving it and offers
+  Save a Copy (your version next to theirs). Lab Network off: the status line says so.
+
+Test checklist (two Macs, about 5 minutes):
+[ ] 1  Both Macs: Lab Network on (Window > Lab Network). Mac A opens a binder on a share; Mac B opens the same file.
+       B shows "Joining A..." for a moment, then the binder; both status lines say "shared with ...".
+[ ] 2  Select a page on A: B shows A's name on it. Type a custom caption on B: it appears on A. Drag pages around on
+       A: B follows.
+[ ] 3  Click into the same page's custom caption on both; type on A, then on B within a second: B gets "A changed
+       the same custom caption on page N at the same time, so your change was not applied."
+[ ] 4  Undo on B: only B's last change goes. Close the binder on A: B keeps working (status: B saves it). Reopen
+       on A: A joins B.
+[ ] 5  Lab Network off on B, open the binder there while A has it open: "... is open on A": Open Read Only. Typing
+       does nothing (beep). Turn it on again and reopen: it joins.
+
 ## 1.0.0-alpha.119 — InstaBinder: double-click a binder, tidier tools
 
 - **Double-click an .instabinder** in PhotoLab or in Finder: InstaBinder opens (starting if needed) with that binder.

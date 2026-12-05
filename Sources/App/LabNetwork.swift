@@ -538,6 +538,9 @@ final class LabNetwork: NSObject, NetServiceDelegate, NetServiceBrowserDelegate 
             return CommCenter.received(params, peerID: peerID, peerName: peerName)
         case "comm.clear":
             return CommCenter.clearReceived()
+        case "room.hello", "room.bye", "room.msg":
+            // alpha.120: plugins working on the same file on several Macs (PluginRooms.swift)
+            return PluginRooms.shared.answer(method, params, peerID: peerID, peerName: peerName)
         case "facts.get":
             return RemoteFacts.answer(params, served: servedShares)
         case "clip.get":

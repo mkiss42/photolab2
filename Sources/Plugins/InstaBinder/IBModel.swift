@@ -580,33 +580,72 @@ struct IBBinderFile {
     var aspects: [String: CGFloat] = [:]
     var exportName = ""                  // the File Name field ("" = asked when exporting)
     var exportFolder = ""                // the Export Location field ("" = asked when exporting)
+    /// alpha.120 (shared binders): a stamp of every save (a save this Mac never heard of means another Mac
+    /// wrote the file: InstaBinder then stops writing it), and the Mac that is writing it ({id, name, at}).
+    var saveID = ""
+    var editing: [String: Any]?
 
-    func data() -> Data? {
+    /// What is shared and merged between Macs (no save stamp, no "editing").
+    var content: [String: Any] {
         var asp: [String: Any] = [:]
         for (k, v) in aspects { asp[k] = Double(v) }
-        let j: [String: Any] = ["instabinder": IBBinderFile.format, "name": name, "settings": settings.json,
-                                "pages": state.pages.map { $0.json }, "outs": state.outs.map { $0.json }, "aspects": asp,
-                                "exportName": exportName, "exportFolder": exportFolder, "turns": state.turns,
-                                "highlights": state.highlights.mapValues { $0.json }, "globalSpellChecked": state.globalSpellChecked.map { $0 as Any } ?? NSNull()]
+        return ["instabinder": IBBinderFile.format, "name": name, "settings": settings.json,
+                "pages": state.pages.map { $0.json }, "outs": state.outs.map { $0.json }, "aspects": asp,
+                "exportName": exportName, "exportFolder": exportFolder, "turns": state.turns,
+                "highlights": state.highlights.mapValues { $0.json }, "globalSpellChecked": state.globalSpellChecked.map { $0 as Any } ?? NSNull()]
+    }
+
+    func data() -> Data? {
+        var j = content
+        if !saveID.isEmpty { j["saveID"] = saveID }
+        if let e = editing { j["editing"] = e }
         return try? JSONSerialization.data(withJSONObject: j, options: [.prettyPrinted, .sortedKeys])
     }
 
     /// nil: not a working file this InstaBinder reads (another program's, or a newer format).
     static func read(_ d: Data) -> IBBinderFile? {
-        guard let j = (try? JSONSerialization.jsonObject(with: d, options: [])) as? [String: Any],
-            let v = (j["instabinder"] as? NSNumber)?.intValue, v >= 1, v <= format else { return nil }
-        var f = IBBinderFile()
-        f.name = j["name"] as? String ?? ""
-        f.settings = IBSettings(json: j["settings"] as? [String: Any] ?? [:])
-        f.state.pages = (j["pages"] as? [[String: Any]] ?? []).compactMap { IBPage(json: $0) }
-        f.state.outs = (j["outs"] as? [[String: Any]] ?? []).compactMap { IBPage(json: $0) }
-        for (k, v) in j["aspects"] as? [String: Any] ?? [:] { if let n = ibNumber(v), n > 0 { f.aspects[k] = n } }
-        for (k, v) in j["turns"] as? [String: Any] ?? [:] { if let n = (v as? NSNumber)?.intValue, n % 4 != 0 { f.state.turns[k] = ((n % 4) + 4) % 4 } }
-        for (k, v) in j["highlights"] as? [String: Any] ?? [:] { if let h = IBHighlight(json: v as? [String: Any]) { f.state.highlights[k] = h } }
-        f.state.globalSpellChecked = j["globalSpellChecked"] as? String
-        f.exportName = j["exportName"] as? String ?? ""
-        f.exportFolder = j["exportFolder"] as? String ?? ""
-        return f
+        guard let j = (try? JSONSerialization.jsonObject(with: d, options: [])) as? [String: Any] else { return nil }
+        return IBBinderFile(json: j)
+    }
+
+    init() {}
+
+    init?(json j: [String: Any]) {
+        guard let v = (j["instabinder"] as? NSNumber)?.intValue, v >= 1, v <= IBBinderFile.format else { return nil }
+        name = j["name"] as? String ?? ""
+        settings = IBSettings(json: j["settings"] as? [String: Any] ?? [:])
+        state.pages = (j["pages"] as? [[String: Any]] ?? []).compactMap { IBPage(json: $0) }
+        state.outs = (j["outs"] as? [[String: Any]] ?? []).compactMap { IBPage(json: $0) }
+        for (k, v) in j["aspects"] as? [String: Any] ?? [:] { if let n = ibNumber(v), n > 0 { aspects[k] = n } }
+        for (k, v) in j["turns"] as? [String: Any] ?? [:] { if let n = (v as? NSNumber)?.intValue, n % 4 != 0 { state.turns[k] = ((n % 4) + 4) % 4 } }
+        for (k, v) in j["highlights"] as? [String: Any] ?? [:] { if let h = IBHighlight(json: v as? [String: Any]) { state.highlights[k] = h } }
+        state.globalSpellChecked = j["globalSpellChecked"] as? String
+        exportName = j["exportName"] as? String ?? ""
+        exportFolder = j["exportFolder"] as? String ?? ""
+        saveID = j["saveID"] as? String ?? ""
+        editing = j["editing"] as? [String: Any]
+        // a page in both lists (two Macs moved it at once): it stays in the binder
+        let inBinder = Set(state.pages.map { $0.id })
+        state.outs.removeAll { inBinder.contains($0.id) }
+    }
+
+    /// Every path in it (pictures, their crops, turns, highlights and shapes, the export location).
+    var paths: Set<String> {
+        var s = Set((state.pages + state.outs).flatMap { $0.images + $0.cslots + Array($0.crops.keys) })
+        s.formUnion(state.turns.keys); s.formUnion(state.highlights.keys); s.formUnion(aspects.keys)
+        if !exportFolder.isEmpty { s.insert(exportFolder) }
+        s.remove("")
+        return s.filter { !IBPlaceholder.isPlaceholder($0) }
+    }
+
+    /// The same binder with its paths replaced (`map`; others kept).
+    mutating func mapPaths(_ map: [String: String]) {
+        if map.isEmpty { return }
+        state.relink(map)
+        var a: [String: CGFloat] = [:]
+        for (k, v) in aspects { a[map[k] ?? k] = v }
+        aspects = a
+        exportFolder = map[exportFolder] ?? exportFolder
     }
 }
 

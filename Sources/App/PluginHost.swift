@@ -354,6 +354,7 @@ final class PluginProcess {
             for (_, f) in s.cancelFlags { f.value = 1 }
             s.watch = nil
             s.lock.unlock()
+            PluginRooms.shared.leaveAll(s)
             for (_, f) in w { f(nil, "the plugin ended") }
         }
         do {
@@ -396,6 +397,11 @@ final class PluginProcess {
                 "alternateRow": h(tm.alternateRow), "text": h(tm.text), "secondaryText": h(tm.secondaryText), "accent": h(tm.accent),
                 "selection": h(tm.selection), "separator": h(tm.separator), "warning": h(tm.warning), "error": h(tm.error),
                 "fontFamily": tm.theme.fontFamily, "fontSize": tm.theme.fontSize]
+    }
+
+    /// alpha.120: a notice to the plugin (no answer expected) - room.members, room.msg (PluginRooms).
+    func notice(_ method: String, _ params: [String: Any]) {
+        send(["method": method, "params": params])
     }
 
     /// alpha.64: the theme changed - a notice (no answer expected; older plugins ignore it).
@@ -903,6 +909,29 @@ final class PluginProcess {
             lock.unlock()
             w?.set(wanted)
             reply(id, ["ok": true, "watching": wanted.count])
+
+        case "host.room.join", "host.room.leave", "host.room.send":
+            // alpha.120: the same file open in this plugin on several Macs (PluginRooms.swift; docs/PROTOCOL.md)
+            guard let f = params["file"] as? String, f.hasPrefix("/"), !ArchiveCatalog.isArchive(f) else { fail(id, PluginProtocol.Code.badParams, "file"); return }
+            switch method {
+            case "host.room.join": reply(id, PluginRooms.shared.join(f, proc: self))
+            case "host.room.leave": PluginRooms.shared.leave(f); reply(id, ["ok": true])
+            default:
+                guard let msg = params["msg"] as? [String: Any] else { fail(id, PluginProtocol.Code.badParams, "msg"); return }
+                reply(id, PluginRooms.shared.send(f, to: params["to"] as? String ?? "", msg: msg))
+            }
+
+        case "host.paths.lab", "host.paths.local":
+            // alpha.120: paths as other Macs can find them ({host, share, rel}; null for a local disk) and back
+            // (this Mac's path; "" when no mounted volume has it) - for paths sent to the same plugin elsewhere.
+            let vols = VolumeRegistry.shared.volumes
+            if method == "host.paths.lab" {
+                guard let ps = strings(params["paths"]), ps.count <= 100000 else { fail(id, PluginProtocol.Code.badParams, "paths"); return }
+                reply(id, ["items": ps.map { p -> Any in LabSharePath.from(p, volumes: vols).map { $0.dict as Any } ?? NSNull() }])
+            } else {
+                guard let items = params["items"] as? [Any], items.count <= 100000 else { fail(id, PluginProtocol.Code.badParams, "items"); return }
+                reply(id, ["paths": items.map { ($0 as? [String: Any]).flatMap(LabSharePath.init)?.local(volumes: vols) ?? "" }])
+            }
 
         case "host.template.menu":
             // The Variables menu's groups, as PhotoLab's own windows show them.

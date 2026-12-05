@@ -421,5 +421,37 @@ custom layouts (release 5). Missing pictures already show red with "Missing: nam
 - Placeholders and Markers: wrapping explanations (`IBWrapLabel`), the boxes named underneath with a divider.
 - Highlight...: four-line text box; the text may have several lines (grid, preview and export fit them).
 - T-IB-26.
-- Shared binders (several people on one binder at once): discussed, not built - see the conversation of
-  2026-12-05; a design goes here once decided.
+- Shared binders: built in alpha.120 (section 21).
+
+## 21. Several people on one binder (alpha.120)
+
+Decided with the user 2026-12-05: one writer per binder, the others send it their changes; no locks, no
+database, no server.
+
+- **The room.** A binder on a share, opened with the Lab Network on, joins PhotoLab's room for that file
+  (host.room.join; PhotoLab's PluginRooms asks the other PhotoLabs, docs/PROTOCOL.md). A binder on the Mac's own
+  disk, or with the Lab Network off, is not shared (the status line says why).
+- **The writer** is the member in the room longest (`since`; ties: the smaller Mac id) - every Mac works it out
+  the same way, nothing is voted. Only the writer saves. When it leaves (closes, quits: it saves first, its
+  "editing" stamp cleared, and tells the others the save's stamp; or its Mac goes silent for 15 s) the next
+  member becomes the writer, sends everyone its binder as a new revision and saves.
+- **Changes.** A change on another Mac is sent (0.25 s after it) to the writer as that Mac's whole binder (content
+  only) plus the revision it was made on. The writer merges (IBMerge): what that Mac changed since that revision
+  is applied to the writer's binder - values in dictionaries one by one, pages by id (added, removed, moved;
+  the order of the side that reordered). A value both changed differently: the writer's stays (it was first),
+  the other Mac gets "X changed the same ... at the same time, so your change was not applied." (who: the Mac
+  that changed that place last, remembered by the writer). Then a new revision goes to everyone. A Mac with
+  changes the writer hasn't taken yet keeps them on top of what it receives. A change made on a revision the
+  writer no longer holds (40 kept): the writer sends its binder and asks for the change again.
+- **Undo** on a shared binder is a merge too: this Mac's change taken back from the current binder; what others
+  changed since stays.
+- **Pictures** travel as "lab:" names ({host, share, rel}) and each Mac maps them to its own mounts
+  (host.paths.lab / host.paths.local); a picture on a share a Mac doesn't have keeps its name there (missing).
+- **Who is where**: each Mac sends its selected pages (0.3 s after a change); the grid shows a tag per Mac.
+- **Safety without the network.** The file carries a stamp per save (`saveID`) and the writer's {id, name, at}
+  (`editing`). Opening a binder whose `editing` names a Mac not in the room: "... is open on X" - Open Read Only
+  (not in the room) or Edit Anyway (X crashed or slept). Before every save the writer reads the file's stamp:
+  one it never heard of (not its own, not the one it opened, not one a writer told it) means a Mac it can't
+  reach saved it - it stops saving (read only) and offers Save a Copy (its version as "<name> (<Mac>)").
+  Followers never save. Messages ask "Did you enable your Lab Network?".
+- Self-tests T-IB-27 (merge), T-IB-28 (writer, names, stamps).

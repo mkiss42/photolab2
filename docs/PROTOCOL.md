@@ -72,6 +72,17 @@ the sender's own disk: shown, not opened). Text starting with `[...]` raises a m
 receiving Mac (PLAN.md decision log 2026-12-02, Comm). An older PhotoLab answers "unknown method": the
 sender lists it as not reached.
 
+`room.hello` / `room.bye` / `room.msg` (alpha.120, plugin rooms - Sources/App/PluginRooms.swift): a plugin
+working on one file together with the same plugin on other Macs. `room` = the file's {host, share, rel}; each
+Mac finds it under its own mount. `room.hello` {room, since?} -> {here: since or null}: without `since` it only
+asks whether that Mac has the file open (and since when); with it, it also says this Mac has (the receiver adds
+it to the room and tells its plugin). Members say hello to each other every 5 s; one silent for 15 s or not
+answering has left; every 30 s the other Macs are asked again (a room split by the network comes together).
+`room.bye` {room}: left. `room.msg` {room, msg} -> {ok}: passed to the plugin as the notice `room.msg`, with who
+sent it taken from the proven connection; refused (ok false) from a Mac not in the room. A Mac that joins a
+room with members takes a `since` after theirs, whatever its clock says. An older PhotoLab answers "unknown
+method": it is simply not in any room.
+
 `comm.clear` (alpha.95, Comm): no params -> {ok}. Typing `/clear` in Comm and sending it clears the history on
 the sending Mac and sends this to every Mac answering; each clears its own Comm history (nothing else). An
 older PhotoLab answers "unknown method" and keeps its history.
@@ -188,6 +199,10 @@ first protocol 4 plugin.
 | `host.files.writeState` | path, data (base64) | path | later saves: that file replaced as a whole (FileOperations.writeWorkingFile: hidden temporary name beside it, read back and compared, swapped in; no Trash copy per save; either the old or the new file is there at every moment). Only an existing plain file with an allowed extension |
 | `host.template.render` | items [{path, text, seq}] (<= 5000) | texts [String], same order | PhotoLab's variables (MetaTemplate: Photo Mechanic's names, fields, capture details), worked out per picture; metadata read only when a text has a variable that needs it. `seq`: {seqn} |
 | `host.template.menu` | - | groups [{group, items [[title, variable]]}] | the Variables menu as PhotoLab's own windows show it |
+| `host.room.join` | file | ok, reason? ("off": lab network off, "local": not on a share), me {id, name, since}, members [{id, name, since}] (this Mac included) | (alpha.120) this plugin has `file` open: PhotoLab finds the other Macs that have it open (room.hello). Notices then: `room.members` {file, members} when the list changes, `room.msg` {file, from {id, name}, msg} |
+| `host.room.send` | file, to ("" = everyone in the room, else a Mac's id), msg (object) | delivered, failed | (alpha.120) a Mac that does not take it has left the room |
+| `host.room.leave` | file | ok | (alpha.120) also when the plugin ends |
+| `host.paths.lab` / `host.paths.local` | paths / items | items [{host, share, rel} or null] / paths ["" when not mounted here] | (alpha.120) paths as other Macs find them, and back |
 | `host.watch` | files (absolute; [] stops) | ok, watching | (alpha.113) PhotoLab watches these files and sends the notice `files.changed` {files} (no id) when any of them changes or goes missing: FSEvents on their folders (changes made on this Mac, local disks and shares), PhotoLab's own writes and the lab network's notices, folders PhotoLab changed. Not seen: changes another Mac makes outside PhotoLab (the plugin checks itself on request). PluginKit hands notices it does not know to `onNotice` |
 
 alpha.115: `host.picture` takes `preview: true` (with maxPixels > 1024): PhotoLab's saved screen-size preview of the file

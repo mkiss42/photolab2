@@ -442,6 +442,57 @@ enum IBSelfTest {
                 && dr2.removed == 1 && dr2.toOuts == 0 && ds.outs.count == 1 && man?.opens == ["instabinder"],
               "\(dr) \(dr2) outs \(ds.outs.map { $0.images })")
 
+        // T-IB-27 (alpha.120) shared binders: the merge. Changes to different pages both stay; the same caption
+        // changed on two Macs keeps the one the writer had first and reports the other; pages added on either
+        // side stay; a page one side moved to Outs while the other changed it stays (and is reported; the file
+        // keeps it in the binder); order changed on one side only follows that side.
+        func spg(_ id: String, _ custom: String = "") -> [String: Any] { return ["id": id, "custom": custom, "images": ["/Volumes/Share/Job/\(id).jpg"]] }
+        let mBase: [String: Any] = ["pages": [spg("a"), spg("b"), spg("c")], "outs": [], "settings": ["globalCaption": "G"]]
+        let mMine: [String: Any] = ["pages": [spg("a", "mine A"), spg("b"), spg("c"), spg("d")], "outs": [], "settings": ["globalCaption": "G"]]
+        let mTheirs: [String: Any] = ["pages": [spg("c"), spg("b", "their B"), spg("e")], "outs": [spg("a")], "settings": ["globalCaption": "G2"]]
+        var mc: [[String]] = []
+        let mOut = IBMerge.merge(base: IBMerge.normalize(mBase), mine: IBMerge.normalize(mMine), theirs: IBMerge.normalize(mTheirs), conflicts: &mc) as? [String: Any] ?? [:]
+        let mPages = (mOut["pages"] as? [[String: Any]] ?? []).map { ($0["id"] as? String ?? "") + ":" + ($0["custom"] as? String ?? "") }
+        let mOuts = (mOut["outs"] as? [[String: Any]] ?? []).map { $0["id"] as? String ?? "" }
+        var mc2: [[String]] = []
+        let same1 = IBMerge.normalize(["pages": [spg("a", "X")]])
+        let mOut2 = IBMerge.merge(base: IBMerge.normalize(["pages": [spg("a")]]), mine: same1,
+                                  theirs: IBMerge.normalize(["pages": [spg("a", "Y")]]), conflicts: &mc2) as? [String: Any]
+        let skept = ((mOut2?["pages"] as? [[String: Any]])?.first?["custom"] as? String) ?? ""
+        var mch: [[String]] = []
+        IBMerge.changedPaths(IBMerge.normalize(mBase), IBMerge.normalize(mMine), into: &mch)
+        check("T-IB-27", "merge: both sides' changes skept, removed / added / moved pages, the first change of the same caption skept and reported",
+              mPages == ["a:mine A", "c:", "d:", "b:their B", "e:"] && mOuts == ["a"] && mc == [["pages", "a"]]
+                && (mOut["settings"] as? [String: Any])?["globalCaption"] as? String == "G2"
+                && skept == "X" && mc2 == [["pages", "a", "custom"]] && Set(mch.map { $0.joined(separator: "/") }) == ["pages/a/custom", "pages/d"],
+              "\(mPages) outs \(mOuts) conflicts \(mc) | \(skept) \(mc2) | \(mch)")
+
+        // T-IB-28 the writer is the Mac in the room longest; picture names for other Macs; the save stamp and
+        // "editing" survive the file; a page in both lists stays in the binder
+        let sh = IBShare(file: "/Volumes/Share/Job/B.instabinder")
+        sh.me = IBShare.Member(id: "m2", name: "iMac2", since: 20)
+        sh.members = [IBShare.Member(id: "m2", name: "iMac2", since: 20), IBShare.Member(id: "m1", name: "iMac1", since: 10), IBShare.Member(id: "m3", name: "iMac3", since: 10)]
+        let w1 = sh.writer?.id
+        sh.members.removeAll { $0.id == "m1" || $0.id == "m3" }
+        let alone = sh.isWriter && !sh.isShared
+        sh.authors["pages/x"] = "iMac3"
+        let tok = IBShare.token(["host": "server", "share": "Shoots", "rel": "Job/a b.jpg"]) ?? ""
+        var sf = IBBinderFile()
+        sf.saveID = "s1"
+        sf.editing = ["id": "m1", "name": "iMac1", "at": 1.0]
+        let dupe = IBPage(image: "/Volumes/Share/Job/dup.jpg")
+        sf.state.pages = [dupe]
+        sf.state.outs = [dupe]
+        let sBack = sf.data().flatMap { IBBinderFile.read($0) }
+        var smp = sf
+        smp.mapPaths(["/Volumes/Share/Job/dup.jpg": tok])
+        check("T-IB-28", "writer = in the room longest (then the smaller id); lab names; save stamp, editing; a page in both lists",
+              w1 == "m1" && alone && sh.author(of: ["pages", "x", "custom"]) == "iMac3" && sh.author(of: ["settings"]) == nil
+                && IBShare.shareDict(tok)?["rel"] as? String == "Job/a b.jpg" && IBShare.shareDict("/x") == nil
+                && sBack?.saveID == "s1" && sBack?.editing?["name"] as? String == "iMac1" && sBack?.state.outs.isEmpty == true
+                && sBack?.content["saveID"] == nil && smp.state.pages.first?.images == [tok] && !smp.paths.contains("/Volumes/Share/Job/dup.jpg"),
+              "\(String(describing: w1)) \(tok)")
+
         print("PASSED \(passed) FAILED \(failed)")
         return failed == 0 ? 0 : 1
     }
