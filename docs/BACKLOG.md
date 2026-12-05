@@ -120,3 +120,6 @@ early even if its feature comes late, so nothing has to be rebuilt.
   - The drop zone becomes a smaller rectangular box above the binder (builds) dropdown.
   - Next to the drop zone: a simple, compact log of the pages dropped, so the activity can be seen while it
     is processing, with running entries for pages still in progress.
+- Bug: a page added by hand in InDesign (while the binder was opened there for editing) shows up in the
+  Editing tab's thumbnails, but it can't be put into a 3-up or 4-up page with others. Find why (likely the
+  page has no BinderDrop record/photo behind it, so Make 4-up / 3-up refuses it) and make it work.
