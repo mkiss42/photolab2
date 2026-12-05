@@ -57,6 +57,21 @@ enum IBExport {
         return s
     }
 
+    /// Page numbers for a combined export's name: "p1-p8"; gaps: "p1-p3_p7"; one page: "p5".
+    static func pageRangeName(_ numbers: [Int]) -> String {
+        let ns = Array(Set(numbers.filter { $0 > 0 })).sorted()
+        guard var start = ns.first else { return "" }
+        var parts: [String] = []
+        var prev = start
+        for n in ns.dropFirst() + [Int.max] {
+            if n == prev + 1 { prev = n; continue }
+            parts.append(start == prev ? "p\(start)" : "p\(start)-p\(prev)")
+            start = n
+            prev = n
+        }
+        return parts.joined(separator: "_")
+    }
+
     /// The files of a set: indd, idml, pdf, view (nil where not made).
     static func paths(_ base: String, folder: String, _ o: IBOutputs) -> (indd: String?, idml: String?, pdf: String?, view: String?) {
         func p(_ ending: String) -> String { return (folder as NSString).appendingPathComponent(base + ending) }
@@ -230,4 +245,15 @@ final class IBInDesignMac: IBInDesignEnv {
         let e = (String(data: err, encoding: .utf8) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         return (nil, e.isEmpty ? "InDesign returned no result" : e)
     }
+}
+
+/// One export in InstaBinder's queue (alpha.115): its title, state and the work it does (off the main thread).
+final class IBExportJob {
+    enum State { case waiting, working, done, failed, stopped }
+    let title: String
+    var state = State.waiting
+    var detail = ""
+    let stop = PluginAtomicInt()
+    var work: ((IBExportJob) -> Void)?
+    init(title: String) { self.title = title }
 }

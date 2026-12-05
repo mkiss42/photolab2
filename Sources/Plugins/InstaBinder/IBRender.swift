@@ -48,6 +48,23 @@ enum IBRender {
         NSGraphicsContext.restoreGraphicsState()
     }
 
+    /// A custom layout's slot as its shape (oval, polygon) or its rectangle.
+    static func slotPath(_ ref: IBCustomRef?, _ k: Int?, _ r: CGRect) -> NSBezierPath {
+        guard let ref = ref, let k = k else { return NSBezierPath(rect: r) }
+        switch ref.shape(k) {
+        case "oval": return NSBezierPath(ovalIn: r)
+        case "polygon":
+            let pts = ref.path(k)
+            guard pts.count >= 3 else { return NSBezierPath(rect: r) }
+            let b = NSBezierPath()
+            b.move(to: pts[0])
+            for p in pts.dropFirst() { b.line(to: p) }
+            b.close()
+            return b
+        default: return NSBezierPath(rect: r)
+        }
+    }
+
     static func usable(_ img: NSImage?) -> NSImage? {
         guard let i = img, i.isValid, !i.representations.isEmpty else { return nil }
         return i
@@ -68,8 +85,8 @@ enum IBRender {
             if onScreen {
                 for (k, r) in ref.slots.enumerated() where k < page.cslots.count && page.cslots[k].isEmpty {
                     NSColor(white: 0.93, alpha: 1).setFill()
-                    r.fill()
-                    let b = NSBezierPath(rect: r.insetBy(dx: 1, dy: 1))
+                    slotPath(ref, k, r).fill()
+                    let b = slotPath(ref, k, r.insetBy(dx: 1, dy: 1))
                     b.lineWidth = 2
                     b.setLineDash([8, 6], count: 2, phase: 0)
                     NSColor(white: 0.6, alpha: 1).setStroke()
@@ -84,7 +101,7 @@ enum IBRender {
         for (i, slot) in geo.slots.enumerated() where i < page.images.count {
             let path = page.images[i]
             NSGraphicsContext.saveGraphicsState()
-            NSBezierPath(rect: slot.frame).addClip()
+            slotPath(page.customRef, page.isCustom ? page.slot(of: path) : nil, slot.frame).addClip()
             NSColor(white: 0.88, alpha: 1).setFill()
             slot.frame.fill()
             if let img = usable(pics.image(path, large: large)) {

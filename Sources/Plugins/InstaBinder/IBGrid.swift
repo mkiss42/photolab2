@@ -46,6 +46,9 @@ final class IBGridView: NSView, NSDraggingSource {
     private var down: (point: NSPoint, page: String?, picture: Int?, wasSelected: Bool)?
     private var dragging = false
     var placeholder = "" { didSet { needsDisplay = true } }
+    /// alpha.115 (user): the name of the picture under the pointer, at once (no tooltip delay).
+    private let tip = NSTextField(labelWithString: "")
+    private var tracking: NSTrackingArea?
 
     private var pad: CGFloat { return max(14, min(24, cellWidth * 0.06)) }
     private var cellHeight: CGFloat { return cellWidth * 612 / 792 }
@@ -55,6 +58,14 @@ final class IBGridView: NSView, NSDraggingSource {
         super.init(frame: NSRect(x: 0, y: 0, width: 400, height: 400))
         registerForDraggedTypes([IBGridView.dragType, IBGridView.filenamesType, IBGridView.fileURLType, IBLayoutShelf.dragType])
         autoresizingMask = [.width]
+        tip.font = NSFont.systemFont(ofSize: 11)
+        tip.textColor = NSColor.white
+        tip.drawsBackground = true
+        tip.backgroundColor = NSColor(white: 0.1, alpha: 0.88)
+        tip.isBezeled = false
+        tip.isHidden = true
+        tip.lineBreakMode = .byTruncatingMiddle
+        addSubview(tip)
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
@@ -241,6 +252,38 @@ final class IBGridView: NSView, NSDraggingSource {
 
     private var lastInsertAfterRowEnd = false
 
+    // MARK: The picture's name under the pointer
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let t = tracking { removeTrackingArea(t) }
+        let t = NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self, userInfo: nil)
+        addTrackingArea(t)
+        tracking = t
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        let p = convert(event.locationInWindow, from: nil)
+        guard let i = index(at: p), let host = host else { tip.isHidden = true; return }
+        let page = pages[i]
+        var name: String? = nil
+        if page.images.count == 1 && !page.isCustom {
+            name = page.images[0]
+        } else if let k = IBRender.picture(at: toPage(p, cellRect(i)), of: page, settings: host.settings, turns: host.turns), k < page.images.count {
+            name = page.images[k]
+        }
+        guard let n = name else { tip.isHidden = true; return }
+        tip.stringValue = " " + IBNames.base(n) + (IBPictures.shared.isMissing(n) ? "  (missing)" : "") + " "
+        tip.sizeToFit()
+        var f = tip.frame
+        f.size.width = min(f.width, max(80, visibleRect.width - 20))
+        f.origin = NSPoint(x: min(p.x + 14, visibleRect.maxX - f.width - 4), y: min(p.y + 18, visibleRect.maxY - f.height - 4))
+        tip.frame = f
+        tip.isHidden = false
+    }
+
+    override func mouseExited(with event: NSEvent) { tip.isHidden = true }
+
     // MARK: Selection and keys
 
     func select(_ ids: Set<String>, scrollTo: String? = nil) {
@@ -286,6 +329,7 @@ final class IBGridView: NSView, NSDraggingSource {
     }
 
     override func mouseDragged(with event: NSEvent) {
+        tip.isHidden = true
         guard let d = down, let pid = d.page, !dragging else { return }
         let p = convert(event.locationInWindow, from: nil)
         if hypot(p.x - d.point.x, p.y - d.point.y) < 4 { return }

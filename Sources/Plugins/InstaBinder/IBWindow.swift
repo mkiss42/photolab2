@@ -8,6 +8,51 @@ final class IBFlippedView: NSView {
     override var isFlipped: Bool { return true }
 }
 
+/// A tools section's header: a disclosure triangle and the section's name over a divider; a click anywhere
+/// on it opens or closes the section.
+final class IBSectionHeader: NSView {
+    var onToggle: ((Bool) -> Void)?
+    private(set) var isOpen: Bool
+    private let title: String
+
+    init(title: String, open: Bool) {
+        self.title = title
+        self.isOpen = open
+        super.init(frame: NSRect(x: 0, y: 0, width: 300, height: 28))
+        translatesAutoresizingMaskIntoConstraints = false
+        heightAnchor.constraint(equalToConstant: 28).isActive = true
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    override var isFlipped: Bool { return true }
+    override var intrinsicContentSize: NSSize { return NSSize(width: NSView.noIntrinsicMetric, height: 28) }
+
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor.separatorColor.setFill()
+        NSRect(x: 0, y: 0, width: bounds.width, height: 1).fill()
+        NSColor.labelColor.withAlphaComponent(0.05).setFill()
+        NSRect(x: 0, y: 1, width: bounds.width, height: bounds.height - 1).fill()
+        let tri = NSBezierPath()
+        let cx: CGFloat = 10, cy = bounds.midY
+        if isOpen {
+            tri.move(to: NSPoint(x: cx - 4, y: cy - 2)); tri.line(to: NSPoint(x: cx + 4, y: cy - 2)); tri.line(to: NSPoint(x: cx, y: cy + 3))
+        } else {
+            tri.move(to: NSPoint(x: cx - 2, y: cy - 4)); tri.line(to: NSPoint(x: cx + 3, y: cy)); tri.line(to: NSPoint(x: cx - 2, y: cy + 4))
+        }
+        tri.close()
+        NSColor.secondaryLabelColor.setFill()
+        tri.fill()
+        let a: [NSAttributedString.Key: Any] = [.font: NSFont.boldSystemFont(ofSize: 12), .foregroundColor: NSColor.labelColor]
+        (title as NSString).draw(at: NSPoint(x: 22, y: (bounds.height - 15) / 2), withAttributes: a)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        isOpen.toggle()
+        needsDisplay = true
+        onToggle?(isOpen)
+    }
+}
+
 /// One open binder.
 final class IBDoc {
     let id = ibNewID()
@@ -100,9 +145,15 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
     private var exportButtons: [NSButton] = []
     private let stopButton = NSButton(title: "Stop", target: nil, action: nil)
     private var indesignCopies: [IBInDesign.Copy] = []
-    private var exporting = false
-    private let stopFlag = PluginAtomicInt()
+    
     private let shelf = IBLayoutShelf(frame: NSRect(x: 0, y: 0, width: 340, height: 150))
+    // alpha.115
+    private let search = NSSearchField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+    private let searchCount = NSTextField(labelWithString: "")
+    private let stayOnTop = NSButton(checkboxWithTitle: "Stay on top", target: nil, action: nil)
+    private var sectionOpen: [String: Bool] = [:]
+    private var exportJobs: [IBExportJob] = []
+    private let queueStack = NSStackView()
 
     private var renderCache: [String: String] = [:]
     private var renderPending: [String: (path: String, text: String, seq: Int)] = [:]
@@ -111,6 +162,7 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
     private var redrawScheduled = false
     private var fontsReady = false
     private var watched = Set<String>()
+    private var lastSearch = ""
     private var watchScheduled = false
     private let saveQueue = DispatchQueue(label: "instabinder.save")
 
@@ -179,7 +231,14 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
         thumbSlider.target = self
         thumbSlider.action = #selector(thumbChanged(_:))
         thumbSlider.doubleValue = Double(IBStore.shared.thumb)
-        for v in [statusLabel, indesignLabel, pagesSize, thumbSlider] as [NSView] { status.addSubview(v) }
+        stayOnTop.frame = NSRect(x: W - 760, y: 5, width: 110, height: 20)
+        stayOnTop.autoresizingMask = [.minXMargin]
+        stayOnTop.target = self
+        stayOnTop.action = #selector(stayOnTopChanged(_:))
+        stayOnTop.state = IBStore.shared.stayOnTop ? .on : .off
+        stayOnTop.toolTip = "On: InstaBinder's windows stay above every other window, other apps' too. Off: above PhotoLab's windows while PhotoLab is in front, as other plugins."
+        statusLabel.frame = NSRect(x: 12, y: 7, width: W - 790, height: 16)
+        for v in [statusLabel, indesignLabel, pagesSize, thumbSlider, stayOnTop] as [NSView] { status.addSubview(v) }
         content.addSubview(status)
 
         // The page grid | tools over Outs
@@ -214,7 +273,32 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
         outsBox.addSubview(outsScroll)
         right.addSubview(toolsScroll)
         right.addSubview(outsBox)
-        split.addSubview(mainScroll)
+        let left = NSView(frame: NSRect(x: 0, y: 0, width: W - 390, height: H - 70))
+        mainScroll.frame = NSRect(x: 0, y: 0, width: left.bounds.width, height: left.bounds.height - 34)
+        mainScroll.autoresizingMask = [.width, .height]
+        search.frame = NSRect(x: 10, y: left.bounds.height - 29, width: 260, height: 24)
+        search.autoresizingMask = [.minYMargin]
+        search.placeholderString = "Find a page (file name or caption)"
+        search.target = self
+        search.action = #selector(searchChanged(_:))
+        search.sendsSearchStringImmediately = true
+        (search.cell as? NSSearchFieldCell)?.sendsWholeSearchString = false
+        let prevB = NSButton(title: "\u{25C0}", target: self, action: #selector(searchPrev(_:)))
+        let nextB = NSButton(title: "\u{25B6}", target: self, action: #selector(searchNext(_:)))
+        for (i, b) in [prevB, nextB].enumerated() {
+            b.bezelStyle = .rounded
+            b.frame = NSRect(x: 276 + CGFloat(i) * 36, y: left.bounds.height - 31, width: 34, height: 28)
+            b.autoresizingMask = [.minYMargin]
+            b.toolTip = i == 0 ? "Previous page with a match" : "Next page with a match (Return in the search field)"
+            left.addSubview(b)
+        }
+        searchCount.frame = NSRect(x: 352, y: left.bounds.height - 25, width: 200, height: 16)
+        searchCount.autoresizingMask = [.minYMargin]
+        searchCount.textColor = .secondaryLabelColor
+        left.addSubview(search)
+        left.addSubview(searchCount)
+        left.addSubview(mainScroll)
+        split.addSubview(left)
         split.addSubview(right)
         split.setHoldingPriority(NSLayoutConstraint.Priority(rawValue: 250), forSubviewAt: 0)
         split.setHoldingPriority(NSLayoutConstraint.Priority(rawValue: 260), forSubviewAt: 1)
@@ -229,6 +313,11 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
         mainGrid.host = self
         outsGrid.host = self
         activeGrid = mainGrid
+        w.acceptsMouseMovedEvents = true
+        PluginKit.levelFor = { win in
+            let mine = win === IBWindowController.shared.window || win.title.hasPrefix("Crop") || win.title.hasPrefix("Page ") || win.title == "Spelling"
+            return mine && IBStore.shared.stayOnTop ? .floating : nil      // off: PhotoLab's usual (above PhotoLab while it is in front)
+        }
         w.setFrameAutosaveName("InstaBinderWindow")
         if !w.setFrameUsingName("InstaBinderWindow") { w.center() }
 
@@ -288,7 +377,52 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
         let l = NSTextField(labelWithString: s)
         l.font = bold ? NSFont.boldSystemFont(ofSize: 12) : NSFont.systemFont(ofSize: 11)
         if !bold { l.textColor = .secondaryLabelColor }
+        // alpha.115 (user): a long text never widens the tools pane - it is cut short (full text as tooltip)
+        l.lineBreakMode = .byTruncatingTail
+        l.setContentCompressionResistancePriority(NSLayoutConstraint.Priority(rawValue: 200), for: .horizontal)
+        l.toolTip = s
         return l
+    }
+
+    /// A tools section (alpha.115, user: like Camera Raw's panels): a header that opens and closes it, and its
+    /// contents. Closed by default; each section's state is remembered on this Mac.
+    /// `fullWidth`: views as wide as the section (text boxes, the shelf, the queue).
+    private func section(_ title: String, _ views: [NSView], fullWidth: [NSView] = []) -> NSStackView {
+        let content = NSStackView(views: views)
+        content.orientation = .vertical
+        content.alignment = .leading
+        content.spacing = 8
+        content.edgeInsets = NSEdgeInsets(top: 4, left: 0, bottom: 10, right: 0)
+        content.setClippingResistancePriority(.defaultLow, for: .horizontal)
+        content.translatesAutoresizingMaskIntoConstraints = false
+        for v in fullWidth {
+            v.translatesAutoresizingMaskIntoConstraints = false
+            v.widthAnchor.constraint(equalTo: content.widthAnchor).isActive = true
+        }
+        let open = IBStore.shared.openSections[title] ?? false
+        let header = IBSectionHeader(title: title, open: open)
+        let sec = NSStackView(views: [header])
+        sec.orientation = .vertical
+        sec.alignment = .leading
+        sec.spacing = 0
+        sec.setClippingResistancePriority(.defaultLow, for: .horizontal)
+        header.widthAnchor.constraint(equalTo: sec.widthAnchor).isActive = true
+        func show(_ on: Bool) {
+            if on {
+                sec.addArrangedSubview(content)
+                content.widthAnchor.constraint(equalTo: sec.widthAnchor).isActive = true
+            } else {
+                sec.removeArrangedSubview(content)
+                content.removeFromSuperview()
+            }
+        }
+        if open { show(true) }
+        header.onToggle = { isOpen in
+            show(isOpen)
+            IBStore.shared.openSections[title] = isOpen
+            IBStore.shared.saveSettings()
+        }
+        return sec
     }
 
     private func textBox(_ height: CGFloat) -> (NSScrollView, NSTextView) {
@@ -322,6 +456,7 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
         r.orientation = .horizontal
         r.alignment = .centerY
         r.spacing = spacing
+        r.setClippingResistancePriority(.defaultLow, for: .horizontal)
         return r
     }
 
@@ -391,6 +526,8 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
 
         pageLabel.font = NSFont.systemFont(ofSize: 11)
         pageLabel.textColor = .secondaryLabelColor
+        pageLabel.lineBreakMode = .byTruncatingMiddle
+        pageLabel.setContentCompressionResistancePriority(NSLayoutConstraint.Priority(rawValue: 200), for: .horizontal)
         let shelfScroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 340, height: 150))
         shelfScroll.hasVerticalScroller = true
         shelfScroll.autohidesScrollers = true
@@ -402,36 +539,43 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
         shelf.onImport = { [weak self] paths in self?.importLayouts(paths) }
         shelf.onDelete = { [weak self] ids in self?.deleteLayouts(ids) }
         shelf.onExport = { [weak self] ids in self?.exportLayouts(ids) }
-        let sep1 = NSBox(), sep2 = NSBox(), sep3 = NSBox(), sep4 = NSBox()
-        for s in [sep1, sep2, sep3, sep4] { s.boxType = .separator }
         setUpExportControls()
 
-        let stack = NSStackView(views: [
+        queueStack.orientation = .vertical
+        queueStack.alignment = .leading
+        queueStack.spacing = 2
+        let clearB = button("Clear Finished", #selector(clearFinishedJobs(_:)))
+        let captions = section("Captions", [
             row([label("Global Caption", bold: true), variables]),
             gsv,
             row([fontPopup, sizeField, label("pt"), stylePopup], spacing: 6),
-            sep1,
             row([label("Page", bold: true), pageLabel]),
             overrideCheck,
             osv,
             row([label("Custom Caption", bold: true), newLineCheck]),
             row([alignPopup, customStylePopup], spacing: 6),
             csv,
-            row([label("Pictures"), fitPopup]),
-            sep2,
+            row([button("Check Spelling\u{2026}", #selector(openSpelling(_:))), label("every caption, American English")]),
+        ], fullWidth: [gsv, osv, csv])
+        let layoutSection = section("Layout", [
+            row([label("Pictures of the selected pages"), fitPopup]),
             label("Spacing and Margins (inches)", bold: true),
             row([label("Gap"), inchField(gapField), label("Margins"), inchField(marginField)], spacing: 6),
             row([label("Caption space"), inchField(captionField)], spacing: 6),
             holeCheck,
             rotateCheck,
             row([label("Single pictures"), singleFitPopup, label("Several"), multiFitPopup], spacing: 6),
-            sep3,
-            row([presets, label("Settings of this binder: save, recall, use for new binders")]),
-            label("Custom Layouts (drag one into the binder)", bold: true),
-            shelfScroll,
             row([button("Crop Tool\u{2026}", #selector(openCrop(_:))), label("the selected pages (also: right-click > Crop)")]),
-            sep4,
-            row([label("Export", bold: true), indesignPopup]),
+        ])
+        let customSection = section("Custom Layouts", [
+            label("Drag a layout into the binder. Drop .indd / .idml files here to import them."),
+            shelfScroll,
+        ], fullWidth: [shelfScroll])
+        let presetSection = section("Presets", [
+            row([presets, label("all settings of this binder: save, recall, use for new binders")]),
+        ])
+        let exportSection = section("Export", [
+            row([label("InDesign"), indesignPopup]),
             row([label("PDF preset"), pdfPresetPopup], spacing: 6),
             row([label("View PDF preset"), viewPresetPopup], spacing: 6),
             row([button("View PDF Settings\u{2026}", #selector(showPresetSettings(_:))), button("Import .joboptions\u{2026}", #selector(importJobOptions(_:)))], spacing: 6),
@@ -440,13 +584,16 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
             row([label("File Name"), nameField], spacing: 6),
             row([label("Export Location"), button("Choose\u{2026}", #selector(chooseExportFolder(_:))), button("Clear", #selector(clearExportFolder(_:)))], spacing: 6),
             folderLabel,
-            row([stopButton, exportStatus], spacing: 8),
-            label("Custom layouts come in a later release."),
-        ])
+            exportStatus,
+            row([label("Queue", bold: true), stopButton, clearB], spacing: 8),
+            queueStack,
+        ], fullWidth: [folderLabel, exportStatus, queueStack])
+        let stack = NSStackView(views: [captions, layoutSection, customSection, presetSection, exportSection])
         stack.orientation = .vertical
         stack.alignment = .leading
-        stack.spacing = 8
-        stack.edgeInsets = NSEdgeInsets(top: 12, left: 12, bottom: 16, right: 12)
+        stack.spacing = 2
+        stack.edgeInsets = NSEdgeInsets(top: 6, left: 12, bottom: 16, right: 12)
+        stack.setClippingResistancePriority(.defaultLow, for: .horizontal)
         stack.translatesAutoresizingMaskIntoConstraints = false
         docView.addSubview(stack)
         NSLayoutConstraint.activate([
@@ -455,7 +602,7 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
             stack.topAnchor.constraint(equalTo: docView.topAnchor),
             stack.bottomAnchor.constraint(equalTo: docView.bottomAnchor),
         ])
-        for v in [gsv, osv, csv, sep1, sep2, sep3, sep4, folderLabel, shelfScroll] as [NSView] {
+        for v in [captions, layoutSection, customSection, presetSection, exportSection] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             v.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -24).isActive = true
         }
@@ -508,6 +655,7 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
     // MARK: Refreshing
 
     private func refreshAll() {
+        refreshQueue()
         refreshTabs()
         mainGrid.reload()
         outsGrid.reload()
@@ -1095,6 +1243,12 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
                 if !new.isEmpty {
                     let pages = new.map { IBPage(image: $0) }
                     s.change(new.count == 1 ? "Add Picture" : "Add Pictures") { d in d.state.insert(pages, into: list, at: index) }
+                    // alpha.115 (user): the first pictures give the binder its File Name (the job's name), editable
+                    if have.isEmpty && target.exportName.isEmpty {
+                        target.exportName = target.defaultName
+                        s.refreshExportTools()
+                        s.scheduleSave(target)
+                    }
                     (list == .main ? s.mainGrid : s.outsGrid).select(Set(pages.map { $0.id }), scrollTo: pages.first?.id)
                 }
                 if skipped > 0 { s.statusLabel.stringValue = "\(skipped) picture\(skipped == 1 ? " is" : "s are") in this binder already (left out)" }
@@ -1231,14 +1385,15 @@ extension IBWindowController {
         nameField.action = #selector(exportNameChanged(_:))
         nameField.cell?.sendsActionOnEndEditing = true
         nameField.translatesAutoresizingMaskIntoConstraints = false
-        nameField.widthAnchor.constraint(equalToConstant: 250).isActive = true
+        nameField.widthAnchor.constraint(equalToConstant: 230).isActive = true
         nameField.toolTip = "The name of the exported files. Single pages get their shot added (name_DSC1234), the View PDF gets _View. A name already used gets _R, _RA... (nothing is written over)."
         folderLabel.font = NSFont.systemFont(ofSize: 11)
         folderLabel.lineBreakMode = .byTruncatingMiddle
+        folderLabel.setContentCompressionResistancePriority(NSLayoutConstraint.Priority(rawValue: 200), for: .horizontal)
+        folderLabel.isSelectable = true
         exportStatus.font = NSFont.systemFont(ofSize: 11)
         exportStatus.textColor = .secondaryLabelColor
         exportStatus.translatesAutoresizingMaskIntoConstraints = false
-        exportStatus.widthAnchor.constraint(equalToConstant: 270).isActive = true
         stopButton.target = self
         stopButton.action = #selector(stopExport(_:))
         stopButton.bezelStyle = .rounded
@@ -1287,8 +1442,7 @@ extension IBWindowController {
         viewCheck.state = s.makeView ? .on : .off
         if nameField.currentEditor() == nil { nameField.stringValue = doc.exportName }
         folderLabel.stringValue = doc.exportFolder.isEmpty ? "Export Location: asked when exporting" : "Export Location: " + doc.exportFolder
-        for b in exportButtons { b.isEnabled = !exporting }
-        stopButton.isEnabled = exporting
+        folderLabel.toolTip = doc.exportFolder.isEmpty ? nil : doc.exportFolder
     }
 
     @objc fileprivate func presetPopupChosen(_ sender: NSPopUpButton) {
@@ -1470,7 +1624,12 @@ extension IBWindowController {
     @objc fileprivate func exportSelectedCombined(_ sender: Any?) { startExport(.selectedCombined) }
     @objc fileprivate func exportSelectedIndividual(_ sender: Any?) { startExport(.selectedIndividual) }
     @objc fileprivate func exportFull(_ sender: Any?) { startExport(.full) }
-    @objc fileprivate func stopExport(_ sender: Any?) { stopFlag.value = 1; exportStatus.stringValue = "Stopping after the document InDesign is making\u{2026}" }
+    /// Stop: the export running ends after the document InDesign is making; the waiting ones are dropped.
+    @objc fileprivate func stopExport(_ sender: Any?) {
+        for j in exportJobs where j.state == .waiting { j.state = .stopped }
+        if let w = exportJobs.first(where: { $0.state == .working }) { w.stop.value = 1; w.detail = "stopping after the document InDesign is making" }
+        refreshQueue()
+    }
 
     fileprivate func askName(_ suggested: String) -> String? {
         let a = PluginAlert()
@@ -1487,7 +1646,6 @@ extension IBWindowController {
     }
 
     fileprivate func startExport(_ kind: ExportKind) {
-        if exporting { return }
         window.makeFirstResponder(nil)
         let d = doc
         var pages: [IBPage]
@@ -1521,9 +1679,14 @@ extension IBWindowController {
             guard let n = askName(d.defaultName) else { return }
             name = n
         }
-        let sets: [IBExportSet] = kind == .selectedIndividual
-            ? pages.map { IBExportSet(base: name + "_" + IBExport.shotsName($0), pages: [$0]) }
-            : [IBExportSet(base: name, pages: pages)]
+        // alpha.115 (user): selected pages combined carry their page numbers in the name (name_p1-p8)
+        let range = IBExport.pageRangeName(pages.map { pageNumber($0) })
+        let sets: [IBExportSet]
+        switch kind {
+        case .selectedIndividual: sets = pages.map { IBExportSet(base: name + "_" + IBExport.shotsName($0), pages: [$0]) }
+        case .selectedCombined: sets = [IBExportSet(base: range.isEmpty ? name : name + "_" + range, pages: pages)]
+        case .full: sets = [IBExportSet(base: name, pages: pages)]
+        }
         // Captions with InstaBinder's own variables now; PhotoLab's below (off the main thread).
         let total = d.state.pages.count
         var captions: [String: (global: String, custom: String)] = [:]
@@ -1538,16 +1701,20 @@ extension IBWindowController {
         for p in pages { for img in p.images { if let a = IBPictures.shared.aspect(img) { aspects[img] = a } } }
         let settings = d.settings, template = templatePath, env = engine(), turnsNow = d.state.turns
         let exportName = d.exportName, exportFolder = d.exportFolder, binderName = d.name.isEmpty ? name : d.name
-        exporting = true
-        stopFlag.value = 0
-        refreshExportTools()
-        exportStatus.stringValue = "Checking the pictures\u{2026}"
-        let stop = stopFlag
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+        let title: String
+        switch kind {
+        case .full: title = "Full binder, \(pages.count) page\(pages.count == 1 ? "" : "s")"
+        case .selectedCombined: title = "Pages \(range) combined"
+        case .selectedIndividual: title = "\(pages.count) page\(pages.count == 1 ? "" : "s") one by one"
+        }
+        let job = IBExportJob(title: title + " \u{2192} " + name)
+        let stop = job.stop
+        job.work = { [weak self] job in
+            DispatchQueue.main.async { job.detail = "checking the pictures"; self?.refreshQueue() }
             let images = Array(Set(pages.flatMap { $0.images })).sorted()
             let missing = images.filter { !FileManager.default.fileExists(atPath: $0) }
             if !missing.isEmpty {
-                DispatchQueue.main.async { self?.finishExport(nil, folder: folder, missing: missing) }
+                DispatchQueue.main.async { self?.finishExport(nil, folder: folder, missing: missing, job: job) }
                 return
             }
             var asp = aspects
@@ -1584,22 +1751,69 @@ extension IBWindowController {
                 return f.data().flatMap { String(data: $0, encoding: .utf8) } ?? ""
             }, stop: { stop.value != 0 }, progress: { k, n in
                 DispatchQueue.main.async {
-                    self?.exportStatus.stringValue = n == 1 ? "InDesign is making the binder (\(pages.count) page\(pages.count == 1 ? "" : "s"))\u{2026}"
-                        : "InDesign is making \(min(k + 1, n)) of \(n)\u{2026}"
+                    job.detail = n == 1 ? "InDesign is making it" : "InDesign is making \(min(k + 1, n)) of \(n)"
+                    self?.refreshQueue()
                 }
             })
             let learned = asp
             DispatchQueue.main.async {
                 IBPictures.shared.learn(learned)
-                self?.finishExport(report, folder: folder, missing: [])
+                self?.finishExport(report, folder: folder, missing: [], job: job)
             }
         }
+        exportJobs.append(job)
+        exportStatus.stringValue = exportJobs.contains { $0.state == .working } ? "Added to the queue." : ""
+        refreshQueue()
+        runNextJob()
     }
 
-    fileprivate func finishExport(_ report: IBExportReport?, folder: String, missing: [String]) {
-        exporting = false
-        refreshExportTools()
+    // MARK: The export queue (alpha.115, user): exports wait their turn instead of blocking
+
+    fileprivate func runNextJob() {
+        if exportJobs.contains(where: { $0.state == .working }) { return }
+        guard let next = exportJobs.first(where: { $0.state == .waiting }) else { refreshQueue(); return }
+        next.state = .working
+        refreshQueue()
+        DispatchQueue.global(qos: .userInitiated).async { next.work?(next) }
+    }
+
+    fileprivate func refreshQueue() {
+        for v in queueStack.arrangedSubviews { queueStack.removeArrangedSubview(v); v.removeFromSuperview() }
+        let shown = exportJobs.suffix(12)
+        if shown.isEmpty {
+            let l = label("No exports yet.")
+            queueStack.addArrangedSubview(l)
+        }
+        for j in shown {
+            let l = NSTextField(labelWithString: "")
+            l.font = NSFont.systemFont(ofSize: 11)
+            l.lineBreakMode = .byTruncatingMiddle
+            l.setContentCompressionResistancePriority(NSLayoutConstraint.Priority(rawValue: 200), for: .horizontal)
+            let mark: String
+            switch j.state {
+            case .waiting: mark = "\u{23F3} waiting"; l.textColor = .secondaryLabelColor
+            case .working: mark = "\u{25B6} " + (j.detail.isEmpty ? "working" : j.detail); l.textColor = .labelColor
+            case .done: mark = "\u{2713} " + j.detail; l.textColor = NSColor.systemGreen
+            case .failed: mark = "\u{2717} " + j.detail; l.textColor = NSColor.systemRed
+            case .stopped: mark = "\u{25A0} stopped"; l.textColor = .secondaryLabelColor
+            }
+            l.stringValue = j.title + " \u{2014} " + mark
+            l.toolTip = l.stringValue
+            queueStack.addArrangedSubview(l)
+        }
+        stopButton.isEnabled = exportJobs.contains { $0.state == .working || $0.state == .waiting }
+    }
+
+    @objc fileprivate func clearFinishedJobs(_ sender: Any?) {
+        exportJobs.removeAll { $0.state == .done || $0.state == .failed || $0.state == .stopped }
+        refreshQueue()
+    }
+
+    fileprivate func finishExport(_ report: IBExportReport?, folder: String, missing: [String], job: IBExportJob) {
+        defer { refreshQueue(); runNextJob() }
         if !missing.isEmpty {
+            job.state = .failed
+            job.detail = "\(missing.count) picture\(missing.count == 1 ? " is" : "s are") missing"
             exportStatus.stringValue = "Not exported: \(missing.count) picture\(missing.count == 1 ? " is" : "s are") missing."
             let a = PluginAlert()
             a.messageText = "Not exported: pictures are missing"
@@ -1617,6 +1831,8 @@ extension IBWindowController {
         if !r.failed.isEmpty { t += "; \(r.failed.count) failed" }
         if r.stopped { t += "; stopped" }
         exportStatus.stringValue = t
+        job.state = r.stopped ? .stopped : (r.failed.isEmpty ? .done : .failed)
+        job.detail = "\(r.made.count) file\(r.made.count == 1 ? "" : "s")" + (r.failed.isEmpty ? "" : ", \(r.failed.count) failed")
         if !r.failed.isEmpty || !r.notes.isEmpty {
             let a = PluginAlert()
             a.messageText = r.failed.isEmpty ? "Exported, with notes from InDesign" : "Some files were not exported"
@@ -1882,6 +2098,84 @@ extension IBWindowController {
                 if r.message == nil { PluginKit.shared.foldersChanged([f]) }
             }
         }
+    }
+}
+
+// MARK: - Search, Stay on top, Spelling (alpha.115)
+
+extension IBWindowController {
+    private func jumpSearch(forward: Bool, fresh: Bool) {
+        let q = search.stringValue
+        let ps = doc.state.pages
+        if q.trimmingCharacters(in: .whitespaces).isEmpty { searchCount.stringValue = ""; return }
+        let cur = fresh ? -1 : (mainGrid.selectedIDsInOrder.first.flatMap { id in ps.firstIndex { $0.id == id } } ?? -1)
+        let hits = ps.indices.filter { IBSearch.matches(ps[$0], q) }
+        guard let i = IBSearch.next(ps, q, from: cur, forward: forward) else {
+            searchCount.stringValue = "No page matches"
+            searchCount.textColor = .systemOrange
+            return
+        }
+        activeGrid = mainGrid
+        mainGrid.select([ps[i].id], scrollTo: ps[i].id)
+        searchCount.textColor = .secondaryLabelColor
+        searchCount.stringValue = "Page \(i + 1): match \((hits.firstIndex(of: i) ?? 0) + 1) of \(hits.count)"
+    }
+
+    /// Typing goes to the first matching page; Return (the same text again) and the arrows to the next / previous.
+    @objc fileprivate func searchChanged(_ sender: NSSearchField) {
+        let q = sender.stringValue
+        let again = q == lastSearch
+        lastSearch = q
+        jumpSearch(forward: true, fresh: !again)
+    }
+
+    @objc fileprivate func searchNext(_ sender: Any?) { lastSearch = search.stringValue; jumpSearch(forward: true, fresh: false) }
+    @objc fileprivate func searchPrev(_ sender: Any?) { lastSearch = search.stringValue; jumpSearch(forward: false, fresh: false) }
+
+    @objc fileprivate func stayOnTopChanged(_ sender: NSButton) {
+        IBStore.shared.stayOnTop = sender.state == .on
+        IBStore.shared.saveSettings()
+        PluginKit.applyLevels()
+    }
+
+    @objc fileprivate func openSpelling(_ sender: Any?) {
+        window.makeFirstResponder(nil)
+        IBSpellWindow.shared.open(self)
+    }
+
+    // What the spelling checker checks: the global caption, then each page's own global caption and custom caption.
+    func spellFields() -> [IBSpellField] {
+        let d = doc
+        var out = [IBSpellField(page: nil, kind: .global, text: d.settings.globalCaption, place: "Global caption")]
+        for (i, p) in d.state.pages.enumerated() {
+            if p.overrideGlobal && !p.global.isEmpty { out.append(IBSpellField(page: p.id, kind: .override, text: p.global, place: "Page \(i + 1): its own global caption")) }
+            if !p.custom.isEmpty { out.append(IBSpellField(page: p.id, kind: .custom, text: p.custom, place: "Page \(i + 1): custom caption")) }
+        }
+        return out
+    }
+
+    /// A correction from the spelling checker (one Undo step each).
+    func spellReplace(_ f: IBSpellField, range: NSRange, with word: String) -> String? {
+        var result: String? = nil
+        change("Spelling") { d in
+            func fix(_ t: String) -> String {
+                let ns = t as NSString
+                guard range.location + range.length <= ns.length else { return t }
+                return ns.replacingCharacters(in: range, with: word)
+            }
+            switch f.kind {
+            case .global: d.settings.globalCaption = fix(d.settings.globalCaption); result = d.settings.globalCaption
+            case .override: if let id = f.page { d.state.update(id) { $0.global = fix($0.global); result = $0.global } }
+            case .custom: if let id = f.page { d.state.update(id) { $0.custom = fix($0.custom); result = $0.custom } }
+            }
+        }
+        return result
+    }
+
+    func spellReveal(_ f: IBSpellField) {
+        guard let id = f.page else { return }
+        activeGrid = mainGrid
+        mainGrid.select([id], scrollTo: id)
     }
 }
 

@@ -342,11 +342,24 @@ function importLayouts(job) {
                     if (Math.abs(ab[0] - bb[0]) > 12) return ab[0] - bb[0];
                     return ab[1] - bb[1];
                 });
-                var rects = [];
+                var rects = [], shapes = [], paths = [];
                 for (var s = 0; s < slots.length; s++) {
                     slots[s].insertLabel("ib_slot", String(s));
                     var gb = slots[s].geometricBounds;
                     rects.push([gb[1] - pb[1], gb[0] - pb[0], gb[3] - gb[1], gb[2] - gb[0]]);
+                    var sk = slots[s].constructor.name, pts = [];
+                    if (sk === "Polygon") {
+                        // corners only (curves drawn straight on screen; InDesign keeps the real shape)
+                        try {
+                            var ep = slots[s].paths[0].entirePath;
+                            for (var q = 0; q < ep.length; q++) {
+                                var a = (ep[q].length === 3) ? ep[q][1] : ep[q];
+                                pts.push([a[0] - pb[1], a[1] - pb[0]]);
+                            }
+                        } catch (eE) { pts = []; }
+                    }
+                    shapes.push(sk === "Oval" ? "oval" : (sk === "Polygon" && pts.length >= 3 ? "polygon" : "rect"));
+                    paths.push(pts);
                 }
                 doc.exportFile(ExportFormat.INDESIGN_MARKUP, File(outs[0]));
                 for (var h = 0; h < hide.length; h++) { try { hide[h].visible = false; } catch (eH) {} }
@@ -356,7 +369,7 @@ function importLayouts(job) {
                 doc.exportFile(ExportFormat.JPG, File(outs[1]));
                 var box = function (b) { return b ? [b[1] - pb[1], b[0] - pb[0], b[3] - b[1], b[2] - b[0]] : null; };
                 var info = { id: id, name: count > 1 ? base + " " + (p + 1) : base, width: pb[3] - pb[1], height: pb[2] - pb[0],
-                             slots: rects, caption: box(gCap), customCaption: box(cCap) };
+                             slots: rects, shapes: shapes, paths: paths, caption: box(gCap), customCaption: box(cCap) };
                 if (!info.caption) delete info.caption;
                 if (!info.customCaption) delete info.customCaption;
                 var jf = File(outs[2]);

@@ -57,7 +57,14 @@ final class IBPictures {
         if pending.contains(key) || missing.contains(path) { return }
         pending.insert(key)
         queue.addOperation { [weak self] in
-            let img = PluginKit.shared.picture(path, maxPixels: px)
+            var img: NSImage? = nil
+            if px > 1024 {
+                // the Space preview: PhotoLab's cheapest good preview (its saved one, or a read only where cheap)
+                if let r = PluginKit.shared.callAndWait("host.picture", ["path": path, "maxPixels": px, "preview": true], timeout: 120).result,
+                    let b = r["jpeg"] as? String, let d = Data(base64Encoded: b) { img = NSImage(data: d) }
+            } else {
+                img = PluginKit.shared.picture(path, maxPixels: px)
+            }
             let st = IBPictures.stamp(path)
             let gone = img == nil && st == nil
             DispatchQueue.main.async {
@@ -69,7 +76,8 @@ final class IBPictures {
                     if let r = i.representations.first, r.pixelsWide > 0, r.pixelsHigh > 0 { w = CGFloat(r.pixelsWide); h = CGFloat(r.pixelsHigh) }
                     if w > 0 && h > 0 { s.aspects[path] = w / h }
                     if px > 1024 {
-                        s.large[path] = i
+                        // a smaller picture than the grid's (no better preview to be had cheaply): keep the grid's
+                        if let sm = s.small[path], let a = sm.representations.first, a.pixelsWide > w.ibInt { s.large[path] = sm } else { s.large[path] = i }
                         s.largeOrder.removeAll { $0 == path }
                         s.largeOrder.append(path)
                         while s.largeOrder.count > 24 { s.large.removeValue(forKey: s.largeOrder.removeFirst()) }
@@ -94,4 +102,8 @@ final class IBPictures {
         for p in paths { small.removeValue(forKey: p); large.removeValue(forKey: p); missing.remove(p); stamps.removeValue(forKey: p); aspects.removeValue(forKey: p) }
         largeOrder.removeAll { paths.contains($0) }
     }
+}
+
+extension CGFloat {
+    var ibInt: Int { return Int(self) }
 }

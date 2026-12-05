@@ -350,3 +350,21 @@ custom layouts (release 5). Missing pictures already show red with "Missing: nam
 - Export: InDesign brings the layout's spread into the binder from the library's IDML, places each picture
   into its labelled slot (turned, then at the bounds drawn) and fills the caption frames.
 - Self-test T-IB-17.
+
+## 18. After the user's first test (alpha.115)
+
+- Tools pane: sections that open and close (Captions, Layout, Custom Layouts, Presets, Export), closed at first,
+  remembered per Mac. Nothing in it widens the pane: long texts are cut short (full text as a tooltip).
+- Grid: the picture's name under the pointer at once; a search bar (file names and captions) with previous /
+  next match. Footer: Stay on top (on: above every window; off: PhotoLab's usual plugin behaviour).
+- File Name filled with the job's name when the first pictures arrive (editable).
+- Export queue: exports wait their turn (shown under the Export section; Stop ends the running one after its
+  current document and drops the waiting ones; Clear Finished). Selected pages combined: `name_p1-p8`
+  (gaps: `name_p1-p3_p7`); individual pages keep `name_<shot>`.
+- Space preview: host.picture `preview: true` - PhotoLab's saved screen-size preview, else a full read only for
+  files on local disks or up to 80 MB; never a big Photoshop file pulled over a share for a preview.
+- Spelling (Captions > Check Spelling...): macOS's spelling checker, American English; Change (Return),
+  Ignore, Ignore All (this round), Learn (InstaBinder's own list, Learned Words... to manage), previous / next;
+  at the end "All words were checked. Starting from the beginning.", nothing left: "All Clear".
+- Custom layouts: oval and polygon slots drawn in their shape (polygon corners; curves straight).
+- Plugin windows in a dark theme use the system's dark appearance (10.14+) - text fields were drawn light.

@@ -315,7 +315,11 @@ extension PluginKit {
     /// The window appearance PhotoLab's theme asks for (nil = as macOS is set).
     var nsAppearance: NSAppearance? {
         switch appearance {
-        case "dark"?: return NSAppearance(named: .vibrantDark)
+        case "dark"?:
+            // alpha.115 (user: text fields white in a dark theme): the system's dark appearance for windows
+            // where there is one (10.14+); vibrantDark is for vibrancy views and draws text fields light.
+            if #available(macOS 10.14, *) { return NSAppearance(named: .darkAqua) }
+            return NSAppearance(named: .vibrantDark)
         case "light"?: return NSAppearance(named: .aqua)
         default: return nil
         }
@@ -347,13 +351,17 @@ extension PluginKit {
     /// alpha.67 (user: plugin windows always on top of PhotoLab's, without keeping the focus): the
     /// plugin's windows float while PhotoLab (the program that started this one) or the plugin itself is
     /// in front, and go back to the normal level when another app is - so they never cover Photoshop.
+    /// alpha.115: a plugin may set its own windows' level (InstaBinder's Stay on top); nil = as below.
+    static var levelFor: ((NSWindow) -> NSWindow.Level?)?
+
     static func applyLevels() {
         let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
         let host = getppid(), me = ProcessInfo.processInfo.processIdentifier
         let target: NSWindow.Level = (front == host || front == me) ? .floating : .normal
         for w in NSApp.windows where w.isVisible && w.sheetParent == nil && w.styleMask.contains(.titled)
-            && (w.level == .normal || w.level == .floating) && w.level != target {
-            w.level = target
+            && (w.level == .normal || w.level == .floating) {
+            let want = levelFor?(w) ?? target
+            if w.level != want { w.level = want }
         }
     }
 

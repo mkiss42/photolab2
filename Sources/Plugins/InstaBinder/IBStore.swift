@@ -20,6 +20,10 @@ final class IBStore {
     var pdfPresets: [String] = []
     /// The InDesign to use (its .app path; "" = the newest on this Mac).
     var indesignPath = ""
+    /// alpha.115: Stay on top (footer), the tools' open sections, words learned by the spelling checker.
+    var stayOnTop = false
+    var openSections: [String: Bool] = [:]
+    var learnedWords: [String] = []
 
     /// InDesign's own presets, always there.
     static let builtInPDFPresets = ["[High Quality Print]", "[PDF/X-1a:2001]", "[PDF/X-3:2002]", "[PDF/X-4:2008]", "[Press Quality]", "[Smallest File Size]"]
@@ -51,6 +55,9 @@ final class IBStore {
             if let s = j["defaults"] as? [String: Any] { defaults = IBSettings(json: s) }
             pdfPresets = j["pdfPresets"] as? [String] ?? []
             indesignPath = j["indesign"] as? String ?? ""
+            stayOnTop = ibBool(j["stayOnTop"], false)
+            for (k, v) in j["sections"] as? [String: Any] ?? [:] { openSections[k] = ibBool(v, false) }
+            learnedWords = j["learnedWords"] as? [String] ?? []
         }
         if let d = FileManager.default.contents(atPath: IBStore.presetsPath),
             let j = (try? JSONSerialization.jsonObject(with: d, options: [])) as? [String: Any] {
@@ -69,7 +76,7 @@ final class IBStore {
 
     func saveSettings() {
         write(["thumb": Double(thumb), "outsThumb": Double(outsThumb), "defaults": defaults.json, "pdfPresets": pdfPresets,
-               "indesign": indesignPath], to: IBStore.settingsPath)
+               "indesign": indesignPath, "stayOnTop": stayOnTop, "sections": openSections, "learnedWords": learnedWords], to: IBStore.settingsPath)
     }
 
     func savePresets() {

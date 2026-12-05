@@ -153,11 +153,17 @@ struct IBCustomRef: Equatable {
     var slots: [CGRect]
     var caption: CGRect?            // the global caption (and the custom one, when there is no custom box)
     var customCaption: CGRect?
+    /// alpha.115: each slot's shape as the layout has it ("rect", "oval", "polygon") and a polygon's corners
+    /// (page points) - for drawing only; InDesign keeps the real shapes.
+    var shapes: [String] = []
+    var paths: [[CGPoint]] = []
 
     var json: [String: Any] {
         var j: [String: Any] = ["id": id, "name": name, "width": Double(width), "height": Double(height), "slots": slots.map { ibRectJSON($0) }]
         if let c = caption { j["caption"] = ibRectJSON(c) }
         if let c = customCaption { j["customCaption"] = ibRectJSON(c) }
+        if !shapes.isEmpty { j["shapes"] = shapes }
+        if !paths.isEmpty { j["paths"] = paths.map { $0.map { [Double($0.x), Double($0.y)] } } }
         return j
     }
 
@@ -172,7 +178,17 @@ struct IBCustomRef: Equatable {
         guard !sl.isEmpty else { return nil }
         id = i; name = j["name"] as? String ?? i; width = w; height = h; slots = sl
         caption = ibRect(j["caption"]); customCaption = ibRect(j["customCaption"])
+        shapes = (j["shapes"] as? [String]) ?? []
+        paths = (j["paths"] as? [Any] ?? []).map { poly in
+            (poly as? [Any] ?? []).compactMap { pt -> CGPoint? in
+                guard let a = pt as? [Any], a.count == 2, let x = ibNumber(a[0]), let y = ibNumber(a[1]) else { return nil }
+                return CGPoint(x: x, y: y)
+            }
+        }
     }
+
+    func shape(_ k: Int) -> String { return k < shapes.count ? shapes[k] : "rect" }
+    func path(_ k: Int) -> [CGPoint] { return k < paths.count ? paths[k] : [] }
 
     /// The binder's page size (US Letter landscape) within a point.
     var fitsBinder: Bool { return abs(width - 792) < 1 && abs(height - 612) < 1 }
@@ -532,4 +548,39 @@ enum IBCaptions {
     }
 
     static func hasToken(_ s: String) -> Bool { return s.contains("{") && s.contains("}") }
+}
+
+// MARK: - Search (the grid's search bar) and spelling (alpha.115)
+
+enum IBSearch {
+    /// A page matches when any of its pictures' names or its own caption text holds `query` (any capitals).
+    static func matches(_ page: IBPage, _ query: String) -> Bool {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if q.isEmpty { return false }
+        for img in page.images where IBNames.base(img).range(of: q, options: [.caseInsensitive, .diacriticInsensitive]) != nil { return true }
+        for t in [page.overrideGlobal ? page.global : "", page.custom] where t.range(of: q, options: [.caseInsensitive, .diacriticInsensitive]) != nil { return true }
+        return false
+    }
+
+    /// The next (or previous) matching page after `from` (index; -1 = before the first), going round.
+    static func next(_ pages: [IBPage], _ query: String, from: Int, forward: Bool) -> Int? {
+        let hits = pages.indices.filter { matches(pages[$0], query) }
+        if hits.isEmpty { return nil }
+        if forward { return hits.first { $0 > from } ?? hits[0] }
+        return hits.last { $0 < from } ?? hits[hits.count - 1]
+    }
+}
+
+enum IBSpellText {
+    /// Variables ({filename}, {headline:0,3} ...) blanked out (same length), so only typed words are checked.
+    static func masked(_ s: String) -> String {
+        var out = ""
+        var depth = 0
+        for u in s.utf16 {
+            if u == 0x7B { depth += 1 }
+            out.unicodeScalars.append(depth > 0 ? " " : (UnicodeScalar(u) ?? " "))
+            if u == 0x7D && depth > 0 { depth -= 1 }
+        }
+        return out
+    }
 }

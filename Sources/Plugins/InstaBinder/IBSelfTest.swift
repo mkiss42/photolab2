@@ -301,6 +301,32 @@ enum IBSelfTest {
         check("T-IB-17", "custom layouts: pictures into slots (a taken slot gives its picture its own page), taking out empties the slot, Break Up, working file, geometry, InDesign job",
               customOK, "\(canEmpty) \(k1) \(k2) \(k3) \(k4) slots \(geoC.slots.count) job \(jframes.count) file \(fileC != nil)")
 
+        // T-IB-18 (alpha.115) page ranges in a combined export's name, the grid's search, variables skipped by spelling
+        let pr = [IBExport.pageRangeName([1, 2, 3, 4, 5, 6, 7, 8]), IBExport.pageRangeName([3, 1, 2, 7]), IBExport.pageRangeName([5]),
+                  IBExport.pageRangeName([2, 4, 5, 9]), IBExport.pageRangeName([])]
+        var sp1 = IBPage(image: "/x/20261204_Gala_DSC_0101.jpg")
+        sp1.custom = "Mayor's speech"
+        let sp2 = IBPage(image: "/x/20261204_Gala_DSC_0102.jpg")
+        let sp3 = IBPage(image: "/x/20261204_Dinner_DSC_0103.jpg")
+        let sps = [sp1, sp2, sp3]
+        let s1 = IBSearch.next(sps, "gala", from: -1, forward: true), s2 = IBSearch.next(sps, "gala", from: 0, forward: true)
+        let s3 = IBSearch.next(sps, "gala", from: 1, forward: true), s4 = IBSearch.next(sps, "SPEECH", from: 2, forward: false)
+        let s5 = IBSearch.next(sps, "nothing", from: -1, forward: true)
+        let masked1 = IBSpellText.masked("{filename} is teh {headline:0,3} caption")
+        let searchOK = pr == ["p1-p8", "p1-p3_p7", "p5", "p2_p4-p5_p9", ""] && s1 == 0 && s2 == 1 && s3 == 0 && s4 == 0 && s5 == nil
+            && masked1 == "           is teh                caption" && (masked1 as NSString).length == ("{filename} is teh {headline:0,3} caption" as NSString).length
+        check("T-IB-18", "combined export names carry page ranges (p1-p8, p1-p3_p7); search finds names and captions, going round; spelling skips variables",
+              searchOK, "\(pr) \(String(describing: s1)) \(String(describing: s2)) \(String(describing: s3)) \(String(describing: s4)) [\(masked1)]")
+
+        // T-IB-19 (alpha.115) custom layout slot shapes (ovals, polygons) read back from the layout's description
+        var shaped = ref
+        shaped.shapes = ["rect", "oval", "polygon"]
+        shaped.paths = [[], [], [CGPoint(x: 36, y: 300), CGPoint(x: 756, y: 300), CGPoint(x: 396, y: 540)]]
+        let shapedBack = IBCustomRef(json: shaped.json)
+        check("T-IB-19", "custom layout slots keep their shapes (oval, polygon corners) through the layout's description",
+              shapedBack == shaped && shapedBack?.shape(1) == "oval" && shapedBack?.path(2).count == 3 && shapedBack?.shape(5) == "rect",
+              "\(String(describing: shapedBack?.shapes))")
+
         print("PASSED \(passed) FAILED \(failed)")
         return failed == 0 ? 0 : 1
     }

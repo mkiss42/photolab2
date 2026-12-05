@@ -185,3 +185,8 @@ first protocol 4 plugin.
 | `host.template.render` | items [{path, text, seq}] (<= 5000) | texts [String], same order | PhotoLab's variables (MetaTemplate: Photo Mechanic's names, fields, capture details), worked out per picture; metadata read only when a text has a variable that needs it. `seq`: {seqn} |
 | `host.template.menu` | - | groups [{group, items [[title, variable]]}] | the Variables menu as PhotoLab's own windows show it |
 | `host.watch` | files (absolute; [] stops) | ok, watching | (alpha.113) PhotoLab watches these files and sends the notice `files.changed` {files} (no id) when any of them changes or goes missing: FSEvents on their folders (changes made on this Mac, local disks and shares), PhotoLab's own writes and the lab network's notices, folders PhotoLab changed. Not seen: changes another Mac makes outside PhotoLab (the plugin checks itself on request). PluginKit hands notices it does not know to `onNotice` |
+
+alpha.115: `host.picture` takes `preview: true` (with maxPixels > 1024): PhotoLab's saved screen-size preview of the file
+if it has one, else a full read only when the file is on a local disk or at most 80 MB, else the usual thumbnail. PluginKit:
+`PluginKit.levelFor` lets a plugin set its own windows' level (else PhotoLab's usual: above PhotoLab while it is in front);
+a dark theme gives plugin windows macOS's dark appearance (darkAqua, 10.14+; vibrantDark before).

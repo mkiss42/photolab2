@@ -642,7 +642,18 @@ final class PluginProcess {
                 fail(id, PluginProtocol.Code.badParams, "path"); return
             }
             let px = min(2048, max(64, (params["maxPixels"] as? NSNumber)?.intValue ?? 1024))
-            guard let cg = ImageMeta.thumbnail(path: p, maxPixels: px),
+            // alpha.115 (InstaBinder's Space preview): preview: true asks for the best picture that is cheap -
+            // PhotoLab's saved screen-size preview (made when it last showed the file), else a full read only
+            // when the file is on a local disk or small (80 MB); never a big Photoshop file pulled over a share.
+            var big: CGImage? = nil
+            if (params["preview"] as? NSNumber)?.boolValue == true, px > 1024 {
+                var e: Int32 = 0
+                let st = Sys.statInfo(p, &e)
+                let cheap = st.map { $0.size <= 80_000_000 || !VolumeRegistry.shared.treatAsNetwork(p) } ?? false
+                big = ImageMeta.preview(path: p, maxPixels: px, allowSlow: cheap, size: st?.size, modified: st?.modified)?.image
+                if let b = big, max(b.width, b.height) < 600 { big = nil }       // only a thumbnail: the usual way below
+            }
+            guard let cg = big ?? ImageMeta.thumbnail(path: p, maxPixels: px),
                 let jpg = NSBitmapImageRep(cgImage: cg).representation(using: .jpeg, properties: [.compressionFactor: 0.85]) else {
                 fail(id, PluginProtocol.Code.failed, "no picture"); return
             }

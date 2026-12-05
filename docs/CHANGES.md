@@ -1,5 +1,42 @@
 # Changes
 
+## 1.0.0-alpha.115 — InstaBinder: the first test's notes
+
+- **Tools in sections** that open and close - Captions, Layout, Custom Layouts, Presets, Export - all closed the
+  first time; InstaBinder remembers which are open. Long texts (the export location, a missing picture's name)
+  no longer widen the tools; they are cut short, the whole text in a tooltip.
+- **The picture's name under the pointer**, at once, in the page grid.
+- **Search bar** over the grid: type part of a file name or caption - the first page with it is selected; Return
+  or the arrows go to the next / previous one.
+- **Export queue**: click Export as often as you like; exports wait their turn in the list at the bottom of the
+  Export section. Stop ends the running one (after its current document) and drops the waiting ones.
+- **File Name** is filled with the job's name when the first pictures are dropped (change it as you like).
+- **Selected pages (Combined)** get their page numbers in the name: `name_p1-p8.pdf`, `name_p1-p8_View.pdf`
+  (gaps: `name_p1-p3_p7`). Individual pages stay `name_DSC1234`.
+- **Stay on top** (footer): on, InstaBinder stays above every window; off, it behaves as before.
+- **Space on a Photoshop file** shows PhotoLab's own screen-size preview when PhotoLab has one; a file on a local
+  disk or up to 80 MB is read for one; a big file on a share keeps the thumbnail (nothing big pulled over the network).
+- **Check Spelling...** (Captions): American English, macOS's spelling checker. Type the correction and press
+  Return (Return again on an unchanged word goes to the next one), Ignore, Ignore All (this round), Learn;
+  Learned Words... lists the learned words to delete. At the end: "All words were checked. Starting from the
+  beginning."; nothing left: "All Clear".
+- Oval and polygon slots of custom layouts show in their shape.
+- Dark themes: plugin windows (all plugins) use macOS's dark look, so text fields are no longer white (10.14+).
+- The leftover "Custom layouts come in a later release" line is gone.
+
+Test checklist (about 5 minutes):
+[ ] 1  InstaBinder in a dark theme: the tools' sections are closed; open Captions and Export. Text fields are dark
+       and readable. Set a very long Export Location: the tools pane does not get wider.
+[ ] 2  Point at a picture in a 4-up: its name shows at once. Type part of a name in the search bar: that page is
+       selected; Return: the next one.
+[ ] 3  Drop pictures into a new binder: File Name shows the job's name. Select pages 1-3 and 7 > Export Selected
+       Pages (Combined): name_p1-p3_p7.pdf. Click Export Full Binder twice quickly: both appear in the queue and run
+       one after the other.
+[ ] 4  Space on a page with a big PSD on a share: the thumbnail, at once. A PSD PhotoLab previewed before: sharp.
+[ ] 5  Type "teh" in a custom caption > Check Spelling...: "teh" is shown with "the"; Return changes it; at the end
+       "All Clear". Learn a word, open Learned Words..., delete it.
+[ ] 6  Tick Stay on top, click the Finder: InstaBinder stays in front. Untick it: the Finder covers it.
+
 ## 1.0.0-alpha.114 — InstaBinder (release 5): custom layouts
 
 - **Custom Layouts** shelf in InstaBinder's tools. Drop a single- or multi-page **.indd / .idml** on it: InDesign
