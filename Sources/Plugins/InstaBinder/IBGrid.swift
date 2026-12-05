@@ -9,6 +9,7 @@ enum IBGridDrag {
     case inside(IBPayload)
     case files([String])
     case layout(String)            // a custom layout from the shelf (release 5)
+    case marker(IBMarker)          // alpha.117: a new marker page from the sidebar
 }
 
 enum IBGridTarget: Equatable {
@@ -23,6 +24,8 @@ protocol IBGridHost: AnyObject {
     func pages(_ list: IBList) -> [IBPage]
     func caption(_ page: IBPage) -> NSAttributedString
     func customCaption(_ page: IBPage) -> NSAttributedString?
+    func numbered(_ page: IBPage) -> [NSAttributedString]
+    var highlights: [String: IBHighlight] { get }
     func canDropOnPage(_ payload: IBPayload, target: String) -> Bool
     func gridDrop(_ grid: IBGridView, _ drag: IBGridDrag, _ target: IBGridTarget)
     func gridSelectionChanged(_ grid: IBGridView)
@@ -35,6 +38,10 @@ final class IBGridView: NSView, NSDraggingSource {
     static let dragType = NSPasteboard.PasteboardType(rawValue: "com.smp.photolab.instabinder.drag")
     static let filenamesType = NSPasteboard.PasteboardType(rawValue: "NSFilenamesPboardType")
     static let fileURLType = NSPasteboard.PasteboardType(rawValue: "public.file-url")
+    /// alpha.117: a new placeholder or marker dragged from the sidebar ({kind, path} / {kind, text, color})
+    static let newType = NSPasteboard.PasteboardType(rawValue: "com.smp.photolab.instabinder.new")
+    /// The page and picture last right-clicked (the menu's Highlight acts on it).
+    private(set) var rightClick: (page: String, picture: Int?)?
 
     weak var host: IBGridHost?
     let list: IBList
@@ -56,7 +63,7 @@ final class IBGridView: NSView, NSDraggingSource {
     init(list: IBList) {
         self.list = list
         super.init(frame: NSRect(x: 0, y: 0, width: 400, height: 400))
-        registerForDraggedTypes([IBGridView.dragType, IBGridView.filenamesType, IBGridView.fileURLType, IBLayoutShelf.dragType])
+        registerForDraggedTypes([IBGridView.dragType, IBGridView.filenamesType, IBGridView.fileURLType, IBLayoutShelf.dragType, IBGridView.newType])
         autoresizingMask = [.width]
         tip.font = NSFont.systemFont(ofSize: 11)
         tip.textColor = NSColor.white
@@ -147,6 +154,7 @@ final class IBGridView: NSView, NSDraggingSource {
             let r = cellRect(i)
             if !r.insetBy(dx: -6, dy: -6).intersects(dirtyRect) { continue }
             NSGraphicsContext.saveGraphicsState()
+            if page.isMarker { NSShadow().set() } else {
             let shadow = NSShadow()
             shadow.shadowBlurRadius = 4
             shadow.shadowOffset = NSSize(width: 0, height: -1)
@@ -154,6 +162,7 @@ final class IBGridView: NSView, NSDraggingSource {
             shadow.set()
             NSColor.white.setFill()
             r.fill()
+            }
             NSGraphicsContext.restoreGraphicsState()
             NSGraphicsContext.saveGraphicsState()
             NSBezierPath(rect: r).addClip()
@@ -161,8 +170,24 @@ final class IBGridView: NSView, NSDraggingSource {
             t.translateX(by: r.minX, yBy: r.minY)
             t.scale(by: r.width / 792)
             t.concat()
-            IBRender.draw(page, settings: s, caption: host.caption(page), turns: host.turns, customCaption: host.customCaption(page))
+            IBRender.draw(page, settings: s, caption: host.caption(page), turns: host.turns, customCaption: host.customCaption(page),
+                          highlights: host.highlights, numbered: host.numbered(page))
             NSGraphicsContext.restoreGraphicsState()
+            // alpha.117: easy to find when small - a page with a placeholder gets a thin double edge, one with a
+            // highlighted picture a thick edge of the highlight's colour (screen only)
+            if let h = page.images.compactMap({ host.highlights[$0] }).first {
+                IBRender.color(IBSwatch.named(h.color)).setStroke()
+                let b = NSBezierPath(rect: r.insetBy(dx: -3, dy: -3))
+                b.lineWidth = 6
+                b.stroke()
+            } else if page.images.contains(where: { IBPlaceholder.isPlaceholder($0) }) {
+                NSColor(white: 0.85, alpha: 1).setStroke()
+                for inset: CGFloat in [-2, -5] {
+                    let b = NSBezierPath(rect: r.insetBy(dx: inset, dy: inset))
+                    b.lineWidth = 1.5
+                    b.stroke()
+                }
+            }
             if page.images.contains(where: { IBPictures.shared.isMissing($0) }) {
                 NSColor(srgbRed: 0.9, green: 0.1, blue: 0.1, alpha: 1).setStroke()
                 let b = NSBezierPath(rect: r.insetBy(dx: -2, dy: -2))
@@ -182,6 +207,21 @@ final class IBGridView: NSView, NSDraggingSource {
 
     private func drawZone(_ zone: IBZone, on page: IBPage, in r: NSRect, accent: NSColor) {
         guard let host = host else { return }
+        if case .replace(let k) = zone {
+            let geo = IBGeometry.page(page, settings: host.settings, aspect: { IBPictures.shared.aspect($0) }, turns: { host.turns[$0] ?? 0 })
+            guard k < geo.slots.count else { return }
+            let lit = fromPage(geo.slots[k].frame, r)
+            accent.withAlphaComponent(0.35).setFill()
+            lit.fill()
+            accent.setStroke()
+            let b = NSBezierPath(rect: lit.insetBy(dx: 1, dy: 1))
+            b.lineWidth = 2
+            b.stroke()
+            let a: [NSAttributedString.Key: Any] = [.font: NSFont.boldSystemFont(ofSize: max(10, r.width / 30)), .foregroundColor: NSColor.white,
+                                                    .backgroundColor: accent.withAlphaComponent(0.85)]
+            (" replaces this one " as NSString).draw(at: NSPoint(x: lit.minX + 4, y: lit.minY + 4), withAttributes: a)
+            return
+        }
         if let ref = page.customRef, case .slot(let k) = zone, k < ref.slots.count {
             let lit = fromPage(ref.slots[k], r)
             accent.withAlphaComponent(0.35).setFill()
@@ -231,6 +271,8 @@ final class IBGridView: NSView, NSDraggingSource {
         case .image(page: let pid, index: let idx):
             guard let p = all.first(where: { $0.id == pid }), idx < p.images.count else { return nil }
             return IBPictures.shared.aspect(p.images[idx])
+        case .fresh(let path):
+            return IBPictures.shared.aspect(path)
         }
     }
 
@@ -273,7 +315,10 @@ final class IBGridView: NSView, NSDraggingSource {
             name = page.images[k]
         }
         guard let n = name else { tip.isHidden = true; return }
-        tip.stringValue = " " + IBNames.base(n) + (IBPictures.shared.isMissing(n) ? "  (missing)" : "") + " "
+        var t = IBPlaceholder.isPlaceholder(n) ? "Placeholder: " + IBPlaceholder.displayName(n) : IBNames.base(n)
+        if IBPictures.shared.isMissing(n) { t += "  (missing)" }
+        if let h = host.highlights[n] { t += "  \u{2014} " + (h.text.isEmpty ? "highlighted" : h.text) }
+        tip.stringValue = " " + t + " "
         tip.sizeToFit()
         var f = tip.frame
         f.size.width = min(f.width, max(80, visibleRect.width - 20))
@@ -354,6 +399,14 @@ final class IBGridView: NSView, NSDraggingSource {
 
     override func rightMouseDown(with event: NSEvent) {
         let p = convert(event.locationInWindow, from: nil)
+        tip.isHidden = true
+        if let i = index(at: p), let h = host {
+            let pg = pages[i]
+            let k = pg.images.count == 1 && !pg.isCustom ? 0 : IBRender.picture(at: toPage(p, cellRect(i)), of: pg, settings: h.settings, turns: h.turns)
+            rightClick = (pg.id, k)
+        } else {
+            rightClick = nil
+        }
         if let i = index(at: p), !selection.contains(pages[i].id) { select([pages[i].id]) }
         if let m = host?.gridMenu(self) { NSMenu.popUpContextMenu(m, with: event, for: self) }
     }
@@ -401,6 +454,14 @@ final class IBGridView: NSView, NSDraggingSource {
                 let r = cellRect(i)
                 images.append((single, NSRect(x: r.minX, y: r.minY, width: r.width * 0.6, height: r.height * 0.6)))
             }
+        case .fresh:
+            return
+        }
+        // alpha.117 (user): a small picture under the pointer, so the drop zones and lines stay visible
+        let mp = convert(event.locationInWindow, from: nil)
+        images = images.enumerated().map { pair -> (IBPage, NSRect) in
+            let k = CGFloat(pair.offset)
+            return (pair.element.0, NSRect(x: mp.x - 16 + k * 4, y: mp.y - 12 + k * 4, width: 32, height: 32 * 612 / 792))
         }
         guard let data = try? JSONSerialization.data(withJSONObject: j, options: []), let text = String(data: data, encoding: .utf8) else { return }
         var items: [NSDraggingItem] = []
@@ -412,11 +473,12 @@ final class IBGridView: NSView, NSDraggingSource {
             let cap = host.caption(page)
             let cc = host.customCaption(page)
             let tu = host.turns
+            let hl = host.highlights
             let img = NSImage(size: rect.size, flipped: true) { r in
                 let t = NSAffineTransform()
                 t.scale(by: r.width / 792)
                 t.concat()
-                IBRender.draw(page, settings: s, caption: cap, turns: tu, customCaption: cc)
+                IBRender.draw(page, settings: s, caption: cap, turns: tu, customCaption: cc, highlights: hl)
                 return true
             }
             item.setDraggingFrame(rect, contents: img)
@@ -425,7 +487,7 @@ final class IBGridView: NSView, NSDraggingSource {
         if items.isEmpty { return }
         let session = beginDraggingSession(with: items, event: event, source: self)
         session.animatesToStartingPositionsOnCancelOrFail = true
-        session.draggingFormation = .stack
+        session.draggingFormation = .none
     }
 
     func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
@@ -437,6 +499,12 @@ final class IBGridView: NSView, NSDraggingSource {
     private func drag(from info: NSDraggingInfo) -> IBGridDrag? {
         let pb = info.draggingPasteboard
         if let id = pb.string(forType: IBLayoutShelf.dragType), !id.isEmpty { return list == .main ? .layout(id) : nil }
+        if let s = pb.string(forType: IBGridView.newType), let d = s.data(using: .utf8),
+            let j = (try? JSONSerialization.jsonObject(with: d, options: [])) as? [String: Any] {
+            if (j["kind"] as? String) == "placeholder", let path = j["path"] as? String, IBPlaceholder.isPlaceholder(path) { return .inside(.fresh(path)) }
+            if (j["kind"] as? String) == "marker" { return list != .main ? nil : .marker(IBMarker(text: j["text"] as? String ?? "", color: j["color"] as? String ?? "yellow")) }
+            return nil
+        }
         if let s = pb.string(forType: IBGridView.dragType), let d = s.data(using: .utf8),
             let j = (try? JSONSerialization.jsonObject(with: d, options: [])) as? [String: Any] {
             guard (j["binder"] as? String) == host?.binderID else { return nil }   // another binder's pages: not here
@@ -458,8 +526,22 @@ final class IBGridView: NSView, NSDraggingSource {
         targetDrag = d
         let p = convert(info.draggingLocation, from: nil)
         autoscrollNear(p)
+        if case .files(let paths) = d, paths.count == 1, IBNames.isPicture(IBNames.base(paths[0])), let i = index(at: p) {
+            // a picture from PhotoLab dropped on a placeholder or a highlighted picture takes its place
+            let page = pages[i]
+            if !page.isMarker, let k = IBRender.picture(at: toPage(p, cellRect(i)), of: page, settings: host.settings, turns: host.turns),
+                k < page.images.count, IBPlaceholder.isPlaceholder(page.images[k]) || host.highlights[page.images[k]] != nil {
+                return .zone(page: page.id, zone: .replace(k))
+            }
+        }
         if case .inside(let pl) = d, let i = index(at: p) {
             let page = pages[i]
+            // a placeholder or a highlighted picture under the pointer: the picture takes its place
+            if host.canDropOnPage(pl, target: page.id),
+                let k = IBRender.picture(at: toPage(p, cellRect(i)), of: page, settings: host.settings, turns: host.turns), k < page.images.count,
+                IBPlaceholder.isPlaceholder(page.images[k]) || host.highlights[page.images[k]] != nil {
+                return .zone(page: page.id, zone: .replace(k))
+            }
             if let ref = page.customRef, host.canDropOnPage(pl, target: page.id) {
                 // the slot under the pointer, else the nearest one
                 let q = toPage(p, cellRect(i))
@@ -493,6 +575,8 @@ final class IBGridView: NSView, NSDraggingSource {
         guard target != nil, let d = targetDrag else { return [] }
         if case .files = d { return .copy }
         if case .layout = d { return .copy }
+        if case .marker = d { return .copy }
+        if case .inside(.fresh) = d { return .copy }
         return .move
     }
 

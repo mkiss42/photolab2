@@ -71,6 +71,7 @@ enum IBZone: Equatable {
     case corner(top: Bool, left: Bool)     // splits that half (two pictures)
     case quadrant(Int)                     // 0 TL, 1 TR, 2 BL, 3 BR (three: 4-up; four: replaces)
     case slot(Int)                         // a custom layout's slot (taken: replaces)
+    case replace(Int)                      // alpha.117: takes the place of a placeholder or highlighted picture
 }
 
 enum IBDrop {
@@ -264,7 +265,7 @@ extension IBGeometry {
         let t = page.images.map { (turns($0) % 4 + 4) % 4 }
         var shown: [CGFloat] = []
         for i in 0..<page.images.count {
-            let a = aspect(page.images[i]) ?? 1.5
+            let a = IBPlaceholder.from(page.images[i])?.aspect ?? aspect(page.images[i]) ?? 1.5
             shown.append(t[i] % 2 == 1 ? 1 / a : a)
         }
         if let ref = page.customRef {

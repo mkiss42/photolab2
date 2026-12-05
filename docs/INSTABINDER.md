@@ -368,3 +368,45 @@ custom layouts (release 5). Missing pictures already show red with "Missing: nam
   at the end "All words were checked. Starting from the beginning.", nothing left: "All Clear".
 - Custom layouts: oval and polygon slots drawn in their shape (polygon corners; curves straight).
 - Plugin windows in a dark theme use the system's dark appearance (10.14+) - text fields were drawn light.
+
+## 19. The user's second notes (alpha.117)
+
+- **Stay on top** off now means an ordinary window (before, it kept the usual plugin rule: above PhotoLab's
+  windows while PhotoLab is in front, so switching it changed nothing over PhotoLab). On: above every window.
+- **Dragging pages**: a 32-point picture under the pointer (several pages: stacked a little apart), so drop lines
+  and zones stay visible.
+- **Numbered custom captions**: text frames named or reading "custom caption 1", "custom caption 2"... in a custom
+  layout (up to 20). Import labels them `ib_caption` = `custom<n>` and records their boxes (`numbered` in the
+  layout's description, `[0,0,0,0]` for a missing number). The tools show one field per number for the selected
+  custom page(s) (same layout), each with its own alignment and style; variables work as in the other captions.
+  The export fills each frame by its number. The plain "custom caption" box works as before.
+- **Placeholders and Markers** (a tools section): a text, a colour (white, red, green, blue, cyan, magenta,
+  yellow, grey, black - one swatch row used everywhere) and, for placeholders, Horizontal / Vertical; two boxes to
+  drag into the binder. The values are remembered (settings.json).
+- **Placeholder**: a picture still to come. Its "path" is `ibph:` + base64url JSON (id, text, colour, vertical), so
+  every page operation (zones, splits, custom slots, Outs, Undo, the working file) treats it as a picture; it is
+  never read, watched or reported missing; its aspect is 3:2 or 2:3 (upright ones turn like real verticals). Drawn
+  and exported as a frame filled with its colour and its text as large as fits (the caption font, Bold, centred;
+  white text on dark colours). `{filename}` etc. on its page give its text. A real picture (from the binder or
+  dropped from PhotoLab) dropped on it takes its place (zone `replace`); the placeholder simply goes. A page with a
+  placeholder has a thin double edge in the grid (screen only).
+- **Marker**: a page with no pictures (`IBPage.marker`): 50 % of its colour, a thick dashed edge, its text. Goes only
+  between pages (insertion line), takes no drops, is not counted ({page}, {pages}, `_p1-p8`, the status, the
+  spelling places), not searched, not exported (the exporter drops it; the saved binder label keeps it). Delete
+  removes it (nothing goes to Outs).
+- **Highlight**: right-click a picture > Highlight... (or Change Highlight...): a text and a colour (the last ones are
+  offered, also after a restart). `IBState.highlights[path]`, so it follows the picture. Drawn and exported as a 25 %
+  wash of the colour, a thick edge and the text as large as fits (thin outline for contrast; turned with the
+  picture). Remove Highlight in the same menu. A picture dropped on a highlighted one replaces it: the old picture
+  goes to Outs (nothing lost) and the highlight goes. The page gets a thick edge of the colour in the grid (screen only).
+- **Spelling: clean pages.** A page stores the caption text the spelling checker last went past
+  (`spellChecked`; the global caption: `globalSpellChecked`). It is clean while its text is unchanged; any edit makes
+  it dirty. A page without text is clean.
+- **Preflight** (every Export button): unhandled highlights and placeholders on the pages to export, missing links
+  (looked for off the main thread) and spelling - dirty captions are checked (their words are typos), clean ones
+  are not re-judged (their flagged words are the "ignored word spellings"; learned words never count). Three
+  messages: "This export has: ..." (Export Anyway / Cancel), "Preflight pass with notes: no highlights / no
+  placeholders / N ignored word spellings: ... / no missing links", "Preflight pass, all clean." (Export / Cancel).
+  Exporting with missing pictures leaves their frames empty (InDesign notes each); before, missing pictures
+  stopped the export.
+- Self-tests T-IB-20..25.

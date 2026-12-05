@@ -65,6 +65,60 @@ enum IBRender {
         }
     }
 
+    static func color(_ sw: IBSwatch, _ alpha: CGFloat = 1) -> NSColor {
+        return NSColor(srgbRed: CGFloat(sw.r) / 255, green: CGFloat(sw.g) / 255, blue: CGFloat(sw.b) / 255, alpha: alpha)
+    }
+
+    /// `text` as large as it fits in `rect` (the caption font, Bold), centred; `quarters`: turned with a picture.
+    static func fitText(_ text: String, in rect: CGRect, family: String, color: NSColor, outline: NSColor? = nil, quarters: Int = 0) {
+        if text.isEmpty || rect.width < 4 || rect.height < 4 { return }
+        let q = (quarters % 4 + 4) % 4
+        let box = q % 2 == 1 ? CGRect(x: 0, y: 0, width: rect.height, height: rect.width) : CGRect(origin: .zero, size: rect.size)
+        let inner = box.insetBy(dx: box.width * 0.06, dy: box.height * 0.06)
+        let para = NSMutableParagraphStyle()
+        para.alignment = .center
+        func attrs(_ size: CGFloat) -> [NSAttributedString.Key: Any] {
+            var a: [NSAttributedString.Key: Any] = [.font: IBFonts.font(family, .bold, size), .foregroundColor: color, .paragraphStyle: para]
+            if let o = outline { a[.strokeColor] = o; a[.strokeWidth] = -2.0 }
+            return a
+        }
+        let ns = text as NSString
+        let longest = text.components(separatedBy: .whitespacesAndNewlines).max { $0.count < $1.count } ?? text
+        // whole points (the fonts are remembered by size)
+        var lo = 4, hi = max(5, Int(min(inner.height, 600)))
+        while hi - lo > 1 {
+            let mid = (lo + hi) / 2
+            let a = attrs(CGFloat(mid))
+            let h = ns.boundingRect(with: NSSize(width: inner.width, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin], attributes: a).height
+            let w = (longest as NSString).size(withAttributes: a).width
+            if h <= inner.height && w <= inner.width { lo = mid } else { hi = mid }
+        }
+        let a = attrs(CGFloat(lo))
+        let h = ns.boundingRect(with: NSSize(width: inner.width, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin], attributes: a).height
+        NSGraphicsContext.saveGraphicsState()
+        let t = NSAffineTransform()
+        t.translateX(by: rect.midX, yBy: rect.midY)
+        t.rotate(byDegrees: CGFloat(90 * q))
+        t.translateX(by: -box.width / 2, yBy: -box.height / 2)
+        t.concat()
+        ns.draw(with: NSRect(x: inner.minX, y: inner.midY - h / 2, width: inner.width, height: h + 2), options: [.usesLineFragmentOrigin], attributes: a)
+        NSGraphicsContext.restoreGraphicsState()
+    }
+
+    /// A marker page: see-through colour, a thick dashed edge, its text as large as fits.
+    static func drawMarker(_ m: IBMarker, settings s: IBSettings) {
+        let sw = IBSwatch.named(m.color)
+        let r = NSRect(x: 0, y: 0, width: s.spec.pageWidth, height: s.spec.pageHeight)
+        color(sw, 0.5).setFill()
+        r.fill()
+        let b = NSBezierPath(rect: r.insetBy(dx: 8, dy: 8))
+        b.lineWidth = 16
+        b.setLineDash([40, 24], count: 2, phase: 0)
+        color(sw).setStroke()
+        b.stroke()
+        fitText(m.text.isEmpty ? "Marker" : m.text, in: r.insetBy(dx: 40, dy: 40), family: s.fontFamily, color: sw.lightText ? .white : .black)
+    }
+
     static func usable(_ img: NSImage?) -> NSImage? {
         guard let i = img, i.isValid, !i.representations.isEmpty else { return nil }
         return i
@@ -72,7 +126,9 @@ enum IBRender {
 
     /// Draws `page` in page points (0,0 at the top left; the current context must be flipped).
     static func draw(_ page: IBPage, settings s: IBSettings, caption: NSAttributedString, turns: [String: Int], large: Bool = false,
-                     customCaption: NSAttributedString? = nil, onScreen: Bool = true) {
+                     customCaption: NSAttributedString? = nil, onScreen: Bool = true, highlights: [String: IBHighlight] = [:],
+                     numbered: [NSAttributedString] = []) {
+        if let m = page.marker { drawMarker(m, settings: s); return }
         let spec = s.spec
         let pics = IBPictures.shared
         NSColor.white.setFill()
@@ -96,6 +152,9 @@ enum IBRender {
             if let cc = customCaption, cc.length > 0, let r = ref.customCaption {
                 cc.draw(with: r.insetBy(dx: 2, dy: 2), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
             }
+            for (k, r) in ref.numbered.enumerated() where r != .zero && k < numbered.count && numbered[k].length > 0 {
+                numbered[k].draw(with: r.insetBy(dx: 2, dy: 2), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+            }
         }
         let geo = IBGeometry.page(page, settings: s, aspect: { pics.aspect($0) }, turns: { turns[$0] ?? 0 })
         for (i, slot) in geo.slots.enumerated() where i < page.images.count {
@@ -104,13 +163,31 @@ enum IBRender {
             slotPath(page.customRef, page.isCustom ? page.slot(of: path) : nil, slot.frame).addClip()
             NSColor(white: 0.88, alpha: 1).setFill()
             slot.frame.fill()
-            if let img = usable(pics.image(path, large: large)) {
+            if let ph = IBPlaceholder.from(path) {
+                let sw = IBSwatch.named(ph.color)
+                color(sw).setFill()
+                slot.frame.fill()
+                if sw.name == "white" { NSColor(white: 0.7, alpha: 1).setStroke(); NSBezierPath(rect: slot.frame.insetBy(dx: 1, dy: 1)).stroke() }
+                fitText(ph.text, in: slot.frame, family: s.fontFamily, color: sw.lightText ? .white : .black, quarters: slot.quarters)
+            } else if let img = usable(pics.image(path, large: large)) {
                 drawImage(img, in: slot.image, quarters: slot.quarters)
             } else if pics.isMissing(path) {
                 let a: [NSAttributedString.Key: Any] = [.font: NSFont.boldSystemFont(ofSize: 18), .foregroundColor: NSColor(srgbRed: 0.8, green: 0.1, blue: 0.1, alpha: 1)]
                 let t = ("Missing: " + IBNames.base(path)) as NSString
                 let sz = t.size(withAttributes: a)
                 t.draw(at: NSPoint(x: slot.frame.midX - sz.width / 2, y: slot.frame.midY - sz.height / 2), withAttributes: a)
+            }
+            if let h = highlights[path] {
+                // a highlighted picture: a 25 % wash of its colour, a thick edge, its text as large as fits
+                let sw = IBSwatch.named(h.color)
+                color(sw, 0.25).setFill()
+                slot.frame.fill()
+                let b = NSBezierPath(rect: slot.frame.insetBy(dx: 4, dy: 4))
+                b.lineWidth = 8
+                color(sw).setStroke()
+                b.stroke()
+                fitText(h.text, in: slot.frame.insetBy(dx: 8, dy: 8), family: s.fontFamily, color: color(sw),
+                        outline: sw.lightText ? NSColor.white : NSColor.black, quarters: slot.quarters)
             }
             NSGraphicsContext.restoreGraphicsState()
         }

@@ -52,8 +52,9 @@ enum IBExport {
 
     /// A page's shots for the name of its own files: "DSC1234", or "DSC1234-DSC1240" for several pictures.
     static func shotsName(_ page: IBPage) -> String {
-        let s = page.images.map { IBNames.shot(IBNames.base($0)) }.joined(separator: "-")
+        let s = page.images.filter { !IBPlaceholder.isPlaceholder($0) }.map { IBNames.shot(IBNames.base($0)) }.filter { !$0.isEmpty }.joined(separator: "-")
         if s.isEmpty, let ref = page.customRef { return IBNames.safeFileName(ref.name) }
+        if s.isEmpty, let ph = page.images.first.flatMap(IBPlaceholder.from) { return IBNames.safeFileName(ph.text.isEmpty ? "Placeholder" : String(ph.text.prefix(40))) }
         return s
     }
 
@@ -123,28 +124,59 @@ enum IBExport {
     /// One page of the job: its frames exactly as the grid draws them (crops and turns included): each frame's
     /// bounds, where the whole picture lies (imageBounds) and its quarter turns clockwise; its caption.
     static func pageJob(_ page: IBPage, global: String, custom: String, settings s: IBSettings, aspect: (String) -> CGFloat?,
-                        turns: (String) -> Int = { _ in 0 }) -> [String: Any] {
+                        turns: (String) -> Int = { _ in 0 }, numbered: [String] = [], highlights: [String: IBHighlight] = [:],
+                        missing: Set<String> = []) -> [String: Any] {
         let geo = IBGeometry.page(page, settings: s, aspect: aspect, turns: turns)
+        // alpha.117: a placeholder is a coloured frame with its text; a highlight a 25 % wash, a thick edge and its
+        // text over the picture; a missing picture (exported anyway after the preflight) an empty frame
+        func marks(_ fr: inout [String: Any], _ path: String) {
+            if let ph = IBPlaceholder.from(path) {
+                let sw = IBSwatch.named(ph.color)
+                fr["placeholder"] = ["text": ph.text, "color": sw.name, "rgb": sw.rgb, "textRGB": sw.textRGB] as [String: Any]
+                fr.removeValue(forKey: "image")
+            } else if missing.contains(path) {
+                fr["missing"] = true
+            }
+            if let h = highlights[path] {
+                let sw = IBSwatch.named(h.color)
+                fr["highlight"] = ["text": h.text, "color": sw.name, "rgb": sw.rgb, "outlineRGB": sw.lightText ? [255, 255, 255] : [0, 0, 0]] as [String: Any]
+            }
+        }
         if let ref = page.customRef {
             // the layout's own page is brought in by InDesign; the pictures go into its labelled slots
             var frames: [[String: Any]] = []
             for (i, slot) in geo.slots.enumerated() where i < page.images.count {
                 guard let k = page.slot(of: page.images[i]) else { continue }
-                frames.append(["slot": k, "bounds": bounds(slot.frame), "imageBounds": bounds(slot.image), "image": page.images[i], "quarters": slot.quarters])
+                var fr: [String: Any] = ["slot": k, "bounds": bounds(slot.frame), "imageBounds": bounds(slot.image), "image": page.images[i], "quarters": slot.quarters]
+                marks(&fr, page.images[i])
+                frames.append(fr)
+            }
+            // the numbered custom captions, each with its own alignment and style, into "custom caption <n>"
+            var nums: [[String: Any]] = []
+            for (k, r) in ref.numbered.enumerated() where r != .zero && k < page.customs.count {
+                let ct = page.customs[k]
+                var one = page
+                one.customNewLine = true
+                one.customAlign = ct.align
+                one.customStyle = ct.style
+                let text = k < numbered.count ? numbered[k] : ct.text
+                nums.append(["n": k + 1, "paragraphs": captionParagraphs(global: "", custom: text, page: one, settings: s)])
             }
             let split = ref.customCaption != nil
             let g = captionParagraphs(global: global, custom: split ? "" : custom, page: page, settings: s)
             let c = split ? captionParagraphs(global: "", custom: custom, page: page, settings: s) : []
             return ["id": page.id, "frames": frames,
                     "custom": ["id": ref.id, "name": ref.name, "idml": (layoutsFolder as NSString).appendingPathComponent(ref.id + ".idml")],
-                    "captionGlobal": g, "captionCustom": c]
+                    "captionGlobal": g, "captionCustom": c, "numbered": nums, "family": s.fontFamily]
         }
         var frames: [[String: Any]] = []
         for (i, slot) in geo.slots.enumerated() where i < page.images.count {
-            frames.append(["bounds": bounds(slot.frame), "imageBounds": bounds(slot.image), "image": page.images[i], "quarters": slot.quarters])
+            var fr: [String: Any] = ["bounds": bounds(slot.frame), "imageBounds": bounds(slot.image), "image": page.images[i], "quarters": slot.quarters]
+            marks(&fr, page.images[i])
+            frames.append(fr)
         }
         let paras = captionParagraphs(global: global, custom: custom, page: page, settings: s)
-        return ["id": page.id, "frames": frames,
+        return ["id": page.id, "frames": frames, "family": s.fontFamily,
                 "caption": ["bounds": bounds(geo.caption), "rotated": geo.captionRotated, "paragraphs": paras] as [String: Any]]
     }
 }
@@ -156,6 +188,7 @@ final class IBExporter {
 
     func run(_ sets: [IBExportSet], folder: String, outputs o: IBOutputs, settings s: IBSettings, template: String,
              captions: [String: (global: String, custom: String)], aspect: (String) -> CGFloat?, turns: [String: Int] = [:],
+             numbered: [String: [String]] = [:], highlights: [String: IBHighlight] = [:], missing: Set<String> = [],
              binderLabel: (IBExportSet) -> String, stop: () -> Bool = { false }, progress: (Int, Int) -> Void = { _, _ in }) -> IBExportReport {
         var rep = IBExportReport()
         for (k, one) in sets.enumerated() {
@@ -163,9 +196,10 @@ final class IBExporter {
             progress(k, sets.count)
             let base = IBExport.freeBase(one.base, folder: folder, exists: { [unowned self] in self.env.exists($0) })
             let p = IBExport.paths(base, folder: folder, o)
-            let pages = one.pages.map { pg -> [String: Any] in
+            let pages = one.pages.filter { !$0.isMarker }.map { pg -> [String: Any] in      // markers are never exported
                 let c = captions[pg.id] ?? (global: "", custom: "")
-                return IBExport.pageJob(pg, global: c.global, custom: c.custom, settings: s, aspect: aspect, turns: { turns[$0] ?? 0 })
+                return IBExport.pageJob(pg, global: c.global, custom: c.custom, settings: s, aspect: aspect, turns: { turns[$0] ?? 0 },
+                                        numbered: numbered[pg.id] ?? [], highlights: highlights, missing: missing)
             }
             let job: [String: Any] = ["action": "export", "template": template, "pages": pages,
                                       "indd": p.indd ?? "", "idml": p.idml ?? "", "pdf": p.pdf ?? "", "view": p.view ?? "",

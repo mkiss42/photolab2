@@ -24,6 +24,12 @@ final class IBStore {
     var stayOnTop = false
     var openSections: [String: Bool] = [:]
     var learnedWords: [String] = []
+    /// alpha.117: the last highlight (text, colour) and the Placeholders and Markers box (text, colour, vertical).
+    var highlightText = ""
+    var highlightColor = "red"
+    var markText = ""
+    var markColor = "yellow"
+    var markVertical = false
 
     /// InDesign's own presets, always there.
     static let builtInPDFPresets = ["[High Quality Print]", "[PDF/X-1a:2001]", "[PDF/X-3:2002]", "[PDF/X-4:2008]", "[Press Quality]", "[Smallest File Size]"]
@@ -58,6 +64,11 @@ final class IBStore {
             stayOnTop = ibBool(j["stayOnTop"], false)
             for (k, v) in j["sections"] as? [String: Any] ?? [:] { openSections[k] = ibBool(v, false) }
             learnedWords = j["learnedWords"] as? [String] ?? []
+            highlightText = j["highlightText"] as? String ?? ""
+            highlightColor = j["highlightColor"] as? String ?? "red"
+            markText = j["markText"] as? String ?? ""
+            markColor = j["markColor"] as? String ?? "yellow"
+            markVertical = ibBool(j["markVertical"], false)
         }
         if let d = FileManager.default.contents(atPath: IBStore.presetsPath),
             let j = (try? JSONSerialization.jsonObject(with: d, options: [])) as? [String: Any] {
@@ -76,7 +87,9 @@ final class IBStore {
 
     func saveSettings() {
         write(["thumb": Double(thumb), "outsThumb": Double(outsThumb), "defaults": defaults.json, "pdfPresets": pdfPresets,
-               "indesign": indesignPath, "stayOnTop": stayOnTop, "sections": openSections, "learnedWords": learnedWords], to: IBStore.settingsPath)
+               "indesign": indesignPath, "stayOnTop": stayOnTop, "sections": openSections, "learnedWords": learnedWords,
+               "highlightText": highlightText, "highlightColor": highlightColor, "markText": markText, "markColor": markColor,
+               "markVertical": markVertical], to: IBStore.settingsPath)
     }
 
     func savePresets() {
@@ -127,6 +140,7 @@ enum IBFonts {
         let key = "\(family)|\(style.rawValue)|\(size)"
         if let f = cache[key] { return f }
         let f = makeFont(family, style, size)
+        if cache.count > 3000 { cache.removeAll() }
         cache[key] = f
         return f
     }

@@ -154,6 +154,16 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
     private var sectionOpen: [String: Bool] = [:]
     private var exportJobs: [IBExportJob] = []
     private let queueStack = NSStackView()
+    // alpha.117: numbered custom captions, Placeholders and Markers, the picture a right-click was on
+    private let numberedStack = NSStackView()
+    private var numberedViews: [(n: Int, text: NSTextView, align: NSPopUpButton, style: NSPopUpButton)] = []
+    private var numberedShown: [CGRect] = []
+    private let markText = NSTextField(string: "")
+    private let markSwatches = IBSwatchRow()
+    private let markShape = NSSegmentedControl(labels: ["Horizontal", "Vertical"], trackingMode: .selectOne, target: nil, action: nil)
+    private let placeholderTile = IBNewTile(kind: "placeholder")
+    private let markerTile = IBNewTile(kind: "marker")
+    private var menuPicture: String?
 
     private var renderCache: [String: String] = [:]
     private var renderPending: [String: (path: String, text: String, seq: Int)] = [:]
@@ -169,6 +179,7 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
     var binderID: String { return doc.id }
     var settings: IBSettings { return doc.settings }
     var turns: [String: Int] { return docs.isEmpty ? [:] : doc.state.turns }
+    var highlights: [String: IBHighlight] { return docs.isEmpty ? [:] : doc.state.highlights }
 
     // MARK: Showing
 
@@ -316,7 +327,10 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
         w.acceptsMouseMovedEvents = true
         PluginKit.levelFor = { win in
             let mine = win === IBWindowController.shared.window || win.title.hasPrefix("Crop") || win.title.hasPrefix("Page ") || win.title == "Spelling"
-            return mine && IBStore.shared.stayOnTop ? .floating : nil      // off: PhotoLab's usual (above PhotoLab while it is in front)
+            // alpha.117 (user: "ineffectual"): off used to keep PhotoLab's usual rule (above PhotoLab's windows while
+            // PhotoLab is in front), so switching it changed nothing over PhotoLab. Off is now an ordinary window.
+            guard mine else { return nil }
+            return IBStore.shared.stayOnTop ? .floating : .normal
         }
         w.setFrameAutosaveName("InstaBinderWindow")
         if !w.setFrameUsingName("InstaBinderWindow") { w.center() }
@@ -545,6 +559,24 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
         queueStack.alignment = .leading
         queueStack.spacing = 2
         let clearB = button("Clear Finished", #selector(clearFinishedJobs(_:)))
+        numberedStack.orientation = .vertical
+        numberedStack.alignment = .leading
+        numberedStack.spacing = 6
+        numberedStack.setClippingResistancePriority(.defaultLow, for: .horizontal)
+        // Placeholders and Markers (alpha.117, user)
+        let st = IBStore.shared
+        markText.stringValue = st.markText
+        markText.placeholderString = "Text (e.g. Detail shot to come)"
+        markText.target = self; markText.action = #selector(markChanged(_:))
+        markText.cell?.sendsActionOnEndEditing = true
+        markText.setContentCompressionResistancePriority(NSLayoutConstraint.Priority(rawValue: 200), for: .horizontal)
+        markSwatches.selected = st.markColor
+        markSwatches.onChange = { [weak self] _ in self?.markChanged(nil) }
+        markShape.selectedSegment = st.markVertical ? 1 : 0
+        markShape.target = self; markShape.action = #selector(markChanged(_:))
+        placeholderTile.payload = { [weak self] in self?.newMark("placeholder") }
+        markerTile.payload = { [weak self] in self?.newMark("marker") }
+        refreshMarkTiles()
         let captions = section("Captions", [
             row([label("Global Caption", bold: true), variables]),
             gsv,
@@ -555,8 +587,17 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
             row([label("Custom Caption", bold: true), newLineCheck]),
             row([alignPopup, customStylePopup], spacing: 6),
             csv,
+            numberedStack,
             row([button("Check Spelling\u{2026}", #selector(openSpelling(_:))), label("every caption, American English")]),
-        ], fullWidth: [gsv, osv, csv])
+        ], fullWidth: [gsv, osv, csv, numberedStack])
+        let markSection = section("Placeholders and Markers", [
+            label("Type a text, pick a colour, drag a box into the binder."),
+            markText,
+            markSwatches,
+            row([label("Placeholder"), markShape], spacing: 6),
+            row([placeholderTile, markerTile], spacing: 12),
+            label("Placeholder: like a picture (zones, splits), exported. Marker: between pages, not exported."),
+        ], fullWidth: [markText])
         let layoutSection = section("Layout", [
             row([label("Pictures of the selected pages"), fitPopup]),
             label("Spacing and Margins (inches)", bold: true),
@@ -588,7 +629,7 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
             row([label("Queue", bold: true), stopButton, clearB], spacing: 8),
             queueStack,
         ], fullWidth: [folderLabel, exportStatus, queueStack])
-        let stack = NSStackView(views: [captions, layoutSection, customSection, presetSection, exportSection])
+        let stack = NSStackView(views: [captions, markSection, layoutSection, customSection, presetSection, exportSection])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 2
@@ -602,7 +643,7 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
             stack.topAnchor.constraint(equalTo: docView.topAnchor),
             stack.bottomAnchor.constraint(equalTo: docView.bottomAnchor),
         ])
-        for v in [captions, layoutSection, customSection, presetSection, exportSection] as [NSView] {
+        for v in [captions, markSection, layoutSection, customSection, presetSection, exportSection] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             v.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -24).isActive = true
         }
@@ -676,7 +717,8 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
 
     private func refreshStatus() {
         let d = doc
-        var t = "\(d.state.pages.count) page\(d.state.pages.count == 1 ? "" : "s"), \(d.state.outs.count) in Outs"
+        let np = d.state.pageCount, nm = d.state.pages.count - np
+        var t = "\(np) page\(np == 1 ? "" : "s"), \(d.state.outs.count) in Outs" + (nm > 0 ? ", \(nm) marker\(nm == 1 ? "" : "s")" : "")
         if !d.lastError.isEmpty { t += " \u{2014} " + d.lastError }
         else if let p = d.savePath { t += " \u{2014} " + (d.dirty || d.saving ? "saving\u{2026}" : "saved as " + IBNames.base(p)) }
         else if !d.state.pages.isEmpty || !d.state.outs.isEmpty { t += " \u{2014} saved next to its pictures in a moment" }
@@ -720,21 +762,66 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
             pageLabel.stringValue = "No page selected"
             set(overrideText, ""); set(customText, "")
             overrideText.isEditable = false
+            refreshNumbered()
             return
         }
-        pageLabel.stringValue = sel.count == 1 ? (p.images.count == 1 ? IBNames.base(p.images[0]) : "\(p.images.count) pictures") : "\(sel.count) pages (changes apply to all)"
+        pageLabel.stringValue = sel.count == 1 ? (p.marker.map { "Marker: " + $0.text } ?? (p.images.count == 1 ? IBPlaceholder.displayName(p.images[0]) : "\(p.images.count) pictures"))
+            : "\(sel.count) pages (changes apply to all)"
         let gone = sel.flatMap { $0.images }.filter { IBPictures.shared.isMissing($0) }
         if let g = gone.first {
             pageLabel.stringValue = "Missing: \(IBNames.base(g)) (was in \(IBNames.base(IBNames.folder(g))))" + (gone.count > 1 ? " and \(gone.count - 1) more" : "") + " \u{2014} right-click > Relink"
         }
         overrideCheck.state = p.overrideGlobal ? .on : .off
         overrideText.isEditable = p.overrideGlobal
-        set(overrideText, p.overrideGlobal ? p.global : IBCaptions.own(doc.settings.globalCaption, page: p, number: pageNumber(p), total: doc.state.pages.count))
+        set(overrideText, p.overrideGlobal ? p.global : IBCaptions.own(doc.settings.globalCaption, page: p, number: pageNumber(p), total: doc.state.pageCount))
         newLineCheck.state = p.customNewLine ? .on : .off
         alignPopup.selectItem(at: IBAlign.all.firstIndex(of: p.customAlign) ?? 0)
         customStylePopup.selectItem(at: IBStyle.all.firstIndex(of: p.customStyle) ?? 0)
         set(customText, p.custom)
         fitPopup.selectItem(at: p.fit == "fit" ? 1 : (p.fit == "fill" ? 2 : 0))
+        refreshNumbered()
+    }
+
+    /// alpha.117: one field (text, alignment, style) per numbered custom caption of the selected custom layout
+    /// page(s) - shown when every selected page has the same numbered boxes.
+    private func refreshNumbered() {
+        let sel = selectedPages
+        var want: [CGRect] = []
+        if let first = sel.first?.customRef?.numbered, !first.isEmpty, sel.allSatisfy({ $0.customRef?.numbered == first }) { want = first }
+        if want != numberedShown {
+            numberedShown = want
+            for v in numberedStack.arrangedSubviews { numberedStack.removeArrangedSubview(v); v.removeFromSuperview() }
+            numberedViews = []
+            for (k, r) in want.enumerated() where r != .zero {
+                let (sv, tv) = textBox(36)
+                let al = NSPopUpButton(frame: .zero, pullsDown: false)
+                al.addItems(withTitles: IBAlign.all.map { $0.title })
+                al.target = self; al.action = #selector(numberedControlChanged(_:))
+                let sty = NSPopUpButton(frame: .zero, pullsDown: false)
+                sty.addItems(withTitles: IBStyle.all.map { $0.title })
+                sty.target = self; sty.action = #selector(numberedControlChanged(_:))
+                numberedStack.addArrangedSubview(row([label("Custom Caption \(k + 1)", bold: true), al, sty], spacing: 6))
+                numberedStack.addArrangedSubview(sv)
+                sv.widthAnchor.constraint(equalTo: numberedStack.widthAnchor).isActive = true
+                numberedViews.append((k, tv, al, sty))
+            }
+        }
+        guard let p = sel.first else { return }
+        for v in numberedViews {
+            let ct = v.n < p.customs.count ? p.customs[v.n] : IBCustomText()
+            set(v.text, ct.text)
+            v.align.selectItem(at: IBAlign.all.firstIndex(of: ct.align) ?? 0)
+            v.style.selectItem(at: IBStyle.all.firstIndex(of: ct.style) ?? 0)
+        }
+    }
+
+    @objc private func numberedControlChanged(_ sender: NSPopUpButton) {
+        guard let v = numberedViews.first(where: { $0.align === sender || $0.style === sender }) else { return }
+        let al = IBAlign.all[max(0, v.align.indexOfSelectedItem)], st = IBStyle.all[max(0, v.style.indexOfSelectedItem)]
+        let k = v.n
+        editSelected("Change Custom Caption \(k + 1)") { p in
+            if k < p.customs.count { p.customs[k].align = al; p.customs[k].style = st }
+        }
     }
 
     private func format(_ v: CGFloat) -> String {
@@ -747,7 +834,8 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
         return String(v)
     }
 
-    private func pageNumber(_ p: IBPage) -> Int { return (doc.state.pages.firstIndex { $0.id == p.id } ?? -1) + 1 }
+    /// The page's number in the exported binder (markers are not counted).
+    private func pageNumber(_ p: IBPage) -> Int { return doc.state.pageNumber(p.id) }
 
     private func scheduleRedraw() {
         if redrawScheduled { return }
@@ -856,7 +944,7 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
         let fit = fitPopup.indexOfSelectedItem == 1 ? "fit" : (fitPopup.indexOfSelectedItem == 2 ? "fill" : "")
         let global = doc.settings.globalCaption
         let sel = selectedPages
-        let n = doc.state.pages.count
+        let n = doc.state.pageCount
         let numbers = Dictionary(uniqueKeysWithValues: sel.map { ($0.id, pageNumber($0)) })
         change("Change Page") { d in
             for p in sel {
@@ -892,9 +980,11 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
         } else {
             let ids = selectedPages.map { $0.id }
             if ids.isEmpty { return }
+            let num = numberedViews.first(where: { $0.text === tv })?.n
             for id in ids {
                 d.state.update(id) { p in
-                    if tv === self.customText { p.custom = text } else if p.overrideGlobal { p.global = text }
+                    if let k = num { if k < p.customs.count { p.customs[k].text = text } }
+                    else if tv === self.customText { p.custom = text } else if p.overrideGlobal { p.global = text }
                 }
             }
         }
@@ -904,7 +994,8 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
     }
 
     func textViewDidChangeSelection(_ notification: Notification) {
-        if let tv = notification.object as? NSTextView, tv === globalText || tv === overrideText || tv === customText { lastText = tv }
+        if let tv = notification.object as? NSTextView, tv === globalText || tv === overrideText || tv === customText
+            || numberedViews.contains(where: { $0.text === tv }) { lastText = tv }
     }
 
     @objc private func thumbChanged(_ sender: NSSlider) {
@@ -1134,7 +1225,7 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
 
     func caption(_ page: IBPage) -> NSAttributedString {
         let d = doc
-        let n = pageNumber(page), total = d.state.pages.count
+        let n = pageNumber(page), total = d.state.pageCount
         var global = IBCaptions.own(IBCaptions.globalTemplate(page, d.settings), page: page, number: n, total: total)
         global = rendered(global, page: page, seq: n)
         var p = page
@@ -1147,16 +1238,31 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
     func customCaption(_ page: IBPage) -> NSAttributedString? {
         guard page.customRef?.customCaption != nil, !page.custom.isEmpty else { return nil }
         let d = doc
-        let n = pageNumber(page), total = d.state.pages.count
+        let n = pageNumber(page), total = d.state.pageCount
         var p = page
         p.custom = IBCaptions.hasToken(p.custom) ? rendered(IBCaptions.own(p.custom, page: page, number: n, total: total), page: page, seq: n) : p.custom
         return IBRender.caption(global: "", page: p, settings: d.settings)
     }
 
+    /// alpha.117: a custom layout page's numbered custom captions, each with its own alignment and style.
+    func numbered(_ page: IBPage) -> [NSAttributedString] {
+        guard let ref = page.customRef, !ref.numbered.isEmpty else { return [] }
+        let d = doc
+        let n = pageNumber(page), total = d.state.pageCount
+        return page.customs.map { ct in
+            var p = page
+            p.custom = IBCaptions.hasToken(ct.text) ? rendered(IBCaptions.own(ct.text, page: page, number: n, total: total), page: page, seq: n) : ct.text
+            p.customNewLine = true
+            p.customAlign = ct.align
+            p.customStyle = ct.style
+            return IBRender.caption(global: "", page: p, settings: d.settings)
+        }
+    }
+
     /// PhotoLab's variables ({headline}, {datesort}...) worked out for the page's first picture; shown as typed
     /// until PhotoLab's answer arrives.
     private func rendered(_ text: String, page: IBPage, seq: Int) -> String {
-        guard IBCaptions.hasToken(text), let path = page.images.first else { return text }
+        guard IBCaptions.hasToken(text), let path = page.images.first(where: { !IBPlaceholder.isPlaceholder($0) }) else { return text }
         let key = "\(path)\u{1}\(text)\u{1}\(seq)"
         if let r = renderCache[key] { return r }
         if renderPending[key] == nil {
@@ -1193,6 +1299,21 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
     func gridDrop(_ grid: IBGridView, _ drag: IBGridDrag, _ target: IBGridTarget) {
         activeGrid = grid
         switch (drag, target) {
+        case (.files(let paths), .zone(page: let page, zone: .replace(let k))):
+            // alpha.117: a picture from PhotoLab in place of a placeholder or a highlighted picture
+            guard let path = paths.first else { return }
+            change("Replace Picture") { d in d.state.drop(.fresh(path), onto: page, zone: .replace(k)) }
+            grid.select([page])
+            scheduleWatch()
+        case (.marker(let m), .insert(let at)):
+            if grid.list != .main { NSSound.beep(); return }
+            let pg = IBPage(marker: m)
+            change("Add Marker") { d in d.state.insert([pg], into: .main, at: at) }
+            grid.select([pg.id])
+        case (.marker(let m), .zone):
+            let pg = IBPage(marker: m)
+            change("Add Marker") { d in d.state.insert([pg], into: .main, at: d.state.pages.count) }
+            grid.select([pg.id])
         case (.files(let paths), .insert(let at)):
             addFiles(paths, to: grid.list, at: at)
         case (.files(let paths), .zone):
@@ -1211,6 +1332,11 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
                     d.state.insert([p], into: grid.list, at: at)
                 }
                 if let n = newID { grid.select([n]) }
+            case .fresh(let path):
+                // alpha.117: a new placeholder from the sidebar, a page of its own
+                let pg = IBPage(image: path)
+                change("Add Placeholder") { d in d.state.insert([pg], into: grid.list, at: at) }
+                grid.select([pg.id])
             }
         case (.layout(let id), .insert(let at)):
             insertLayout(id, into: grid, at: at)
@@ -1273,7 +1399,13 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
         let ids = grid.selectedIDsInOrder
         if ids.isEmpty { return }
         if grid.list == .main {
-            change(ids.count == 1 ? "Move Page to Outs" : "Move Pages to Outs") { d in d.state.move(ids, to: .outs, at: d.state.outs.count) }
+            // alpha.117: a marker is simply removed (nothing to keep); pages go to Outs
+            let markers = Set(grid.pages.filter { ids.contains($0.id) && $0.isMarker }.map { $0.id })
+            let rest = ids.filter { !markers.contains($0) }
+            change(rest.isEmpty ? "Remove Marker" : (ids.count == 1 ? "Move Page to Outs" : "Move Pages to Outs")) { d in
+                d.state.pages.removeAll { markers.contains($0.id) }
+                if !rest.isEmpty { d.state.move(rest, to: .outs, at: d.state.outs.count) }
+            }
         } else {
             NSSound.beep()
         }
@@ -1291,6 +1423,12 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
             it.isEnabled = on
             m.addItem(it)
         }
+        // alpha.117: Highlight... / Remove Highlight for the picture right-clicked
+        menuPicture = nil
+        if let rc = grid.rightClick, let k = rc.picture, let pg = grid.pages.first(where: { $0.id == rc.page }), k >= 0, k < pg.images.count {
+            menuPicture = pg.images[k]
+        }
+        let hl = menuPicture.flatMap { doc.state.highlights[$0] }
         add("Preview (Space)", #selector(menuPreview(_:)))
         add("Crop\u{2026}", #selector(openCrop(_:)))
         m.addItem(NSMenuItem.separator())
@@ -1301,15 +1439,80 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
         add("Pictures: As the Binder Is Set", #selector(menuFitDefault(_:)))
         add("Pictures: Fit", #selector(menuFit(_:)))
         add("Pictures: Fill", #selector(menuFill(_:)))
+        m.addItem(NSMenuItem.separator())
+        add(hl == nil ? "Highlight\u{2026}" : "Change Highlight\u{2026}", #selector(menuHighlight(_:)), menuPicture != nil)
+        add("Remove Highlight", #selector(menuRemoveHighlight(_:)), hl != nil)
         return m
     }
 
     @objc private func menuPreview(_ s: Any?) { if let g = activeGrid { gridPreview(g) } }
 
+    /// alpha.117 (user): a highlight on the right-clicked picture: its colour and text (the last ones are offered,
+    /// remembered after a restart too).
+    @objc private func menuHighlight(_ s: Any?) {
+        guard let path = menuPicture else { return }
+        let old = doc.state.highlights[path]
+        let st = IBStore.shared
+        let a = PluginAlert()
+        a.messageText = "Highlight \u{201C}\(IBPlaceholder.displayName(path))\u{201D}"
+        a.informativeText = "A thick edge, a see-through wash of the colour and the text over the picture, in the binder and in the export. Dropping a picture on it replaces it (the old one goes to Outs)."
+        let box = NSView(frame: NSRect(x: 0, y: 0, width: 340, height: 64))
+        let f = NSTextField(frame: NSRect(x: 0, y: 36, width: 340, height: 24))
+        f.stringValue = old?.text ?? st.highlightText
+        f.placeholderString = "Text (e.g. Reject, replace)"
+        let row = IBSwatchRow(frame: NSRect(x: 0, y: 4, width: 240, height: 24))
+        row.selected = old?.color ?? st.highlightColor
+        box.addSubview(f)
+        box.addSubview(row)
+        a.accessoryView = box
+        a.addButton(withTitle: "Highlight")
+        a.addButton(withTitle: "Cancel")
+        a.window.initialFirstResponder = f
+        guard a.runModal().rawValue == 1000 else { return }
+        let h = IBHighlight(text: f.stringValue.trimmingCharacters(in: .whitespacesAndNewlines), color: row.selected)
+        st.highlightText = h.text
+        st.highlightColor = h.color
+        st.saveSettings()
+        change("Highlight") { d in d.state.highlights[path] = h }
+    }
+
+    @objc private func menuRemoveHighlight(_ s: Any?) {
+        guard let path = menuPicture else { return }
+        change("Remove Highlight") { d in d.state.highlights.removeValue(forKey: path) }
+    }
+
+    // MARK: Placeholders and Markers (alpha.117)
+
+    @objc fileprivate func markChanged(_ sender: Any?) {
+        let st = IBStore.shared
+        st.markText = markText.stringValue
+        st.markColor = markSwatches.selected
+        st.markVertical = markShape.selectedSegment == 1
+        st.saveSettings()
+        refreshMarkTiles()
+    }
+
+    private func refreshMarkTiles() {
+        for t in [placeholderTile, markerTile] {
+            t.text = markText.stringValue
+            t.color = markSwatches.selected
+        }
+        placeholderTile.vertical = markShape.selectedSegment == 1
+    }
+
+    /// What a box dragged from the sidebar carries (read when the drag starts, so the text typed last counts).
+    private func newMark(_ kind: String) -> [String: Any]? {
+        markChanged(nil)
+        let text = markText.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        if kind == "marker" { return ["kind": "marker", "text": text, "color": markSwatches.selected] }
+        let ph = IBPlaceholder(text: text, color: markSwatches.selected, vertical: markShape.selectedSegment == 1)
+        return ["kind": "placeholder", "path": ph.path]
+    }
+
     /// The crop tool for the selected pages (docs/INSTABINDER.md section 10); OK is one Undo step.
     @objc fileprivate func openCrop(_ s: Any?) {
-        let sel = selectedPages
-        if sel.isEmpty { statusLabel.stringValue = "Select the pages to crop first."; return }
+        let sel = selectedPages.filter { !$0.isMarker && !$0.images.allSatisfy { IBPlaceholder.isPlaceholder($0) } }
+        if sel.isEmpty { statusLabel.stringValue = "Select the pages to crop first (markers and placeholders have nothing to crop)."; return }
         let d = doc
         IBCropTool.shared.open(pages: sel, turns: d.state.turns, settings: d.settings) { [weak self] ps, ts in
             guard let me = self, me.docs.contains(where: { $0 === d }) else { return }
@@ -1631,6 +1834,38 @@ extension IBWindowController {
         refreshQueue()
     }
 
+    /// alpha.117 (user): before an export: unhandled highlights, placeholders, typos and missing links. Captions
+    /// the spelling checker has passed since their last change are not checked again: their flagged words are
+    /// listed as ignored. Missing pictures are looked for off the main thread (they may be on a share).
+    fileprivate func preflight(_ pages: [IBPage], _ d: IBDoc, then: @escaping (Bool) -> Void) {
+        let images = Array(Set(pages.flatMap { $0.images })).filter { !IBPlaceholder.isPlaceholder($0) }
+        exportStatus.stringValue = "Preflight\u{2026}"
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let missing = images.filter { !FileManager.default.fileExists(atPath: $0) }.count
+            DispatchQueue.main.async {
+                guard let me = self else { return }
+                me.exportStatus.stringValue = ""
+                guard me.docs.contains(where: { $0 === d }), d === me.doc else { return }    // another binder now: not this export
+                var f = IBPreflight.basics(pages, highlights: d.state.highlights)
+                f.missing = missing
+                let real = pages.filter { !$0.isMarker }
+                if real.contains(where: { !$0.overrideGlobal }) {
+                    f.addWords(IBSpellWindow.misspelled(d.settings.globalCaption), clean: d.state.globalSpellChecked == d.settings.globalCaption)
+                }
+                for p in real { f.addWords(IBSpellWindow.misspelled(p.spellText), clean: p.spellClean) }
+                let t = f.text
+                let a = PluginAlert()
+                a.messageText = t.title
+                a.informativeText = t.lines.joined(separator: "\n")
+                    + (f.typos.isEmpty ? "" : "\n\nCheck Spelling\u{2026} (Captions tools) goes through them.")
+                a.alertStyle = f.problems ? .warning : .informational
+                a.addButton(withTitle: f.problems ? "Export Anyway" : "Export")
+                a.addButton(withTitle: "Cancel")
+                then(a.runModal().rawValue == 1000)
+            }
+        }
+    }
+
     fileprivate func askName(_ suggested: String) -> String? {
         let a = PluginAlert()
         a.messageText = "File name for the export"
@@ -1645,7 +1880,7 @@ extension IBWindowController {
         return n.isEmpty ? nil : IBExport.cleanName(n)
     }
 
-    fileprivate func startExport(_ kind: ExportKind) {
+    fileprivate func startExport(_ kind: ExportKind, preflighted: Bool = false) {
         window.makeFirstResponder(nil)
         let d = doc
         var pages: [IBPage]
@@ -1660,9 +1895,16 @@ extension IBWindowController {
             pages = d.state.pages.filter { sel.contains($0.id) }
         }
         if pages.isEmpty { exportStatus.stringValue = kind == .full ? "The binder has no pages yet." : "Select the pages to export first."; return }
+        if !pages.contains(where: { !$0.isMarker }) { exportStatus.stringValue = "Markers are not exported. Select pages of the binder."; return }
+        if kind == .selectedIndividual { pages = pages.filter { !$0.isMarker } }
         let outputs = IBOutputs(d.settings)
         if !outputs.any { exportStatus.stringValue = "Tick at least one of Indd, IDML, PDF, View PDF."; return }
         guard needInDesign() else { return }
+        if !preflighted {
+            // alpha.117 (user): the preflight first - highlights, placeholders, typos, missing links
+            preflight(pages, d) { [weak self] go in if go { self?.startExport(kind, preflighted: true) } }
+            return
+        }
         var name = d.exportName, folder = d.exportFolder
         if name.isEmpty && folder.isEmpty {
             let r = PluginKit.shared.choose(["title": "Export", "prompt": "Export", "message": "Where the exported files go, and their name",
@@ -1680,7 +1922,7 @@ extension IBWindowController {
             name = n
         }
         // alpha.115 (user): selected pages combined carry their page numbers in the name (name_p1-p8)
-        let range = IBExport.pageRangeName(pages.map { pageNumber($0) })
+        let range = IBExport.pageRangeName(pages.map { d.state.pageNumber($0.id) })
         let sets: [IBExportSet]
         switch kind {
         case .selectedIndividual: sets = pages.map { IBExportSet(base: name + "_" + IBExport.shotsName($0), pages: [$0]) }
@@ -1688,22 +1930,25 @@ extension IBWindowController {
         case .full: sets = [IBExportSet(base: name, pages: pages)]
         }
         // Captions with InstaBinder's own variables now; PhotoLab's below (off the main thread).
-        let total = d.state.pages.count
+        let total = d.state.pageCount
         var captions: [String: (global: String, custom: String)] = [:]
+        var numberedCaps: [String: [String]] = [:]
         var numbers: [String: Int] = [:]
-        for p in pages {
-            let n = pageNumber(p)
+        for p in pages where !p.isMarker {
+            let n = d.state.pageNumber(p.id)
             numbers[p.id] = n
             captions[p.id] = (IBCaptions.own(IBCaptions.globalTemplate(p, d.settings), page: p, number: n, total: total),
                               IBCaptions.own(p.custom, page: p, number: n, total: total))
+            if !p.customs.isEmpty { numberedCaps[p.id] = p.customs.map { IBCaptions.own($0.text, page: p, number: n, total: total) } }
         }
+        let highlightsNow = d.state.highlights
         var aspects: [String: CGFloat] = [:]
         for p in pages { for img in p.images { if let a = IBPictures.shared.aspect(img) { aspects[img] = a } } }
         let settings = d.settings, template = templatePath, env = engine(), turnsNow = d.state.turns
         let exportName = d.exportName, exportFolder = d.exportFolder, binderName = d.name.isEmpty ? name : d.name
         let title: String
         switch kind {
-        case .full: title = "Full binder, \(pages.count) page\(pages.count == 1 ? "" : "s")"
+        case .full: title = "Full binder, \(total) page\(total == 1 ? "" : "s")"
         case .selectedCombined: title = "Pages \(range) combined"
         case .selectedIndividual: title = "\(pages.count) page\(pages.count == 1 ? "" : "s") one by one"
         }
@@ -1711,40 +1956,47 @@ extension IBWindowController {
         let stop = job.stop
         job.work = { [weak self] job in
             DispatchQueue.main.async { job.detail = "checking the pictures"; self?.refreshQueue() }
-            let images = Array(Set(pages.flatMap { $0.images })).sorted()
-            let missing = images.filter { !FileManager.default.fileExists(atPath: $0) }
-            if !missing.isEmpty {
-                DispatchQueue.main.async { self?.finishExport(nil, folder: folder, missing: missing, job: job) }
-                return
-            }
+            let images = Array(Set(pages.flatMap { $0.images })).filter { !IBPlaceholder.isPlaceholder($0) }.sorted()
+            // the preflight let the user go on with missing pictures: their frames are left empty
+            let missing = Set(images.filter { !FileManager.default.fileExists(atPath: $0) })
             var asp = aspects
-            for img in images where asp[img] == nil {
+            for img in images where asp[img] == nil && !missing.contains(img) {
                 if let i = PluginKit.shared.picture(img, maxPixels: 256), let r = i.representations.first, r.pixelsWide > 0, r.pixelsHigh > 0 {
                     asp[img] = CGFloat(r.pixelsWide) / CGFloat(r.pixelsHigh)
                 }
             }
             var caps = captions
+            var nums = numberedCaps
             var items: [[String: Any]] = []
-            var keys: [(String, Bool)] = []
+            var keys: [(String, Int)] = []          // -1 global, -2 custom, k a numbered custom caption
             for p in pages {
-                guard let c = caps[p.id], let first = p.images.first else { continue }
-                if IBCaptions.hasToken(c.global) { items.append(["path": first, "text": c.global, "seq": numbers[p.id] ?? 1]); keys.append((p.id, true)) }
-                if IBCaptions.hasToken(c.custom) { items.append(["path": first, "text": c.custom, "seq": numbers[p.id] ?? 1]); keys.append((p.id, false)) }
+                guard let c = caps[p.id], let first = p.images.first(where: { !IBPlaceholder.isPlaceholder($0) && !missing.contains($0) }) else { continue }
+                let seq = numbers[p.id] ?? 1
+                if IBCaptions.hasToken(c.global) { items.append(["path": first, "text": c.global, "seq": seq]); keys.append((p.id, -1)) }
+                if IBCaptions.hasToken(c.custom) { items.append(["path": first, "text": c.custom, "seq": seq]); keys.append((p.id, -2)) }
+                for (k, t) in (nums[p.id] ?? []).enumerated() where IBCaptions.hasToken(t) { items.append(["path": first, "text": t, "seq": seq]); keys.append((p.id, k)) }
             }
             if !items.isEmpty, let texts = PluginKit.shared.callAndWait("host.template.render", ["items": items], timeout: 300).result?["texts"] as? [String],
                 texts.count == keys.count {
                 for (i, k) in keys.enumerated() {
-                    if var c = caps[k.0] { if k.1 { c.global = texts[i] } else { c.custom = texts[i] }; caps[k.0] = c }
+                    if k.1 >= 0 {
+                        if var a = nums[k.0], k.1 < a.count { a[k.1] = texts[i]; nums[k.0] = a }
+                    } else if var c = caps[k.0] {
+                        if k.1 == -1 { c.global = texts[i] } else { c.custom = texts[i] }
+                        caps[k.0] = c
+                    }
                 }
             }
             let exporter = IBExporter(env: env)
             let report = exporter.run(sets, folder: folder, outputs: outputs, settings: settings, template: template, captions: caps,
-                                      aspect: { asp[$0] }, turns: turnsNow, binderLabel: { one in
+                                      aspect: { asp[$0] }, turns: turnsNow, numbered: nums, highlights: highlightsNow, missing: missing,
+                                      binderLabel: { one in
                 var f = IBBinderFile()
                 f.name = binderName
                 f.settings = settings
                 f.state.pages = one.pages
                 for p in one.pages { for img in p.images { if let t = turnsNow[img] { f.state.turns[img] = t } } }
+                for p in one.pages { for img in p.images { if let h = highlightsNow[img] { f.state.highlights[img] = h } } }
                 f.exportName = exportName
                 f.exportFolder = exportFolder
                 for p in one.pages { for img in p.images { if let a = asp[img] { f.aspects[img] = a } } }
@@ -2147,11 +2399,34 @@ extension IBWindowController {
     func spellFields() -> [IBSpellField] {
         let d = doc
         var out = [IBSpellField(page: nil, kind: .global, text: d.settings.globalCaption, place: "Global caption")]
-        for (i, p) in d.state.pages.enumerated() {
-            if p.overrideGlobal && !p.global.isEmpty { out.append(IBSpellField(page: p.id, kind: .override, text: p.global, place: "Page \(i + 1): its own global caption")) }
-            if !p.custom.isEmpty { out.append(IBSpellField(page: p.id, kind: .custom, text: p.custom, place: "Page \(i + 1): custom caption")) }
+        for p in d.state.pages where !p.isMarker {
+            let i = d.state.pageNumber(p.id)
+            if p.overrideGlobal && !p.global.isEmpty { out.append(IBSpellField(page: p.id, kind: .override, text: p.global, place: "Page \(i): its own global caption")) }
+            if !p.custom.isEmpty { out.append(IBSpellField(page: p.id, kind: .custom, text: p.custom, place: "Page \(i): custom caption")) }
+            for (k, c) in p.customs.enumerated() where !c.text.isEmpty {
+                out.append(IBSpellField(page: p.id, kind: .numbered, text: c.text, place: "Page \(i): custom caption \(k + 1)", index: k))
+            }
         }
         return out
+    }
+
+    /// alpha.117: the spelling checker went past `fields[..<upTo]`: pages whose captions were all among them are
+    /// clean (the preflight trusts them until their text changes). Not an Undo step.
+    func spellPassed(_ fields: [IBSpellField], upTo n: Int) {
+        if docs.isEmpty { return }
+        let d = doc
+        var passed: [String: Bool] = [:]
+        for (i, f) in fields.enumerated() { let key = f.page ?? ""; passed[key] = (passed[key] ?? true) && i < n }
+        var any = false
+        for (id, ok) in passed where ok {
+            if id.isEmpty {
+                if d.state.globalSpellChecked != d.settings.globalCaption { d.state.globalSpellChecked = d.settings.globalCaption; any = true }
+            } else if let p = d.state.page(id), !p.spellClean {
+                d.state.update(id) { $0.spellChecked = $0.spellText }
+                any = true
+            }
+        }
+        if any { changed(d, tools: false) }
     }
 
     /// A correction from the spelling checker (one Undo step each).
@@ -2167,6 +2442,10 @@ extension IBWindowController {
             case .global: d.settings.globalCaption = fix(d.settings.globalCaption); result = d.settings.globalCaption
             case .override: if let id = f.page { d.state.update(id) { $0.global = fix($0.global); result = $0.global } }
             case .custom: if let id = f.page { d.state.update(id) { $0.custom = fix($0.custom); result = $0.custom } }
+            case .numbered:
+                if let id = f.page { d.state.update(id) { p in
+                    if f.index < p.customs.count { p.customs[f.index].text = fix(p.customs[f.index].text); result = p.customs[f.index].text }
+                } }
             }
         }
         return result

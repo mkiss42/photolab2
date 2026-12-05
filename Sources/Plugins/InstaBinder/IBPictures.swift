@@ -34,7 +34,7 @@ final class IBPictures {
     }()
 
     /// Known width / height of a picture as it stands (main thread).
-    func aspect(_ path: String) -> CGFloat? { return aspects[path] }
+    func aspect(_ path: String) -> CGFloat? { return IBPlaceholder.from(path)?.aspect ?? aspects[path] }
 
     func learn(_ a: [String: CGFloat]) { for (k, v) in a where aspects[k] == nil { aspects[k] = v } }
 
@@ -42,6 +42,7 @@ final class IBPictures {
 
     /// The picture for the grid (or, `large`, the preview); nil until it arrives (then onLoaded).
     func image(_ path: String, large wantLarge: Bool = false) -> NSImage? {
+        if IBPlaceholder.isPlaceholder(path) { return nil }      // drawn by InstaBinder, nothing to read
         if wantLarge {
             if let i = large[path] { return i }
             request(path, px: 2048)

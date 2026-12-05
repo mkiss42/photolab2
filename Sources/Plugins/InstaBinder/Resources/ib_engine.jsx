@@ -151,32 +151,115 @@ function fillText(doc, tf, paragraphs) {
     }
 }
 
+// alpha.117: InstaBinder's colours (placeholders, highlights) as RGB swatches of the document.
+function ibColor(doc, name, rgb) {
+    var nm = "InstaBinder " + name;
+    var c = doc.colors.itemByName(nm);
+    if (c.isValid) return c;
+    return doc.colors.add({ name: nm, model: ColorModel.PROCESS, space: ColorSpace.RGB, colorValue: rgb });
+}
+
+// alpha.117: `text` as large as it fits in bounds [y1,x1,y2,x2] (the caption font in Bold, centred both ways),
+// turned `quarters` clockwise with the picture; `outline`: a thin edge round the letters for contrast.
+function fitText(doc, page, layer, bounds, text, family, rgb, colorName, outline, quarters) {
+    if (!text) return null;
+    var q = ((quarters || 0) % 4 + 4) % 4, b = bounds;
+    if (q % 2 === 1) {
+        var cy = (b[0] + b[2]) / 2, cx = (b[1] + b[3]) / 2, h = b[2] - b[0], w = b[3] - b[1];
+        b = [cy - w / 2, cx - h / 2, cy + w / 2, cx + h / 2];
+    }
+    var tf = page.textFrames.add({ geometricBounds: b });
+    tf.itemLayer = layer;
+    plainFrame(doc, tf, true);
+    var pad = Math.min(b[2] - b[0], b[3] - b[1]) * 0.06;
+    tf.textFramePreferences.insetSpacing = [pad, pad, pad, pad];
+    tf.textFramePreferences.verticalJustification = VerticalJustification.CENTER_ALIGN;
+    tf.contents = text;
+    var t = tf.parentStory.texts[0];
+    t.appliedParagraphStyle = centerStyle(doc);
+    try { t.clearOverrides(OverrideType.ALL); } catch (e0) {}
+    try { t.hyphenation = false; } catch (e1) {}
+    try { t.justification = Justification.CENTER_ALIGN; } catch (e2) {}
+    styleRange(t, { family: family, style: "bold", size: 12 });
+    try { t.fillColor = ibColor(doc, colorName + " text", rgb); } catch (e3) {}
+    if (outline) {
+        try { t.strokeColor = ibColor(doc, colorName + " edge", outline); t.strokeWeight = 1; } catch (e4) {}
+    }
+    var lo = 4, hi = Math.max(5, Math.min(600, Math.floor(b[2] - b[0])));
+    while (hi - lo > 1) {
+        var mid = Math.floor((lo + hi) / 2);
+        t.pointSize = mid;
+        try { t.leading = mid * 1.1; } catch (e5) {}
+        if (tf.overflows) hi = mid; else lo = mid;
+    }
+    t.pointSize = lo;
+    try { t.leading = lo * 1.1; } catch (e6) {}
+    for (var r = 0; r < q; r++) rotateCW90(tf);
+    return tf;
+}
+
+// alpha.117: a frame's marks: a placeholder (its colour and text), a highlight (a 25 % wash, a thick edge, its
+// text) and a missing picture (left empty, noted). bounds: the frame as InstaBinder drew it.
+function placeholderFill(doc, page, layer, item, fr, family) {
+    var ph = fr.placeholder;
+    try { item.fillColor = ibColor(doc, ph.color, ph.rgb); } catch (e) {}
+    fitText(doc, page, layer, fr.bounds, ph.text, family, ph.textRGB, ph.color + " on", null, fr.quarters);
+}
+
+function highlightOver(doc, page, layer, fr, family) {
+    var h = fr.highlight;
+    if (!h) return;
+    var c = ibColor(doc, h.color, h.rgb);
+    var wash = page.rectangles.add({ geometricBounds: fr.bounds });
+    wash.itemLayer = layer;
+    plainFrame(doc, wash, false);
+    wash.fillColor = c;
+    try { wash.transparencySettings.blendingSettings.opacity = 25; } catch (e1) {}
+    var edge = page.rectangles.add({ geometricBounds: fr.bounds });
+    edge.itemLayer = layer;
+    plainFrame(doc, edge, false);
+    edge.strokeColor = c;
+    edge.strokeWeight = 6;
+    try { edge.strokeAlignment = StrokeAlignment.INSIDE_ALIGNMENT; } catch (e2) {}
+    var b = fr.bounds;
+    fitText(doc, page, layer, [b[0] + 8, b[1] + 8, b[2] - 8, b[3] - 8], h.text, family, h.rgb, h.color, h.outlineRGB, fr.quarters);
+}
+
 // A custom layout page (its spread brought in from the layout's IDML): pictures into the slots labelled
 // "ib_slot" (turned, then the picture's bounds as InstaBinder drew it), captions into the frames labelled
 // "ib_caption" (global / custom). Placeholder text is replaced (or emptied).
 function placeCustom(doc, page, pg) {
     page.insertLabel("ib_id", pg.id || "");
-    var items = page.allPageItems, slots = {}, gFrame = null, cFrame = null;
+    var items = page.allPageItems, slots = {}, gFrame = null, cFrame = null, nFrames = {};
     for (var k = 0; k < items.length; k++) {
         var it = items[k], lab = "", cl = "";
         try { lab = it.extractLabel("ib_slot"); } catch (e1) {}
         try { cl = it.extractLabel("ib_caption"); } catch (e2) {}
         if (lab !== "") slots[lab] = it;
         if (cl === "global") gFrame = it; else if (cl === "custom") cFrame = it;
+        else if (cl.indexOf("custom") === 0) nFrames[cl.substring(6)] = it;       // "custom2" = custom caption 2
     }
     for (var i = 0; i < pg.frames.length; i++) {
         var fr = pg.frames[i], it2 = slots[String(fr.slot)];
         if (!it2) { L("A slot of the layout was not found (page " + (page.documentOffset + 1) + ")"); continue; }
+        if (fr.placeholder) { placeholderFill(doc, page, it2.itemLayer, it2, fr, pg.family); continue; }
         var f = File(fr.image);
-        if (!f.exists) throw new Error("A picture is missing: " + fr.image);
+        if (fr.missing || !f.exists) { L("Missing, left empty: " + File(fr.image).name + " (page " + (page.documentOffset + 1) + ")"); highlightOver(doc, page, it2.itemLayer, fr, pg.family); continue; }
         var placed = it2.place(f)[0];
         var q = ((fr.quarters || 0) % 4 + 4) % 4;
         for (var r = 0; r < q; r++) rotateCW90(placed);
         try { placed.geometricBounds = fr.imageBounds; } catch (e3) { try { it2.fit(FitOptions.FILL_PROPORTIONALLY); it2.fit(FitOptions.CENTER_CONTENT); } catch (e4) {} }
         it2.label = fr.image;
+        highlightOver(doc, page, it2.itemLayer, fr, pg.family);
     }
     if (gFrame) fillText(doc, gFrame, pg.captionGlobal);
     if (cFrame) fillText(doc, cFrame, pg.captionCustom);
+    var nums = pg.numbered || [], done = {};
+    for (var n = 0; n < nums.length; n++) {
+        var nf = nFrames[String(nums[n].n)];
+        if (nf) { fillText(doc, nf, nums[n].paragraphs); done[String(nums[n].n)] = true; }
+    }
+    for (var key in nFrames) if (nFrames.hasOwnProperty(key) && !done[key]) fillText(doc, nFrames[key], []);
 }
 
 // One page: frames [{bounds, imageBounds, image, quarters}], caption, id. The picture is turned, fitted into
@@ -186,8 +269,25 @@ function placePage(doc, page, layer, pg) {
     page.insertLabel("ib_id", pg.id || "");
     for (var i = 0; i < pg.frames.length; i++) {
         var fr = pg.frames[i];
+        if (fr.placeholder) {
+            var ph = page.rectangles.add({ geometricBounds: fr.bounds });
+            ph.itemLayer = layer;
+            plainFrame(doc, ph, false);
+            placeholderFill(doc, page, layer, ph, fr, pg.family);
+            highlightOver(doc, page, layer, fr, pg.family);
+            continue;
+        }
         var f = File(fr.image);
-        if (!f.exists) throw new Error("A picture is missing: " + fr.image);
+        if (fr.missing || !f.exists) {
+            // exported anyway after the preflight: an empty frame where the picture goes
+            var em = page.rectangles.add({ geometricBounds: fr.bounds });
+            em.itemLayer = layer;
+            plainFrame(doc, em, false);
+            em.label = fr.image;
+            L("Missing, left empty: " + File(fr.image).name + " (page " + (page.documentOffset + 1) + ")");
+            highlightOver(doc, page, layer, fr, pg.family);
+            continue;
+        }
         var rect = page.rectangles.add({ geometricBounds: fr.imageBounds });
         rect.itemLayer = layer;
         plainFrame(doc, rect, false);
@@ -198,6 +298,7 @@ function placePage(doc, page, layer, pg) {
         rect.fit(FitOptions.CENTER_CONTENT);
         rect.geometricBounds = fr.bounds;
         rect.label = fr.image;
+        highlightOver(doc, page, layer, fr, pg.family);
     }
     placeCaption(doc, page, layer, pg.caption);
 }
@@ -321,14 +422,20 @@ function importLayouts(job) {
                 doc.zeroPoint = [0, 0];
                 for (var j = doc.pages.length - 1; j >= 0; j--) if (j !== p) doc.pages[j].remove();
                 var page = doc.pages[0], pb = page.bounds;
-                var items = page.allPageItems, slots = [], gCap = null, cCap = null, hide = [];
+                var items = page.allPageItems, slots = [], gCap = null, cCap = null, hide = [], numbered = [];
                 for (var k = 0; k < items.length; k++) {
                     var it = items[k], kind = it.constructor.name;
                     if (kind === "TextFrame") {
                         var t = "", nm = "";
                         try { t = String(it.contents).replace(/^\s+|\s+$/g, "").toLowerCase(); } catch (eT) {}
                         try { nm = String(it.name || it.label || "").replace(/^\s+|\s+$/g, "").toLowerCase(); } catch (eN) {}
-                        if (t === "custom caption" || nm === "custom caption") { it.insertLabel("ib_caption", "custom"); cCap = it.geometricBounds; hide.push(it); }
+                        var mt = /^custom caption\s*(\d+)$/.exec(t) || /^custom caption\s*(\d+)$/.exec(nm);
+                        if (mt && parseInt(mt[1], 10) >= 1 && parseInt(mt[1], 10) <= 20) {
+                            // alpha.117: "custom caption 1", "custom caption 2"... each its own text on every page
+                            it.insertLabel("ib_caption", "custom" + parseInt(mt[1], 10));
+                            numbered.push({ n: parseInt(mt[1], 10), b: it.geometricBounds });
+                            hide.push(it);
+                        } else if (t === "custom caption" || nm === "custom caption") { it.insertLabel("ib_caption", "custom"); cCap = it.geometricBounds; hide.push(it); }
                         else if (t === "caption" || nm === "caption") { it.insertLabel("ib_caption", "global"); gCap = it.geometricBounds; hide.push(it); }
                     } else if (kind === "Rectangle" || kind === "Polygon" || kind === "Oval") {
                         var g = 0;
@@ -372,6 +479,13 @@ function importLayouts(job) {
                              slots: rects, shapes: shapes, paths: paths, caption: box(gCap), customCaption: box(cCap) };
                 if (!info.caption) delete info.caption;
                 if (!info.customCaption) delete info.customCaption;
+                if (numbered.length > 0) {
+                    var most = 0;
+                    for (var u = 0; u < numbered.length; u++) most = Math.max(most, numbered[u].n);
+                    info.numbered = [];
+                    for (var v = 0; v < most; v++) info.numbered.push([0, 0, 0, 0]);
+                    for (var w = 0; w < numbered.length; w++) info.numbered[numbered[w].n - 1] = box(numbered[w].b);
+                }
                 var jf = File(outs[2]);
                 jf.encoding = "UTF-8";
                 if (!jf.open("w")) throw new Error("The layout's description could not be written");

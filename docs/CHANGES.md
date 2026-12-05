@@ -1,5 +1,42 @@
 # Changes
 
+## 1.0.0-alpha.117 — InstaBinder: placeholders, markers, highlights, preflight
+
+- **Placeholders and Markers** (new tools section): type a text, pick a colour, drag a box into the binder.
+  A **placeholder** (Horizontal or Vertical) is a picture still to come: it goes anywhere a picture goes (zones,
+  splits, layouts) and exports as a coloured frame with its text as large as fits. Drop a real picture on it
+  (from the binder or from PhotoLab) and it takes its place. Pages with a placeholder have a thin double edge.
+  A **marker** goes between pages to mark a spot ("sequenced to here"): see-through, dashed edge, never exported,
+  not counted in page numbers. Delete removes it.
+- **Highlight**: right-click a picture > Highlight...: a colour and a text (the last ones are remembered). A thick
+  edge, a see-through wash and the text, in the binder and in the export; the page gets a thick edge of that
+  colour in the grid. Remove Highlight in the same menu. Drop a picture on a highlighted one: it replaces it
+  (the old one goes to Outs) and the highlight goes.
+- **Preflight** when you export: unhandled highlights, placeholders, typos and missing links - "This export has:
+  ...", "Preflight pass with notes: ..." (ignored word spellings listed) or "Preflight pass, all clean." Export
+  Anyway or Cancel. Captions the spelling checker went past are not checked again until they change. With missing
+  pictures the export now goes on, leaving their frames empty.
+- **Numbered custom captions**: in a custom layout, text frames named or reading "custom caption 1", "custom caption
+  2"... each get their own field (text, alignment, style) for the selected page. Import the layout again to get them.
+- **Stay on top** works: off is now an ordinary window (before it still stayed above PhotoLab).
+- **Dragging pages** shows a small picture under the pointer, so the drop lines and zones stay visible.
+
+Test checklist (about 5 minutes):
+[ ] 1  Open Placeholders and Markers. Type "Detail to come", pick magenta, Vertical; drag the Placeholder box onto the
+       right half of a page: a 2-up with an upright magenta frame and the text. Drag a picture from PhotoLab onto it:
+       the picture takes its place.
+[ ] 2  Drag the Marker box between two pages: a dashed yellow page; the pages after it keep their numbers. Select it
+       and press Delete: it is gone.
+[ ] 3  Right-click a picture > Highlight..., red, "Fix sky": edge, wash and text; the page has a red edge. Quit and
+       reopen InstaBinder: Highlight... offers red / "Fix sky".
+[ ] 4  Type "teh" in a custom caption, Export Full Binder: "This export has: 1 unhandled highlight / 1 typo: teh".
+       Cancel, Check Spelling..., Ignore it, export again: "teh" is now listed as 1 ignored word spelling. Remove
+       Highlight, export: "Preflight pass with notes". Highlight again, Export Anyway: the PDF shows the highlight;
+       no marker page.
+[ ] 5  A custom layout with frames "custom caption 1" and "custom caption 2": import, drag it in, type both with
+       different alignments; export: each frame has its text.
+[ ] 6  Untick Stay on top, click a PhotoLab window: it covers InstaBinder. Tick it: InstaBinder stays in front.
+
 ## 1.0.0-alpha.116 — Updates: drop GitHub's download as it is
 
 - **The update download is dropped as it is.** GitHub wraps every artifact in a zip of its own, so

@@ -327,6 +327,101 @@ enum IBSelfTest {
               shapedBack == shaped && shapedBack?.shape(1) == "oval" && shapedBack?.path(2).count == 3 && shapedBack?.shape(5) == "rect",
               "\(String(describing: shapedBack?.shapes))")
 
+        // T-IB-20 (alpha.117) a placeholder is a "picture" path that carries its text, colour and shape
+        let ph = IBPlaceholder(text: "Detail shot / to come \u{00E9}", color: "magenta", vertical: true)
+        let phBack = IBPlaceholder.from(ph.path)
+        check("T-IB-20", "placeholders: text, colour and shape survive their path; a vertical one is 2:3; not a file",
+              phBack == ph && IBPlaceholder.isPlaceholder(ph.path) && !IBPlaceholder.isPlaceholder("/Volumes/Share/Job/a.jpg")
+                && abs((phBack?.aspect ?? 0) - 2.0 / 3.0) < 0.001 && IBPlaceholder.displayName(ph.path) == ph.text
+                && !IBState().allImages.contains(ph.path),
+              "\(String(describing: phBack))")
+
+        // T-IB-21 a picture dropped on a placeholder takes its place; on a highlighted picture: that one goes to Outs
+        var xs = IBState()
+        let rph = IBPage(image: ph.path)
+        var rq = IBPage(image: "/Volumes/Share/Job/x_DSC_0001.jpg")
+        rq.layout = .h2
+        rq.images = ["/Volumes/Share/Job/x_DSC_0001.jpg", "/Volumes/Share/Job/x_DSC_0002.jpg"]
+        xs.pages = [rph, rq]
+        xs.highlights["/Volumes/Share/Job/x_DSC_0002.jpg"] = IBHighlight(text: "Reject", color: "red")
+        xs.drop(.fresh("/Volumes/Share/Job/x_DSC_0009.jpg"), onto: rph.id, zone: .replace(0))
+        xs.drop(.fresh("/Volumes/Share/Job/x_DSC_0010.jpg"), onto: rq.id, zone: .replace(1))
+        check("T-IB-21", "replace: a placeholder just goes, a highlighted picture goes to Outs and its highlight with it",
+              xs.pages.count == 2 && xs.pages[0].images == ["/Volumes/Share/Job/x_DSC_0009.jpg"]
+                && xs.pages[1].images == ["/Volumes/Share/Job/x_DSC_0001.jpg", "/Volumes/Share/Job/x_DSC_0010.jpg"] && xs.pages[1].layout == .h2
+                && xs.outs.map { $0.images } == [["/Volumes/Share/Job/x_DSC_0002.jpg"]] && xs.highlights.isEmpty,
+              "\(xs.pages.map { $0.images }) outs \(xs.outs.map { $0.images })")
+
+        // T-IB-22 markers: between pages, never a drop target, not counted, not exported, kept in the working file
+        var ms = IBState()
+        let mA = IBPage(image: "/Volumes/Share/Job/m_DSC_0001.jpg"), mB = IBPage(image: "/Volumes/Share/Job/m_DSC_0002.jpg")
+        let mk = IBPage(marker: IBMarker(text: "Sequenced to here", color: "yellow"))
+        ms.pages = [mA, mk, mB]
+        var mf = IBBinderFile()
+        mf.state = ms
+        let mBack = mf.data().flatMap { IBBinderFile.read($0) }
+        let mfake = IBFakeInDesign()
+        let mRep = IBExporter(env: mfake).run([IBExportSet(base: "Binder", pages: ms.pages)], folder: "/Volumes/Share/Out", outputs: IBOutputs(),
+                                             settings: IBSettings(), template: "t.indd", captions: [:], aspect: { _ in 1.5 }, binderLabel: { _ in "" })
+        let jobPages = (mfake.jobs.first?["pages"] as? [[String: Any]])?.count ?? -1
+        check("T-IB-22", "markers are not page numbers, take no drops, are not exported, and are kept in the working file",
+              ms.pageNumber(mB.id) == 2 && ms.pageNumber(mk.id) == 0 && ms.pageCount == 2 && !ms.canDropOnPage(.pages([mA.id]), target: mk.id)
+                && !IBSearch.matches(mk, "Sequenced") && jobPages == 2 && mRep.failed.isEmpty
+                && mBack?.state.pages[1].marker == mk.marker && IBExport.pageRangeName([ms.pageNumber(mA.id), ms.pageNumber(mk.id), ms.pageNumber(mB.id)]) == "p1-p2",
+              "numbers \(ms.pageNumber(mB.id)) xjob pages \(jobPages)")
+
+        // T-IB-23 the export job: a placeholder is a coloured frame with its text, a highlight rides on its picture,
+        // a missing picture (exported anyway) is marked, numbered custom captions go by number
+        var xpj = IBPage(image: ph.path)
+        xpj.layout = .h2
+        xpj.images = [ph.path, "/Volumes/Share/Job/x_DSC_0002.jpg"]
+        let xjob = IBExport.pageJob(xpj, global: "", custom: "", settings: IBSettings(), aspect: { _ in 1.5 },
+                                   highlights: ["/Volumes/Share/Job/x_DSC_0002.jpg": IBHighlight(text: "Fix sky", color: "blue")],
+                                   missing: ["/Volumes/Share/Job/x_DSC_0002.jpg"])
+        let jfr = xjob["frames"] as? [[String: Any]] ?? []
+        var nref = ref
+        nref.numbered = [CGRect(x: 36, y: 560, width: 300, height: 30), .zero, CGRect(x: 400, y: 560, width: 300, height: 30)]
+        var np = IBPage(custom: nref)
+        np.customs[0].text = "First"
+        np.customs[2] = IBCustomText(json: ["text": "Third", "align": "right", "style": "bold"])
+        let nj = IBExport.pageJob(np, global: "", custom: "", settings: IBSettings(), aspect: { _ in 1.5 })
+        let nums = nj["numbered"] as? [[String: Any]] ?? []
+        let third = ((nums.last?["paragraphs"] as? [[String: Any]])?.first)
+        let npBack = IBPage(json: np.json)
+        check("T-IB-23", "export job: placeholder frame (colour, text), highlight and missing marks, numbered custom captions by number",
+              jfr.count == 2 && (jfr[0]["placeholder"] as? [String: Any])?["color"] as? String == "magenta" && jfr[0]["image"] == nil
+                && (jfr[1]["highlight"] as? [String: Any])?["text"] as? String == "Fix sky" && (jfr[1]["missing"] as? Bool) == true
+                && nums.count == 2 && (nums.first?["n"] as? Int) == 1 && (nums.last?["n"] as? Int) == 3 && third?["align"] as? String == "right"
+                && npBack?.customs == np.customs && IBCustomRef(json: nref.json)?.numbered == nref.numbered,
+              "frames \(jfr.count) numbered \(nums.count)")
+
+        // T-IB-24 spelling: a page is clean while its text is what the checker passed; any change makes it dirty
+        var sp = IBPage(image: "/Volumes/Share/Job/s_DSC_0001.jpg")
+        sp.custom = "Teh caption"
+        let dirty0 = !sp.spellClean
+        sp.spellChecked = sp.spellText
+        let clean1 = sp.spellClean
+        sp.custom += "s"
+        var empty = IBPage(image: "/Volumes/Share/Job/s_DSC_0002.jpg")
+        empty.custom = " "
+        check("T-IB-24", "spelling: clean after checking, dirty after any change; a page without text is clean",
+              dirty0 && clean1 && !sp.spellClean && empty.spellClean && IBPage(json: { var q = sp; q.spellChecked = q.spellText; return q }().json)?.spellClean == true)
+
+        // T-IB-25 the preflight's three messages
+        var pf = IBPreflight.basics([rph, mk, xpj], highlights: ["/Volumes/Share/Job/x_DSC_0002.jpg": IBHighlight(text: "", color: "red")])
+        pf.missing = 2
+        pf.addWords(["Teh", "Teh", "adn"], clean: false)
+        let pt1 = pf.text
+        var pn = IBPreflight()
+        pn.addWords(["Kowalczyk"], clean: true)
+        let pt2 = pn.text, pt3 = IBPreflight().text
+        check("T-IB-25", "preflight: problems listed; a pass with notes lists ignored words; all clean",
+              pf.placeholders == 2 && pf.highlights == 1 && pf.typos == ["Teh", "adn"] && pt1.title == "This export has:"
+                && pt1.lines.first == "1 unhandled highlight" && pt1.lines.contains("2 placeholders") && pt1.lines.contains("2 missing links (left empty)")
+                && pt2.title == "Preflight pass with notes:" && pt2.lines.contains("1 ignored word spelling: Kowalczyk")
+                && pt3.title == "Preflight pass, all clean." && pt3.lines.isEmpty,
+              "\(pt1) | \(pt2)")
+
         print("PASSED \(passed) FAILED \(failed)")
         return failed == 0 ? 0 : 1
     }

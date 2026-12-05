@@ -157,6 +157,9 @@ struct IBCustomRef: Equatable {
     /// (page points) - for drawing only; InDesign keeps the real shapes.
     var shapes: [String] = []
     var paths: [[CGPoint]] = []
+    /// alpha.117: "custom caption 1", "custom caption 2"... boxes, by number (index 0 = 1; .zero where a number is
+    /// missing). Each page has its own text, alignment and style for each.
+    var numbered: [CGRect] = []
 
     var json: [String: Any] {
         var j: [String: Any] = ["id": id, "name": name, "width": Double(width), "height": Double(height), "slots": slots.map { ibRectJSON($0) }]
@@ -164,6 +167,7 @@ struct IBCustomRef: Equatable {
         if let c = customCaption { j["customCaption"] = ibRectJSON(c) }
         if !shapes.isEmpty { j["shapes"] = shapes }
         if !paths.isEmpty { j["paths"] = paths.map { $0.map { [Double($0.x), Double($0.y)] } } }
+        if !numbered.isEmpty { j["numbered"] = numbered.map { $0 == .zero ? [0.0, 0.0, 0.0, 0.0] : ibRectJSON($0) } }
         return j
     }
 
@@ -179,6 +183,7 @@ struct IBCustomRef: Equatable {
         id = i; name = j["name"] as? String ?? i; width = w; height = h; slots = sl
         caption = ibRect(j["caption"]); customCaption = ibRect(j["customCaption"])
         shapes = (j["shapes"] as? [String]) ?? []
+        numbered = (j["numbered"] as? [Any] ?? []).map { ibRect($0) ?? .zero }
         paths = (j["paths"] as? [Any] ?? []).map { poly in
             (poly as? [Any] ?? []).compactMap { pt -> CGPoint? in
                 guard let a = pt as? [Any], a.count == 2, let x = ibNumber(a[0]), let y = ibNumber(a[1]) else { return nil }
@@ -212,6 +217,23 @@ struct IBPage: Equatable {
     /// `images` is then the filled slots in slot order.
     var customRef: IBCustomRef?
     var cslots: [String] = []
+    /// alpha.117: the numbered custom captions of a custom layout page (one per numbered box).
+    var customs: [IBCustomText] = []
+    /// alpha.117: a marker page (no pictures; never exported, not counted).
+    var marker: IBMarker?
+    /// alpha.117: the page's own caption texts as the spelling checker last passed them (clean while equal).
+    var spellChecked: String?
+
+    var isMarker: Bool { return marker != nil }
+
+    /// The text the spelling checker reads on this page (its own global caption, custom and numbered captions).
+    var spellText: String {
+        return [overrideGlobal ? global : "", custom].joined(separator: "\n") + customs.map { "\n" + $0.text }.joined()
+    }
+
+    var spellClean: Bool { return spellChecked == spellText || spellText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    init(marker m: IBMarker) { marker = m }
 
     var isCustom: Bool { return customRef != nil }
 
@@ -219,6 +241,7 @@ struct IBPage: Equatable {
     init(custom ref: IBCustomRef) {
         customRef = ref
         cslots = Array(repeating: "", count: ref.slots.count)
+        customs = Array(repeating: IBCustomText(), count: ref.numbered.count)
         images = []
     }
 
@@ -245,7 +268,8 @@ struct IBPage: Equatable {
     var json: [String: Any] {
         return ["id": id, "layout": layout.rawValue, "images": images, "fit": fit, "override": overrideGlobal, "global": global,
                 "custom": custom, "customNewLine": customNewLine, "customAlign": customAlign.rawValue, "customStyle": customStyle.rawValue,
-                "crops": crops.mapValues { $0.json }, "customLayout": customRef.map { $0.json as Any } ?? NSNull(), "cslots": cslots]
+                "crops": crops.mapValues { $0.json }, "customLayout": customRef.map { $0.json as Any } ?? NSNull(), "cslots": cslots,
+                "customs": customs.map { $0.json }, "marker": marker.map { $0.json as Any } ?? NSNull(), "spellChecked": spellChecked.map { $0 as Any } ?? NSNull()]
     }
 
     init?(json j: [String: Any]) {
@@ -255,8 +279,15 @@ struct IBPage: Equatable {
             while sl.count < ref.slots.count { sl.append("") }
             cslots = sl
         }
+        marker = IBMarker(json: j["marker"] as? [String: Any])
+        customs = (j["customs"] as? [[String: Any]] ?? []).map { IBCustomText(json: $0) }
+        if let ref = customRef {
+            while customs.count < ref.numbered.count { customs.append(IBCustomText()) }
+            if customs.count > ref.numbered.count { customs = Array(customs.prefix(ref.numbered.count)) }
+        }
+        spellChecked = j["spellChecked"] as? String
         let imgs = j["images"] as? [String] ?? []
-        guard customRef != nil || (!imgs.isEmpty && imgs.count <= 4) else { return nil }
+        guard customRef != nil || marker != nil || (!imgs.isEmpty && imgs.count <= 4) else { return nil }
         if let i = j["id"] as? String, !i.isEmpty { id = i }
         images = imgs
         let l = (j["layout"] as? String).flatMap(IBLayout.init(rawValue:)) ?? IBLayout.defaultFor(count: imgs.count)
@@ -286,6 +317,7 @@ enum IBList { case main, outs }
 enum IBPayload: Equatable {
     case pages([String])                 // page ids, in order
     case image(page: String, index: Int) // one picture of a multi-picture page
+    case fresh(String)                   // alpha.117: a new placeholder from the sidebar (its path)
 }
 
 /// The pages and Outs of a binder: every change to them, as plain operations (self-tested).
@@ -294,6 +326,22 @@ struct IBState: Equatable {
     var outs: [IBPage] = []
     /// Quarter turns clockwise by picture (the crop tool's Rotate), kept wherever the picture goes.
     var turns: [String: Int] = [:]
+    /// alpha.117: highlighted pictures, kept wherever the picture goes.
+    var highlights: [String: IBHighlight] = [:]
+    /// alpha.117: the global caption as the spelling checker last passed it.
+    var globalSpellChecked: String?
+
+    /// A page's number in the exported binder (markers are not counted; 0 for a marker or a page in Outs).
+    func pageNumber(_ id: String) -> Int {
+        var n = 0
+        for p in pages where !p.isMarker {
+            n += 1
+            if p.id == id { return n }
+        }
+        return 0
+    }
+
+    var pageCount: Int { return pages.filter { !$0.isMarker }.count }
 
     func turn(_ path: String) -> Int { return ((turns[path] ?? 0) % 4 + 4) % 4 }
 
@@ -320,7 +368,8 @@ struct IBState: Equatable {
     }
 
     /// Every picture in the binder (pages and Outs).
-    var allImages: Set<String> { return Set(pages.flatMap { $0.images } + outs.flatMap { $0.images }) }
+    /// (Placeholders are not files: not among them.)
+    var allImages: Set<String> { return Set((pages.flatMap { $0.images } + outs.flatMap { $0.images }).filter { !IBPlaceholder.isPlaceholder($0) }) }
 
     /// New pages (one picture each) inserted at `index` of `l`.
     mutating func insert(_ new: [IBPage], into l: IBList, at index: Int) {
@@ -413,14 +462,19 @@ struct IBState: Equatable {
         var t: [String: Int] = [:]
         for (k, v) in turns { t[map[k] ?? k] = v }
         turns = t
+        var h: [String: IBHighlight] = [:]
+        for (k, v) in highlights { h[map[k] ?? k] = v }
+        highlights = h
     }
 
     /// Can `payload` be dropped on a zone of page `target`? (One picture: a one-picture page, or a picture
     /// of a multi-picture page; never onto itself.)
     func canDropOnPage(_ payload: IBPayload, target: String) -> Bool {
-        guard let t = page(target) else { return false }
+        guard let t = page(target), !t.isMarker else { return false }
         if !t.isCustom && !(t.images.count >= 1 && t.images.count <= 4) { return false }
         switch payload {
+        case .fresh:
+            return true
         case .pages(let ids):
             guard ids.count == 1, ids[0] != target, let p = page(ids[0]) else { return false }
             return p.images.count == 1
@@ -448,10 +502,24 @@ struct IBState: Equatable {
             guard let p = page(pid), idx >= 0, idx < p.images.count else { return nil }
             incoming = p.images[idx]
             removeImage(page: pid, index: idx)
+        case .fresh(let path):
+            incoming = path
         }
         guard let w = find(target) else { return nil }
         var a = list(w.list)
         var t = a[w.index]
+        if case .replace(let k) = zone, k >= 0, k < t.images.count {
+            // alpha.117: a placeholder or a highlighted picture replaced in its place; a replaced real picture goes to
+            // Outs (nothing lost), a placeholder just goes; the highlight goes with the picture it was on
+            let old = t.images[k]
+            if t.isCustom, let sl = t.slot(of: old) { t.cslots[sl] = incoming; t.syncImages() } else { t.images[k] = incoming }
+            t.crops.removeValue(forKey: old)
+            highlights.removeValue(forKey: old)
+            a[w.index] = t
+            set(w.list, a)
+            if !IBPlaceholder.isPlaceholder(old) { outs.append(IBPage(image: old)) }
+            return t.images.firstIndex(of: incoming)
+        }
         if t.isCustom {
             // a custom layout's slot: the picture goes in (filling it); a picture that was there gets its own page
             guard case .slot(let k) = zone, k >= 0, k < t.cslots.count else { return nil }
@@ -496,7 +564,8 @@ struct IBBinderFile {
         for (k, v) in aspects { asp[k] = Double(v) }
         let j: [String: Any] = ["instabinder": IBBinderFile.format, "name": name, "settings": settings.json,
                                 "pages": state.pages.map { $0.json }, "outs": state.outs.map { $0.json }, "aspects": asp,
-                                "exportName": exportName, "exportFolder": exportFolder, "turns": state.turns]
+                                "exportName": exportName, "exportFolder": exportFolder, "turns": state.turns,
+                                "highlights": state.highlights.mapValues { $0.json }, "globalSpellChecked": state.globalSpellChecked.map { $0 as Any } ?? NSNull()]
         return try? JSONSerialization.data(withJSONObject: j, options: [.prettyPrinted, .sortedKeys])
     }
 
@@ -511,6 +580,8 @@ struct IBBinderFile {
         f.state.outs = (j["outs"] as? [[String: Any]] ?? []).compactMap { IBPage(json: $0) }
         for (k, v) in j["aspects"] as? [String: Any] ?? [:] { if let n = ibNumber(v), n > 0 { f.aspects[k] = n } }
         for (k, v) in j["turns"] as? [String: Any] ?? [:] { if let n = (v as? NSNumber)?.intValue, n % 4 != 0 { f.state.turns[k] = ((n % 4) + 4) % 4 } }
+        for (k, v) in j["highlights"] as? [String: Any] ?? [:] { if let h = IBHighlight(json: v as? [String: Any]) { f.state.highlights[k] = h } }
+        f.state.globalSpellChecked = j["globalSpellChecked"] as? String
         f.exportName = j["exportName"] as? String ?? ""
         f.exportFolder = j["exportFolder"] as? String ?? ""
         return f
@@ -525,7 +596,7 @@ enum IBCaptions {
     /// Everything else ({headline}, {datesort}...) is left for PhotoLab (host.template.render).
     static func own(_ template: String, page: IBPage, number: Int, total: Int) -> String {
         if !template.contains("{") { return template }
-        let names = page.images.map { IBNames.base($0) }
+        let names = page.images.map { IBPlaceholder.displayName($0) }     // a placeholder: its text
         let multi = names.count > 1
         let common = multi ? IBNames.commonName(names) : ""
         let first = names.first ?? ""
@@ -556,8 +627,9 @@ enum IBSearch {
     /// A page matches when any of its pictures' names or its own caption text holds `query` (any capitals).
     static func matches(_ page: IBPage, _ query: String) -> Bool {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        if q.isEmpty { return false }
-        for img in page.images where IBNames.base(img).range(of: q, options: [.caseInsensitive, .diacriticInsensitive]) != nil { return true }
+        if q.isEmpty || page.isMarker { return false }        // markers are not pages of the binder (user, alpha.117)
+        for t in page.customs.map({ $0.text }) where t.range(of: q, options: [.caseInsensitive, .diacriticInsensitive]) != nil { return true }
+        for img in page.images where IBPlaceholder.displayName(img).range(of: q, options: [.caseInsensitive, .diacriticInsensitive]) != nil { return true }
         for t in [page.overrideGlobal ? page.global : "", page.custom] where t.range(of: q, options: [.caseInsensitive, .diacriticInsensitive]) != nil { return true }
         return false
     }

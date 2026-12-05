@@ -8,11 +8,16 @@
 import AppKit
 
 struct IBSpellField {
-    enum Kind { case global, override, custom }
+    enum Kind { case global, override, custom, numbered }
     let page: String?
     let kind: Kind
     var text: String
     let place: String
+    var index = 0                  // .numbered: which custom caption (0 = custom caption 1)
+
+    init(page: String?, kind: Kind, text: String, place: String, index: Int = 0) {
+        self.page = page; self.kind = kind; self.text = text; self.place = place; self.index = index
+    }
 }
 
 final class IBSpellWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, NSTableViewDelegate {
@@ -27,9 +32,29 @@ final class IBSpellWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
     private var tag = 0
     private var sessionIgnored = Set<String>()
     private let checker = NSSpellChecker.shared
-    private var lang: String? {
-        let a = checker.availableLanguages
+    private var lang: String? { return IBSpellWindow.language }
+
+    static var language: String? {
+        let a = NSSpellChecker.shared.availableLanguages
         return a.contains("en_US") ? "en_US" : (a.contains("en") ? "en" : nil)
+    }
+
+    /// alpha.117 (preflight): the misspelled words of `text` (variables skipped; learned words are not misspelled).
+    static func misspelled(_ text: String) -> [String] {
+        let ch = NSSpellChecker.shared
+        let tag = NSSpellChecker.uniqueSpellDocumentTag()
+        defer { ch.closeSpellDocument(withTag: tag) }
+        ch.setIgnoredWords(IBStore.shared.learnedWords, inSpellDocumentWithTag: tag)
+        let masked = IBSpellText.masked(text) as NSString
+        var out: [String] = []
+        var at = 0
+        while at < masked.length {
+            let r = ch.checkSpelling(of: masked as String, startingAt: at, language: language, wrap: false, inSpellDocumentWithTag: tag, wordCount: nil)
+            if r.location == NSNotFound || r.length == 0 || r.location < at { break }
+            out.append(masked.substring(with: r))
+            at = r.location + r.length
+        }
+        return out
     }
 
     private let place = NSTextField(labelWithString: "")
@@ -142,7 +167,8 @@ final class IBSpellWindow: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
         refreshFields()
         let startField = fromStart ? 0 : fi
         let startOffset = fromStart ? 0 : (offset ?? (range.location == NSNotFound ? 0 : range.location + range.length))
-        if let (i, r) = find(field: startField, offset: startOffset) { show(i, r); return }
+        if let (i, r) = find(field: startField, offset: startOffset) { host?.spellPassed(fields, upTo: i); show(i, r); return }
+        host?.spellPassed(fields, upTo: fields.count)        // every caption checked: the pages are clean (alpha.117)
         if fromStart || find(field: 0, offset: 0) == nil { allClear(); return }
         let a = PluginAlert()
         a.messageText = "All words were checked. Starting from the beginning."
