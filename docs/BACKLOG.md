@@ -109,3 +109,14 @@ early even if its feature comes late, so nothing has to be rebuilt.
   line "GLOBAL drag ... began in N ms" says where it is.
 - Big drags (200+ files) carry one pasteboard item with the file-names list (alpha.103): the user confirmed
   PhotoLab-to-PhotoLab; confirm Finder takes all files too.
+
+## BinderDrop (user, 2026-12-04)
+
+- Editing tab: the thumbnails area should grow with the window (no maximum size) and use all the room
+  of an enlarged window.
+- Live Binder layout:
+  - Merge the Pages and Editing tabs into one view.
+  - Settings is no longer a tab: it becomes its own button at the top right, between Start/Pause and Quit.
+  - The drop zone becomes a smaller rectangular box above the binder (builds) dropdown.
+  - Next to the drop zone: a simple, compact log of the pages dropped, so the activity can be seen while it
+    is processing, with running entries for pages still in progress.
