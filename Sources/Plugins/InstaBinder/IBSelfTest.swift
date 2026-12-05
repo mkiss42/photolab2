@@ -210,33 +210,33 @@ enum IBSelfTest {
         func near4(_ a: CGRect, _ b: CGRect) -> Bool { return near(a, b) }
         var cp = IBPage(image: "/x/h.jpg")
         cp.crops["/x/h.jpg"] = .single(box: CGRect(x: 0.25, y: 0.25, width: 0.5, height: 0.5), scale: 1)
-        let c1 = IBGeometry.page(cp, settings: sset, aspect: { _ in 1.5 }, turns: { _ in 0 })
+        let cg1 = IBGeometry.page(cp, settings: sset, aspect: { _ in 1.5 }, turns: { _ in 0 })
         cp.crops["/x/h.jpg"] = .single(box: CGRect(x: 0, y: 0, width: 1, height: 1), scale: 2)
-        let c2 = IBGeometry.page(cp, settings: sset, aspect: { _ in 1.5 }, turns: { _ in 0 })
+        let cg2 = IBGeometry.page(cp, settings: sset, aspect: { _ in 1.5 }, turns: { _ in 0 })
         cp.crops = [:]
-        let c3 = IBGeometry.page(cp, settings: sset, aspect: { _ in 1.5 }, turns: { _ in 1 })
+        let cg3 = IBGeometry.page(cp, settings: sset, aspect: { _ in 1.5 }, turns: { _ in 1 })
         var vp = IBPage(image: "/x/v.jpg")
         vp.crops["/x/v.jpg"] = .single(box: CGRect(x: 0, y: 0, width: 1, height: 0.5), scale: 1)
-        let c4 = IBGeometry.page(vp, settings: sset, aspect: { _ in 2.0 / 3.0 }, turns: { _ in 0 })
+        let cg4 = IBGeometry.page(vp, settings: sset, aspect: { _ in 2.0 / 3.0 }, turns: { _ in 0 })
         var mp = IBPage()
         mp.layout = .q4
         mp.images = ["/x/1.jpg", "/x/2.jpg", "/x/3.jpg", "/x/4.jpg"]
         mp.crops["/x/1.jpg"] = .multi(frame: CGRect(x: 9, y: 48, width: 300, height: 253.5), image: CGRect(x: 0, y: 40, width: 400, height: 266))
-        let c5 = IBGeometry.page(mp, settings: sset, aspect: { _ in 1.5 }, turns: { _ in 0 })
+        let cg5 = IBGeometry.page(mp, settings: sset, aspect: { _ in 1.5 }, turns: { _ in 0 })
         var cs = IBState()
         cs.insert([mp, pg("z")], into: .main, at: 0)
         cs.move([mp.id], to: .main, at: 2)
         let kept = cs.page(mp.id)?.crops.count == 1
         _ = cs.takeOut(page: mp.id, index: 3)
         let dropped = cs.page(mp.id)?.crops.isEmpty == true
-        let cropOK = near4(c1.slots[0].frame, CGRect(x: 9, y: 48, width: 774, height: 516)) && near4(c1.slots[0].image, CGRect(x: -378, y: -210, width: 1548, height: 1032))
-            && near4(c2.slots[0].image, c1.slots[0].image) && c1.slots[0].quarters == 0
-            && c3.slots[0].quarters == 2 && near4(c3.slots[0].frame, CGRect(x: 36, y: 70.5, width: 747, height: 498))
-            && !c4.slots[0].rotated && near4(c4.slots[0].frame, CGRect(x: 48, y: 45, width: 696, height: 522)) && near4(c4.slots[0].image, CGRect(x: 48, y: 45, width: 696, height: 1044))
-            && near4(c5.slots[0].frame, CGRect(x: 9, y: 48, width: 300, height: 253.5)) && near4(c5.slots[0].image, CGRect(x: 0, y: 40, width: 400, height: 266))
-            && near4(c5.slots[1].frame, g4.slots[1].frame) && kept && dropped
+        let cropOK = near4(cg1.slots[0].frame, CGRect(x: 9, y: 48, width: 774, height: 516)) && near4(cg1.slots[0].image, CGRect(x: -378, y: -210, width: 1548, height: 1032))
+            && near4(cg2.slots[0].image, cg1.slots[0].image) && cg1.slots[0].quarters == 0
+            && cg3.slots[0].quarters == 2 && near4(cg3.slots[0].frame, CGRect(x: 36, y: 70.5, width: 747, height: 498))
+            && !cg4.slots[0].rotated && near4(cg4.slots[0].frame, CGRect(x: 48, y: 45, width: 696, height: 522)) && near4(cg4.slots[0].image, CGRect(x: 48, y: 45, width: 696, height: 1044))
+            && near4(cg5.slots[0].frame, CGRect(x: 9, y: 48, width: 300, height: 253.5)) && near4(cg5.slots[0].image, CGRect(x: 0, y: 40, width: 400, height: 266))
+            && near4(cg5.slots[1].frame, g4.slots[1].frame) && kept && dropped
         check("T-IB-15", "crops: the box shows its part of the picture, picture size crops in to the centre, a turned picture turns the page, multi-picture frames kept; moving keeps crops, a new layout drops them",
-              cropOK, "\(c1.slots[0].image) \(c3.slots[0].frame) q\(c3.slots[0].quarters) \(c4.slots[0].frame) \(c4.slots[0].image) kept \(kept) dropped \(dropped)")
+              cropOK, "\(cg1.slots[0].image) \(cg3.slots[0].frame) q\(cg3.slots[0].quarters) \(cg4.slots[0].frame) \(cg4.slots[0].image) kept \(kept) dropped \(dropped)")
 
         print("PASSED \(passed) FAILED \(failed)")
         return failed == 0 ? 0 : 1
