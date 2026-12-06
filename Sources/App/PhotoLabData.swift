@@ -24,11 +24,28 @@ final class PhotoLabData: NSObject {
         return out
     }
 
-    private func size(_ p: String) -> Int64 {
-        var isDir: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: p, isDirectory: &isDir) else { return 0 }
-        if !isDir.boolValue { return ((try? FileManager.default.attributesOfItem(atPath: p))?[.size] as? NSNumber)?.int64Value ?? 0 }
-        return ((try? FileManager.default.subpathsOfDirectory(atPath: p)) ?? []).reduce(0) { $0 + size(Paths.join(p, $1)) }
+    private func size(_ p: String, top: Bool = true) -> Int64 {
+        // Review #24 (alpha.125): links inside are not followed (a link counts as nothing), so a link loop
+        // can't stall it; the place named itself may be a link.
+        var e: Int32 = 0
+        guard let st = top ? Sys.statInfo(p, &e) : Sys.lstatInfo(p, &e), !st.isSymlink else { return 0 }
+        if !st.isDirectory { return st.size }
+        return ((try? FileManager.default.contentsOfDirectory(atPath: p)) ?? []).reduce(0) { $0 + size(Paths.join(p, $1), top: false) }
+    }
+
+    /// Review #24: true if anything inside `folder` is a symbolic link (links are never descended into).
+    static func holdsLink(_ folder: String) -> Bool {
+        var stack = [folder]
+        while let d = stack.popLast() {
+            for n in (try? FileManager.default.contentsOfDirectory(atPath: d)) ?? [] {
+                let p = Paths.join(d, n)
+                var e: Int32 = 0
+                guard let st = Sys.lstatInfo(p, &e) else { continue }
+                if st.isSymlink { return true }
+                if st.isDirectory { stack.append(p) }
+            }
+        }
+        return false
     }
 
     private func mb(_ b: Int64) -> String {
@@ -196,6 +213,13 @@ final class PhotoLabData: NSObject {
             guard App.files.unzipToOwned(path, into: work) else {
                 App.files.removeOwned(work)
                 DispatchQueue.main.async { Progress.hide(); FaceWindow.alert("That file could not be opened", "Nothing was changed.") }
+                return
+            }
+            // Review #24 (alpha.125): PhotoLab never makes links in these files; one that has any is refused
+            // (a link could lead outside what was unpacked).
+            if PhotoLabData.holdsLink(work) {
+                App.files.removeOwned(work)
+                DispatchQueue.main.async { Progress.hide(); FaceWindow.alert("That PhotoLab data file can\u{2019}t be used", "It holds links to other places, which PhotoLab data files never do. Nothing was changed.") }
                 return
             }
             let root = Sys.exists(Paths.join(work, "PhotoLab Data/manifest.json")) ? Paths.join(work, "PhotoLab Data") : work

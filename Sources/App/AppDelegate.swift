@@ -301,6 +301,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             BackgroundMetaWriter.shared.onIdle.append { NSApp.reply(toApplicationShouldTerminate: true) }
             return .terminateLater
         }
+        // Review #12 (alpha.124): an ingest that is copying (or erasing a card): ask first.
+        if IngestManager.shared.jobs.contains(where: { $0.active }) {
+            let a = ThemedAlert()
+            a.messageText = "An ingest is running"
+            a.informativeText = "Quit anyway? The ingest stops where it is (a half-copied file never takes a picture\u{2019}s name), and nothing is erased from the card that was not already copied and checked. Run it again to copy the rest."
+            a.addButton(withTitle: "Keep Running")
+            a.addButton(withTitle: "Quit")
+            if a.runModal() != .alertSecondButtonReturn { return .terminateCancel }
+        }
         // A queued copy that is running: ask; if quitting, it is stopped safely and starts again next time.
         if CopyQueueManager.shared.isRunning {
             let a = ThemedAlert()

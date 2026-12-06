@@ -857,6 +857,19 @@ final class SafetySelfCheck {
             check("T-SAFE-109", "the ingested-before list keeps the newest shots when it is full (the oldest are dropped)", ok)
         }
 
+        // 111 Review #22 (alpha.125): XMP padding goes inside the packet, before <?xpacket end?>, also when the
+        // packet is followed by a line break and NULs.
+        do {
+            let pk = "<?xpacket begin='\u{FEFF}' id='W5M0MpCehiHzreSzNTczkc9d'?>\n<x:xmpmeta xmlns:x='adobe:ns:meta/'>"
+                + "<rdf:RDF xmlns:rdf='http://www.w3.org/1999/02/22-rdf-syntax-ns#'><rdf:Description rdf:about=''"
+                + " xmlns:xmp='http://ns.adobe.com/xap/1.0/' xmp:Rating='1'/></rdf:RDF></x:xmpmeta>\n<?xpacket end='w'?>\n\0\0"
+            let out = XMPEditor.edit(pk, [(XMPEditor.colorClass, ["3"])]).flatMap { String(data: $0, encoding: .utf8) } ?? ""
+            let sized = XMPEditor.edit(pk, [(XMPEditor.colorClass, ["3"])], sizeTo: 4096).flatMap { String(data: $0, encoding: .utf8) } ?? ""
+            check("T-SAFE-111", "XMP: the padding stays inside the packet (it ends with <?xpacket end?>), also after trailing line breaks and NULs",
+                  out.hasSuffix("<?xpacket end='w'?>") && sized.hasSuffix("<?xpacket end='w'?>") && sized.utf8.count == 4096,
+                  "\(out.suffix(30).debugDescription) / \(sized.utf8.count)")
+        }
+
         // 57-58 alpha.55: a plugin's shared settings (File Router) - only the named files in their folder,
         // replaced whole (temporary name, read back, then renamed), nothing else written.
         do {
@@ -886,6 +899,15 @@ final class SafetySelfCheck {
             let broken = PSDImageCheck.samePicture(a, cut)
             var psb = a; psb[5] = 2
             let why = PSDImageCheck.difference(a, PSDImageCheck.sample(xmp: "<x>one</x>", pixel: 0x40, icc: 0x02)) ?? "?"
+            // Review #9 (alpha.124): the same answers when the files are read in pieces (as on a share).
+            func f(_ name: String, _ d: Data) -> String { files.writeData(d, to: p(name)); return p(name) }
+            let fa = f("psd-a.psd", a)
+            let piecesOK = PSDImageCheck.differenceInPieces(fa, f("psd-meta.psd", PSDImageCheck.sample(xmp: "<x>two, longer now</x>", iptc: true, pixel: 0x40,
+                                                                                                    exif: [0x4d, 0x4d, 0, 0x2a, 0, 0, 0, 8, 0, 0]))) == ""
+                && PSDImageCheck.differenceInPieces(fa, f("psd-pixel.psd", PSDImageCheck.sample(xmp: "<x>one</x>", pixel: 0x41))) == "the layers and picture data"
+                && PSDImageCheck.differenceInPieces(fa, f("psd-icc.psd", PSDImageCheck.sample(xmp: "<x>one</x>", pixel: 0x40, icc: 0x02))) == "image resource 1039 (colour profile)"
+                && PSDImageCheck.differenceInPieces(fa, f("psd-cut.psd", cut)) != ""
+            check("T-SAFE-110", "PSD check read in pieces (shares): the same answers as the mapped check", piecesOK)
             check("T-SAFE-59", "PSD: a metadata-only change passes (XMP, IPTC, EXIF re-laid out); a changed pixel, a changed colour profile or a cut file fails; a PSB is not read",
                   sameMeta == true && pixel == false && icc == false && broken != true && PSDImageCheck.layout(psb) == nil
                     && !NativePictureCheck.handles("/Volumes/Share/Job/a.psb") && NativePictureCheck.handles("/Volumes/Share/Job/a.PSD")

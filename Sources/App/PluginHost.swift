@@ -413,7 +413,19 @@ final class PluginProcess {
         guard let d = PluginProtocol.encode(obj), let h = input else { return }
         writeLock.lock()
         defer { writeLock.unlock() }
-        if isRunning { h.write(d) }
+        guard isRunning else { return }
+        // Review #17 (alpha.124): a plain write() loop - FileHandle.write raises an exception Swift can't catch
+        // when the plugin has just ended (SIGPIPE is ignored app-wide; the write then simply fails).
+        let fd = h.fileDescriptor
+        d.withUnsafeBytes { (p: UnsafePointer<UInt8>) -> Void in
+            var off = 0
+            while off < d.count {
+                let n = write(fd, p + off, d.count - off)
+                if n < 0 && errno == EINTR { continue }
+                if n <= 0 { return }
+                off += n
+            }
+        }
     }
 
     private func request(_ method: String, _ params: [String: Any], timeout: Double, _ done: @escaping ([String: Any]?, String?) -> Void) {

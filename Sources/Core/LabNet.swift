@@ -143,13 +143,20 @@ enum LabWire {
         return true
     }
 
-    private static func recvAll(_ s: Int32, _ count: Int) -> [UInt8]? {
-        var b = [UInt8](repeating: 0, count: count)
-        var have = 0
-        while have < count {
-            let n = b.withUnsafeMutableBytes { recv(s, $0.baseAddress! + have, count - have, 0) }
+    /// Review #14 (alpha.125): a whole frame must arrive within this time (each read already has its own
+    /// time limit, but a sender trickling a byte at a time could otherwise hold a request slot for ever).
+    static var frameDeadline: TimeInterval = 60
+
+    private static func recvAll(_ s: Int32, _ count: Int, until deadline: Date) -> [UInt8]? {
+        // Review #14: the buffer grows as bytes arrive (a stated size is not trusted before they come).
+        var b: [UInt8] = []
+        var chunk = [UInt8](repeating: 0, count: max(1, min(count, 65536)))
+        while b.count < count {
+            let want = min(chunk.count, count - b.count)
+            let n = chunk.withUnsafeMutableBytes { recv(s, $0.baseAddress!, want, 0) }
             if n <= 0 { return nil }
-            have += n
+            b.append(contentsOf: chunk[0..<n])
+            if b.count < count && Date() > deadline { return nil }
         }
         return b
     }
@@ -161,9 +168,10 @@ enum LabWire {
     }
 
     static func read(_ s: Int32) -> [String: Any]? {
-        guard let head = recvAll(s, 4) else { return nil }
+        let deadline = Date().addingTimeInterval(frameDeadline)
+        guard let head = recvAll(s, 4, until: deadline) else { return nil }
         let n = Int(head[0]) << 24 | Int(head[1]) << 16 | Int(head[2]) << 8 | Int(head[3])
-        guard n > 0, n <= maxFrame, let body = recvAll(s, n) else { return nil }
+        guard n > 0, n <= maxFrame, let body = recvAll(s, n, until: deadline) else { return nil }
         return (try? JSONSerialization.jsonObject(with: Data(body))) as? [String: Any]
     }
 
@@ -452,8 +460,16 @@ struct LabSharePath: Equatable {
 
     init?(_ d: [String: Any]) {
         guard let h = d["host"] as? String, let s = d["share"] as? String, let r = d["rel"] as? String,
-            !s.isEmpty, !r.hasPrefix("/"), !r.split(separator: "/").contains("..") else { return nil }
+            !s.isEmpty, LabSharePath.plain(s), LabSharePath.plain(r) else { return nil }
         self.init(host: h, share: s, rel: r)
+    }
+
+    /// Review #13 (alpha.125): a share or a path below it from another Mac: relative, no "." or ".." parts,
+    /// no empty parts - so it can never lead outside the share it names.
+    static func plain(_ s: String) -> Bool {
+        if s.isEmpty { return true }
+        if s.hasPrefix("/") { return false }
+        return !s.components(separatedBy: "/").contains { $0.isEmpty || $0 == "." || $0 == ".." }
     }
 
     /// The server and share path a mounted volume came from (its mount-table source first, then its

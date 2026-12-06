@@ -54,10 +54,21 @@ enum ServedShares {
     static func local(_ sp: LabSharePath, in shares: [ServedShare]) -> String? {
         let full = sp.rel.isEmpty ? sp.share : sp.share + "/" + sp.rel
         let parts = full.split(separator: "/").map(String.init)
-        guard let first = parts.first, !parts.contains("..") else { return nil }
+        guard let first = parts.first, !parts.contains("..") && !parts.contains(".") else { return nil }
         guard let s = shares.first(where: { $0.name.lowercased() == first.lowercased() }) else { return nil }
         let rest = parts.dropFirst().joined(separator: "/")
-        return rest.isEmpty ? s.path : s.path + "/" + rest
+        let path = rest.isEmpty ? s.path : s.path + "/" + rest
+        // Review #15 (alpha.125): a link inside the shared folder must not lead out of it (what exists of the
+        // path, links resolved, stays inside the shared folder's own real place).
+        guard let root = Sys.realPath(s.path) else { return nil }
+        var head = path, tail: [String] = []
+        while Sys.realPath(head) == nil && head.count > s.path.count {
+            tail.insert(Paths.lastComponent(head), at: 0)
+            head = Paths.parent(head)
+        }
+        guard var real = Sys.realPath(head) else { return nil }
+        for t in tail { real = Paths.join(real, t) }
+        return Paths.isInside(real, root: root) ? path : nil
     }
 
     /// The same file? The other Mac sees it over SMB, whose dates may be rounded (100 ns or coarser).

@@ -176,19 +176,16 @@ final class Updater: NSObject {
     /// From the toast, the badge or Settings.
     func updateNow() {
         UpdateToast.shared.hide()
-        if case .ready = state { quitForUpdate(); return }
+        if case .ready = state {
+            if let busy = busyReason() { tellBusy(busy, ready: true); return }      // Review #12 (alpha.124)
+            quitForUpdate()
+            return
+        }
         guard case .available(let name, let version) = state else {
             if case .failed(let v, _) = state, let n = seen?.name { state = .available(name: n, version: v); updateNow() }
             return
         }
-        if let busy = busyReason() {
-            let a = ThemedAlert()
-            a.messageText = "PhotoLab can't update right now"
-            a.informativeText = "\(busy) Update again when it has finished. Nothing was changed."
-            a.addButton(withTitle: "OK")
-            _ = a.runModal()
-            return
-        }
+        if let busy = busyReason() { tellBusy(busy, ready: false); return }
         if bundle.contains("/AppTranslocation/") {
             fail(version, "PhotoLab runs from a read-only copy. Move PhotoLab to the Applications folder (Finder), open it from there, then update.")
             return
@@ -204,10 +201,26 @@ final class Updater: NSObject {
                 if let w = why { s.fail(version, w); return }
                 s.state = .ready(version: version)
                 s.changed()
+                // Review #12 (alpha.124): an ingest or a queued copy may have started while it was made ready.
+                if let busy = s.busyReason() {
+                    App.log.info("UPDATE \(version.text) is ready; not quitting now (busy)")
+                    s.tellBusy(busy, ready: true)
+                    return
+                }
                 App.log.info("UPDATE \(version.text) is ready; quitting to install it")
                 s.quitForUpdate()
             }
         }
+    }
+
+    /// Something is running that a quit would stop (an ingest, a queued copy).
+    private func tellBusy(_ busy: String, ready: Bool) {
+        let a = ThemedAlert()
+        a.messageText = "PhotoLab can't update right now"
+        a.informativeText = ready ? "\(busy) The update is ready: it is installed when PhotoLab quits, or click Update Now again when that has finished."
+                                  : "\(busy) Update again when it has finished. Nothing was changed."
+        a.addButton(withTitle: "OK")
+        _ = a.runModal()
     }
 
     private func busyReason() -> String? {
@@ -340,8 +353,16 @@ final class Updater: NSObject {
         let r = App.files.swapAppUpdate(bundle: bundle)
         if let why = r.error {
             App.log.error("E-UPDATE-2 \(version.text) not installed at quit: \(why)")
-            _ = App.files.discardAppUpdate(bundle: bundle)
-            App.files.removeOwned(journalPath)
+            var e: Int32 = 0
+            if Sys.lstatInfo(bundle, &e) != nil {
+                // The old PhotoLab is in its place: the staged copy is not needed.
+                _ = App.files.discardAppUpdate(bundle: bundle)
+                App.files.removeOwned(journalPath)
+            } else {
+                // Review #11 (alpha.124): no PhotoLab in its place - nothing more is removed: the new copy stays
+                // beside it and the old one in the Trash (Put Back), and the note stays.
+                App.log.error("E-UPDATE-3 no PhotoLab in its place after the failed swap; the new copy (\(AppFiles.updateSiblingName)) and the old one (in the Trash) are both kept")
+            }
             return
         }
         App.files.removeOwned(journalPath)

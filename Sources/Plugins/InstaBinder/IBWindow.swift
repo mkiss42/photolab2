@@ -2972,7 +2972,10 @@ extension IBWindowController {
             d.dirty = true
             scheduleSave(d)
         } else if !sh.isWriter, let w = sh.writer, w.id != oldWriter {
-            if d.readOnly == nil || sh.waitingForWriter { beginJoining(d) }
+            // Review #27 (alpha.125): the new writer counts its versions from where IT was, which may be
+            // behind this Mac: its next version is taken whatever its number, and it is asked for one now.
+            sh.rev = 0
+            if d.readOnly == nil || sh.waitingForWriter { beginJoining(d) } else { sendShare(d, to: w.id, ["t": "hello"]) }
         }
         sendPresence(d)
         refreshStatus()

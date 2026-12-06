@@ -75,8 +75,11 @@ enum JPEGImageCheck {
 
     /// true = both files hold byte-for-byte the same picture data; false = they differ; nil = can't tell.
     static func samePicture(_ a: String, _ b: String) -> Bool? {
-        guard let da = try? Data(contentsOf: URL(fileURLWithPath: a), options: .alwaysMapped),
-            let db = try? Data(contentsOf: URL(fileURLWithPath: b), options: .alwaysMapped),
+        // Review #9 (alpha.124): not mapped on a share or removable disk (a mapped file there crashes PhotoLab
+        // if the share drops out or the file is cut short meanwhile); read whole instead.
+        let opts: Data.ReadingOptions = IOLog.isNetworkPath(a) || IOLog.isNetworkPath(b) ? [] : .alwaysMapped
+        guard let da = try? Data(contentsOf: URL(fileURLWithPath: a), options: opts),
+            let db = try? Data(contentsOf: URL(fileURLWithPath: b), options: opts),
             let ra = pictureRange(da), let rb = pictureRange(db) else { return nil }
         IOLog.smallRead(a, bytes: Int64(ra.count))
         IOLog.smallRead(b, bytes: Int64(rb.count))

@@ -567,16 +567,23 @@ extension BrowserPane {
             showMessage("Items are in different folders", "New Folder with Selection needs items from one folder.")
             return
         }
-        do {
-            let (p, rec) = try App.ops.createFolder(in: dir, name: "New Folder With Items")
-            registerUndo(rec)
-            let r = App.ops.move(sel.map { $0.path }, into: p, choose: { _ in .skip })
-            if let u = r.undo { registerUndo(u) }
-            pendingInlineRename = p
-            refreshList(select: [p])
-            showReport("New Folder with Selection", r)
-        } catch {
-            showFailure("New folder failed", error)
+        // Review #18 (alpha.124): the folder is made and the items moved off the main thread (a share).
+        let paths = sel.map { $0.path }
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            do {
+                let (p, rec) = try App.ops.createFolder(in: dir, name: "New Folder With Items")
+                let r = App.ops.move(paths, into: p, choose: { _ in .skip })
+                DispatchQueue.main.async {
+                    guard let s = self else { return }
+                    s.registerUndo(rec)
+                    if let u = r.undo { s.registerUndo(u) }
+                    s.pendingInlineRename = p
+                    s.refreshList(select: [p])
+                    s.showReport("New Folder with Selection", r)
+                }
+            } catch {
+                DispatchQueue.main.async { self?.showFailure("New folder failed", error) }
+            }
         }
     }
 
@@ -592,35 +599,42 @@ extension BrowserPane {
         if let b = ftpBrowser { b.deleteSelected(nil); return }
         let sel = selection
         if sel.isEmpty { NSSound.beep(); return }
-        trashPaths(withHiddenTwins(sel.map { $0.path }), selected: sel.count)
+        trashPaths(sel.map { $0.path }, selected: sel.count, twins: twinsGoAlong)
     }
 
     /// alpha.90: files dragged from this pane onto the Dock's Trash. Hidden JPEG twins go along, as with
     /// Cmd-Backspace; the list is read again afterwards.
     func trashDragged(_ paths: [String]) {
         if isFTP || paths.contains(where: { ArchiveCatalog.isArchive($0) }) { return }
-        trashPaths(withHiddenTwins(paths), selected: paths.count)
+        trashPaths(paths, selected: paths.count, twins: twinsGoAlong)
     }
 
     /// Move to the Trash (the menu, Cmd-Backspace, a drag to the Dock's Trash). Items that can't go to the
-    /// Trash are offered Delete Immediately, as in Finder.
-    func trashPaths(_ paths: [String], selected: Int) {
+    /// Trash are offered Delete Immediately, as in Finder. Review #18 (alpha.124): the hidden twins are
+    /// found and the items moved off the main thread (one request per item on a share); then the list.
+    func trashPaths(_ paths: [String], selected: Int, twins: Bool = false) {
         if Lockdown.refuses(.delete) { return }
-        let r = App.ops.trash(paths)
-        if let u = r.undo { registerUndo(u) }
-        if list.resultsMode {
-            showNotice("Moved \(r.done.count) item\(r.done.count == 1 ? "" : "s") to the Trash", "Search results are not updated automatically; run the search again to refresh them.")
-        } else {
-            refreshList(select: [])
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let all = twins ? BrowserPane.addingTwins(paths) : paths
+            let r = App.ops.trash(all)
+            DispatchQueue.main.async {
+                guard let s = self else { return }
+                if let u = r.undo { s.registerUndo(u) }
+                if s.list.resultsMode {
+                    s.showNotice("Moved \(r.done.count) item\(r.done.count == 1 ? "" : "s") to the Trash", "Search results are not updated automatically; run the search again to refresh them.")
+                } else {
+                    s.refreshList(select: [])
+                }
+                App.log.info("Trashed \(r.done.count) of \(selected) selected")
+                // 0.18.4: like Finder - items that can't go to the Trash (a shared volume usually has none) can be
+                // deleted immediately, after you confirm.
+                let noTrash = r.failed.filter { if case .trashUnavailable = $0.error { return true }; return false }.map { $0.path }
+                var rest = r
+                rest.failed = r.failed.filter { f in !noTrash.contains(f.path) }
+                if !rest.failed.isEmpty || !rest.notes.isEmpty { s.showReport("Move to Trash", rest) }
+                if !noTrash.isEmpty { s.deleteImmediately(noTrash, becauseNoTrash: true) }
+            }
         }
-        App.log.info("Trashed \(r.done.count) of \(selected) selected")
-        // 0.18.4: like Finder - items that can't go to the Trash (a shared volume usually has none) can be
-        // deleted immediately, after you confirm.
-        let noTrash = r.failed.filter { if case .trashUnavailable = $0.error { return true }; return false }.map { $0.path }
-        var rest = r
-        rest.failed = r.failed.filter { f in !noTrash.contains(f.path) }
-        if !rest.failed.isEmpty || !rest.notes.isEmpty { showReport("Move to Trash", rest) }
-        if !noTrash.isEmpty { deleteImmediately(noTrash, becauseNoTrash: true) }
     }
 
     /// File > Delete Immediately... (Option-Cmd-Backspace), as in Finder.
@@ -629,21 +643,33 @@ extension BrowserPane {
         if let b = ftpBrowser { b.deleteSelected(nil); return }
         let sel = selection
         if sel.isEmpty { NSSound.beep(); return }
-        deleteImmediately(withHiddenTwins(sel.map { $0.path }), becauseNoTrash: false)
+        deleteImmediately(sel.map { $0.path }, becauseNoTrash: false, twins: twinsGoAlong)
     }
 
     /// 0.18.10: in Photography Mode with "Show RAW + JPEG pairs as one" on, the hidden JPEG twins of the
-    /// picked RAWs go along (trash, delete, copy, move, drag).
-    func withHiddenTwins(_ paths: [String]) -> [String] {
-        guard viewMode == "photo", Prefs.hideJPEGTwins else { return paths }
+    /// picked RAWs go along (trash, delete, copy, move, drag). Main thread (it asks the pane).
+    var twinsGoAlong: Bool { return viewMode == "photo" && Prefs.hideJPEGTwins }
+
+    /// The paths and their hidden JPEG twins. Reads their folders: off the main thread (review #18).
+    static func addingTwins(_ paths: [String]) -> [String] {
         let t = RawTwins.twins(of: paths) { d in ((try? FileManager.default.contentsOfDirectory(atPath: d)) ?? []) }
         for x in t { App.log.info("JPEG twin goes along: \(x)") }
         return paths + t
     }
 
-    /// Asks first (names the items), then deletes them permanently. No Undo.
-    func deleteImmediately(_ paths: [String], becauseNoTrash: Bool) {
+    /// Asks first (names the items), then deletes them permanently. No Undo. Review #18 (alpha.124): the
+    /// twins and which items are folders are found off the main thread, then the question is asked.
+    func deleteImmediately(_ paths: [String], becauseNoTrash: Bool, twins: Bool = false) {
         if Lockdown.refuses(.delete) { return }
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let all = twins ? BrowserPane.addingTwins(paths) : paths
+            let isFolder: [Bool] = all.map { p in var e: Int32 = 0; return Sys.lstatInfo(p, &e)?.isDirectory ?? false }
+            DispatchQueue.main.async { self?.confirmDeleteImmediately(all, isFolder: isFolder, becauseNoTrash: becauseNoTrash) }
+        }
+    }
+
+    private func confirmDeleteImmediately(_ paths: [String], isFolder: [Bool], becauseNoTrash: Bool) {
+        if paths.isEmpty { return }
         let refused = paths.compactMap { p in FileOperations.deleteRefusal(p).map { (p, $0) } }
         if !refused.isEmpty {
             showMessage("Not deleted", refused.prefix(6).map { "\u{2022} \(Paths.lastComponent($0.0)): it is \($0.1)" }.joined(separator: "\n")
@@ -651,8 +677,6 @@ extension BrowserPane {
             return
         }
         let names = paths.map { Paths.lastComponent($0) }
-        var isFolder: [Bool] = []
-        for p in paths { var e: Int32 = 0; isFolder.append(Sys.lstatInfo(p, &e)?.isDirectory ?? false) }
         let a = ThemedAlert()
         a.alertStyle = .critical
         let volume = Paths.lastComponent(VolumeRegistry.volumeRoot(paths[0]))

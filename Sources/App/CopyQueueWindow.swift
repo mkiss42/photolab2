@@ -142,12 +142,25 @@ final class CopyQueueManager {
         return ok
     }
 
-    /// Quitting: a running copy is stopped safely (its item starts again next time). Waits at most 15 s.
+    /// Quitting: a running copy is stopped safely (its item starts again next time). Waits 15 s; then
+    /// (review #25, alpha.124: a slow share) asks whether to wait longer or quit now.
     func stopForQuit() {
         guard runningID != nil else { return }
         pauseFlag.value = 1
-        let until = Date().addingTimeInterval(15)
-        while runningID != nil && Date() < until {
+        var until = Date().addingTimeInterval(15)
+        while runningID != nil {
+            if Date() >= until {
+                let a = ThemedAlert()
+                a.messageText = "The queued copy has not stopped yet"
+                a.informativeText = "The share is slow to answer. Wait for the item being copied to stop, or quit now: a half-copied file never takes the item\u{2019}s name, and the item is copied again the next time PhotoLab runs."
+                a.addButton(withTitle: "Wait")
+                a.addButton(withTitle: "Quit Now")
+                if a.runModal() == .alertSecondButtonReturn {
+                    App.log.info("Copy Queue: quit while an item was still being copied (the share did not answer)")
+                    break
+                }
+                until = Date().addingTimeInterval(15)
+            }
             #if swift(>=4.2)
             RunLoop.current.run(mode: RunLoop.Mode.default, before: Date().addingTimeInterval(0.1))
             #else

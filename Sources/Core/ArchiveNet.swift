@@ -164,7 +164,8 @@ final class ArchiveServer {
                 usleep(50_000)
                 continue
             }
-            slots.wait()
+            // Review #14 (alpha.125): never wait for ever for a free slot (slow or stuck clients).
+            if slots.wait(timeout: .now() + 5) == .timedOut { close(c); continue }
             workers.async { [weak self] in
                 defer { self?.slots.signal() }
                 self?.handle(c)
@@ -188,7 +189,8 @@ final class ArchiveServer {
         // Read the request head (at most 8 KB).
         var buf = [UInt8](repeating: 0, count: 8192)
         var have = 0
-        while have < buf.count {
+        let deadline = Date().addingTimeInterval(15)     // Review #14 (alpha.125): the whole head within 15 s
+        while have < buf.count && Date() < deadline {
             let room = buf.count - have
             let n = buf.withUnsafeMutableBytes { recv(c, $0.baseAddress! + have, room, 0) }
             if n <= 0 { break }

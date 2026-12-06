@@ -650,9 +650,13 @@ enum XMPEditor {
             }
         }
         // Padding: the whitespace just before the closing <?xpacket end=...?>.
+        // Review #22 (alpha.125): whitespace or NULs AFTER <?xpacket end?> go first, so the padding always
+        // lands before it (inside the packet), whatever followed the packet.
+        let blank = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "\0"))
+        while let last = nodes.last, case .text(let t) = last, t.trimmingCharacters(in: blank).isEmpty { nodes.removeLast() }
         var endPI: XNode? = nil
         if let last = nodes.last, case .other(let t) = last, t.hasPrefix("<?xpacket end") { endPI = last; nodes.removeLast() }
-        while let last = nodes.last, case .text(let t) = last, t.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { nodes.removeLast() }
+        while let last = nodes.last, case .text(let t) = last, t.trimmingCharacters(in: blank).isEmpty { nodes.removeLast() }
         let body = MiniXML.serialize(nodes)
         let tail = endPI.map { if case .other(let t) = $0 { return t }; return "" } ?? ""
         let bodyBytes = body.utf8.count + 1 + tail.utf8.count
@@ -1171,7 +1175,10 @@ enum InPlaceMeta {
             if let e = old, let bl = block(e), bl.size > 4 { data = XMPEditor.edit(packet, v.xmpChanges(), sizeTo: bl.size) }
             if data == nil { data = XMPEditor.edit(packet, v.xmpChanges()) }
             guard let x = data else { return nil }
-            jobs.append((700, old?.type ?? 1, x))
+            // Review #22 (alpha.125): XMP is bytes (BYTE or UNDEFINED); any other type: the normal way.
+            let t700 = old?.type ?? 1
+            guard typeSize(t700) == 1 else { return nil }
+            jobs.append((700, t700, x))
         }
         if wantIPTC {
             let old = entries.first { $0.tag == 33723 }

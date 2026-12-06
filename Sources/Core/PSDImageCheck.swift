@@ -71,9 +71,8 @@ enum PSDImageCheck {
     /// true = both files hold byte-for-byte the same picture (and every non-metadata resource);
     /// false = something besides the metadata changed; nil = can't tell (not a PSD this check reads).
     static func samePicture(_ a: String, _ b: String) -> Bool? {
-        guard let da = try? Data(contentsOf: URL(fileURLWithPath: a), options: .alwaysMapped),
-            let db = try? Data(contentsOf: URL(fileURLWithPath: b), options: .alwaysMapped) else { return nil }
-        return samePicture(da, db)
+        guard let d = difference(a, b) else { return nil }
+        return d.isEmpty
     }
 
     static func samePicture(_ da: Data, _ db: Data) -> Bool? {
@@ -101,9 +100,72 @@ enum PSDImageCheck {
     }
 
     static func difference(_ a: String, _ b: String) -> String? {
+        // Review #9 (alpha.124): a mapped file on a share (or a removable disk) crashes PhotoLab (SIGBUS) if
+        // the share drops out or the file is cut short meanwhile; there the files are read in pieces.
+        if IOLog.isNetworkPath(a) || IOLog.isNetworkPath(b) { return differenceInPieces(a, b) }
         guard let da = try? Data(contentsOf: URL(fileURLWithPath: a), options: .alwaysMapped),
             let db = try? Data(contentsOf: URL(fileURLWithPath: b), options: .alwaysMapped) else { return nil }
         return difference(da, db)
+    }
+
+    /// Review #9: the same answer as difference(Data, Data), reading the header and resources whole and the
+    /// layers and picture in 1 MB pieces (nothing mapped).
+    static func differenceInPieces(_ a: String, _ b: String) -> String? {
+        guard let ha = head(a), let hb = head(b), let la = layout(ha.head), let lb = layout(hb.head) else { return nil }
+        if la.colorMode.count != lb.colorMode.count { return "the header or colour mode data" }
+        let tailA = ha.size - la.tail.lowerBound, tailB = hb.size - lb.tail.lowerBound
+        if tailA != tailB { return "the layers and picture data (size)" }
+        for k in Set(la.resources.keys).union(lb.resources.keys).sorted() where la.resources[k] != lb.resources[k] {
+            return "image resource \(k)" + (k == 1039 ? " (colour profile)" : "")
+        }
+        if ha.head.prefix(la.colorMode.count) != hb.head.prefix(lb.colorMode.count) { return "the header or colour mode data" }
+        guard let same = sameBytes(a, la.tail.lowerBound, b, lb.tail.lowerBound, tailA) else { return nil }
+        return same ? "" : "the layers and picture data"
+    }
+
+    /// The header, colour mode data and image resources of a PSD file (read in three small reads), and the
+    /// file's size. nil = not a file this check reads.
+    static func head(_ path: String) -> (head: Data, size: Int)? {
+        var e: Int32 = 0
+        guard let st = Sys.statInfo(path, &e), st.isRegular else { return nil }
+        let size = Int(st.size)
+        func be32(_ d: Data, _ o: Int) -> Int { let b = [UInt8](d); return Int(b[o]) << 24 | Int(b[o + 1]) << 16 | Int(b[o + 2]) << 8 | Int(b[o + 3]) }
+        guard size >= 34, let h = FileOperations.readRange(path, 0, 30) else { return nil }
+        let resStart = 30 + be32(h, 26)
+        guard resStart + 4 <= size, let r = FileOperations.readRange(path, Int64(resStart), 4) else { return nil }
+        let resEnd = resStart + 4 + be32(r, 0)
+        guard resEnd <= size, let all = FileOperations.readRange(path, 0, resEnd) else { return nil }
+        return (all, size)
+    }
+
+    /// `count` bytes of two files compared in 1 MB pieces (nil = one could not be read).
+    static func sameBytes(_ a: String, _ offA: Int, _ b: String, _ offB: Int, _ count: Int) -> Bool? {
+        let fa = open(a, O_RDONLY)
+        if fa < 0 { return nil }
+        defer { close(fa) }
+        let fb = open(b, O_RDONLY)
+        if fb < 0 { return nil }
+        defer { close(fb) }
+        let chunk = 1 << 20
+        var ba = [UInt8](repeating: 0, count: chunk), bb = [UInt8](repeating: 0, count: chunk)
+        func fill(_ fd: Int32, _ buf: inout [UInt8], _ want: Int, _ at: Int) -> Bool {
+            var have = 0
+            while have < want {
+                let n = buf.withUnsafeMutableBytes { pread(fd, $0.baseAddress! + have, want - have, off_t(at + have)) }
+                if n < 0 && errno == EINTR { continue }
+                if n <= 0 { return false }
+                have += n
+            }
+            return true
+        }
+        var done = 0
+        while done < count {
+            let want = min(chunk, count - done)
+            guard fill(fa, &ba, want, offA + done), fill(fb, &bb, want, offB + done) else { return nil }
+            if memcmp(ba, bb, want) != 0 { return false }
+            done += want
+        }
+        return true
     }
 }
 

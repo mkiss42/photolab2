@@ -1532,11 +1532,17 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
     }
 
     private func folderReallyGone(_ p: String) {
-        var up = Paths.parent(p)
-        while up != "/" && !Sys.exists(up) { up = Paths.parent(up) }
-        Log.shared?.info("Folder moved or deleted while shown: \(p); going to \(up)")
-        navigate(to: up)
-        showMessage("The folder \"\(Paths.lastComponent(p))\" was moved or deleted.", "PhotoLab went to the nearest folder that still exists: \(up)")
+        // Review #19 (alpha.124): the nearest folder that still exists is looked for off the main thread (a share).
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            var up = Paths.parent(p)
+            while up != "/" && !Sys.exists(up) { up = Paths.parent(up) }
+            DispatchQueue.main.async {
+                guard let s = self else { return }
+                Log.shared?.info("Folder moved or deleted while shown: \(p); going to \(up)")
+                s.navigate(to: up)
+                s.showMessage("The folder \"\(Paths.lastComponent(p))\" was moved or deleted.", "PhotoLab went to the nearest folder that still exists: \(up)")
+            }
+        }
     }
 
     // MARK: Quick Look and inspector
@@ -1544,15 +1550,19 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
     /// Edit > Copy Info as Text (also on the right-click menu): numbered plain lines for AutoType,
     /// for the selected items (or the current folder), including photo metadata.
     @objc func copyInfoAsText(_ sender: Any?) {
-        var entries = list.selectedEntries()
-        if entries.isEmpty {
-            var err: Int32 = 0
-            if let e = FileEntry.make(path: currentPath, err: &err) { entries = [e] }
-        }
-        if entries.isEmpty { return }
-        let limited = Array(entries.prefix(200))
-        statusLabel.stringValue = "Collecting info for \(limited.count) item\(limited.count == 1 ? "" : "s")\u{2026}"
+        let selected = list.selectedEntries()
+        let folder = currentPath
+        statusLabel.stringValue = "Collecting info\u{2026}"
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            // Review #19 (alpha.124): the current folder's own details are read here, off the main thread.
+            var found = selected
+            if found.isEmpty {
+                var err: Int32 = 0
+                if let e = FileEntry.make(path: folder, err: &err) { found = [e] }
+            }
+            let entries = found
+            if entries.isEmpty { DispatchQueue.main.async { self?.updateStatus() }; return }
+            let limited = Array(entries.prefix(200))
             var all: [MetaSection] = []
             for e in limited { all += InspectorController.allSections(for: e) }
             let text = InspectorController.numberedText(all)

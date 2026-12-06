@@ -390,8 +390,11 @@ final class AppFiles {
         let trashed = trashedURL?.path
         if Darwin.rename(sib, own) == 0 { return (nil, trashed) }
         let err = errno
-        if let t = trashed { _ = try? FileManager.default.moveItem(atPath: t, toPath: own) }
-        return ("the new PhotoLab could not be put in place (errno \(err)); the old one was put back", trashed)
+        // Review #11 (alpha.124): say what really happened - the old one back in its place, or still in the Trash.
+        var putBack = false
+        if let t = trashed { putBack = (try? FileManager.default.moveItem(atPath: t, toPath: own)) != nil }
+        if putBack { return ("the new PhotoLab could not be put in place (errno \(err)); the old one was put back", trashed) }
+        return ("the new PhotoLab could not be put in place (errno \(err)) and the old one could not be taken back out of the Trash (Put Back there restores it)", trashed)
         #else
         return ("not on this system", nil)
         #endif

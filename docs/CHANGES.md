@@ -1,5 +1,43 @@
 # Changes
 
+## 1.0.0-alpha.124 — Crashes, freezes, updates and quitting: the rest of the first outside review
+
+The remaining findings of the outside review (docs/REVIEWING.md), each checked against the code first.
+
+- **No more freezes on a slow share** when moving to the Trash, Delete Immediately, New Folder with Selection
+  (review #18), when a shown folder disappears, and Copy Info as Text on a folder (#19): that work now runs in the
+  background, as copying and moving already did. The list updates when it is done.
+- **Crashes fixed**: comparing a picture's data during a metadata write no longer maps the files when they are on a
+  share or another disk (a share dropping out then crashed PhotoLab; #9); a plugin that ends while PhotoLab is
+  talking to it no longer takes PhotoLab down (#17); ExifTool's helper threads keep their pipes until they are done
+  (#10).
+- **Quitting**: Cmd-Q during an ingest asks first (#12). Update Now never quits while an ingest or a queued copy is
+  running - also when one started while the update was being made ready; it is installed at the next quit (#12).
+  A queued copy that doesn't stop within 15 s (a slow share) asks "Wait / Quit Now" instead of quitting anyway (#25).
+- **Updates**: if putting the new version in place fails and the old one can't be taken back out of the Trash,
+  PhotoLab now says so and removes nothing more (before, it said "the old one was put back" and removed the new copy
+  too; #11).
+- **ExifTool**: an interrupted write to ExifTool is retried; the marker that ends each answer can no longer appear in
+  a caption by chance (#23).
+- **Lab network hardening**: a share name from another Mac can't lead outside that share (#13); a link inside a
+  served folder can't lead outside it (#15); a request must arrive whole within 60 s, and its buffer grows only as
+  bytes come (#14); the Archives server never waits for ever for a free slot (#14).
+- **XMP written in place**: the padding always goes inside the XMP packet, also when line breaks or NULs follow it;
+  a TIFF's XMP entry of an unexpected type goes the normal way (#22).
+- **PhotoLab data files** (File > Import PhotoLab Data): a file holding links is refused (#24).
+- **InstaBinder**: when the Mac saving a shared binder leaves, the others always take the next Mac's version (#27).
+- Self-tests: T-SAFE-110 (PSD check in pieces), T-SAFE-111 (XMP padding).
+
+Test checklist (about 5 minutes, one Mac unless noted):
+[ ] 1  On a share: select 20 pictures in a Contact Sheet, Cmd-Backspace: PhotoLab stays responsive; the Delete
+       Immediately question comes as before (most shares have no Trash). Cancel.
+[ ] 2  Select 3 files, File > New Folder with Selection: the folder appears with them inside, its name ready to type.
+[ ] 3  Start an ingest of a card, then Cmd-Q: "An ingest is running" - Keep Running. Let it finish.
+[ ] 4  Write a caption to a PSD and to a JPEG on a share: written and checked as before.
+[ ] 5  Copy Info as Text with nothing selected: the folder's info is on the clipboard.
+[ ] 6  Two Macs, InstaBinder: open one shared binder on both; quit InstaBinder on the Mac that opened it first: the
+       other keeps working and its status says it saves the binder.
+
 ## 1.0.0-alpha.123 — File safety: fixes from the first outside review
 
 An outside review (another AI model reading the code, docs/REVIEWING.md) found these; each was checked against

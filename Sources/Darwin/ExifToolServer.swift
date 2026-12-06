@@ -57,6 +57,8 @@ final class ExifToolServer {
         p.standardOutput = outP
         p.standardError = errP
         let termGen = gen + 1
+        // Review #10 (alpha.124): ready before it starts (an ExifTool that ends at once is then seen as ended).
+        cond.lock(); alive = true; out = Data(); err = Data(); cond.unlock()
         p.terminationHandler = { [weak self] _ in
             guard let s = self else { return }
             s.cond.lock(); if s.gen == termGen { s.alive = false }; s.cond.broadcast(); s.cond.unlock()
@@ -70,28 +72,29 @@ final class ExifToolServer {
             p.launch()
         }
         #endif
-        // Plain read() loops (FileHandle reads can raise exceptions Swift can't catch).
-        let outFD = outP.fileHandleForReading.fileDescriptor, errFD = errP.fileHandleForReading.fileDescriptor
+        // Plain read() loops (FileHandle reads can raise exceptions Swift can't catch). Review #10 (alpha.124):
+        // each loop holds its FileHandle, so its descriptor stays open (and is not reused) until the loop ends.
+        let outH = outP.fileHandleForReading, errH = errP.fileHandleForReading
+        let outFD = outH.fileDescriptor, errFD = errH.fileDescriptor
         cond.lock(); gen += 1; let myGen = gen; cond.unlock()
-        Thread.detachNewThread { [weak self] in ExifToolServer.drain(outFD) { d in
+        Thread.detachNewThread { [weak self] in withExtendedLifetime(outH) { ExifToolServer.drain(outFD) { d in
             guard let s = self else { return false }
             s.cond.lock()
             if s.gen != myGen { s.cond.unlock(); return false }   // a stopped ExifTool's last words
             if d.isEmpty { s.alive = false } else { s.out.append(d) }
             s.cond.broadcast(); s.cond.unlock()
             return true
-        } }
-        Thread.detachNewThread { [weak self] in ExifToolServer.drain(errFD) { d in
+        } } }
+        Thread.detachNewThread { [weak self] in withExtendedLifetime(errH) { ExifToolServer.drain(errFD) { d in
             guard let s = self else { return false }
             s.cond.lock()
             if s.gen != myGen { s.cond.unlock(); return false }
             if !d.isEmpty { s.err.append(d) }
             s.cond.broadcast(); s.cond.unlock()
             return true
-        } }
+        } } }
         proc = p
         input = inP.fileHandleForWriting
-        cond.lock(); alive = true; out = Data(); err = Data(); cond.unlock()
         Log.shared?.info("ExifTool \(name): started (stay-open, pid \(p.processIdentifier))")
         return true
     }
@@ -136,6 +139,7 @@ final class ExifToolServer {
         var off = 0
         while off < bytes.count {
             let n = bytes.withUnsafeBufferPointer { write(fd, $0.baseAddress! + off, bytes.count - off) }
+            if n < 0 && errno == EINTR { continue }      // Review #23 (alpha.124)
             if n <= 0 { return }
             off += n
         }
@@ -150,7 +154,8 @@ final class ExifToolServer {
         }
         guard let inH = input else { return nil }
         counter += 1
-        let n = counter
+        // Review #23 (alpha.124): a number no caption or file name will hold by chance ({ready...} ends the answer).
+        let n = counter * 1_000_000_000 + Int.random(in: 0..<1_000_000_000)
         let ready = Array("{ready\(n)}".utf8)
         let done = Array("{done\(n)}".utf8)
         cond.lock(); out = Data(); err = Data(); cond.unlock()
