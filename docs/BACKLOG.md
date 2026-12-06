@@ -10,6 +10,53 @@ early even if its feature comes late, so nothing has to be rebuilt.
 
 ## Open
 
+- **TODO: Agent access (P30, not started - waiting on answers from MK)** (user 2026-12-05). PhotoLab usable by
+  an AI agent: browse, metadata, previews/thumbnails, faces, CLIP, Archives, and with permission changes
+  (metadata, tags, colour classes, rename, copy/move, Trash), File Router, making an InstaBinder binder, the
+  in-repo plugins. Must work with any agent, not only the lab's.
+
+  **The lab's setup (as MK described it, no names here - public repo):** Open WebUI serving a smallish Qwen
+  model (multimodal, fits on one GPU) on a Windows PC outside the lab subnet but reachable from it. MK is a
+  user there, not an admin. Today the agent works by SSH / SMB into MK's Mac with MK's credentials. It keeps
+  writing CRLF line endings and rediscovering they're wrong on a Mac.
+
+  **Agreed with MK so far:**
+  - No chat window in PhotoLab (unless plan C below is needed); the agent's own UI stays.
+  - Settings > Agent: Allow agent access (off by default); three levels - **Don't make changes / Ask before
+    each change / Make changes without asking**; a separate red **"Allow the agent to delete without
+    asking"** (off: Trash and deletes always ask on screen, whatever the level); access token; port; who may
+    connect (this Mac only / the network, optionally a list of addresses); **Copy Setup** (connection details
+    + a skill text to paste into the agent; the skill text also says Mac text files use LF, not CRLF).
+  - Access switched off: the server still answers, every tool returns "PhotoLab's agent access is turned off
+    on this Mac", so the agent can say so instead of failing oddly.
+  - Two releases: (1) Settings > Agent + read-only tools, (2) changes + plugins. Every change through
+    FileOperations as usual; "Ask" = a PhotoLab dialog on the Mac (Allow / Deny, with a timeout -> denied).
+
+  **Plan (Claude, 2026-12-05):** one tool table in Swift, two front doors on one small HTTP server (POSIX
+  sockets like ArchiveNet; no Network.framework): **MCP Streamable HTTP** at /mcp (the standard: Open WebUI
+  0.6.31+ natively, Claude, LM Studio, others) and **OpenAPI** (/openapi.json + one POST route per tool) for
+  Open WebUI's user-added "Direct Tool Servers", which are OpenAPI only. Bearer token on both. Pictures go
+  back as small JPEGs (thumbnail / screen preview from the caches, never a RAW decode). Decision Log entry
+  when built. Main thread never waits on the agent; every tool call has a time limit.
+  Open WebUI facts checked 2026-12-05: MCP servers can only be added by an admin (Admin Settings >
+  Integrations, type "MCP (Streamable HTTP)"); users can add their own tool servers only if an admin grants
+  "Direct Tool Servers", and those are OpenAPI only. Depending on the version and kind of connection, the
+  call comes from the Open WebUI server or from the user's browser - re-check the docs when building.
+  Plan C, if no admin help is possible: a small chat panel in PhotoLab that talks to the model through Open
+  WebUI's OpenAI-style API with MK's API key and runs the tools itself (needs API keys allowed for MK's account).
+
+  **What Claude needs from MK before building:**
+  1. Which way the admin will go: (a) adds one MCP (Streamable HTTP) connection to PhotoLab per Mac,
+     (b) gives MK the "Direct Tool Servers" permission, or (c) neither -> plan C (then: is an API key
+     available under Open WebUI Settings > Account?).
+  2. Open WebUI's version (Settings > About).
+  3. Can the Windows PC open a connection to the Mac on a port PhotoLab picks (e.g. 8765)? It reaches SSH/SMB
+     today, but a firewall may allow only those. With (b), the browser may make the call instead - then the
+     Mac reaching itself is enough.
+  4. Does Open WebUI pass pictures returned by a tool on to the model (so Qwen can "see" thumbnails), or only
+     text? A quick test once release 1 exists answers it.
+  5. Which Macs should allow it (only MK's, or any Mac where someone turns it on).
+
 - **TODO: Stable code signing (self-signed certificate)** (user 2026-12-03; not started - parked on
   purpose). *Why:* every build is signed ad hoc (`codesign --sign -`), so to macOS each new build is a new
   app: the Keychain asks again for the saved server passwords, and the privacy prompts (Desktop folder,
