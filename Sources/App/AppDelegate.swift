@@ -19,6 +19,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // alpha.122 (user): Copy copies text selected in the preview only while the last click was there.
+        _ = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { e in
+            if !(e.window is PreviewPanel) { FastPreview.lastClickElsewhere = Date() }
+            return e
+        }
         // alpha.88: folder watches (FolderWatchSet) and the shared readers each keep a file open; macOS
         // starts apps at 256 open files. Up to 10240 (or the hard limit, if lower).
         var rl = rlimit()

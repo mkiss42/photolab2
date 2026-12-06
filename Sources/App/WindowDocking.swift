@@ -57,6 +57,9 @@ final class WindowDocking {
     // MARK: Window drags (the system moves the window; we follow the pointer)
 
     func dragBegan(_ c: BrowserWindowController) {
+        // alpha.122 (user): Settings > General > Dock windows dragged onto another window (on by default).
+        // Off: a window dragged by its title bar only moves; panes and tabs can still be dragged.
+        guard Prefs.windowDocking else { return }
         guard !c.isCombo, c.panes.contains(where: { !$0.hasFTPTab }) else { return }
         stop()
         source = c

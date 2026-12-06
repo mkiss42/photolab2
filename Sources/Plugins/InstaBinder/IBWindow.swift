@@ -1530,6 +1530,16 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
         let hl = menuPicture.flatMap { doc.state.highlights[$0] }
         add("Preview (Space)", #selector(menuPreview(_:)))
         add("Crop\u{2026}", #selector(openCrop(_:)))
+        // alpha.122 (user): Edit opens the pictures in Photoshop (else the Mac's editor for them); with Option
+        // held the item reads Edit With... and asks for the application.
+        let editable = !editTargets().isEmpty
+        add("Edit", #selector(menuEdit(_:)), editable)
+        let other = NSMenuItem(title: "Edit With\u{2026}", action: #selector(menuEditWith(_:)), keyEquivalent: "")
+        other.target = self
+        other.isEnabled = editable
+        other.isAlternate = true
+        other.keyEquivalentModifierMask = [.option]
+        m.addItem(other)
         m.addItem(NSMenuItem.separator())
         add("Break Up", #selector(menuBreakUp(_:)), sel.contains { $0.images.count > 1 })
         add("Relink\u{2026}", #selector(menuRelink(_:)), sel.contains { $0.images.contains { IBPictures.shared.isMissing($0) } })
@@ -1545,6 +1555,45 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
     }
 
     @objc private func menuPreview(_ s: Any?) { if let g = activeGrid { gridPreview(g) } }
+
+    // MARK: Edit (alpha.122, user)
+
+    /// What Edit opens: the picture right-clicked, else every picture on the selected pages (placeholders
+    /// and missing pictures left out), each once, in binder order.
+    private func editTargets() -> [String] {
+        let picked = menuPicture.map { [$0] } ?? selectedPages.flatMap { $0.images }
+        var seen = Set<String>()
+        return picked.filter { !IBPlaceholder.isPlaceholder($0) && !IBPictures.shared.isMissing($0) && seen.insert($0).inserted }
+    }
+
+    @objc private func menuEdit(_ s: Any?) {
+        let paths = editTargets()
+        guard let first = paths.first else { NSSound.beep(); return }
+        guard let app = IBEdit.editor(for: first) else {
+            statusLabel.stringValue = "No application on this Mac edits \((first as NSString).pathExtension.uppercased()) pictures. Hold Option and choose Edit With\u{2026}"
+            return
+        }
+        openForEditing(paths, app: app)
+    }
+
+    @objc private func menuEditWith(_ s: Any?) {
+        let paths = editTargets()
+        guard !paths.isEmpty else { NSSound.beep(); return }
+        let chosen = PluginKit.shared.choose(["title": "Edit With", "prompt": "Edit",
+                                              "message": "The application to edit \(paths.count == 1 ? "\u{201C}\(IBNames.base(paths[0]))\u{201D}" : "\(paths.count) pictures") with",
+                                              "files": true, "folders": false, "types": ["app"], "start": "/Applications"])
+        guard let app = chosen.first else { return }
+        openForEditing(paths, app: app)
+    }
+
+    private func openForEditing(_ paths: [String], app: String) {
+        let name = (IBNames.base(app) as NSString).deletingPathExtension
+        if IBEdit.open(paths, app: app) {
+            statusLabel.stringValue = paths.count == 1 ? "\u{201C}\(IBNames.base(paths[0]))\u{201D} opened in \(name)." : "\(paths.count) pictures opened in \(name)."
+        } else {
+            statusLabel.stringValue = "\(name) could not open \(paths.count == 1 ? "the picture" : "the pictures"). Nothing was changed."
+        }
+    }
 
     /// alpha.117 (user): a highlight on the right-clicked picture: its colour and text (the last ones are offered,
     /// remembered after a restart too).

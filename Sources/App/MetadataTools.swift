@@ -111,7 +111,7 @@ extension BrowserPane {
                 s.metadataWritten(r, title: title, registerUndo: true, done: { r in
                     let shown = !r.failed.isEmpty || r.notes.contains { $0.contains("hidden") || $0.contains("could not") }
                     if !shown && (!r.skipped.isEmpty || !r.notes.isEmpty) {
-                        s.showMessage(title, r.dialogSummary, style: .informational)
+                        s.showNotice(title, r.dialogSummary)   // alpha.122 (user): no dialog for what finished
                     }
                 })
             }

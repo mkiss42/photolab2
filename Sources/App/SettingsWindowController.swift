@@ -57,6 +57,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     private let dockShownCheck = NSButton(checkboxWithTitle: "Show the PhotoLab dock at the", target: nil, action: nil)
     /// alpha.80 (P13): what Cmd-N opens.
     private let cmdNPopup = NSPopUpButton()
+    /// alpha.122 (user): which splits may be made, and window docking.
+    private let sideBySideCheck = NSButton(checkboxWithTitle: "Allow side-by-side panes (Split Right)", target: nil, action: nil)
+    private let stackedCheck = NSButton(checkboxWithTitle: "Allow stacked panes (Split Down)", target: nil, action: nil)
+    private let dockingCheck = NSButton(checkboxWithTitle: "Dock a window when it is dragged onto another PhotoLab window", target: nil, action: nil)
     private let qlCheck = NSButton(checkboxWithTitle: "Space on a file opens macOS Quick Look instead of PhotoLab's preview (a folder always opens in the Contact Sheet)", target: nil, action: nil)
     private let pathBottomCheck = NSButton(checkboxWithTitle: "Path bar at the bottom of the window (above the status bar)", target: nil, action: nil)
     private let reopenCheck = NSButton(checkboxWithTitle: "Reopen windows where and how they were when PhotoLab was quit", target: nil, action: nil)
@@ -827,10 +831,18 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         for c in [sizesMountedCheck, sizesShareCheck] { c.target = self; c.action = #selector(sizesChanged(_:)) }
         qlCheck.target = self
         qlCheck.action = #selector(qlChanged(_:))
-        cmdNPopup.addItems(withTitles: ["New Window", "New Combo Window"])
+        // alpha.122 (user): one choice for what a new window (Cmd-N) is: List, Contact Sheet, the view last
+        // used (List or Contact Sheet - never the combo window) or a combo window.
+        cmdNPopup.addItems(withTitles: ["List", "Contact Sheet", "Last used view (List or Contact Sheet)", "Combo Window"])
         cmdNPopup.target = self
         cmdNPopup.action = #selector(cmdNChanged(_:))
-        cmdNPopup.toolTip = "The combo window: favourites and a folder tree on the left, the Contact Sheet (tabs) in the middle, the inspector on the right. Cmd-Option-N opens the other kind."
+        cmdNPopup.toolTip = "The combo window: favourites and a folder tree on the left, the Contact Sheet (tabs) in the middle, the inspector on the right. Cmd-Option-N opens a combo window, or with Combo Window chosen here an ordinary window in List."
+        for c in [sideBySideCheck, stackedCheck] { c.target = self; c.action = #selector(splitsChanged(_:)) }
+        sideBySideCheck.toolTip = "Off: no Split Right button, and dragging onto a pane's left or right edge doesn't make a new pane there"
+        stackedCheck.toolTip = "Off: no Split Down button, and dragging onto a pane's top or bottom edge doesn't make a new pane there"
+        dockingCheck.target = self
+        dockingCheck.action = #selector(dockingChanged(_:))
+        dockingCheck.toolTip = "Off: dragging a window by its title bar only moves it. Panes and tabs can still be dragged by their bars."
         viewerCheck.target = self
         viewerCheck.action = #selector(viewerChanged(_:))
         sheetDockCheck.target = self
@@ -869,7 +881,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         let stack = NSStackView(views: [
             row([NSTextField(labelWithString: "New windows open at:"), startPopup]),
             startPathLabel,
-            row([NSTextField(labelWithString: "Cmd-N opens:"), cmdNPopup, NSTextField(labelWithString: "(Cmd-Option-N: the other one)")]),
+            row([NSTextField(labelWithString: "New windows (Cmd-N) open in:"), cmdNPopup]),
+            sideBySideCheck,
+            stackedCheck,
+            dockingCheck,
             hiddenCheck,
             foldersCheck,
             rememberSortCheck,
@@ -915,7 +930,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         sizesMountedCheck.state = Prefs.mountedFolderSizes ? .on : .off
         sizesShareCheck.state = Prefs.shareFolderSizes ? .on : .off
         qlCheck.state = Prefs.spaceOpensQuickLook ? .on : .off
-        cmdNPopup.selectItem(at: Prefs.newWindowIsCombo ? 1 : 0)
+        cmdNPopup.selectItem(at: ["list": 0, "photo": 1, "last": 2, "combo": 3][Prefs.newWindowView] ?? 0)
+        sideBySideCheck.state = Prefs.allowSideBySide ? .on : .off
+        stackedCheck.state = Prefs.allowStacked ? .on : .off
+        dockingCheck.state = Prefs.windowDocking ? .on : .off
         viewerCheck.state = DefaultViewer.isOn ? .on : .off
         sheetDockCheck.state = SheetDock.enabled ? .on : .off
         globalCheck.state = GlobalMode.enabled ? .on : .off
@@ -987,8 +1005,19 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     }
 
     @objc private func cmdNChanged(_ sender: NSPopUpButton) {
-        Prefs.newWindowIsCombo = sender.indexOfSelectedItem == 1
+        Prefs.newWindowView = ["list", "photo", "last", "combo"][max(0, min(3, sender.indexOfSelectedItem))]
+        App.log.info("New windows open in: \(Prefs.newWindowView)")
         (NSApp.delegate as? AppDelegate)?.updateNewWindowMenu()
+    }
+
+    @objc private func splitsChanged(_ sender: NSButton) {
+        if sender === sideBySideCheck { Prefs.allowSideBySide = sender.state == .on } else { Prefs.allowStacked = sender.state == .on }
+        App.log.info("Splits allowed: side by side \(Prefs.allowSideBySide ? "ON" : "OFF"), stacked \(Prefs.allowStacked ? "ON" : "OFF")")
+    }
+
+    @objc private func dockingChanged(_ sender: NSButton) {
+        Prefs.windowDocking = sender.state == .on
+        App.log.info("Window docking: \(Prefs.windowDocking ? "ON" : "OFF")")
     }
 
     @objc private func qlChanged(_ sender: NSButton) {

@@ -1337,6 +1337,7 @@ final class GlobalDesktopView: NSView, NSDraggingSource, NSTextFieldDelegate {
         selected = []
     }
     @objc func copy(_ sender: Any?) {
+        if FastPreview.shared.copySelectedText() { return }   // alpha.122: text selected in the preview
         let urls = selectedItems().map { URL(fileURLWithPath: $0.path) as NSURL }
         guard !urls.isEmpty else { return }
         let pb = NSPasteboard.general

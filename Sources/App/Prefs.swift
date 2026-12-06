@@ -62,6 +62,10 @@ enum Prefs {
         // Servers (0.13) and window sessions
         static let savedServers = "savedServers"
         static let reopenWindows = "reopenWindows"
+        static let allowSideBySide = "allowSplitSideBySide"
+        static let allowStacked = "allowSplitStacked"
+        static let windowDocking = "windowDocking"
+        static let newWindowView = "newWindowView"
     }
 
     static var d: UserDefaults { return UserDefaults.standard }
@@ -100,6 +104,11 @@ enum Prefs {
             Key.savedServers: "[]",
             Key.reopenWindows: true,
             "hideJPEGTwins": true,          // alpha.106 (user): RAW + JPEG + XMP as one picture by default
+            "pathBarAtBottom": true,        // alpha.122 (user): the path bar at the bottom by default
+            Key.allowSideBySide: true,      // alpha.122 (user): both kinds of split on by default
+            Key.allowStacked: true,
+            Key.windowDocking: true,        // alpha.122 (user): window docking on by default
+            Key.newWindowView: "list",      // alpha.122 (user): new windows open in List
         ])
     }
 
@@ -172,6 +181,51 @@ enum Prefs {
         // alpha.51 (user): the plain thumbnail view is gone - a saved "grid" opens as Contact Sheet.
         get { let v = d.string(forKey: Key.viewMode) ?? "list"; return v == "grid" ? "photo" : (["list", "photo"].contains(v) ? v : "list") }
         set { d.set(newValue, forKey: Key.viewMode) }
+    }
+
+    /// alpha.122 (user): the view a new window (or a new pane) opens in: "list", "photo" (Contact Sheet) or
+    /// "last" (the view last chosen: List or Contact Sheet; never the combo window). "combo" means Cmd-N
+    /// opens a combo window (Prefs.newWindowIsCombo); other new windows then open in List.
+    static var newWindowView: String {
+        get {
+            if newWindowIsCombo { return "combo" }
+            let v = d.string(forKey: Key.newWindowView) ?? "list"
+            return ["list", "photo", "last"].contains(v) ? v : "list"
+        }
+        set {
+            newWindowIsCombo = newValue == "combo"
+            if newValue != "combo" { d.set(newValue, forKey: Key.newWindowView) }
+        }
+    }
+
+    /// The view a new pane starts in (BrowserPane.viewMode), from newWindowView.
+    static var newPaneViewMode: String {
+        switch newWindowView {
+        case "photo": return "photo"
+        case "last": return viewMode
+        default: return "list"
+        }
+    }
+
+    /// alpha.122 (user): splits may be turned off, each kind on its own. Side by side = Split Right (panes
+    /// left and right of each other); stacked = Split Down (panes above and below each other).
+    static var allowSideBySide: Bool {
+        get { return d.bool(forKey: Key.allowSideBySide) }
+        set { d.set(newValue, forKey: Key.allowSideBySide); NotificationCenter.default.post(name: .photoLabSplitSettingsChanged, object: nil) }
+    }
+
+    static var allowStacked: Bool {
+        get { return d.bool(forKey: Key.allowStacked) }
+        set { d.set(newValue, forKey: Key.allowStacked); NotificationCenter.default.post(name: .photoLabSplitSettingsChanged, object: nil) }
+    }
+
+    /// Whether a split of this direction may be made (vertical = side by side).
+    static func splitAllowed(vertical: Bool) -> Bool { return vertical ? allowSideBySide : allowStacked }
+
+    /// alpha.122 (user): dragging a window by its title bar onto another window docks it (on by default).
+    static var windowDocking: Bool {
+        get { return d.bool(forKey: Key.windowDocking) }
+        set { d.set(newValue, forKey: Key.windowDocking) }
     }
 
     static var thumbSize: Double {
@@ -703,4 +757,9 @@ enum Lockdown {
         }
         return m
     }
+}
+
+extension Notification.Name {
+    /// alpha.122: Settings > General changed which splits are allowed (the panes' split buttons follow).
+    static let photoLabSplitSettingsChanged = Notification.Name("PhotoLabSplitSettingsChanged")
 }

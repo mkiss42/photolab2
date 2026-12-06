@@ -519,10 +519,17 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSSpl
             pane.showMessage("Up to \(BrowserWindowController.maxPanes) panes", "Close a pane (the circled x at its top right) to open another.", style: .informational)
             return nil
         }
+        // alpha.122 (user): a kind of split turned off in Settings > General is never made; the other kind is
+        // used instead, and with both off no pane is added.
+        guard Prefs.allowSideBySide || Prefs.allowStacked else {
+            pane.showMessage("Splitting panes is turned off", "Settings > General: Allow side-by-side panes / Allow stacked panes.", style: .informational)
+            return nil
+        }
         let target = after ?? panes.last
-        let p = makePane(path)
         var vertical = true
         if let st = stacked { vertical = !st } else if let t = target { vertical = layout.parentVertical(of: t.layoutID) ?? true }
+        if !Prefs.splitAllowed(vertical: vertical) { vertical = !vertical }
+        let p = makePane(path)
         syncFractions()
         if let t = target, layout.contains(t.layoutID) {
             layout.insert(p.layoutID, beside: t.layoutID, edge: vertical ? .right : .bottom)
@@ -573,7 +580,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSSpl
         let band: CGFloat = 12
         let sides: [(PaneLayout.Edge, CGFloat)] = [(.left, wp.x - area.minX), (.right, area.maxX - wp.x),
                                                   (.bottom, wp.y - area.minY), (.top, area.maxY - wp.y)]
-        if panes.count > 0, let near = sides.filter({ $0.1 < band }).min(by: { $0.1 < $1.1 }) {
+        // alpha.122 (user): an edge whose split is turned off in Settings > General takes no drop and isn't lit.
+        if panes.count > 0, let near = sides.filter({ $0.1 < band && Prefs.splitAllowed(vertical: $0.0.vertical) }).min(by: { $0.1 < $1.1 }) {
             var r = area
             switch near.0 {
             case .left: r.size.width = area.width / 3
@@ -592,7 +600,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSSpl
             let body = NSRect(x: f.minX, y: f.minY, width: f.width, height: max(1, bar.minY - f.minY))
             let rx = (wp.x - body.minX) / max(1, body.width), ry = (wp.y - body.minY) / max(1, body.height)
             let edges: [(PaneLayout.Edge, CGFloat)] = [(.left, rx), (.right, 1 - rx), (.bottom, ry), (.top, 1 - ry)]
-            guard let e = edges.min(by: { $0.1 < $1.1 }), e.1 < 0.3 else { return nil }
+            guard let e = edges.filter({ Prefs.splitAllowed(vertical: $0.0.vertical) }).min(by: { $0.1 < $1.1 }), e.1 < 0.3 else { return nil }
             var r = f
             switch e.0 {
             case .left: r.size.width = f.width / 2
@@ -689,6 +697,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSSpl
     @objc func arrangePanesStacked(_ sender: Any?) { arrangeFocusedSplit(vertical: false) }
 
     private func arrangeFocusedSplit(vertical v: Bool) {
+        guard Prefs.splitAllowed(vertical: v) else { NSSound.beep(); return }   // alpha.122: that kind is off
         guard let f = focusedPane ?? panes.first else { return }
         syncFractions()
         guard layout.arrange(around: f.layoutID, vertical: v) else { NSSound.beep(); return }

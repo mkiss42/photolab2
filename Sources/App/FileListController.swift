@@ -15,6 +15,8 @@ final class FileNode {
     var members: [FileEntry] = []
     var loading = false
     var error: ReadProblem? = nil
+    /// alpha.122: its children were carried over from before a reload (shown at once, read again quietly).
+    var needsRefresh = false
 
     init(_ entry: FileEntry, parent: FileNode?) {
         self.entry = entry
@@ -711,6 +713,10 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
         let me = self
         me.folderStamp = stamp
         let firstVisible = samePath ? me.table.rows(in: me.table.visibleRect).location : 0
+        let oldY = me.scrollY
+        // alpha.122 (user: folders closed and opened again after every copy, move or rename): open folders
+        // keep what they showed until their own new listing is in (no collapse, no "Loading..." row).
+        if samePath { me.adoptChildren(from: me.roots, into: nodes) }
         me.result = r
         me.retire(me.roots)
         me.applyCachedSizes(nodes)
@@ -733,7 +739,7 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
         if me.restoredScroll {
             me.restoredScroll = false
         } else if samePath && selectPaths.isEmpty && firstVisible > 0 && firstVisible < me.table.numberOfRows {
-            me.table.scrollRowToVisible(firstVisible)
+            me.scrollTo(y: oldY)   // alpha.122: exactly where it was (the open folders' rows are all there)
         } else if !samePath && keepSelection.isEmpty && me.table.numberOfRows > 0 {
             me.table.scrollToTop()
         }
@@ -853,6 +859,7 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
         let me = self
         let keep = me.selectedPaths() + (Date() < me.wantSelectedUntil ? me.wantSelected : [])
         node.loading = false
+        me.adoptChildren(from: node.children, into: kids)   // alpha.122: open subfolders stay open, no flicker
         me.retire(node.children)
         me.applyCachedSizes(kids)
         node.children = kids
@@ -891,7 +898,26 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
             } else {
                 expandSafely(n)
                 restoreExpansion(n.children ?? [])
+                // alpha.122: children kept from before the reload - read the folder again, updated in place
+                if n.needsRefresh { n.needsRefresh = false; loadChildren(n) }
             }
+        }
+    }
+
+    /// alpha.122 (user): a reload makes new rows; an open folder's new row takes the old row's children
+    /// (same path), so it opens again at once with what it showed, and is read again in the background
+    /// (applyChildren swaps the new listing in, its own open subfolders kept the same way).
+    private func adoptChildren(from old: [FileNode]?, into new: [FileNode]) {
+        guard let old = old, !old.isEmpty, !expandedPaths.isEmpty else { return }
+        var byPath: [String: FileNode] = [:]
+        for o in old where o.children != nil && expandedPaths.contains(o.path) { byPath[o.path] = o }
+        if byPath.isEmpty { return }
+        for n in new where n.children == nil {
+            guard let o = byPath[n.path], let kids = o.children, n.entry.isFolderLike else { continue }
+            for k in kids { k.parent = n }
+            n.children = kids
+            n.error = o.error
+            n.needsRefresh = true
         }
     }
 

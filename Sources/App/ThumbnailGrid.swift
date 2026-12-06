@@ -1596,6 +1596,7 @@ final class ThumbnailGrid: NSView {
         case 124: move(1, extend: flags.contains(.shift)); return
         case 126:
             if flags.contains(.command) { onGoUp?(); return }
+            if flags.contains(.option) && flags.contains(.shift) { extendToEnd(down: false); return }
             if keepsRange(flags) { scrollRows(-1); return }
             move(-columns, extend: flags.contains(.shift)); return
         case 125:
@@ -1603,6 +1604,7 @@ final class ThumbnailGrid: NSView {
                 if let i = selection.first { onOpen?(entries[i]) }
                 return
             }
+            if flags.contains(.option) && flags.contains(.shift) { extendToEnd(down: true); return }
             if keepsRange(flags) { scrollRows(1); return }
             move(columns, extend: flags.contains(.shift)); return
         default:
@@ -1630,6 +1632,21 @@ final class ThumbnailGrid: NSView {
         clip.setBoundsOrigin(NSPoint(x: vis.minX, y: y))
         sv.reflectScrolledClipView(clip)
         needsDisplay = true
+    }
+
+    /// alpha.122 (user, as Finder): Option-Shift-Down selects from where the selection started to the last
+    /// picture (Up: to the first); Shift and the arrows then move that far end, the start staying put.
+    private func extendToEnd(down: Bool) {
+        if entries.isEmpty { return }
+        let a: Int
+        if let x = anchor, x >= 0, x < entries.count, selection.contains(x) { a = x }
+        else { a = (down ? selection.first : selection.last) ?? (down ? 0 : entries.count - 1) }
+        let to = down ? entries.count - 1 : 0
+        anchor = a
+        selection = IndexSet(integersIn: min(a, to)...max(a, to))
+        cursor = to
+        if Prefs.photoArrowSteps { stepScroll(to: to) } else { scrollTo(to) }
+        changed()
     }
 
     private func move(_ d: Int, extend: Bool) {

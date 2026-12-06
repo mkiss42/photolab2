@@ -44,21 +44,21 @@ struct Theme: Codable, Equatable {
                                 text: "#FFFFFF", secondaryText: "#B8BCC2",
                                 accent: "#8EA8C3", selection: "#4A5866", separator: "#3A3D41",
                                 warning: "#C9A45C", error: "#C96B6B",
-                                fontFamily: "", fontSize: 13, density: 0, dark: true)
+                                fontFamily: "", fontSize: 13, density: 1, dark: true)
 
     static let light = Theme(name: "Light",
                              background: "#FFFFFF", sidebar: "#F0F1F3", alternateRow: "#F6F7F8",
                              text: "#1E1F21", secondaryText: "#6B7075",
                              accent: "#4F7AA6", selection: "#C9D8E8", separator: "#D6D8DB",
                              warning: "#A87B1F", error: "#B33A3A",
-                             fontFamily: "", fontSize: 13, density: 0, dark: false)
+                             fontFamily: "", fontSize: 13, density: 1, dark: false)
 
     static let navy = Theme(name: "Navy",
                             background: "#1B2330", sidebar: "#151C27", alternateRow: "#202938",
                             text: "#F2F5F8", secondaryText: "#9FAEC0",
                             accent: "#6FB3B8", selection: "#2F4A5C", separator: "#2C3646",
                             warning: "#D2B15E", error: "#D27070",
-                            fontFamily: "", fontSize: 13, density: 0, dark: true)
+                            fontFamily: "", fontSize: 13, density: 1, dark: true)
 
     static let highContrast = Theme(name: "High Contrast",
                                     background: "#000000", sidebar: "#0D0D0D", alternateRow: "#141414",
@@ -75,7 +75,7 @@ struct Theme: Codable, Equatable {
                               text: "#000000", secondaryText: "#808080",
                               accent: "#0A64D8", selection: "#B3D7FF", separator: "#DCDCDC",
                               warning: "#C77C02", error: "#D70015",
-                              fontFamily: "", fontSize: 13, density: 0, dark: false)
+                              fontFamily: "", fontSize: 13, density: 1, dark: false)
 
     static let presets: [Theme] = [graphite, light, navy, highContrast, native]
 
@@ -107,7 +107,7 @@ struct Theme: Codable, Equatable {
         if Theme.rgb(t.warning) == nil { t.warning = g.warning }
         if Theme.rgb(t.error) == nil { t.error = g.error }
         if !(t.fontSize >= 10 && t.fontSize <= 18) { t.fontSize = 13 }
-        if t.density < 0 || t.density > 2 { t.density = 0 }
+        if t.density < 0 || t.density > 2 { t.density = 1 }
         if t.name.trimmingCharacters(in: .whitespaces).isEmpty { t.name = "Custom" }
         return t
     }

@@ -1135,7 +1135,9 @@ extension BrowserPane {
                                            "movePaneLater:", "openNewPane:", "openNewPaneStacked:", "switchToOtherPane:",
                                            "moveWindowToQuarter:", "goApplications:", "goComputer:", "goDesktop:", "goDocuments:",
                                            "goDownloads:", "goHome:", "goPictures:", "goVolumes:", "goToFolder:",
-                                           "trashSelected:", "deleteImmediatelySelected:", "renameSelected:", "copyToOtherPane:", "copy:", "paste:", "newFolder:"]
+                                           "trashSelected:", "deleteImmediatelySelected:", "renameSelected:", "copyToOtherPane:", "copy:", "paste:", "newFolder:",
+                                           // alpha.122 (BACKLOG): tab commands work in an FTP tab too
+                                           "nextTab:", "previousTab:", "newTabCommand:", "closeTabCommand:"]
 
     func paneAllows(_ item: NSMenuItem) -> Bool {
         // 1.0.0-alpha.22 Archives: read-only - nothing that changes, copies, moves or reads the files.

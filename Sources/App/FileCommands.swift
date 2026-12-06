@@ -104,8 +104,20 @@ extension BrowserPane {
             if a.runModal() == .alertFirstButtonReturn { refresh(nil) }
             return
         }
+        // alpha.122 (user): nothing failed (a replace, a copy or move with notes, or stopped early): no dialog to
+        // click away - a toast that goes by itself. Only failures (something was not done) still ask for OK.
+        if r.failed.isEmpty {
+            showNotice(title, r.dialogSummary, important: !r.notes.isEmpty)
+            return
+        }
         // alpha.40 (user): a summary, not the whole list (the dialog grew past the screen; the full list is in the log).
-        showMessage(title, r.dialogSummary, style: r.failed.isEmpty ? .informational : .warning)
+        showMessage(title, r.dialogSummary, style: .warning)
+    }
+
+    /// alpha.122 (user): a report of something finished, without a dialog (NoticeToast).
+    func showNotice(_ title: String, _ info: String, important: Bool = false) {
+        App.log.info("Notice: \(title)")
+        NoticeToast.shared.show(title, info, in: view.window, important: important)
     }
 
     /// Ask for a name. Returns nil if cancelled.
@@ -597,7 +609,7 @@ extension BrowserPane {
         let r = App.ops.trash(paths)
         if let u = r.undo { registerUndo(u) }
         if list.resultsMode {
-            showMessage("Moved \(r.done.count) item\(r.done.count == 1 ? "" : "s") to the Trash", "Search results are not updated automatically; run the search again to refresh them.", style: .informational)
+            showNotice("Moved \(r.done.count) item\(r.done.count == 1 ? "" : "s") to the Trash", "Search results are not updated automatically; run the search again to refresh them.")
         } else {
             refreshList(select: [])
         }
@@ -665,7 +677,7 @@ extension BrowserPane {
             guard let s = self else { return }
             App.log.info("Deleted immediately \(r.done.count) of \(paths.count)")
             if s.list.resultsMode {
-                s.showMessage("Deleted \(r.done.count) item\(r.done.count == 1 ? "" : "s")", "Search results are not updated automatically; run the search again to refresh them.", style: .informational)
+                s.showNotice("Deleted \(r.done.count) item\(r.done.count == 1 ? "" : "s")", "Search results are not updated automatically; run the search again to refresh them.")
             } else {
                 s.refreshList(select: [])
             }
@@ -761,6 +773,8 @@ extension BrowserPane {
     // MARK: Clipboard: copy, paste (copy here), move here
 
     @objc func copy(_ sender: Any?) {
+        // alpha.122 (user): text selected in the preview (File Info, a text file) is copied as text.
+        if FastPreview.shared.copySelectedText() { return }
         // 0.17.1: in an FTP pane, Copy remembers the server items; Paste in a local pane downloads them.
         if let b = ftpBrowser { b.copyToClipboard(); return }
         let sel = selection

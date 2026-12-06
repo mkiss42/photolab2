@@ -61,7 +61,7 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
     let photoOutline = OutlineOverlay()
     let photoBar = PhotoBar(frame: NSRect(x: 0, y: 0, width: 600, height: 32))
     var photoBarHeight: NSLayoutConstraint!
-    var viewMode = Prefs.viewMode
+    var viewMode = Prefs.newPaneViewMode   // alpha.122 (user): Settings > General > New windows open in
     /// 0.17.1: closed (teardown done) - late callbacks do nothing.
     var isClosed = false
     var photoFilter = PhotoFilter()
@@ -93,6 +93,8 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
     let newFolderButton = NSButton(image: ViewIcons.newFolder, target: nil, action: nil)
     /// Opens another pane stacked (box with a horizontal divider).
     let stackButton = NSButton(image: ViewIcons.stack, target: nil, action: nil)
+    private var splitButtonWidth: NSLayoutConstraint?
+    private var stackButtonWidth: NSLayoutConstraint?
     /// Move this pane one place earlier / later (bottom right of the pane).
     private var moveEarlier: ThemedButton!
     private var moveLater: ThemedButton!
@@ -130,6 +132,8 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
     let includePopup = NSPopUpButton(frame: .zero, pullsDown: true)
     var includeStack: NSStackView!
     var include = SheetInclude(stored: UserDefaults.standard.dictionary(forKey: "contactSheetInclude"))   // alpha.109: as last closed
+    /// alpha.122 (user): the Include menu stays open while ticks are changed (IncludeMenuState, BrowserPhoto).
+    let includeMenuState = IncludeMenuState()
     /// 0.16: dim veil / focus glow over the whole pane (several panes only).
     let paneOverlay = PaneOverlay()
     private let statusLabel = makeLabel("")
@@ -217,6 +221,15 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
     static var pathBarAtBottom: Bool {
         get { return UserDefaults.standard.bool(forKey: "pathBarAtBottom") }
         set { UserDefaults.standard.set(newValue, forKey: "pathBarAtBottom") }
+    }
+
+    /// alpha.122 (user): Settings > General can turn off side-by-side or stacked splits; their buttons go.
+    func applySplitButtons() {
+        let right = Prefs.allowSideBySide, down = Prefs.allowStacked
+        splitButton.isHidden = !right
+        stackButton.isHidden = !down
+        splitButtonWidth?.constant = right ? 22 : 0
+        stackButtonWidth?.constant = down ? 22 : 0
     }
 
     func applyPathBarPosition() {
@@ -376,6 +389,8 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
             pathBar.topAnchor.constraint(equalTo: navRow.topAnchor, constant: 4),
         ]
         NSLayoutConstraint.activate(pathBarTop)
+        splitButtonWidth = splitButton.widthAnchor.constraint(equalToConstant: 22)
+        stackButtonWidth = stackButton.widthAnchor.constraint(equalToConstant: 22)
         NSLayoutConstraint.activate([
             pathBar.heightAnchor.constraint(equalToConstant: 26),
             navStack.leadingAnchor.constraint(equalTo: navRow.leadingAnchor, constant: 10),
@@ -388,10 +403,10 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
             viewButtons.centerYAnchor.constraint(equalTo: row2, constant: -15),
             splitButton.trailingAnchor.constraint(equalTo: stackButton.leadingAnchor, constant: -2),
             splitButton.centerYAnchor.constraint(equalTo: row2, constant: -15),
-            splitButton.widthAnchor.constraint(equalToConstant: 22),
+            splitButtonWidth!,
             stackButton.trailingAnchor.constraint(equalTo: search.field.leadingAnchor, constant: -8),
             stackButton.centerYAnchor.constraint(equalTo: row2, constant: -15),
-            stackButton.widthAnchor.constraint(equalToConstant: 22),
+            stackButtonWidth!,
             search.field.trailingAnchor.constraint(equalTo: closeButton.leadingAnchor, constant: -6),
             search.field.centerYAnchor.constraint(equalTo: row2, constant: -15),
             closeButton.trailingAnchor.constraint(equalTo: navRow.trailingAnchor, constant: -6),
@@ -401,6 +416,7 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
         ])
         searchMinWidth = search.field.widthAnchor.constraint(greaterThanOrEqualToConstant: 90)
         searchMinWidth.isActive = true
+        applySplitButtons()
 
         statusBar.addSubview(statusLabel)
         statusBar.addSubview(problemButton)
@@ -718,6 +734,9 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
         })
         observers.append(nc.addObserver(forName: .findThemeChanged, object: nil, queue: .main) { [weak self] _ in
             self?.applyTheme()
+        })
+        observers.append(nc.addObserver(forName: .photoLabSplitSettingsChanged, object: nil, queue: .main) { [weak self] _ in
+            self?.applySplitButtons()
         })
         observers.append(nc.addObserver(forName: CustomIcons.changed, object: nil, queue: .main) { [weak self] _ in
             self?.list.table.reloadData()      // alpha.84: custom icons

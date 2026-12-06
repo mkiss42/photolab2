@@ -1,5 +1,49 @@
 # Changes
 
+## 1.0.0-alpha.122 — Settings for splits, docking and new windows; smoother file operations; Edit in InstaBinder
+
+- **Settings > General**:
+  - **New windows (Cmd-N) open in**: List (the default now), Contact Sheet, Last used view (List or Contact Sheet)
+    or Combo Window. With Combo Window, Cmd-Option-N opens an ordinary window in List.
+  - **Allow side-by-side panes (Split Right)** and **Allow stacked panes (Split Down)**, both on. Turned off, that
+    split button goes, Window > Arrange for it beeps, and dragging a pane, tab or window onto those edges of a
+    pane (or of the window) lights nothing and docks nothing there.
+  - **Dock a window when it is dragged onto another PhotoLab window**, on. Off: dragging a window by its title
+    bar only moves it (panes and tabs can still be dragged by their bars).
+  - The path bar is at the bottom by default, and the row spacing (Appearance) is Regular by default. Macs that
+    already chose either keep their choice; a theme already saved keeps its spacing.
+- **Contact Sheet's Include menu stays open** while you tick and untick types; it closes with a click outside
+  it or on its arrow (or Esc). Include Everything and Photos and Folders Only still close it.
+- **No more OK to click after a copy, move or replace**: what finished shows in a small panel at the bottom right
+  of the window that goes by itself (6 s, 15 s when it has notes to read; Dismiss closes it). A dialog still
+  comes when something could not be done.
+- **Smoother after file operations**: in the list, open folders stay open with what they showed while their new
+  listing is read (before, they closed and opened again after a copy, move, rename or Trash), and the list stays
+  scrolled where it was.
+- **Option-Shift-Down / Up as in Finder**: selects from the item you started at to the end (or the top) of the
+  folder; then Shift-Up / Down move that far end back or forth; a plain Up / Down goes back to the item you
+  started at, alone. In the Contact Sheet, Option-Shift-Down / Up select to the last / first picture.
+- **Copy in the preview**: text selected in the File Info beside the picture, or in a text file shown, is what
+  Cmd-C copies (before: the file's path). After a click back in the list, Cmd-C copies the file again.
+- **InstaBinder: right-click > Edit** opens the picture (or the selected pages' pictures) in Photoshop; on a Mac
+  without Photoshop, in the Mac's editor for that kind of file. Hold Option: **Edit With...** asks for the app.
+- In an FTP tab, Next / Previous Tab, New Tab and Close Tab work (BACKLOG).
+
+Test checklist (about 5 minutes, one Mac):
+[ ] 1  Settings > General > New windows (Cmd-N) open in: Contact Sheet. Cmd-N: a Contact Sheet window. Last used
+       view: switch a window to List, Cmd-N: List. Combo Window: Cmd-N opens a combo window.
+[ ] 2  Untick Allow stacked panes: the Split Down button is gone in every pane; drag a tab onto the bottom edge of
+       a pane: nothing lights; onto its right edge: a pane opens there. Tick it again: the button is back.
+[ ] 3  Untick Dock a window...: drag a window by its title bar over another window and let go: it only moves.
+[ ] 4  Contact Sheet > Include: untick JPG, then tick TIF: the menu stays open and the sheet changes behind it.
+       Click outside: it closes.
+[ ] 5  List with two folders expanded: copy a file into one of them from another pane, then move one out: the
+       folders stay open, nothing blinks. Copy with a name clash > Replace: no OK to click, a panel shows and goes.
+[ ] 6  In a list, select the 5th item, Option-Shift-Down: 5th to the last selected. Let go of Option, Shift-Up
+       twice: the end moves up two. Plain Down: only the 5th item.
+[ ] 7  Space on a picture, drag across text in File Info, Cmd-C, paste into TextEdit: the text, not a path.
+[ ] 8  InstaBinder: right-click a picture > Edit: Photoshop opens it. Hold Option: the item reads Edit With...
+
 ## 1.0.0-alpha.121 — Shared binders from a Mac's own shared folder
 
 - **A binder in a folder (or on a drive) a Mac shares itself** now works as a shared binder too: the Mac

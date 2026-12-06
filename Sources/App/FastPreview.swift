@@ -17,7 +17,17 @@ import ImageIO
 final class PreviewPanel: NSPanel {
     override var canBecomeKey: Bool { return false }
     override var canBecomeMain: Bool { return false }
+
+    /// alpha.122 (user): the time of the last click inside the panel (see FastPreview.copySelectedText).
+    private(set) var lastClick = Date.distantPast
+
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .leftMouseDown || event.type == .rightMouseDown { lastClick = Date() }
+        super.sendEvent(event)
+    }
 }
+
+
 
 final class FastPreview: NSObject, NSWindowDelegate {
     static let shared = FastPreview()
@@ -98,6 +108,29 @@ final class FastPreview: NSObject, NSWindowDelegate {
                                         "java", "sql", "tex", "jsx", "ts", "rb", "pl", "php", "xmp", "srt", "vtt"]
 
     var isVisible: Bool { return panel?.isVisible == true }
+
+    /// alpha.122 (user): Cmd-C while text is selected in the preview (File Info beside the picture, or a
+    /// text file shown) copies that text, not the file. The panel never takes the keys, so Copy reaches the
+    /// list or Contact Sheet first, which asks here. Only when the last click was in the preview: after a
+    /// click back in the list, Copy copies the file again. true = copied here.
+    func copySelectedText() -> Bool {
+        guard isVisible, let p = panel, p.lastClick > FastPreview.lastClickElsewhere,
+            let tv = p.firstResponder as? NSTextView, tv.selectedRange().length > 0 else { return false }
+        let all = tv.string as NSString
+        let text = tv.selectedRanges.map { $0.rangeValue }
+            .filter { $0.length > 0 && NSMaxRange($0) <= all.length }
+            .map { all.substring(with: $0) }
+            .joined(separator: "\n")
+        guard !text.isEmpty else { return false }
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.setString(text, forType: .string)
+        App.log.info("Copied \(text.count) characters of text from the preview")
+        return true
+    }
+
+    /// The last click in any other PhotoLab window (BrowserWindow event monitor, AppDelegate).
+    static var lastClickElsewhere = Date.distantPast
 
     /// Non-image files that get a picture thumbnail in the grid (from Quick Look's thumbnailer).
     static func thumbnailable(_ name: String) -> Bool {

@@ -437,11 +437,13 @@ final class FileTableView: NSOutlineView {
             if flags.isEmpty { actions?.tableRename(); return }
         case 125: // Down arrow
             if cmd { actions?.tableOpen(); return }
+            if arrowSelection(down: true, flags: flags) { return }
             super.keyDown(with: event)
             keepAhead(down: true)
             return
         case 126: // Up arrow
             if cmd { actions?.tableGoUp(); return }
+            if arrowSelection(down: false, flags: flags) { return }
             super.keyDown(with: event)
             keepAhead(down: false)
             return
@@ -505,6 +507,57 @@ final class FileTableView: NSOutlineView {
         } else if r.maxY > visibleBottom {
             scrollListTo(y: r.maxY - clip.bounds.height)
         }
+    }
+
+    // MARK: Finder's Shift / Option-Shift arrows (alpha.122, user)
+    // Option-Shift-Down selects from the item where the selection started to the end of the folder
+    // (Option-Shift-Up: to the top). Shift-Up / Shift-Down then move that far end back or forth, the start
+    // staying where it was. A plain Up / Down after such a selection goes back to the item it started from,
+    // alone. A click (or anything else changing the selection) starts again from what is selected then.
+
+    private var arrowAnchor = -1
+    private var arrowEnd = -1
+    /// The selection the arrows made last; a different one means the user changed it another way.
+    private var arrowMade = IndexSet()
+
+    /// true = handled here.
+    private func arrowSelection(down: Bool, flags: NSEvent.ModifierFlags) -> Bool {
+        let mods = flags.intersection([.shift, .option, .control, .command])
+        let n = numberOfRows
+        guard n > 0 else { return false }
+        let sel = selectedRowIndexes
+        if mods.isEmpty {
+            // a plain arrow after a range made with the arrows: the item it started from, alone
+            guard sel.count > 1, sel == arrowMade, arrowAnchor >= 0, arrowAnchor < n else { return false }
+            selectArrowRange(arrowAnchor, arrowAnchor)
+            return true
+        }
+        guard mods == [.shift] || mods == [.shift, .option] else { return false }
+        if sel.isEmpty {
+            let r = down ? 0 : n - 1
+            arrowAnchor = r
+            selectArrowRange(r, r)
+            return true
+        }
+        if sel != arrowMade || arrowAnchor < 0 || arrowAnchor >= n || arrowEnd < 0 || arrowEnd >= n {
+            // start from what is selected: one item, or the end of a range away from the direction of travel
+            arrowAnchor = sel.count == 1 ? sel.first! : (down ? sel.first! : sel.last!)
+            arrowEnd = sel.count == 1 ? arrowAnchor : (down ? sel.last! : sel.first!)
+        }
+        let to = mods.contains(.option) ? (down ? n - 1 : 0) : max(0, min(n - 1, arrowEnd + (down ? 1 : -1)))
+        selectArrowRange(arrowAnchor, to)
+        return true
+    }
+
+    private func selectArrowRange(_ anchor: Int, _ end: Int) {
+        let range = IndexSet(integersIn: min(anchor, end)...max(anchor, end))
+        selectRowIndexes(range, byExtendingSelection: false)
+        arrowEnd = end
+        arrowMade = selectedRowIndexes
+        let n = numberOfRows
+        let down = end >= anchor
+        scrollRowToVisible(down ? min(n - 1, end + 1) : max(0, end - 1))
+        scrollRowToVisible(end)
     }
 
     /// Keep one more row in view beyond the selection, in the direction of travel.

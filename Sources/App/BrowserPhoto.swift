@@ -325,47 +325,95 @@ extension BrowserPane {
 
     /// The Include menu: Folders, Photos (every picture type), then each file type present, with counts.
     func rebuildIncludeMenu(_ all: [FileEntry]) {
+        // alpha.122 (user): while the menu is open, only its ticks and title follow; it is made again when it closes.
+        includeMenuState.lastAll = all
+        if includeMenuState.isOpen {
+            includeMenuState.pending = all
+            syncOpenIncludeMenu(all)
+            return
+        }
+        includeMenuState.pending = nil
         let files = all.filter { !$0.isFolderLike }
         let folders = all.filter { $0.isFolderLike }.count
         let types = SheetInclude.typesPresent(files.map { $0.name })
         let present = types.map { $0.ext }
         let m = NSMenu()
         m.autoenablesItems = false
-        // the title shows what is on
-        var on: [String] = []
-        if folders > 0 && include.folders { on.append("Folders") }
-        let ps = include.photosState(present)
-        if ps == 1 { on.append("Photos") } else if ps == -1 { on.append("Some photos") }
-        let others = types.filter { !SheetInclude.isPicture($0.ext) && include.shows(ext: $0.ext) }.count
-        if others > 0 { on.append("\(others) other type\(others == 1 ? "" : "s")") }
-        m.addItem(withTitle: on.isEmpty ? "Nothing" : on.joined(separator: ", "), action: nil, keyEquivalent: "")
-        func add(_ title: String, _ state: NSControl.StateValue, _ sel: Selector, _ rep: Any? = nil, indent: Int = 0) {
-            let i = NSMenuItem(title: title, action: sel, keyEquivalent: "")
-            i.target = self
-            i.state = state
-            i.representedObject = rep
-            i.indentationLevel = indent
+        m.delegate = includeMenuState
+        includeMenuState.pane = self
+        m.addItem(withTitle: includeMenuTitle(all), action: nil, keyEquivalent: "")
+        // Ticks are checkboxes inside the menu (alpha.122): clicking one doesn't close it.
+        func check(_ title: String, _ kind: IncludeMenuState.Kind, _ sel: Selector, indent: Int = 0) {
+            let i = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+            i.view = IncludeCheckRow(title: title, kind: kind, indent: indent, target: self, action: sel)
             m.addItem(i)
         }
-        add("Folders  (\(folders))", include.folders ? .on : .off, #selector(includeToggleFolders(_:)))
+        func add(_ title: String, _ sel: Selector, _ rep: Any? = nil) {
+            let i = NSMenuItem(title: title, action: sel, keyEquivalent: "")
+            i.target = self
+            i.representedObject = rep
+            m.addItem(i)
+        }
+        check("Folders  (\(folders))", .folders, #selector(includeToggleFolders(_:)))
         let picCount = types.filter { SheetInclude.isPicture($0.ext) }.reduce(0) { $0 + $1.count }
-        add("Photos  (\(picCount))", ps == 1 ? .on : (ps == 0 ? .off : .mixed), #selector(includeTogglePhotos(_:)))
+        check("Photos  (\(picCount))", .photos, #selector(includeTogglePhotos(_:)))
         for t in types where SheetInclude.isPicture(t.ext) {
-            add("\(t.ext.uppercased())  (\(t.count))", include.shows(ext: t.ext) ? .on : .off, #selector(includeToggleType(_:)), t.ext, indent: 1)
+            check("\(t.ext.uppercased())  (\(t.count))", .type(t.ext), #selector(includeToggleType(_:)), indent: 1)
         }
         let rest = types.filter { !SheetInclude.isPicture($0.ext) }
         if !rest.isEmpty {
             m.addItem(NSMenuItem.separator())
             for t in rest {
                 let name = t.ext.isEmpty ? "No extension" : t.ext.uppercased()
-                add("\(name)  (\(t.count))", include.shows(ext: t.ext) ? .on : .off, #selector(includeToggleType(_:)), t.ext)
+                check("\(name)  (\(t.count))", .type(t.ext), #selector(includeToggleType(_:)))
             }
         }
         m.addItem(NSMenuItem.separator())
-        add("Include Everything", .off, #selector(includeAll(_:)), present)
-        add("Photos and Folders Only", .off, #selector(includeReset(_:)))
+        add("Include Everything", #selector(includeAll(_:)), present)
+        add("Photos and Folders Only", #selector(includeReset(_:)))
         includePopup.menu = m
+        syncIncludeChecks(m, present: present)
         includePopup.synchronizeTitleAndSelectedItem()
+    }
+
+    /// What is on, for the menu's title: "Folders, Photos, 2 other types".
+    private func includeMenuTitle(_ all: [FileEntry]) -> String {
+        let files = all.filter { !$0.isFolderLike }
+        let folders = all.filter { $0.isFolderLike }.count
+        let types = SheetInclude.typesPresent(files.map { $0.name })
+        var on: [String] = []
+        if folders > 0 && include.folders { on.append("Folders") }
+        let ps = include.photosState(types.map { $0.ext })
+        if ps == 1 { on.append("Photos") } else if ps == -1 { on.append("Some photos") }
+        let others = types.filter { !SheetInclude.isPicture($0.ext) && include.shows(ext: $0.ext) }.count
+        if others > 0 { on.append("\(others) other type\(others == 1 ? "" : "s")") }
+        return on.isEmpty ? "Nothing" : on.joined(separator: ", ")
+    }
+
+    /// The checkboxes follow `include` (after a click, Photos also changes the picture types under it).
+    private func syncIncludeChecks(_ m: NSMenu, present: [String]) {
+        for item in m.items {
+            guard let row = item.view as? IncludeCheckRow else { continue }
+            switch row.kind {
+            case .folders: row.state = include.folders ? .on : .off
+            case .photos:
+                let ps = include.photosState(present)
+                row.state = ps == 1 ? .on : (ps == 0 ? .off : .mixed)
+            case .type(let e): row.state = include.shows(ext: e) ? .on : .off
+            }
+        }
+    }
+
+    private func syncOpenIncludeMenu(_ all: [FileEntry]) {
+        guard let m = includePopup.menu else { return }
+        let present = SheetInclude.typesPresent(all.filter { !$0.isFolderLike }.map { $0.name }).map { $0.ext }
+        if let first = m.items.first { first.title = includeMenuTitle(all) }
+        syncIncludeChecks(m, present: present)
+    }
+
+    /// The menu closed: made again with the newest listing if anything changed while it was open.
+    func includeMenuClosed() {
+        if let all = includeMenuState.pending { rebuildIncludeMenu(all) }
     }
 
     @objc func includeToggleFolders(_ s: Any?) { include.folders = !include.folders; includeChanged() }
@@ -374,8 +422,9 @@ extension BrowserPane {
         include.setPhotos(include.photosState(present) != 1, present: present)
         includeChanged()
     }
-    @objc func includeToggleType(_ s: NSMenuItem) {
-        if let e = s.representedObject as? String { include.toggle(e) }
+    @objc func includeToggleType(_ s: Any?) {
+        let e = (s as? NSMenuItem)?.representedObject as? String ?? (s as? IncludeCheckRow.Box)?.row?.typeExt
+        if let e = e { include.toggle(e) }
         includeChanged()
     }
     @objc func includeAll(_ s: NSMenuItem) {
@@ -387,6 +436,7 @@ extension BrowserPane {
 
     private func includeChanged() {
         App.log.info("Contact Sheet include: folders \(include.folders), \(include.overrides.filter { $0.value }.count) type(s) on, \(include.overrides.filter { !$0.value }.count) off")
+        if includeMenuState.isOpen { syncOpenIncludeMenu(includeMenuState.lastAll) }
         refreshGrid()
     }
 
@@ -1214,5 +1264,64 @@ extension BrowserPane {
                 s.updateStatus()
             }
         }
+    }
+}
+
+// MARK: - The Include menu stays open (alpha.122, user)
+
+/// Whether a pane's Include menu is open, and the listing it should be made from when it closes.
+final class IncludeMenuState: NSObject, NSMenuDelegate {
+    enum Kind { case folders, photos, type(String) }
+    weak var pane: BrowserPane?
+    private(set) var isOpen = false
+    var pending: [FileEntry]?
+    var lastAll: [FileEntry] = []
+
+    func menuWillOpen(_ menu: NSMenu) { isOpen = true }
+
+    func menuDidClose(_ menu: NSMenu) {
+        isOpen = false
+        // after the menu's own tracking has ended
+        DispatchQueue.main.async { [weak self] in self?.pane?.includeMenuClosed() }
+    }
+}
+
+/// One tick of the Include menu as a checkbox inside the menu item: a click changes it without closing
+/// the menu (an ordinary menu item always closes its menu). Esc or a click outside the menu closes it.
+final class IncludeCheckRow: NSView {
+    final class Box: NSButton {
+        weak var row: IncludeCheckRow?
+    }
+
+    let kind: IncludeMenuState.Kind
+    private let box: Box
+
+    var typeExt: String? {
+        if case .type(let e) = kind { return e }
+        return nil
+    }
+
+    var state: NSControl.StateValue {
+        get { return box.state }
+        set { box.state = newValue }
+    }
+
+    init(title: String, kind: IncludeMenuState.Kind, indent: Int, target: AnyObject, action: Selector) {
+        self.kind = kind
+        let b = Box(checkboxWithTitle: title, target: target, action: action)
+        b.font = NSFont.menuFont(ofSize: 0)
+        if case .photos = kind { b.allowsMixedState = true }
+        b.sizeToFit()
+        box = b
+        let left: CGFloat = 14 + CGFloat(indent) * 14
+        super.init(frame: NSRect(x: 0, y: 0, width: left + b.frame.width + 24, height: 22))
+        box.row = self
+        box.frame.origin = NSPoint(x: left, y: (22 - box.frame.height) / 2)
+        addSubview(box)
+        autoresizingMask = [.width]
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) is not used")
     }
 }
