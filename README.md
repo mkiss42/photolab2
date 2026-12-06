@@ -59,6 +59,7 @@ Output: `build/PhotoLab.app`, `build/PhotoLab.dmg`. If a build fails, see `build
 - [docs/LAYOUT.md](docs/LAYOUT.md) - windows, panes, tabs and docking
 - [docs/INSTABINDER.md](docs/INSTABINDER.md) - the InstaBinder plugin
 - [CLAUDE.md](CLAUDE.md) - working rules for the Claude sessions that write the code
+- [docs/REVIEWING.md](docs/REVIEWING.md) - for outside reviewers: what to look at and how to report it
 
 ## History
 
