@@ -221,6 +221,8 @@ final class IngestManager {
             let e = IngestEngine(settings: s, ops: App.ops, journal: m.journal)
             DispatchQueue.main.async { job.engine = e; if job.stopRequested { e.cancel() } }
             e.onLog = { l in m.update(job) { $0.notes.append(l) } }
+            // Review #26 (alpha.123): the template goes through the one metadata queue, like every other write.
+            e.writeMetadata = { items in BackgroundMetaWriter.shared.queue.sync { App.ops.writeMetadata(items) } }
             var last = Date.distantPast
             e.onProgress = { done, total, bd, bt, cur in
                 // At most 5 updates a second.

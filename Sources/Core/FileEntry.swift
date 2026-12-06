@@ -168,6 +168,19 @@ enum Paths {
         return out
     }
 
+    /// Review #6 (alpha.123): a plain full path - starts with "/", no "." or ".." parts, no "//" - so what
+    /// it names is what it says (paths a plugin or another Mac hands PhotoLab to change are checked so).
+    static func isPlain(_ path: String) -> Bool {
+        guard path.hasPrefix("/") else { return false }
+        if path == "/" { return true }
+        let parts = path.dropFirst().components(separatedBy: "/")
+        for (i, c) in parts.enumerated() {
+            if c == "." || c == ".." { return false }
+            if c.isEmpty && i != parts.count - 1 { return false }      // "//" (a trailing "/" is fine)
+        }
+        return true
+    }
+
     /// True when `path` is `root` or inside it (textual check on normalized absolute paths).
     static func isInside(_ path: String, root: String) -> Bool {
         if path == root { return true }

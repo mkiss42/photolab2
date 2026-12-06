@@ -811,6 +811,50 @@ final class SafetySelfCheck {
             check("T-SAFE-55", "after a crash, an unfinished copy goes to the Trash; a user file named in a note is never touched",
                   !Sys.exists(Paths.join(user, ".find-partial-selfcheck-big.tif")) && read(Paths.join(user, "DSC_1.NEF")) == "raw" && J.pendingCount == 0,
                   rec.joined(separator: " | "))
+            // Review #3 (alpha.123): an in-place change interrupted by a crash is put back only over that change -
+            // never over a file saved since by someone else; notes from before alpha.123 still work.
+            makeFile("maint-user/patch-ours.bin", "AAAAyyyyBBBB")        // our change ("xxxx" -> "yyyy") landed
+            makeFile("maint-user/patch-half.bin", "AAAAxyyxBBBB")        // stopped halfway through the write
+            makeFile("maint-user/patch-theirs.bin", "AAAAzzzzBBBB")      // another Mac saved it since
+            makeFile("maint-user/patch-old.bin", "AAAAyyyyBBBB")         // a note in the older form
+            func note(_ name: String, after: Bool) -> String {
+                return "PATCH " + Paths.join(user, name) + "\t12\t4:78787878" + (after ? "\t12\t4:79797979" : "")
+            }
+            ops.journal = J
+            _ = J.begin([note("patch-ours.bin", after: true), note("patch-half.bin", after: true),
+                         note("patch-theirs.bin", after: true), note("patch-old.bin", after: false)])
+            let rec3 = ops.recoverInterrupted(J)
+            ops.journal = saved
+            check("T-SAFE-107", "after a crash, an in-place change is put back over itself (whole or half written), never over another Mac's later save",
+                  read(Paths.join(user, "patch-ours.bin")) == "AAAAxxxxBBBB" && read(Paths.join(user, "patch-half.bin")) == "AAAAxxxxBBBB"
+                    && read(Paths.join(user, "patch-theirs.bin")) == "AAAAzzzzBBBB" && read(Paths.join(user, "patch-old.bin")) == "AAAAxxxxBBBB"
+                    && J.pendingCount == 0, rec3.joined(separator: " | "))
+            // Review #6, #8 (alpha.123): paths others hand PhotoLab - "." and ".." refused; PhotoLab's own folders
+            // (the folder itself, inside it, a folder not made yet inside it, a folder holding it) refused.
+            let plainOK = Paths.isPlain("/Volumes/Share/Job/a.jpg") && Paths.isPlain("/Volumes/Share/Job/") && !Paths.isPlain("/Volumes/Share/.")
+                && !Paths.isPlain("/Volumes/Share/Job/..") && !Paths.isPlain("/Volumes//Share") && !Paths.isPlain("Volumes/Share")
+            let refusalOK = FileOperations.deleteRefusal("/Volumes/Share/.") != nil && FileOperations.deleteRefusal("/Volumes/Share/Job/..") != nil
+                && FileOperations.deleteRefusal("/Volumes/Share/Job/a.jpg") == nil
+            let ownOK = mf.touchesOwn(mf.supportDir) && mf.touchesOwn(Paths.join(mf.supportDir, "Journals"))
+                && mf.touchesOwn(Paths.join(mf.supportDir, "NotYet/Sub/file.txt")) && mf.touchesOwn(mroot)
+                && !mf.touchesOwn(Paths.join(user, "DSC_1.NEF")) && !mf.touchesOwn(Paths.join(user, "NotYet/file.txt"))
+            check("T-SAFE-108", "paths handed to PhotoLab to change: \".\" and \"..\" refused; PhotoLab's own folders refused (inside, not made yet, or holding them)",
+                  plainOK && refusalOK && ownOK, "plain \(plainOK) refusal \(refusalOK) own \(ownOK)")
+        }
+
+        // 109 Review #21 (alpha.123): the ingested-before list drops its OLDEST entries when it is full.
+        do {
+            let jf = AppFiles(supportDir: p("ij-support"), cachesDir: p("ij-caches"), logsDir: p("ij-logs"))
+            let keep = IngestJournal.limit
+            IngestJournal.limit = 3
+            defer { IngestJournal.limit = keep }
+            let ij = IngestJournal(files: jf)
+            func f(_ n: Int) -> IngestFile { return IngestFile(path: "/Volumes/CARD/DCIM/F_\(n).JPG", rel: "DCIM/F_\(n).JPG", size: Int64(n), mtime: 0) }
+            for n in 1...5 { ij.mark("CARD", [f(n)]) }
+            let again = IngestJournal(files: jf)
+            let ok = !ij.isDone("CARD", f(1)) && !ij.isDone("CARD", f(2)) && (3...5).allSatisfy { ij.isDone("CARD", f($0)) }
+                && (3...5).allSatisfy { again.isDone("CARD", f($0)) } && !again.isDone("CARD", f(2))
+            check("T-SAFE-109", "the ingested-before list keeps the newest shots when it is full (the oldest are dropped)", ok)
         }
 
         // 57-58 alpha.55: a plugin's shared settings (File Router) - only the named files in their folder,

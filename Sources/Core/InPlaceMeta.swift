@@ -893,6 +893,24 @@ struct InPlacePlan {
     var saved: [(offset: Int64, data: Data)] = []
     var newLength: Int64 = 0
     var summary = ""
+
+    /// Review #3 (alpha.123): what each saved place holds once every write of this plan is done (the
+    /// PATCH note keeps it, so a recovery can tell this change from someone else's later save).
+    func afterBytes() -> [Data] {
+        let writes = blocks + pointers
+        return saved.map { s -> Data in
+            var d = [UInt8](s.data)
+            let sEnd = s.offset + Int64(d.count)
+            for w in writes {
+                let wb = [UInt8](w.data)
+                let lo = max(s.offset, w.offset), hi = min(sEnd, w.offset + Int64(wb.count))
+                if lo >= hi { continue }
+                let n = Int(hi - lo), src = Int(lo - w.offset), dst = Int(lo - s.offset)
+                for k in 0..<n { d[dst + k] = wb[src + k] }
+            }
+            return Data(d)
+        }
+    }
 }
 
 /// alpha.99: capture date/time values for PhotoLab's own writers (CaptureTimes.ownForm): Exif entries by

@@ -421,7 +421,10 @@ final class FileOperations {
         let note = noteBegin(work.enumerated().map {
             "RENAME \(tempNames[$0.offset])\t\($0.element.path)\t\(Paths.join(Paths.parent($0.element.path), $0.element.newName))"
         })
-        defer { noteEnd(note) }
+        // Review #4 (alpha.123): the note ends only when every item has its final or its original name;
+        // if putting them back fails, it stays and the next start renames them back.
+        var keepNote = false
+        defer { if !keepNote { noteEnd(note) } }
         // Step 1: originals -> temporary names.
         for (i, it) in work.enumerated() {
             let t = tempNames[i]
@@ -429,9 +432,12 @@ final class FileOperations {
                 try platform.exclusiveRename(it.path, t)
                 temps.append(t)
             } catch {
-                for k in stride(from: temps.count - 1, through: 0, by: -1) { try? platform.exclusiveRename(temps[k], work[k].path) }
-                log("BATCH RENAME failed at step 1 (\(it.path)); all put back")
-                throw error
+                var back = true
+                for k in stride(from: temps.count - 1, through: 0, by: -1) where (try? platform.exclusiveRename(temps[k], work[k].path)) == nil { back = false }
+                keepNote = !back
+                log(back ? "BATCH RENAME failed at step 1 (\(it.path)); all put back"
+                         : "BATCH RENAME E-RENAME-2 failed at step 1 (\(it.path)); not all could be put back yet - PhotoLab renames them back at its next start")
+                throw back ? error : (FileOpError.refused(FileOperations.renameNotPutBack) as Error)
             }
         }
         // Step 2: temporary names -> new names.
@@ -443,10 +449,15 @@ final class FileOperations {
                 finals.append(f)
             } catch {
                 // Back out: new names -> temporary names, then temporary names -> original names.
-                for k in stride(from: finals.count - 1, through: 0, by: -1) { try? platform.exclusiveRename(finals[k], temps[k]) }
-                for k in stride(from: temps.count - 1, through: 0, by: -1) { try? platform.exclusiveRename(temps[k], work[k].path) }
-                log("BATCH RENAME failed at step 2 (\(it.newName)); all put back")
-                throw error
+                var back = true
+                for k in stride(from: finals.count - 1, through: 0, by: -1) where (try? platform.exclusiveRename(finals[k], temps[k])) == nil { back = false }
+                for k in stride(from: temps.count - 1, through: 0, by: -1) where Sys.exists(temps[k]) {
+                    if (try? platform.exclusiveRename(temps[k], work[k].path)) == nil { back = false }
+                }
+                keepNote = !back
+                log(back ? "BATCH RENAME failed at step 2 (\(it.newName)); all put back"
+                         : "BATCH RENAME E-RENAME-2 failed at step 2 (\(it.newName)); not all could be put back yet - PhotoLab renames them back at its next start")
+                throw back ? error : (FileOpError.refused(FileOperations.renameNotPutBack) as Error)
             }
         }
         var pairs: [(from: String, to: String)] = []
@@ -612,6 +623,8 @@ final class FileOperations {
             } else {
                 out.notes.append("\(name): ExifTool can't fingerprint this RAW type's picture data, so only the metadata was checked.")
             }
+            // Review #5: someone else saved the picture while its new version was made: theirs stays.
+            if changedSince(image, info) { fail("it was changed by someone else meanwhile, so their version was kept"); continue }
             // Verified: the new version takes the picture's place (journaled, as every metadata write).
             let old = Paths.join(dir, ".find-rename-\(UUID().uuidString.prefix(8))-0")
             let note2 = noteBegin(["RENAME \(old)\t\(image)\t\(image)"])
@@ -679,6 +692,8 @@ final class FileOperations {
     /// Why a path may never be deleted outright (nil = allowed): the top of the disk, a disk or share
     /// itself, your home folder or a folder it sits in, and the main folders inside it.
     static func deleteRefusal(_ p: String) -> String? {
+        // Review #6 (alpha.123): "/Volumes/Share/." or "/Volumes/Share/Job/.." name the share itself.
+        if !Paths.isPlain(p) { return "not a plain full path (it has \".\" or \"..\" in it)" }
         let parts = p.split(separator: "/").map(String.init)
         let home = NSHomeDirectory()
         if p == "/" || parts.isEmpty { return "the top of the disk" }
@@ -1542,6 +1557,12 @@ final class FileOperations {
                     }
                 }
                 let existing = group.filter { $0.t.kind != .sidecarNew }.map { $0.t.file }
+                // Review #5 (alpha.123): each file as it was when its values were read (file number, size, date);
+                // a file found different just before it is changed or replaced was saved by someone else
+                // meanwhile, and is left alone.
+                var identity: [String: StatInfo] = [:]
+                for f in existing { var e: Int32 = 0; if let st = Sys.statInfo(f, &e) { identity[f] = st } }
+                func refreshIdentity(_ f: String) { var e: Int32 = 0; identity[f] = Sys.statInfo(f, &e) }
                 let before = existing.isEmpty ? [:] : timed("old values", existing.count) { readValues(existing) }
                 // alpha.51 (user): a file that already has these values (red on a red picture) is not written,
                 // copied, read back or checked - its values were just read above, fresh from the disk (the
@@ -1558,8 +1579,7 @@ final class FileOperations {
                 var stampBefore: [String: (Int64, Double)] = [:]
                 if FileOperations.metadataRewritten != nil {
                     for w in group where w.t.kind != .sidecarNew && w.t.kind != .sidecarExisting {
-                        var e: Int32 = 0
-                        if let st = Sys.lstatInfo(w.t.file, &e) { stampBefore[w.t.file] = (st.size, st.modified) }
+                        if let st = identity[w.t.file] { stampBefore[w.t.file] = (st.size, st.modified) }
                     }
                 }
                 // alpha.73: a turned picture's saved thumbnails don't follow it (they show it the old way up).
@@ -1582,6 +1602,7 @@ final class FileOperations {
                 // written. What can't be done that way (or doesn't check out) goes the normal way below.
                 if MetaPlan.inPlace {
                     var patched: [(w: (t: MetaTarget, change: MetaChange), plan: InPlacePlan, note: String?)] = []
+                    var notRestored = Set<String>()
                     for w in group {
                         let isFile: Bool
                         switch w.t.kind { case .embedded, .embeddedRaw: isFile = true; default: isFile = false }
@@ -1593,8 +1614,9 @@ final class FileOperations {
                         guard let plan = timed("in place: plan", 1, { InPlaceMeta.plan(path: w.t.file, values: vals, xmp: pl.xmp, iptc: pl.iptc) }) else { continue }
                         let tPatch = Date()
                         defer { addTime("in place: write", Date().timeIntervalSince(tPatch), 1) }
-                        let note = noteBegin(["PATCH " + w.t.file + "\t\(plan.originalLength)\t" +
-                            plan.saved.map { "\($0.offset):" + Hex.lower($0.data) }.joined(separator: ",")])
+                        // Review #5: not over a file someone else saved since its values were read.
+                        if changedSince(w.t.file, identity[w.t.file]) { continue }
+                        let note = noteBegin(patchNote(w.t.file, plan))
                         do {
                             try platform.patchFile(w.t.file, writes: plan.blocks)
                             if !plan.pointers.isEmpty { try platform.patchFile(w.t.file, writes: plan.pointers) }
@@ -1603,9 +1625,16 @@ final class FileOperations {
                             IOLog.onFile("METADATA in place", path: w.t.file, read: 0,
                                          written: Int64(plan.blocks.reduce(0) { $0 + $1.data.count } + plan.pointers.reduce(0) { $0 + $1.data.count }), seconds: 0)
                         } catch {
-                            restoreInPlace(w.t.file, plan)
-                            noteEnd(note)
-                            log("METADATA IN PLACE refused (\(error)), the normal way instead: \(w.t.file)")
+                            if restoreInPlace(w.t.file, plan) {
+                                noteEnd(note)
+                                refreshIdentity(w.t.file)
+                                log("METADATA IN PLACE refused (\(error)), the normal way instead: \(w.t.file)")
+                            } else {
+                                // Review #2: the note stays (the next start puts the old bytes back); nothing more here.
+                                notRestored.insert(w.t.file)
+                                report.failed.append((w.t.image, FileOperations.notPutBack(w.t.file)))
+                                if w.t.kind == .embeddedRaw { rawFailed[w.t.image] = true }
+                            }
                         }
                     }
                     if !patched.isEmpty {
@@ -1623,8 +1652,15 @@ final class FileOperations {
                                    (NativeMeta.read(p.w.t.file).map { MetaPlan.verify(p.w.change, readBack: $0, target: p.w.t) == nil } ?? false))
                             if !ok {
                                 // Not as asked: the old bytes go back, and the normal way is used.
-                                restoreInPlace(p.w.t.file, p.plan)
+                                guard restoreInPlace(p.w.t.file, p.plan) else {
+                                    // Review #2: the note stays (the next start puts the old bytes back).
+                                    notRestored.insert(p.w.t.file)
+                                    report.failed.append((p.w.t.image, FileOperations.notPutBack(p.w.t.file)))
+                                    if p.w.t.kind == .embeddedRaw { rawFailed[p.w.t.image] = true }
+                                    continue
+                                }
                                 noteEnd(p.note)
+                                refreshIdentity(p.w.t.file)
                                 log("METADATA IN PLACE did not check out (\(MetaPlan.inPlaceExifToolCheck ? (MetaPlan.verify(p.w.change, readBack: rec, target: p.w.t) ?? "unreadable") : "bytes / structure")), put back; the normal way instead: \(p.w.t.file)")
                                 continue
                             }
@@ -1640,6 +1676,7 @@ final class FileOperations {
                         }
                         group = group.filter { !done.contains($0.t.file) }
                     }
+                    if !notRestored.isEmpty { group = group.filter { !notRestored.contains($0.t.file) } }
                 }
                 // 0.18.7: JPEGs are checked natively after writing (JPEGImageCheck), not with ExifTool's slow hash.
                 let picFiles = group.filter { if case .embedded = $0.t.kind { return true }; return $0.t.kind == .embeddedRaw }
@@ -1822,6 +1859,14 @@ final class FileOperations {
                         } else {
                             report.notes.append("\(name): ExifTool can't fingerprint this RAW type's picture data, so only the metadata could be checked.")
                         }
+                    }
+                    if j.t.kind != .sidecarNew && changedSince(j.t.file, identity[j.t.file]) {
+                        // Review #5: someone else saved it while its new version was made: theirs stays.
+                        report.failed.append((j.t.image, FileOperations.changedMeanwhile(j.t.file)))
+                        discardPartial(j.temp)
+                        noteEnd(j.note)
+                        if isRaw { rawFailed[j.t.image] = true }
+                        continue
                     }
                     if j.t.kind == .sidecarNew {
                         do {
@@ -2026,14 +2071,87 @@ final class FileOperations {
     }
 
     /// 0.18.8: put a file changed in place back as it was (its saved bytes, its old length).
-    private func restoreInPlace(_ path: String, _ plan: InPlacePlan) {
+    /// Review #2: true only when it is back as it was; false = the caller keeps its PATCH note (the next
+    /// start tries again) and does not go on with that file.
+    @discardableResult
+    private func restoreInPlace(_ path: String, _ plan: InPlacePlan) -> Bool {
         do {
             if !plan.saved.isEmpty { try platform.patchFile(path, writes: plan.saved) }
             var e: Int32 = 0
-            if let st = Sys.lstatInfo(path, &e), st.size > plan.originalLength { try platform.truncateFile(path, to: plan.originalLength) }
+            guard let st = Sys.lstatInfo(path, &e) else { throw FileOpError.notFound(path) }
+            if st.size > plan.originalLength { try platform.truncateFile(path, to: plan.originalLength) }
+            return true
         } catch {
             log("METADATA IN PLACE E-INPLACE-1 could not put back \(path): \(error) - the note stays for the next start")
+            return false
         }
+    }
+
+    /// Review #5 (alpha.123): the same file as before - same volume, file number, size and date.
+    static func sameFile(_ a: StatInfo, _ b: StatInfo) -> Bool {
+        return a.device == b.device && a.inode == b.inode && a.size == b.size && a.modified == b.modified
+    }
+
+    /// Review #5: true when `path` is no longer the file `was` describes (saved by someone else, replaced,
+    /// gone). Nil `was` (not known): false.
+    private func changedSince(_ path: String, _ was: StatInfo?) -> Bool {
+        guard let was = was else { return false }
+        var e: Int32 = 0
+        guard let now = Sys.statInfo(path, &e) else { return true }
+        return !FileOperations.sameFile(was, now)
+    }
+
+    /// Review #5: what a file someone else saved while its metadata was being written reports.
+    static func changedMeanwhile(_ file: String) -> FileOpError {
+        return .refused("\(Paths.lastComponent(file)) was changed by someone else while its metadata was being written, so their version was kept and nothing was written. Try again.")
+    }
+
+    /// Review #4: a batch rename that failed and could not put every item back.
+    static let renameNotPutBack = "The rename stopped, and some items could not be given their names back yet. They are safe under hidden names; PhotoLab gives them their names back the next time it starts."
+
+    /// Review #2: what a file whose in-place change could not be undone reports (its note stays).
+    private static func notPutBack(_ file: String) -> FileOpError {
+        return .refused("\(Paths.lastComponent(file)): its metadata could not be changed in place, and its old bytes could not be put back yet. Nothing else was written to it; PhotoLab puts them back at its next start.")
+    }
+
+    /// Review #3: the PATCH note line - the file, its old length and the bytes to put back, then (new) its
+    /// length after the change and what the same places hold after it, so a recovery puts the old bytes
+    /// back only over this change, never over a file someone changed since.
+    private func patchNote(_ path: String, _ plan: InPlacePlan) -> [String] {
+        func enc(_ l: [(offset: Int64, data: Data)]) -> String { return l.map { "\($0.offset):" + Hex.lower($0.data) }.joined(separator: ",") }
+        let after = plan.afterBytes()
+        var post: [(offset: Int64, data: Data)] = []
+        for (i, s) in plan.saved.enumerated() { post.append((s.offset, after[i])) }
+        return ["PATCH " + path + "\t\(plan.originalLength)\t" + enc(plan.saved) + "\t\(plan.newLength)\t" + enc(post)]
+    }
+
+    /// Review #3: `count` bytes at `offset` (nil if the file is shorter or can't be read).
+    static func readRange(_ path: String, _ offset: Int64, _ count: Int) -> Data? {
+        if count <= 0 { return Data() }
+        let fd = open(path, O_RDONLY)
+        if fd < 0 { return nil }
+        defer { close(fd) }
+        var buf = [UInt8](repeating: 0, count: count)
+        var have = 0
+        while have < count {
+            let n = buf.withUnsafeMutableBytes { pread(fd, $0.baseAddress! + have, count - have, off_t(offset) + off_t(have)) }
+            if n < 0 && errno == EINTR { continue }
+            if n <= 0 { break }
+            have += n
+        }
+        return have == count ? Data(buf) : nil
+    }
+
+    /// Review #3: every byte of each region is either the old byte or the one this change wrote (a write
+    /// that stopped halfway included) - so the file still holds this change and nobody else's.
+    static func holdsOnlyThisChange(_ path: String, saved: [(offset: Int64, data: Data)], after: [(offset: Int64, data: Data)]) -> Bool {
+        guard saved.count == after.count else { return false }
+        for (i, s) in saved.enumerated() {
+            let old = [UInt8](s.data), new = [UInt8](after[i].data)
+            guard after[i].offset == s.offset, old.count == new.count, let cur = readRange(path, s.offset, old.count).map({ [UInt8]($0) }) else { return false }
+            for k in 0..<old.count where cur[k] != old[k] && cur[k] != new[k] { return false }
+        }
+        return true
     }
 
     // MARK: - Recovery after an interrupted operation (called once at launch, before anything else runs)
@@ -2060,6 +2178,15 @@ final class FileOperations {
                 guard p.path.hasPrefix("/"), let st = Sys.lstatInfo(p.path, &e), st.isRegular, st.size >= p.length else {
                     out.append("RECOVERY E-RECOVER-3 in-place change not put back (file missing or changed since): \(p.path)")
                     continue
+                }
+                // Review #3: a note that says what the change wrote: the old bytes go back only if the file still
+                // holds that change (or part of it) and nothing else - another Mac may have saved it since.
+                if let after = p.after {
+                    guard st.size <= max(p.length, p.newLength),
+                        FileOperations.holdsOnlyThisChange(p.path, saved: p.saved, after: after) else {
+                        out.append("RECOVERY E-RECOVER-5 in-place change not put back: the file was changed since (another Mac or app?), so it is left as it is: \(p.path)")
+                        continue
+                    }
                 }
                 do {
                     if !p.saved.isEmpty { try platform.patchFile(p.path, writes: p.saved) }
@@ -2114,6 +2241,13 @@ final class FileOperations {
                     out.append("RECOVERY unfinished copy moved to the Trash: \(p)" + (t.isEmpty ? "" : " -> \(t)"))
                     log("RECOVERY PARTIAL to Trash \(p)")
                 } catch {
+                    if !hasTrash(p) {
+                        // Review #20: a volume without a Trash (most shares): the unfinished copy (hidden, PhotoLab's
+                        // own temporary name) stays where it is - said once, not tried again at every start.
+                        out.append("RECOVERY W-RECOVER-6 an unfinished copy stays hidden where it is (that volume has no Trash): \(p)")
+                        log("RECOVERY PARTIAL left (no Trash) \(p)")
+                        continue
+                    }
                     keep = true
                     out.append("RECOVERY E-RECOVER-3 could not move an unfinished copy to the Trash (tried again next start): \(p)")
                 }
@@ -2402,13 +2536,13 @@ extension FileOperations {
             // 1. In place (Settings), where the file can take it all.
             if MetaPlan.inPlace {
                 var patched: [(j: TagRewrite, plan: InPlacePlan, note: String?, stamp: (Int64, Double))] = []
+                var notRestored = Set<String>()
                 for j in group {
                     // A creation date belongs to a new version: those files go the normal way.
                     guard !j.isNew, j.created == nil, let d = j.inPlace, InPlaceMeta.canTry(j.file) else { continue }
                     var e: Int32 = 0
                     guard let info = Sys.statInfo(j.file, &e), let plan = InPlaceMeta.planDates(path: j.file, d) else { continue }
-                    let note = noteBegin(["PATCH " + j.file + "\t\(plan.originalLength)\t" +
-                        plan.saved.map { "\($0.offset):" + Hex.lower($0.data) }.joined(separator: ",")])
+                    let note = noteBegin(patchNote(j.file, plan))
                     do {
                         try platform.patchFile(j.file, writes: plan.blocks)
                         if !plan.pointers.isEmpty { try platform.patchFile(j.file, writes: plan.pointers) }
@@ -2416,9 +2550,15 @@ extension FileOperations {
                         IOLog.onFile("TAGS in place", path: j.file, read: 0,
                                      written: Int64(plan.blocks.reduce(0) { $0 + $1.data.count } + plan.pointers.reduce(0) { $0 + $1.data.count }), seconds: 0)
                     } catch {
-                        restoreInPlace(j.file, plan)
-                        noteEnd(note)
-                        log("TAGS IN PLACE refused (\(error)), the normal way instead: \(j.file)")
+                        if restoreInPlace(j.file, plan) {
+                            noteEnd(note)
+                            log("TAGS IN PLACE refused (\(error)), the normal way instead: \(j.file)")
+                        } else {
+                            // Review #2: the note stays (the next start puts the old bytes back); nothing more here.
+                            notRestored.insert(j.file)
+                            report.failed.append((j.image, FileOperations.notPutBack(j.file)))
+                            tick()
+                        }
                     }
                 }
                 if !patched.isEmpty {
@@ -2434,7 +2574,13 @@ extension FileOperations {
                             problem = "bytes / structure"
                         }
                         if let why = problem {
-                            restoreInPlace(p.j.file, p.plan)
+                            guard restoreInPlace(p.j.file, p.plan) else {
+                                // Review #2: the note stays (the next start puts the old bytes back).
+                                notRestored.insert(p.j.file)
+                                report.failed.append((p.j.image, FileOperations.notPutBack(p.j.file)))
+                                tick()
+                                continue
+                            }
                             noteEnd(p.note)
                             log("TAGS IN PLACE did not check out (\(why)), put back; the normal way instead: \(p.j.file)")
                             continue
@@ -2445,6 +2591,7 @@ extension FileOperations {
                     }
                     group = group.filter { !inPlaceDone.contains($0.file) }
                 }
+                if !notRestored.isEmpty { group = group.filter { !notRestored.contains($0.file) } }
             }
             if group.isEmpty { continue }
 
@@ -2453,6 +2600,7 @@ extension FileOperations {
             let hashBefore = printed.isEmpty ? [:] : tool.imageHashes(printed)
             let prefix = ".find-partial-\(UUID().uuidString.prefix(12))-"
             var ready: [(j: TagRewrite, temp: String, note: String?, stamp: (Int64, Double)?, native: Bool)] = []
+            var identity: [String: StatInfo] = [:]       // Review #5: each file as it was before its new version
             for j in group {
                 let name = Paths.lastComponent(j.file)
                 let dir = Paths.parent(j.file)
@@ -2495,6 +2643,7 @@ extension FileOperations {
                 }
                 let note = noteBegin(["PARTIAL " + temp])
                 let stamp = (info.size, info.modified)
+                identity[j.file] = info
                 if let x = ownSidecar, let d = FileManager.default.contents(atPath: j.file), let text = String(data: d, encoding: .utf8),
                    let data = XMPEditor.edit(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : text, x) {
                     if let err = writeExclusive(temp, data) {
@@ -2633,7 +2782,7 @@ extension FileOperations {
                         continue
                     }
                 } else {
-                    let swap = swapInVerified(r.temp, j.file, isRaw: isRaw)
+                    let swap = swapInVerified(r.temp, j.file, isRaw: isRaw, expect: identity[j.file])
                     if let n = swap.note { report.notes.append(n) }
                     if let err = swap.error {
                         report.failed.append((j.image, err))
@@ -2654,7 +2803,9 @@ extension FileOperations {
     /// where the volume can (never for a RAW), else the original goes aside under a hidden name (noted:
     /// the next start puts it back if PhotoLab stops in between), the new version takes the name, and the
     /// previous version is removed (PhotoLab S4).
-    private func swapInVerified(_ temp: String, _ file: String, isRaw: Bool) -> (error: FileOpError?, note: String?) {
+    private func swapInVerified(_ temp: String, _ file: String, isRaw: Bool, expect: StatInfo? = nil) -> (error: FileOpError?, note: String?) {
+        // Review #5: someone else saved the file while its new version was made: theirs stays.
+        if changedSince(file, expect) { return (FileOperations.changedMeanwhile(file), nil) }
         if !isRaw && (try? platform.replaceWithVerified(temp, file)) != nil { return (nil, nil) }
         let name = Paths.lastComponent(file)
         let old = Paths.join(Paths.parent(file), ".find-rename-\(UUID().uuidString.prefix(8))-0")

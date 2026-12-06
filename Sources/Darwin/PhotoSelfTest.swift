@@ -612,6 +612,24 @@ final class PhotoSelfTest {
                 check("T-PHOTO-58", "erase after ingest: only after a run where everything was copied; a failed run leaves the card as it is; a changed file is never erased",
                       erasedOK && keptBad && refused,
                       "ok \(erasedOK) (\(rOK.erased), \(rOK.eraseNote)) bad \(keptBad) (\(rBad.eraseNote)) refused \(refused)", safety: true)
+                // Review #7 (alpha.123): a metadata template that could not be written at all (no ExifTool):
+                // a problem, so the card is not erased.
+                let card4 = p("card4/DCIM/100NT"), dst4 = p("ingest-dest4")
+                try? ops.ensureFolders(card4)
+                try? ops.ensureFolders(dst4)
+                files.writeData(jpeg, to: Paths.join(card4, "N_0001.JPG"))
+                var ns = es
+                ns.destination = dst4
+                ns.source = p("card4/DCIM")
+                var tv = IngestSettings.TemplateValues()
+                tv.ticked = [.caption]
+                tv.values[.caption] = "self-test"
+                ns.template = tv
+                let noTool = FileOperations(platform: platform)       // no metadataTool
+                let rNT = IngestEngine(settings: ns, ops: noTool, journal: ej).run(shots: IngestPlan.shots(IngestEngine.scan(ns.source), onlyPictures: false), cardID: "C4", records: [:])
+                let keptNT = IngestEngine.scan(ns.source).count == 1 && rNT.erased == 0 && rNT.metadataProblems > 0 && rNT.eraseNote.contains("NOT erased")
+                check("T-PHOTO-110", "erase after ingest: not when the metadata template could not be written at all (no ExifTool)",
+                      keptNT, "erased \(rNT.erased) problems \(rNT.metadataProblems) \(rNT.eraseNote)", safety: true)
             }
             let rate = p("rate.jpg")
             files.writeData(jpeg, to: rate)

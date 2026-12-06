@@ -63,14 +63,17 @@ struct IngestShot {
 /// The shots on the card already copied (kept in PhotoLab's folder, never on the card).
 final class IngestJournal {
     private(set) var done: Set<String> = []
+    /// Review #21 (alpha.123): the same keys oldest first (the file's order), so trimming drops the oldest.
+    private var order: [String] = []
     private let file: String
     private let files: AppFiles
+    static var limit = 200_000
 
     init(files: AppFiles, name: String = "ingested.txt") {
         self.files = files
         file = Paths.join(files.supportDir, name)
         if let t = try? String(contentsOfFile: file, encoding: .utf8) {
-            done = Set(t.components(separatedBy: "\n").filter { !$0.isEmpty })
+            for k in t.components(separatedBy: "\n") where !k.isEmpty && done.insert(k).inserted { order.append(k) }
         }
     }
 
@@ -90,11 +93,16 @@ final class IngestJournal {
 
     func mark(_ card: String, _ fs: [IngestFile]) {
         lock.lock(); defer { lock.unlock() }
-        for f in fs { done.insert(IngestJournal.key(card, f)) }
-        // Newest last; the list stays small enough (oldest dropped past 200,000 files).
-        var lines = Array(done)
-        if lines.count > 200_000 { lines = Array(lines.suffix(200_000)); done = Set(lines) }
-        _ = files.writeText(lines.joined(separator: "\n") + "\n", to: file)
+        for f in fs {
+            let k = IngestJournal.key(card, f)
+            if done.insert(k).inserted { order.append(k) }
+        }
+        // Newest last; the list stays small enough (the oldest dropped past 200,000 files).
+        if order.count > IngestJournal.limit {
+            order.removeFirst(order.count - IngestJournal.limit)
+            done = Set(order)
+        }
+        _ = files.writeText(order.joined(separator: "\n") + "\n", to: file)
     }
 }
 
@@ -188,6 +196,9 @@ final class IngestEngine {
     var onLog: ((String) -> Void)?
     /// alpha.61: after each shot, the folders its copies landed in (for notices; no reads).
     var onLanded: (([String]) -> Void)?
+    /// Review #26 (alpha.123): how the template is written on the copies - in the app, through its one
+    /// metadata queue (never two writes on one file at once); nil = straight through `ops`.
+    var writeMetadata: (([(image: String, change: MetaChange)]) -> BatchReport)?
     private(set) var cancelled = false
     private let lock = NSLock()
 
@@ -351,9 +362,15 @@ final class IngestEngine {
                         res.failures.append("\(sh.primary.rel): metadata not written (\(pr))")
                         res.metadataProblems += 1
                     } else if !items.isEmpty {
-                        let r = ops.writeMetadata(items)
+                        let r = writeMetadata?(items) ?? ops.writeMetadata(items)
                         for f in r.failed { res.failures.append("\(Paths.lastComponent(f.path)): metadata not written (\(f.error.description))") }
                         res.metadataProblems += r.failed.count
+                        // Review #7 (alpha.123): nothing written and nothing failed (ExifTool not there, stopped):
+                        // the template is not on these copies - a problem, so the card is not erased.
+                        if r.done.isEmpty && r.unchanged.isEmpty && r.failed.isEmpty {
+                            res.failures.append("\(sh.primary.rel): metadata not written" + (r.notes.first.map { " (\($0))" } ?? ""))
+                            res.metadataProblems += items.count
+                        }
                     }
                 }
             }

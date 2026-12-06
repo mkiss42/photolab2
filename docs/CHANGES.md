@@ -1,5 +1,42 @@
 # Changes
 
+## 1.0.0-alpha.123 — File safety: fixes from the first outside review
+
+An outside review (another AI model reading the code, docs/REVIEWING.md) found these; each was checked against
+the code first. Nothing changes in how PhotoLab looks or works day to day.
+
+- **A change undone only when it really was undone** (review #2, #4): when a metadata change made in place, or a
+  batch rename, failed and its old state could not be put back at once (a share dropping out at the wrong moment),
+  the note that lets the next start put things back was thrown away anyway. It now stays; the item is reported as
+  not done, and nothing more is written to it.
+- **Crash recovery never writes over someone else's save** (review #3): after a crash during an in-place metadata
+  change, the next start puts the old bytes back only if the file still holds that change. If another Mac or app
+  saved the file meanwhile, it is left as it is (log line E-RECOVER-5).
+- **Someone else's save wins over a metadata write** (review #5): if another person saves a picture (Photoshop,
+  Photo Mechanic, another Mac) while PhotoLab is writing its metadata, PhotoLab now notices just before replacing
+  it, keeps their version and reports "was changed by someone else ... Try again." Costs one extra look at each
+  file.
+- **The card is not erased when the metadata template could not be written at all** (review #7), e.g. without
+  ExifTool. Before, nothing written and nothing failed counted as success.
+- **Ingest's metadata writes wait their turn** with every other metadata write (review #26), so a star or caption
+  given to a just-ingested picture can't collide with the template being written to it.
+- **Plugins**: paths with "." or ".." and PhotoLab's own folders (the folder itself, folders not made yet inside
+  it, or a folder holding it) are refused (review #6, #8); combining PDFs checks where it writes (#8); replacing a
+  file respects Lockdown's No Delete (#16). Delete Immediately refuses paths with "." or ".." too.
+- **Unfinished copies on a share without a Trash** (review #20) stay hidden where they are and are reported once,
+  instead of being tried again at every start.
+- **Ingested-before list**: when it is full (200,000 files) it now drops the oldest entries, not random ones
+  (review #21).
+- Self-tests: T-SAFE-107 (recovery only over its own change), T-SAFE-108 (paths handed in), T-SAFE-109 (ingested
+  list order), T-PHOTO-110 (no erase when the template could not be written).
+
+Test checklist (about 5 minutes, one Mac; these are checks that nothing else changed):
+[ ] 1  On a share: give 3 pictures a star and a caption (Edit Metadata). They are written as before (no new message).
+[ ] 2  Batch rename 5 files on a share (Rename...), then Undo: names as asked, then back.
+[ ] 3  Ingest a card with a metadata template and Erase card on: the copies have the template; the card is erased.
+[ ] 4  Turnover QC: make the paperwork PDF twice into the same job folder (it replaces the first one, as before).
+       BinderDrop: Make the combined PDF once.
+
 ## 1.0.0-alpha.122 — Settings for splits, docking and new windows; smoother file operations; Edit in InstaBinder
 
 - **Settings > General**:

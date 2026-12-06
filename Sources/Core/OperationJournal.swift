@@ -43,7 +43,17 @@ final class OperationJournal {
         let partials: [String]
         let renames: [(temp: String, original: String, final: String?)]
         /// 0.18.8: files changed in place - their old length and the bytes to put back.
-        var patches: [(path: String, length: Int64, saved: [(offset: Int64, data: Data)])]
+        var patches: [Patch]
+    }
+
+    /// 0.18.8: a file changed in place - its old length and the bytes to put back. Review #3 (alpha.123):
+    /// also its length after the change and what the same places hold after it (nil in older notes).
+    struct Patch {
+        let path: String
+        let length: Int64
+        let saved: [(offset: Int64, data: Data)]
+        var newLength: Int64 = 0
+        var after: [(offset: Int64, data: Data)]? = nil
     }
 
     /// "offset:hex,offset:hex" (a PATCH note line) back to bytes.
@@ -73,12 +83,18 @@ final class OperationJournal {
             let p = Paths.join(files.journalsDir, n)
             guard let text = try? String(contentsOfFile: p, encoding: .utf8) else { continue }
             var partials: [String] = [], renames: [(String, String, String?)] = []
-            var patches: [(path: String, length: Int64, saved: [(offset: Int64, data: Data)])] = []
+            var patches: [Patch] = []
             for line in text.split(separator: "\n").map(String.init) {
                 if line.hasPrefix("PATCH ") {
-                    let parts = line.dropFirst(6).split(separator: "\t", maxSplits: 2, omittingEmptySubsequences: false).map(String.init)
-                    if parts.count == 3, let len = Int64(parts[1]), let saved = OperationJournal.decodeSaved(parts[2]) {
-                        patches.append((parts[0], len, saved))
+                    // path, old length, saved bytes [, new length, bytes after the change]
+                    let parts = line.dropFirst(6).split(separator: "\t", maxSplits: 4, omittingEmptySubsequences: false).map(String.init)
+                    if parts.count >= 3, let len = Int64(parts[1]), let saved = OperationJournal.decodeSaved(parts[2]) {
+                        var p = Patch(path: parts[0], length: len, saved: saved)
+                        if parts.count == 5, let nl = Int64(parts[3]), let after = OperationJournal.decodeSaved(parts[4]) {
+                            p.newLength = nl
+                            p.after = after
+                        }
+                        patches.append(p)
                     }
                     continue
                 }

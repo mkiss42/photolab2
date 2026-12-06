@@ -459,9 +459,10 @@ final class PluginProcess {
 
     // MARK: Host services (what a plugin may ask PhotoLab to do)
 
-    /// A path a plugin may have PhotoLab change: absolute, real, not PhotoLab's own folders, not Archives.
+    /// A path a plugin may have PhotoLab change: a plain full path (no "." or ".."), not PhotoLab's own
+    /// folders (nor inside or above them), not Archives. Review #6, #8 (alpha.123).
     private func usable(_ p: String) -> Bool {
-        return p.hasPrefix("/") && !p.contains("/../") && !ArchiveCatalog.isArchive(p) && !App.files.isOwned(p)
+        return Paths.isPlain(p) && !ArchiveCatalog.isArchive(p) && !App.files.touchesOwn(p)
     }
 
     private func strings(_ v: Any?) -> [String]? { return v as? [String] }
@@ -617,6 +618,8 @@ final class PluginProcess {
             let sources = (params["sources"] as? [Any] ?? []).compactMap { $0 as? String }
             let folder = params["folder"] as? String ?? "", name = params["name"] as? String ?? ""
             if sources.isEmpty || folder.isEmpty || name.isEmpty { fail(id, PluginProtocol.Code.badParams, "sources, folder and name are needed"); return }
+            // Review #8 (alpha.123): the same places as every other file a plugin has PhotoLab write.
+            guard usable(folder), FileOperations.nameProblem(name) == nil else { fail(id, PluginProtocol.Code.refused, "not a file a plugin may save"); return }
             let out = PDFDocument()
             var expected = 0
             for (i, src) in sources.enumerated() {
@@ -744,7 +747,10 @@ final class PluginProcess {
                 var note = ""
                 let target = Paths.join(folder, name)
                 if (params["replace"] as? NSNumber)?.boolValue == true, path != target, Sys.exists(target) {
-                    if App.ops.hasTrash(folder) {
+                    if Lockdown.refuses(.delete, quiet: true) {
+                        // Review #16 (alpha.123): Lockdown's No Delete: the earlier file stays, the new one keeps its free name.
+                        note = "An earlier \(name) is there and Lockdown (No Delete) is on, so the new one is \(Paths.lastComponent(path))."
+                    } else if App.ops.hasTrash(folder) {
                         let t = App.ops.trash([target])
                         if t.failed.isEmpty, !Sys.exists(target) {
                             path = try App.ops.rename(path, to: name).0

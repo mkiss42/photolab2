@@ -48,6 +48,27 @@ final class AppFiles {
         return false
     }
 
+    /// Review #8 (alpha.123): true when `path` is one of PhotoLab's own folders, is inside one, or holds one -
+    /// links resolved in the part of it that exists (a path whose last folders don't exist yet included).
+    /// For paths others hand PhotoLab to change (plugins): PhotoLab's own folders are never theirs.
+    func touchesOwn(_ path: String) -> Bool {
+        guard Paths.isPlain(path) else { return true }
+        var head = path
+        while head.count > 1 && head.hasSuffix("/") { head = String(head.dropLast()) }
+        var tail: [String] = []
+        var real: String? = nil
+        while true {
+            if let r = Sys.realPath(head) { real = r; break }
+            if head == "/" { break }
+            tail.insert(Paths.lastComponent(head), at: 0)
+            head = Paths.parent(head)
+        }
+        guard var full = real else { return true }
+        for t in tail { full = Paths.join(full, t) }
+        for root in realRoots where Paths.isInside(full, root: root) || Paths.isInside(root, root: full) { return true }
+        return false
+    }
+
     func makeDir(_ path: String) -> Bool {
         let parent = Paths.parent(path)
         if !Sys.exists(parent) { _ = makeDir(parent) }
