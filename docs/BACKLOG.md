@@ -176,10 +176,5 @@ early even if its feature comes late, so nothing has to be rebuilt.
 
 ## Deliver (user, 2026-12-07)
 
-- A folder of DNGs with JPG output still opens every picture in Photoshop. The user asked for the JPGs to come
-  "straight from DNG Converter". Facts to settle with the user first: Adobe DNG Converter cannot write JPGs
-  (it only makes DNGs, with an embedded JPEG preview of up to full size). Possible fast paths:
-  (a) take the DNG's embedded full-size preview (Adobe's own rendering, matches Photoshop/ACR if the preview
-  is current; needs DNGs made with full-size previews); (b) render with macOS's RAW engine (fast, but ignores
-  the Adobe edits in the DNG, so colours differ). Either way only for JPG formats without a Photoshop action,
-  colour conversion or resize that the fast path can't do. Ask which, then build.
+- Decided: no fast DNG-to-JPG path. The user prefers batch saves from Adobe Camera Raw (Photoshop) as Deliver
+  does now; DNG Converter can't write JPGs and its preview trick has too many conditions. Nothing to build.
