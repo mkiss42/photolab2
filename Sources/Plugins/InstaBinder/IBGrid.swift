@@ -25,6 +25,8 @@ protocol IBGridHost: AnyObject {
     func caption(_ page: IBPage) -> NSAttributedString
     func customCaption(_ page: IBPage) -> NSAttributedString?
     func numbered(_ page: IBPage) -> [NSAttributedString]
+    /// alpha.128: a page's captions under each picture (empty: none).
+    func shotCaptions(_ page: IBPage) -> [NSAttributedString]
     /// alpha.120: the other Macs that have this page selected (a shared binder).
     func presence(_ pageID: String) -> [String]
     var highlights: [String: IBHighlight] { get }
@@ -69,7 +71,8 @@ final class IBGridView: NSView, NSDraggingSource {
     private let tip = NSTextField(labelWithString: "")
     private var tracking: NSTrackingArea?
 
-    private var pad: CGFloat { return max(14, min(24, cellWidth * 0.06)) }
+    /// alpha.128 (user): 1.7 times the old space between pages - the insertion line is easier to hit.
+    private var pad: CGFloat { return max(24, min(41, cellWidth * 0.102)) }
     private var cellHeight: CGFloat { return cellWidth * 612 / 792 }
 
     init(list: IBList) {
@@ -183,7 +186,7 @@ final class IBGridView: NSView, NSDraggingSource {
             t.scale(by: r.width / 792)
             t.concat()
             IBRender.draw(page, settings: s, caption: host.caption(page), turns: host.turns, customCaption: host.customCaption(page),
-                          highlights: host.highlights, numbered: host.numbered(page))
+                          highlights: host.highlights, numbered: host.numbered(page), shots: host.shotCaptions(page))
             NSGraphicsContext.restoreGraphicsState()
             // alpha.117: easy to find when small - a page with a placeholder gets a thin double edge, one with a
             // highlighted picture a thick edge of the highlight's colour (screen only)

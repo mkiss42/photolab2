@@ -125,7 +125,7 @@ enum IBExport {
     /// bounds, where the whole picture lies (imageBounds) and its quarter turns clockwise; its caption.
     static func pageJob(_ page: IBPage, global: String, custom: String, settings s: IBSettings, aspect: (String) -> CGFloat?,
                         turns: (String) -> Int = { _ in 0 }, numbered: [String] = [], highlights: [String: IBHighlight] = [:],
-                        missing: Set<String> = []) -> [String: Any] {
+                        missing: Set<String> = [], shots: [String] = []) -> [String: Any] {
         let geo = IBGeometry.page(page, settings: s, aspect: aspect, turns: turns)
         // alpha.117: a placeholder is a coloured frame with its text; a highlight a 25 % wash, a thick edge and its
         // text over the picture; a missing picture (exported anyway after the preflight) an empty frame
@@ -176,7 +176,16 @@ enum IBExport {
             frames.append(fr)
         }
         let paras = captionParagraphs(global: global, custom: custom, page: page, settings: s)
-        return ["id": page.id, "frames": frames, "family": s.fontFamily,
+        // alpha.128: a caption under each picture, in the custom caption's alignment and style
+        var shotCaps: [[String: Any]] = []
+        for (i, r) in geo.shotCaps.enumerated() where i < page.images.count {
+            var one = page
+            one.customNewLine = true
+            let text = i < shots.count ? shots[i] : (page.shots[page.images[i]] ?? "")
+            if text.isEmpty { continue }
+            shotCaps.append(["bounds": bounds(r), "rotated": false, "paragraphs": captionParagraphs(global: "", custom: text, page: one, settings: s)])
+        }
+        return ["id": page.id, "frames": frames, "family": s.fontFamily, "shotCaptions": shotCaps,
                 "caption": ["bounds": bounds(geo.caption), "rotated": geo.captionRotated, "paragraphs": paras] as [String: Any]]
     }
 }
@@ -189,6 +198,7 @@ final class IBExporter {
     func run(_ sets: [IBExportSet], folder: String, outputs o: IBOutputs, settings s: IBSettings, template: String,
              captions: [String: (global: String, custom: String)], aspect: (String) -> CGFloat?, turns: [String: Int] = [:],
              numbered: [String: [String]] = [:], highlights: [String: IBHighlight] = [:], missing: Set<String> = [],
+             shots: [String: [String]] = [:],
              binderLabel: (IBExportSet) -> String, stop: () -> Bool = { false }, progress: (Int, Int) -> Void = { _, _ in }) -> IBExportReport {
         var rep = IBExportReport()
         for (k, one) in sets.enumerated() {
@@ -199,7 +209,7 @@ final class IBExporter {
             let pages = one.pages.filter { !$0.isMarker }.map { pg -> [String: Any] in      // markers are never exported
                 let c = captions[pg.id] ?? (global: "", custom: "")
                 return IBExport.pageJob(pg, global: c.global, custom: c.custom, settings: s, aspect: aspect, turns: { turns[$0] ?? 0 },
-                                        numbered: numbered[pg.id] ?? [], highlights: highlights, missing: missing)
+                                        numbered: numbered[pg.id] ?? [], highlights: highlights, missing: missing, shots: shots[pg.id] ?? [])
             }
             let job: [String: Any] = ["action": "export", "template": template, "pages": pages,
                                       "indd": p.indd ?? "", "idml": p.idml ?? "", "pdf": p.pdf ?? "", "view": p.view ?? "",

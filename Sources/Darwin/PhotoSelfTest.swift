@@ -246,6 +246,27 @@ final class PhotoSelfTest {
         check("T-PHOTO-19", "JPEG preview decoded from the image itself (not its tiny EXIF thumbnail)",
               big?.image.width == 60 && big?.image.height == 40, big.map { "\($0.image.width)x\($0.image.height)" } ?? "none")
 
+        // 115 alpha.128: a preview that lost its rotation (a vertical shown lying down) is turned as the file says
+        if let ctx = CGContext(data: nil, width: 60, height: 40, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                               bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue), let img = ctx.makeImage() {
+            let md = NSMutableData()
+            if let dst = CGImageDestinationCreateWithData(md, "public.jpeg" as CFString, 1, nil) {
+                CGImageDestinationAddImage(dst, img, [kCGImagePropertyOrientation: 6] as CFDictionary)
+                CGImageDestinationFinalize(dst)
+            }
+            let op = p("turned.jpg")
+            _ = files.writeData(md as Data, to: op)
+            FileReads.forget([op])
+            let shape = ImageMeta.displayShape(op)
+            let fixed = ImageMeta.matchingOrientation(img, path: op)
+            let upright = ImageMeta.matchingOrientation(ImageMeta.rotate(img, 6), path: op)
+            let plain = ImageMeta.matchingOrientation(img, path: jpg)
+            check("T-PHOTO-115", "a preview lying the other way from its file is turned as the file's orientation says; others are left",
+                  shape?.width == 40 && shape?.height == 60 && shape?.orientation == 6 && fixed.turned && fixed.image.width == 40
+                    && fixed.image.height == 60 && !upright.turned && !plain.turned,
+                  "shape \(String(describing: shape)) fixed \(fixed.image.width)x\(fixed.image.height) \(fixed.turned) upright \(upright.turned) plain \(plain.turned)")
+        }
+
         // 40-44 PhotoLab: embedded previews through the shared reader (CameraPreviews, FileReads).
         embeddedPreviewChecks()
         // 59 alpha.35: Photography mode's own sort (natural filenames by default; folders first).

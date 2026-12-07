@@ -80,6 +80,10 @@ final class IBDoc {
     var labNote: String?                 // lab network off / not answering
     var shareTimer: Timer?
     var hereTimer: Timer?
+    var controlLock = false              // read only because another Mac took control (alpha.128)
+    /// May this Mac write the file (as its writer)? Not while read only - unless only because another Mac took
+    /// control: the writer still saves that Mac's changes.
+    var writable: Bool { return readOnly == nil || controlLock }
 
     init(settings: IBSettings) { self.settings = settings }
 
@@ -163,11 +167,18 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
     private let search = NSSearchField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
     private let searchCount = NSTextField(labelWithString: "")
     private let stayOnTop = NSButton(checkboxWithTitle: "Stay on top", target: nil, action: nil)
+    /// alpha.128 (user): only this Mac changes a shared binder until it is unticked.
+    fileprivate let takeControl = NSButton(checkboxWithTitle: "Take control", target: nil, action: nil)
     private var sectionOpen: [String: Bool] = [:]
     private var exportJobs: [IBExportJob] = []
     private let queueStack = NSStackView()
     // alpha.117: numbered custom captions, Placeholders and Markers, the picture a right-click was on
     private let numberedStack = NSStackView()
+    // alpha.128: a custom caption per photo (per page)
+    private let shotCheck = NSButton(checkboxWithTitle: "Each photo has a custom caption", target: nil, action: nil)
+    private let shotStack = NSStackView()
+    private var shotViews: [(path: String, text: NSTextView)] = []
+    private var shotShown: [String] = []
     private var numberedViews: [(n: Int, text: NSTextView, align: NSPopUpButton, style: NSPopUpButton)] = []
     private var numberedShown: [CGRect] = []
     private let markText = NSTextField(string: "")
@@ -264,8 +275,15 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
         stayOnTop.action = #selector(stayOnTopChanged(_:))
         stayOnTop.state = IBStore.shared.stayOnTop ? .on : .off
         stayOnTop.toolTip = "On: InstaBinder's windows stay above every other window, other apps' too. Off: above PhotoLab's windows while PhotoLab is in front, as other plugins."
-        statusLabel.frame = NSRect(x: 12, y: 7, width: W - 790, height: 16)
-        for v in [statusLabel, indesignLabel, pagesSize, thumbSlider, stayOnTop] as [NSView] { status.addSubview(v) }
+        takeControl.frame = NSRect(x: W - 905, y: 5, width: 140, height: 20)
+        takeControl.autoresizingMask = [.minXMargin]
+        takeControl.target = self
+        takeControl.action = #selector(takeControlChanged(_:))
+        takeControl.isHidden = true
+        takeControl.lineBreakMode = .byTruncatingTail
+        takeControl.toolTip = "A binder open on several Macs: while ticked, only this Mac can change it; the others see every change, read only. Untick to let everyone edit again."
+        statusLabel.frame = NSRect(x: 12, y: 7, width: W - 925, height: 16)
+        for v in [statusLabel, indesignLabel, pagesSize, thumbSlider, stayOnTop, takeControl] as [NSView] { status.addSubview(v) }
         content.addSubview(status)
 
         // The page grid | tools over Outs
@@ -589,6 +607,13 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
         queueStack.alignment = .leading
         queueStack.spacing = 2
         let clearB = button("Clear Finished", #selector(clearFinishedJobs(_:)))
+        shotStack.orientation = .vertical
+        shotStack.alignment = .leading
+        shotStack.spacing = 6
+        shotStack.setClippingResistancePriority(.defaultLow, for: .horizontal)
+        shotCheck.target = self
+        shotCheck.action = #selector(shotCheckChanged(_:))
+        shotCheck.toolTip = "Pages of 2 to 4 pictures: a caption under each picture (in the custom caption's alignment and style); the pictures make room for it. Turning it on or off resets the page's crops."
         numberedStack.orientation = .vertical
         numberedStack.alignment = .leading
         numberedStack.spacing = 6
@@ -617,9 +642,11 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
             row([label("Custom Caption", bold: true), newLineCheck]),
             row([alignPopup, customStylePopup], spacing: 6),
             csv,
+            shotCheck,
+            shotStack,
             numberedStack,
             row([button("Check Spelling\u{2026}", #selector(openSpelling(_:))), label("every caption, American English")]),
-        ], fullWidth: [gsv, osv, csv, numberedStack])
+        ], fullWidth: [gsv, osv, csv, shotStack, numberedStack])
         // alpha.118 (user): the two boxes named underneath, a line between them; the explanations wrap
         let intro = IBWrapLabel("Type a text, pick a colour, then drag a box into the binder.")
         let explain = IBWrapLabel("Placeholder: a picture still to come - zones, splits, exported with its text; drop a picture on it to replace it. Marker: goes between pages to mark a spot; not exported, not counted.")
@@ -776,7 +803,17 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
         else if let sh = d.share, sh.isShared {
             let names = sh.others.map { $0.name }.joined(separator: ", ")
             t += " \u{2014} shared with " + names + (sh.isWriter ? " (this Mac saves it)" : " (" + (sh.writer?.name ?? "") + " saves it)")
+            if sh.control?.id == sh.me.id { t += " \u{2014} you have control" }
         } else if let n = d.labNote { t += " \u{2014} " + n }
+        // the Take control box: only on a shared binder
+        let shr = d.share
+        takeControl.isHidden = !(shr?.isShared ?? false)
+        if let r = shr {
+            let mine = r.control?.id == r.me.id
+            takeControl.state = mine ? .on : .off
+            takeControl.isEnabled = r.control == nil || mine
+            takeControl.title = r.control != nil && !mine ? (r.control?.name ?? "") + " has control" : "Take control"
+        }
         statusLabel.stringValue = t
         statusLabel.toolTip = t
         statusLabel.textColor = warn ? .systemRed : .labelColor
@@ -813,12 +850,16 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
         let sel = selectedPages
         let on = !sel.isEmpty
         for c in [overrideCheck, newLineCheck, alignPopup, customStylePopup, fitPopup] as [NSControl] { c.isEnabled = on }
+        let shotPages = sel.filter { $0.canShotCaption }
+        shotCheck.isEnabled = !shotPages.isEmpty
+        shotCheck.state = shotPages.first?.shotCaptions == true ? .on : .off
         customText.isEditable = on
         guard let p = sel.first else {
             pageLabel.stringValue = "No page selected"
             set(overrideText, ""); set(customText, "")
             overrideText.isEditable = false
             refreshNumbered()
+            refreshShots()
             return
         }
         pageLabel.stringValue = sel.count == 1 ? (p.marker.map { "Marker: " + $0.text } ?? (p.images.count == 1 ? IBPlaceholder.displayName(p.images[0]) : "\(p.images.count) pictures"))
@@ -836,6 +877,45 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
         set(customText, p.custom)
         fitPopup.selectItem(at: p.fit == "fit" ? 1 : (p.fit == "fill" ? 2 : 0))
         refreshNumbered()
+        refreshShots()
+    }
+
+    /// alpha.128: one caption field per photo of the selected page (one page selected, "each photo has a custom caption").
+    private func refreshShots() {
+        let sel = selectedPages
+        var want: [String] = []
+        if sel.count == 1, let p = sel.first, p.hasShotCaptions { want = p.images }
+        if want != shotShown {
+            shotShown = want
+            for v in shotStack.arrangedSubviews { shotStack.removeArrangedSubview(v); v.removeFromSuperview() }
+            shotViews = []
+            for (k, path) in want.enumerated() {
+                let (sv, tv) = textBox(36)
+                let l = label("Photo \(k + 1): " + IBPlaceholder.displayName(path), bold: true)
+                l.lineBreakMode = .byTruncatingMiddle
+                l.setContentCompressionResistancePriority(NSLayoutConstraint.Priority(rawValue: 200), for: .horizontal)
+                shotStack.addArrangedSubview(l)
+                shotStack.addArrangedSubview(sv)
+                sv.widthAnchor.constraint(equalTo: shotStack.widthAnchor).isActive = true
+                shotViews.append((path, tv))
+            }
+        }
+        guard let p = sel.first else { return }
+        for v in shotViews { set(v.text, p.shots[v.path] ?? "") }
+    }
+
+    @objc private func shotCheckChanged(_ sender: Any?) {
+        let on = shotCheck.state == .on
+        let ids = selectedPages.filter { $0.canShotCaption }.map { $0.id }
+        if ids.isEmpty { return }
+        change(on ? "Caption Each Photo" : "One Custom Caption") { d in
+            for id in ids {
+                d.state.update(id) { q in
+                    if q.shotCaptions != on { q.shotCaptions = on; q.crops = [:] }      // the frames change: crops start over
+                }
+            }
+        }
+        refreshPageTools()
     }
 
     /// alpha.117: one field (text, alignment, style) per numbered custom caption of the selected custom layout
@@ -963,7 +1043,7 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
             IBPreview.shared.redraw()
         }
         let follower = d.share.map { $0.isShared && !$0.isWriter } ?? false
-        if d.readOnly == nil && !follower { scheduleSave(d) }      // only the writer saves
+        if d.writable && !follower { scheduleSave(d) }      // only the writer saves
         if local { shareLocalChange(d) }
         refreshTabs()
         refreshStatus()
@@ -1062,9 +1142,11 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
             let ids = selectedPages.map { $0.id }
             if ids.isEmpty { return }
             let num = numberedViews.first(where: { $0.text === tv })?.n
+            let shot = shotViews.first(where: { $0.text === tv })?.path
             for id in ids {
                 d.state.update(id) { p in
-                    if let k = num { if k < p.customs.count { p.customs[k].text = text } }
+                    if let sp = shot { if p.images.contains(sp) { p.shots[sp] = text.isEmpty ? nil : text } }
+                    else if let k = num { if k < p.customs.count { p.customs[k].text = text } }
                     else if tv === self.customText { p.custom = text } else if p.overrideGlobal { p.global = text }
                 }
             }
@@ -1080,7 +1162,7 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
 
     func textViewDidChangeSelection(_ notification: Notification) {
         if let tv = notification.object as? NSTextView, tv === globalText || tv === overrideText || tv === customText
-            || numberedViews.contains(where: { $0.text === tv }) { lastText = tv }
+            || numberedViews.contains(where: { $0.text === tv }) || shotViews.contains(where: { $0.text === tv }) { lastText = tv }
     }
 
     @objc private func thumbChanged(_ sender: NSSlider) {
@@ -1263,7 +1345,7 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
         d.saveTimer?.invalidate()
         guard d.dirty else { return }
         // alpha.120: only the writer saves a shared binder; nothing saves a read-only one
-        if d.readOnly != nil || (d.share.map { $0.isShared && !$0.isWriter } ?? false) { d.dirty = false; return }
+        if !d.writable || (d.share.map { $0.isShared && !$0.isWriter } ?? false) { d.dirty = false; return }
         if d.state.pages.isEmpty && d.state.outs.isEmpty && d.savePath == nil { d.dirty = false; return }
         if d.saving { d.saveAgain = true; return }
         var file = IBBinderFile()
@@ -1333,7 +1415,7 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
             d.saveTimer?.invalidate()
             if d.saving { continue }          // already on its way to PhotoLab
             // alpha.120: the writer of a shared binder clears its "editing" stamp (PhotoLab tells the other Macs it left)
-            if let sh = d.share, sh.joined, sh.isWriter, d.readOnly == nil { d.dirty = true; save(d, wait: true, closing: true); continue }
+            if let sh = d.share, sh.joined, sh.isWriter, d.writable { d.dirty = true; save(d, wait: true, closing: true); continue }
             if d.dirty { save(d, wait: true) }
         }
     }
@@ -1361,6 +1443,23 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
         var p = page
         p.custom = IBCaptions.hasToken(p.custom) ? rendered(IBCaptions.own(p.custom, page: page, number: n, total: total), page: page, seq: n) : p.custom
         return IBRender.caption(global: "", page: p, settings: d.settings)
+    }
+
+    /// alpha.128: the captions under each photo (each photo's own variables), in the custom caption's style.
+    func shotCaptions(_ page: IBPage) -> [NSAttributedString] {
+        guard page.hasShotCaptions, !docs.isEmpty else { return [] }
+        let d = doc
+        let n = pageNumber(page), total = d.state.pageCount
+        return page.images.map { img in
+            let t = page.shots[img] ?? ""
+            if t.isEmpty { return NSAttributedString() }
+            var one = page
+            one.images = [img]
+            var p = page
+            p.custom = IBCaptions.hasToken(t) ? rendered(IBCaptions.own(t, page: one, number: n, total: total), page: one, seq: n) : t
+            p.customNewLine = true
+            return IBRender.caption(global: "", page: p, settings: d.settings)
+        }
     }
 
     /// alpha.117: a custom layout page's numbered custom captions, each with its own alignment and style.
@@ -1483,7 +1582,8 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
             DispatchQueue.main.async {
                 guard let s = self, s.docs.contains(where: { $0 === target }), target === s.doc else { return }
                 let have = target.state.allImages
-                let new = pics.filter { !have.contains($0) }
+                // alpha.128 (user): every drop arrives in alphabetical order (file name, then folder), wherever it lands
+                let new = IBNames.alphabetical(pics.filter { !have.contains($0) })
                 let skipped = pics.count - new.count
                 if !new.isEmpty {
                     let pages = new.map { IBPage(image: $0) }
@@ -2109,6 +2209,7 @@ extension IBWindowController {
         let total = d.state.pageCount
         var captions: [String: (global: String, custom: String)] = [:]
         var numberedCaps: [String: [String]] = [:]
+        var shotCaps: [String: [String]] = [:]
         var numbers: [String: Int] = [:]
         for p in pages where !p.isMarker {
             let n = d.state.pageNumber(p.id)
@@ -2116,6 +2217,14 @@ extension IBWindowController {
             captions[p.id] = (IBCaptions.own(IBCaptions.globalTemplate(p, d.settings), page: p, number: n, total: total),
                               IBCaptions.own(p.custom, page: p, number: n, total: total))
             if !p.customs.isEmpty { numberedCaps[p.id] = p.customs.map { IBCaptions.own($0.text, page: p, number: n, total: total) } }
+            if p.hasShotCaptions {
+                // each photo's own variables ({filename} is that photo's)
+                shotCaps[p.id] = p.images.map { img in
+                    var one = p
+                    one.images = [img]
+                    return IBCaptions.own(p.shots[img] ?? "", page: one, number: n, total: total)
+                }
+            }
         }
         let highlightsNow = d.state.highlights
         var aspects: [String: CGFloat] = [:]
@@ -2143,19 +2252,26 @@ extension IBWindowController {
             }
             var caps = captions
             var nums = numberedCaps
+            var shotTexts = shotCaps
             var items: [[String: Any]] = []
-            var keys: [(String, Int)] = []          // -1 global, -2 custom, k a numbered custom caption
+            var keys: [(String, Int)] = []          // -1 global, -2 custom, k a numbered custom caption, 1000 + k photo k's
             for p in pages {
                 guard let c = caps[p.id], let first = p.images.first(where: { !IBPlaceholder.isPlaceholder($0) && !missing.contains($0) }) else { continue }
                 let seq = numbers[p.id] ?? 1
                 if IBCaptions.hasToken(c.global) { items.append(["path": first, "text": c.global, "seq": seq]); keys.append((p.id, -1)) }
                 if IBCaptions.hasToken(c.custom) { items.append(["path": first, "text": c.custom, "seq": seq]); keys.append((p.id, -2)) }
                 for (k, t) in (nums[p.id] ?? []).enumerated() where IBCaptions.hasToken(t) { items.append(["path": first, "text": t, "seq": seq]); keys.append((p.id, k)) }
+                for (k, t) in (shotTexts[p.id] ?? []).enumerated() where IBCaptions.hasToken(t) && k < p.images.count
+                    && !IBPlaceholder.isPlaceholder(p.images[k]) && !missing.contains(p.images[k]) {
+                    items.append(["path": p.images[k], "text": t, "seq": seq]); keys.append((p.id, 1000 + k))
+                }
             }
             if !items.isEmpty, let texts = PluginKit.shared.callAndWait("host.template.render", ["items": items], timeout: 300).result?["texts"] as? [String],
                 texts.count == keys.count {
                 for (i, k) in keys.enumerated() {
-                    if k.1 >= 0 {
+                    if k.1 >= 1000 {
+                        if var a = shotTexts[k.0], k.1 - 1000 < a.count { a[k.1 - 1000] = texts[i]; shotTexts[k.0] = a }
+                    } else if k.1 >= 0 {
                         if var a = nums[k.0], k.1 < a.count { a[k.1] = texts[i]; nums[k.0] = a }
                     } else if var c = caps[k.0] {
                         if k.1 == -1 { c.global = texts[i] } else { c.custom = texts[i] }
@@ -2166,6 +2282,7 @@ extension IBWindowController {
             let exporter = IBExporter(env: env)
             let report = exporter.run(sets, folder: folder, outputs: outputs, settings: settings, template: template, captions: caps,
                                       aspect: { asp[$0] }, turns: turnsNow, numbered: nums, highlights: highlightsNow, missing: missing,
+                                      shots: shotTexts,
                                       binderLabel: { one in
                 var f = IBBinderFile()
                 f.name = binderName
@@ -2582,6 +2699,12 @@ extension IBWindowController {
             for (k, c) in p.customs.enumerated() where !c.text.isEmpty {
                 out.append(IBSpellField(page: p.id, kind: .numbered, text: c.text, place: "Page \(i): custom caption \(k + 1)", index: k))
             }
+            if p.hasShotCaptions {
+                for (k, img) in p.images.enumerated() {
+                    guard let t = p.shots[img], !t.isEmpty else { continue }
+                    out.append(IBSpellField(page: p.id, kind: .shot, text: t, place: "Page \(i): caption of photo \(k + 1)", key: img))
+                }
+            }
         }
         return out
     }
@@ -2621,6 +2744,10 @@ extension IBWindowController {
             case .numbered:
                 if let id = f.page { d.state.update(id) { p in
                     if f.index < p.customs.count { p.customs[f.index].text = fix(p.customs[f.index].text); result = p.customs[f.index].text }
+                } }
+            case .shot:
+                if let id = f.page { d.state.update(id) { p in
+                    if let t = p.shots[f.key] { p.shots[f.key] = fix(t); result = p.shots[f.key] ?? "" }
                 } }
             }
         }
@@ -2865,7 +2992,7 @@ extension IBWindowController {
     /// Closing the binder: the writer saves (clearing its "editing" stamp) and tells the others first.
     func stopShare(_ d: IBDoc) {
         guard let sh = d.share else { if d.dirty { save(d) }; return }
-        if sh.joined && sh.isWriter && d.readOnly == nil {
+        if sh.joined && sh.isWriter && d.writable {
             d.dirty = true
             save(d, wait: true, closing: true)
         }
@@ -2932,7 +3059,8 @@ extension IBWindowController {
     private func sendSnapshot(_ d: IBDoc, to: String) {
         guard let sh = d.share else { return }
         let c = sh.history[sh.rev] ?? shareContent(d)
-        sendShare(d, to: to, ["t": "snap", "rev": sh.rev, "acked": sh.ackedBy, "saved": d.lastSaveID], content: c)
+        let ctl: Any = sh.control.map { ["id": $0.id, "name": $0.name] as [String: Any] } ?? NSNull()
+        sendShare(d, to: to, ["t": "snap", "rev": sh.rev, "acked": sh.ackedBy, "saved": d.lastSaveID, "control": ctl], content: c)
     }
 
     /// Which pages this Mac has selected, for the others' "who is where" (after a short pause).
@@ -2993,10 +3121,54 @@ extension IBWindowController {
             sh.rev = 0
             if d.readOnly == nil || sh.waitingForWriter { beginJoining(d) } else { sendShare(d, to: w.id, ["t": "hello"]) }
         }
+        // alpha.128: the Mac that had control left - everyone edits again
+        if sh.isWriter, let ctl = sh.control, !ids.contains(ctl.id) { setControl(d, nil) }
         sendPresence(d)
         refreshStatus()
         mainGrid.needsDisplay = true
         outsGrid.needsDisplay = true
+    }
+
+    // MARK: Take control (alpha.128)
+
+    @objc fileprivate func takeControlChanged(_ sender: Any?) {
+        let d = doc
+        guard let sh = d.share, sh.isShared else { takeControl.state = .off; return }
+        let on = takeControl.state == .on
+        if sh.isWriter { setControl(d, on ? sh.me : nil) }
+        else if let w = sh.writer { sendShare(d, to: w.id, ["t": "control", "on": on]) }
+        refreshStatus()
+    }
+
+    /// The writer: who has control now; everyone hears it with the next version.
+    private func setControl(_ d: IBDoc, _ m: IBShare.Member?) {
+        guard let sh = d.share, sh.isWriter else { return }
+        if sh.control?.id == m?.id { return }
+        sh.control = m
+        PluginKit.shared.log(m == nil ? "IB-SHARE-3 InstaBinder: control given back" : "IB-SHARE-3 InstaBinder: a Mac took control")
+        publish(d, shareContent(d))
+        applyControl(d)
+    }
+
+    /// Another Mac has control: read only here (the alert says who); it gave it back: editable again.
+    private func applyControl(_ d: IBDoc) {
+        guard let sh = d.share else { return }
+        let other = sh.isShared ? sh.control.flatMap { $0.id == sh.me.id ? nil : $0 } : nil
+        if let o = other {
+            let why = "Read only: " + o.name + " took control"
+            if !d.controlLock {
+                d.controlLock = true
+                if d.readOnly == nil { d.readOnly = why; d.frozen = (d.state, d.settings) }
+                let a = PluginAlert()
+                a.messageText = o.name + " took control"
+                a.informativeText = "Only " + o.name + " can change this binder until it gives control back. You can still look through it, preview and export."
+                DispatchQueue.main.async { _ = a.runModal() }
+            }
+        } else if d.controlLock {
+            d.controlLock = false
+            if d.readOnly?.hasPrefix("Read only: ") == true && d.readOnly?.hasSuffix(" took control") == true { d.readOnly = nil }
+        }
+        refreshStatus()
     }
 
     private func roomMessage(_ file: String, _ fromID: String, _ fromName: String, _ msg: [String: Any]) {
@@ -3023,10 +3195,20 @@ extension IBWindowController {
             sh.confirmed = c
             sh.rev = r
             if sh.waitingForWriter { sh.waitingForWriter = false; d.readOnly = nil }
+            let cj = msg["control"] as? [String: Any]
+            sh.control = cj.flatMap { j in (j["id"] as? String).map { IBShare.Member(id: $0, name: j["name"] as? String ?? "", since: 0) } }
             applyShared(d, next)
+            applyControl(d)
             if resend { sharePush(d) }
         case "edit":
-            guard sh.isWriter, d.readOnly == nil, let c = msg["file"] as? [String: Any] else { return }
+            guard sh.isWriter, d.writable, let c = msg["file"] as? [String: Any] else { return }
+            if let ctl = sh.control, ctl.id != fromID {
+                // alpha.128: another Mac has control - not taken; that Mac gets the binder as it is
+                sh.ackedBy[fromID] = max(sh.ackedBy[fromID] ?? 0, num("seq"))
+                sendShare(d, to: fromID, ["t": "rejected", "seq": num("seq"), "items": [ctl.name + " has taken control of this binder, so your change was not applied."]])
+                sendSnapshot(d, to: fromID)
+                return
+            }
             let seq = num("seq")
             guard let base = sh.history[num("base")] else {
                 // made on a revision too old to merge: that Mac gets the binder again and resends
@@ -3049,11 +3231,26 @@ extension IBWindowController {
                 sendShare(d, to: fromID, ["t": "rejected", "seq": seq, "items": lines])
             }
             sh.ackedBy[fromID] = max(sh.ackedBy[fromID] ?? 0, seq)
-            if !ch.isEmpty {
+            // alpha.128: applied whenever the merge changed anything (a new order of pages included)
+            if !ch.isEmpty || !IBMerge.same(mine, merged) {
                 applyShared(d, merged)
                 for p in ch { sh.authors[p.joined(separator: "/")] = fromName }
             }
             publish(d, shareContent(d))
+        case "control":
+            // alpha.128: a Mac takes control or gives it back (the writer decides; first come, first served)
+            guard sh.isWriter else { return }
+            let on = (msg["on"] as? NSNumber)?.boolValue ?? false
+            if on {
+                if let ctl = sh.control, ctl.id != fromID {
+                    sendShare(d, to: fromID, ["t": "rejected", "items": [ctl.name + " already has control of this binder."]])
+                    sendSnapshot(d, to: fromID)
+                } else {
+                    setControl(d, IBShare.Member(id: fromID, name: fromName, since: 0))
+                }
+            } else if sh.control?.id == fromID {
+                setControl(d, nil)
+            }
         case "resync":
             if !sh.isWriter { sharePush(d) }
         case "rejected":

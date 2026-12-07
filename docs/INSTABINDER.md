@@ -458,3 +458,29 @@ database, no server.
 - alpha.121: a binder in a folder a Mac shares itself (its own disk or an attached drive): that Mac names the file
   and its pictures by the share (PluginRooms.labPath / localPath: mounted shares first, then this Mac's shared
   folders, known whenever the lab network is on), so it meets the Macs that open the same file over SMB.
+
+## 22. Notes of 2026-12-07 (alpha.128)
+
+- Drops: `IBNames.alphabetical` (file name, `localizedStandardCompare`, then the path) for every batch of files.
+- Per-photo captions: `IBPage.shotCaptions` (per page) and `shots` (picture path -> text). Only pages of 2-4
+  pictures (not custom layouts, not markers). The geometry takes each cell's bottom strip (the caption depth, at
+  most a quarter of the block) for that picture's caption (`IBPageGeo.shotCaps`); texts use the custom caption's
+  alignment and style and each photo's own variables; exported as text frames under the pictures
+  ("shotCaptions" in the job). Toggling clears the page's crops (the frames change).
+- Shared binders: `IBMerge.changedPaths` reports a new order of pages; the writer applies a merge whenever it
+  differs from its binder (before, a reorder alone was dropped).
+- Take control: `IBShare.control`, decided by the writer (first come; `control` messages), sent with every
+  version; other Macs are read only (`IBDoc.controlLock`; the writer still merges and saves the controlling Mac's
+  changes; others' edits are rejected with "X has taken control..."). Cleared when that Mac leaves.
+- Grid: 1.7 times the space between pages.
+- Crop tool: an UndoManager of its own (snapshots of the pages and turns per change; Cmd-Z / Shift-Cmd-Z), picture
+  handles (`.scale`: single pages change scale and box so the opposite point stays put on the picture; multi pages
+  scale the picture rectangle about it), `IBDrag` (Shift / Option for resize, 45-degree moves, scale factor),
+  grouped W/H and X/Y with padlocks (`applyLinked`).
+- Verticals: compared with the lab's AwesomeBinder5 script - the same layout (turned clockwise, caption turned in a
+  strip just left of the picture, page height). The user saw it work for some files and not others: a preview that
+  came without its rotation made the picture measure as a horizontal (horizontal layout, the sideways preview
+  looking "turned"). PhotoLab's host.picture now checks the preview against the file's displayed shape
+  (ImageMeta.displayShape: pixel size + orientation, a RAW's sidecar first) and turns it as the file says
+  (ImageMeta.matchingOrientation; only for orientations 5-8). T-PHOTO-115.
+- Self-tests T-IB-29, T-IB-30.

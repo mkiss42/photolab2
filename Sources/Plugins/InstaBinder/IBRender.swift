@@ -127,7 +127,7 @@ enum IBRender {
     /// Draws `page` in page points (0,0 at the top left; the current context must be flipped).
     static func draw(_ page: IBPage, settings s: IBSettings, caption: NSAttributedString, turns: [String: Int], large: Bool = false,
                      customCaption: NSAttributedString? = nil, onScreen: Bool = true, highlights: [String: IBHighlight] = [:],
-                     numbered: [NSAttributedString] = []) {
+                     numbered: [NSAttributedString] = [], shots: [NSAttributedString] = []) {
         if let m = page.marker { drawMarker(m, settings: s); return }
         let spec = s.spec
         let pics = IBPictures.shared
@@ -190,6 +190,10 @@ enum IBRender {
                         outline: sw.lightText ? NSColor.white : NSColor.black, quarters: slot.quarters)
             }
             NSGraphicsContext.restoreGraphicsState()
+        }
+        // alpha.128: a caption under each picture
+        for (i, r) in geo.shotCaps.enumerated() where i < shots.count && shots[i].length > 0 {
+            shots[i].draw(with: r.insetBy(dx: 2, dy: 1), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
         }
         guard caption.length > 0, geo.caption.width > 0 else { return }
         let box = geo.caption

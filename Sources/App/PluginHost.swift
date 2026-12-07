@@ -700,8 +700,15 @@ final class PluginProcess {
                 big = ImageMeta.preview(path: p, maxPixels: px, allowSlow: cheap, size: st?.size, modified: st?.modified)?.image
                 if let b = big, max(b.width, b.height) < 600 { big = nil }       // only a thumbnail: the usual way below
             }
-            guard let cg = big ?? ImageMeta.thumbnail(path: p, maxPixels: px),
-                let jpg = NSBitmapImageRep(cgImage: cg).representation(using: .jpeg, properties: [.compressionFactor: 0.85]) else {
+            guard let cg0 = big ?? ImageMeta.thumbnail(path: p, maxPixels: px) else {
+                fail(id, PluginProtocol.Code.failed, "no picture"); return
+            }
+            // alpha.128: checked against the file's own size and orientation - a preview that lost its rotation is
+            // turned the way the file says (InstaBinder laid such verticals out as horizontals)
+            let fixed = ImageMeta.matchingOrientation(cg0, path: p)
+            if fixed.turned { App.log.info("PLUGIN-7 a preview stood the other way from its file; turned as the file's orientation says") }
+            let cg = fixed.image
+            guard let jpg = NSBitmapImageRep(cgImage: cg).representation(using: .jpeg, properties: [.compressionFactor: 0.85]) else {
                 fail(id, PluginProtocol.Code.failed, "no picture"); return
             }
             reply(id, ["jpeg": jpg.base64EncodedString(), "width": cg.width, "height": cg.height])

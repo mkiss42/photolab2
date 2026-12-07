@@ -1,5 +1,42 @@
 # Changes
 
+## 1.0.0-alpha.128 — InstaBinder: per-photo captions, Take control, crop tool upgrades
+
+- **Every drop arrives in alphabetical order** (by file name as Finder sorts, numbers by value), wherever it lands:
+  an empty binder, an insertion line or the end. What is already there keeps its order.
+- **Each photo has a custom caption** (page tools, per page, pages of 2 to 4 pictures): one caption field per photo,
+  a caption under each picture (the pictures make room; stacked pictures get the caption's depth between them),
+  in the custom caption's alignment and style; the page's usual custom caption stays. Exported, spell-checked,
+  searched. Turning it on or off resets that page's crops.
+- **Shared binders: everyone can change the sequence.** A Mac that wasn't the writer moved pages, pictures or
+  markers and they jumped back: the writer saw "nothing changed" when only the order had. Fixed.
+- **Take control** (status bar, on a shared binder): while ticked, only your Mac changes the binder; the others get
+  "iMac2 took control" and are read only (they still see every change). Untick to let everyone edit again. Leaving
+  the binder gives control back.
+- **Verticals laid out as horizontals** (turned, caption at the bottom) - sometimes: a preview that reached the plugin
+  without its rotation made InstaBinder measure the picture lying down. PhotoLab now checks every picture it gives a
+  plugin against the file's own pixel size and orientation (a RAW's sidecar first) and turns a preview that lies the
+  other way as the file says. A vertical is then laid out as AwesomeBinder5 does: turned, caption along its left.
+- **More space between pages** (1.7 times): the insertion line is easier to hit.
+- **Crop tool**: **Cmd-Z / Shift-Cmd-Z** undo and redo every change until OK or Cancel. **Round handles** on the
+  picture scale it under the crop, keeping its proportions (from the opposite corner or side; where they meet the
+  box's handles, Cmd-drag takes the picture's). **Shift**: the box or frame keeps its proportions, a move goes
+  straight or at 45 degrees; **Option**: from the centre. **W / H** and **X / Y** are grouped, each pair with a
+  padlock that links them.
+
+Test checklist (about 5 minutes; two Macs for 3 and 4):
+[ ] 1  Drag ten pictures in from PhotoLab in any order: they arrive A to Z. Drag three more onto an insertion line:
+       those three are A to Z there, the rest unchanged.
+[ ] 2  A 2-up stacked: tick "Each photo has a custom caption", type in both photo fields: a caption under each picture,
+       space between them. Export a PDF: the same.
+[ ] 3  Shared binder: on the Mac that opened it second, drag a page to another place: it stays, and moves on the
+       other Mac too.
+[ ] 4  Tick Take control on one Mac: the other says "... took control" and beeps when you try a change. Untick: it can
+       edit again.
+[ ] 6  Drop the verticals that came out as horizontals before: turned, caption along the left edge.
+[ ] 5  Crop tool: drag a round handle of the picture (it scales), Shift-drag the box's corner (keeps its shape),
+       Option-drag (from the centre), then Cmd-Z a few times. Close the padlock between W and H and change W: H follows.
+
 ## 1.0.0-alpha.127 — Find and Replace in steps, with recipes
 
 - **Find and Replace takes several steps in order** (Option-Command-F). Each picture is read once, every step runs on

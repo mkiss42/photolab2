@@ -8,15 +8,16 @@
 import AppKit
 
 struct IBSpellField {
-    enum Kind { case global, override, custom, numbered }
+    enum Kind { case global, override, custom, numbered, shot }
     let page: String?
     let kind: Kind
     var text: String
     let place: String
     var index = 0                  // .numbered: which custom caption (0 = custom caption 1)
+    var key = ""                   // .shot: the picture whose caption it is
 
-    init(page: String?, kind: Kind, text: String, place: String, index: Int = 0) {
-        self.page = page; self.kind = kind; self.text = text; self.place = place; self.index = index
+    init(page: String?, kind: Kind, text: String, place: String, index: Int = 0, key: String = "") {
+        self.page = page; self.kind = kind; self.text = text; self.place = place; self.index = index; self.key = key
     }
 }
 

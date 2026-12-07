@@ -379,6 +379,28 @@ enum ImageMeta {
         return rotate(img, tiffOrientation)
     }
 
+    /// alpha.128: how the picture stands when shown - its pixel size turned by its orientation (EXIF / TIFF; a
+    /// RAW's sidecar first). Headers only, through the shared reader. nil: not known.
+    static func displayShape(_ path: String) -> (width: Int, height: Int, orientation: Int)? {
+        guard PhotoFormats.isImage(path), let src = source(path),
+            let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any],
+            let w = (props[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue,
+            let h = (props[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue, w > 0, h > 0 else { return nil }
+        var o = (props[kCGImagePropertyOrientation] as? NSNumber)?.intValue ?? 1
+        if PhotoFormats.isRaw(path), let x = XMPOrientation.ofSidecar(for: path) { o = x }
+        let turned = o >= 5 && o <= 8
+        return (turned ? h : w, turned ? w : h, o)
+    }
+
+    /// alpha.128 (InstaBinder: verticals sometimes shown as horizontals): a preview standing the other way from
+    /// the file as shown (its orientation was lost on the way) is turned as the file's orientation says. Only
+    /// when the file has a quarter-turn orientation (5-8); otherwise the preview is left as it is.
+    static func matchingOrientation(_ img: CGImage, path: String) -> (image: CGImage, turned: Bool) {
+        guard img.width != img.height, let ds = displayShape(path), ds.width != ds.height,
+            (img.width > img.height) != (ds.width > ds.height), ds.orientation >= 5 && ds.orientation <= 8 else { return (img, false) }
+        return (rotate(img, ds.orientation == 7 || ds.orientation == 8 ? 8 : 6), true)
+    }
+
     /// Apply TIFF orientation 3 (180), 6 (90 CW) or 8 (90 CCW). Mirrored values are left as they are.
     static func rotate(_ img: CGImage, _ o: Int) -> CGImage {
         guard o == 3 || o == 6 || o == 8 else { return img }

@@ -461,7 +461,7 @@ enum IBSelfTest {
         let skept = ((mOut2?["pages"] as? [[String: Any]])?.first?["custom"] as? String) ?? ""
         var mch: [[String]] = []
         IBMerge.changedPaths(IBMerge.normalize(mBase), IBMerge.normalize(mMine), into: &mch)
-        check("T-IB-27", "merge: both sides' changes skept, removed / added / moved pages, the first change of the same caption skept and reported",
+        check("T-IB-27", "merge: both sides' changes kept, removed / added / moved pages, the first change of the same caption kept and reported",
               mPages == ["a:mine A", "c:", "d:", "b:their B", "e:"] && mOuts == ["a"] && mc == [["pages", "a"]]
                 && (mOut["settings"] as? [String: Any])?["globalCaption"] as? String == "G2"
                 && skept == "X" && mc2 == [["pages", "a", "custom"]] && Set(mch.map { $0.joined(separator: "/") }) == ["pages/a/custom", "pages/d"],
@@ -492,6 +492,46 @@ enum IBSelfTest {
                 && sBack?.saveID == "s1" && sBack?.editing?["name"] as? String == "iMac1" && sBack?.state.outs.isEmpty == true
                 && sBack?.content["saveID"] == nil && smp.state.pages.first?.images == [tok] && !smp.paths.contains("/Volumes/Share/Job/dup.jpg"),
               "\(String(describing: w1)) \(tok)")
+
+        // T-IB-29 (alpha.128) the crop tool's free-hand moves: Shift (proportions, 45-degree moves), Option (from
+        // the centre), a picture's handle scaling it from the opposite corner
+        let dr0 = CGRect(x: 100, y: 100, width: 200, height: 100)
+        let dPlain = IBDrag.resize(dr0, l: false, r: true, t: false, b: false, dx: 50, dy: 0, keep: false, center: false, minW: 6, minH: 6)
+        let dKeep = IBDrag.resize(dr0, l: false, r: true, t: false, b: true, dx: 100, dy: 10, keep: true, center: false, minW: 6, minH: 6)
+        let dCtr = IBDrag.resize(dr0, l: true, r: false, t: false, b: false, dx: -20, dy: 0, keep: false, center: true, minW: 6, minH: 6)
+        let dSide = IBDrag.resize(dr0, l: false, r: true, t: false, b: false, dx: 100, dy: 0, keep: true, center: false, minW: 6, minH: 6)
+        let dc1 = IBDrag.constrain(30, 4), dc2 = IBDrag.constrain(-20, 22)
+        let dsf = IBDrag.scaleFactor(anchor: CGPoint(x: 0, y: 0), handle: CGPoint(x: 100, y: 50), to: CGPoint(x: 200, y: 100), hx: 1, hy: 1)
+        let dsfSide = IBDrag.scaleFactor(anchor: CGPoint(x: 0, y: 25), handle: CGPoint(x: 100, y: 25), to: CGPoint(x: 150, y: 90), hx: 1, hy: 0.5)
+        check("T-IB-29", "crop tool: resize plain / Shift / Option, side with Shift, 45-degree moves, picture scale factor",
+              near(dPlain, CGRect(x: 100, y: 100, width: 250, height: 100)) && near(dKeep, CGRect(x: 100, y: 100, width: 300, height: 150))
+                && near(dCtr, CGRect(x: 80, y: 100, width: 240, height: 100)) && near(dSide, CGRect(x: 100, y: 75, width: 300, height: 150))
+                && dc1.0 == 30 && dc1.1 == 0 && dc2.0 == -21 && dc2.1 == 21 && abs(dsf - 2) < 0.0001 && abs(dsfSide - 1.5) < 0.0001,
+              "\(dPlain) \(dKeep) \(dCtr) \(dSide) \(dc1) \(dc2) \(dsf) \(dsfSide)")
+
+        // T-IB-30 a caption under each photo (per page): the pictures make room, the texts follow their picture,
+        // a page of one picture can't have them; a reorder of pages counts as a change for the shared binder;
+        // drops are alphabetical
+        var qpg = IBPage(image: "/Volumes/Share/Job/q_DSC_0001.jpg")
+        qpg.layout = .v2
+        qpg.images = ["/Volumes/Share/Job/q_DSC_0001.jpg", "/Volumes/Share/Job/q_DSC_0002.jpg"]
+        let sgPlain = IBGeometry.page(qpg, settings: IBSettings(), aspect: { _ in 1.5 }, turns: { _ in 0 })
+        qpg.shotCaptions = true
+        qpg.shots = ["/Volumes/Share/Job/q_DSC_0002.jpg": "Second"]
+        let sgShots = IBGeometry.page(qpg, settings: IBSettings(), aspect: { _ in 1.5 }, turns: { _ in 0 })
+        let spBack = IBPage(json: qpg.json)
+        let qsingle = IBPage(image: "/Volumes/Share/Job/q_DSC_0003.jpg")
+        var sch: [[String]] = []
+        IBMerge.changedPaths(IBMerge.normalize(["pages": [["id": "a"], ["id": "b"]]]), IBMerge.normalize(["pages": [["id": "b"], ["id": "a"]]]), into: &sch)
+        let sjob = IBExport.pageJob(qpg, global: "", custom: "", settings: IBSettings(), aspect: { _ in 1.5 })
+        let alpha = IBNames.alphabetical(["/V/b/IMG_10.jpg", "/V/a/img_9.jpg", "/V/a/IMG_10.jpg", "/V/c/Apple.jpg"])
+        check("T-IB-30", "captions under each photo: room made, texts kept by picture, exported; reorder is a change; drops alphabetical",
+              sgShots.shotCaps.count == 2 && sgPlain.shotCaps.isEmpty && sgShots.slots[0].frame.maxY <= sgShots.shotCaps[0].minY + 0.01
+                && sgShots.slots[0].frame.height < sgPlain.slots[0].frame.height && spBack?.shots == qpg.shots && spBack?.shotCaptions == true
+                && !qsingle.canShotCaption && qpg.spellText.contains("Second") && sch == [["pages"]]
+                && (sjob["shotCaptions"] as? [[String: Any]])?.count == 1
+                && alpha == ["/V/c/Apple.jpg", "/V/a/img_9.jpg", "/V/a/IMG_10.jpg", "/V/b/IMG_10.jpg"],
+              "\(sgShots.shotCaps) \(sch) \(alpha)")
 
         print("PASSED \(passed) FAILED \(failed)")
         return failed == 0 ? 0 : 1

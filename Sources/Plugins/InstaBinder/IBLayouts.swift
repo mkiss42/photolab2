@@ -184,6 +184,8 @@ struct IBPageGeo {
     var slots: [IBSlotGeo]
     var caption: CGRect         // as displayed (a rotated caption: the strip along the left edge)
     var captionRotated: Bool
+    /// alpha.128: a caption under each picture (a page with "each photo has a custom caption"), by slot.
+    var shotCaps: [CGRect] = []
 }
 
 enum IBGeometry {
@@ -197,7 +199,7 @@ enum IBGeometry {
 
     /// The page: `aspects` = width / height of each picture as it stands (nil: not known yet, 3:2 assumed).
     /// `fill`: the pictures fill their frames (cropped) instead of fitting.
-    static func page(_ layout: IBLayout, aspects: [CGFloat?], fill: Bool, spec s: IBPageSpec) -> IBPageGeo {
+    static func page(_ layout: IBLayout, aspects: [CGFloat?], fill: Bool, spec s: IBPageSpec, shotCaptions: Bool = false) -> IBPageGeo {
         let pw = s.pageWidth, ph = s.pageHeight, m = s.margin, cd = s.captionDepth
         let top = s.holePunch ? max(m, s.holePunchDepth) : m
         let bottom = ph - m
@@ -231,7 +233,11 @@ enum IBGeometry {
         var bw = fullW, bh = bw / 1.5
         if bh > maxH { bh = maxH; bw = bh * 1.5 }
         let block = CGRect(x: pw / 2 - bw / 2, y: ph / 2 - bh / 2, width: bw, height: bh)
-        let cells = layout.cells(in: block, gap: s.gap)
+        let cells0 = layout.cells(in: block, gap: s.gap)
+        // alpha.128: a caption under each picture - each cell gives its bottom strip to it (pictures stacked
+        // on top of each other get the caption's depth between them)
+        let shotDepth = min(s.captionDepth, block.height / 4)
+        let cells = shotCaptions ? cells0.map { CGRect(x: $0.minX, y: $0.minY, width: $0.width, height: max(10, $0.height - shotDepth)) } : cells0
         var slots: [IBSlotGeo] = []
         for (i, c) in cells.enumerated() {
             let a = (i < aspects.count ? aspects[i] : nil) ?? 1.5
@@ -243,7 +249,9 @@ enum IBGeometry {
             }
         }
         let cap = CGRect(x: m, y: block.maxY, width: fullW, height: cd)
-        return IBPageGeo(slots: slots, caption: cap, captionRotated: false)
+        var geo = IBPageGeo(slots: slots, caption: cap, captionRotated: false)
+        if shotCaptions { geo.shotCaps = cells0.map { CGRect(x: $0.minX, y: $0.maxY - shotDepth, width: $0.width, height: shotDepth) } }
+        return geo
     }
 }
 
@@ -295,7 +303,7 @@ extension IBGeometry {
             geo.slots[0].quarters = t[0] + (geo.slots[0].rotated ? 1 : 0)
             return geo
         }
-        var geo = IBGeometry.page(page.layout, aspects: shown.map { Optional($0) }, fill: page.fills(s), spec: s.spec)
+        var geo = IBGeometry.page(page.layout, aspects: shown.map { Optional($0) }, fill: page.fills(s), spec: s.spec, shotCaptions: page.hasShotCaptions)
         for i in 0..<min(geo.slots.count, page.images.count) {
             geo.slots[i].quarters = t[i]
             if case .multi(let f, let im)? = page.crops[page.images[i]] {
@@ -312,5 +320,50 @@ extension IBGeometry {
         plain.crops = [:]
         plain.fit = "fill"
         return IBGeometry.page(plain, settings: s, aspect: { _ in 1.5 }, turns: { _ in 0 }).slots.map { $0.frame }
+    }
+}
+
+/// alpha.128 (user): the crop tool's free-hand moves as InDesign's - Shift keeps proportions (or a move's
+/// direction to 0 / 45 / 90 degrees), Option works from the centre. Plain geometry (self-tested: T-IB-29).
+enum IBDrag {
+    /// A move held to the nearest of the eight directions.
+    static func constrain(_ dx: CGFloat, _ dy: CGFloat) -> (CGFloat, CGFloat) {
+        let ax = abs(dx), ay = abs(dy)
+        if ax > ay * 2.4142 { return (dx, 0) }
+        if ay > ax * 2.4142 { return (0, dy) }
+        let m = (ax + ay) / 2
+        return (dx < 0 ? -m : m, dy < 0 ? -m : m)
+    }
+
+    /// `r0` with the edges l / r / t / b moved by dx / dy. `keep`: the proportions stay (a corner: the larger
+    /// change wins; a side: the other side follows, centred). `center`: the opposite edges move the other way.
+    static func resize(_ r0: CGRect, l: Bool, r: Bool, t: Bool, b: Bool, dx: CGFloat, dy: CGFloat, keep: Bool, center: Bool,
+                       minW: CGFloat, minH: CGFloat) -> CGRect {
+        var x0 = r0.minX, x1 = r0.maxX, y0 = r0.minY, y1 = r0.maxY
+        if l { x0 += dx; if center { x1 -= dx } }
+        if r { x1 += dx; if center { x0 -= dx } }
+        if t { y0 += dy; if center { y1 -= dy } }
+        if b { y1 += dy; if center { y0 -= dy } }
+        var w = max(minW, x1 - x0), h = max(minH, y1 - y0)
+        if keep && r0.width > 0 && r0.height > 0 {
+            let a = r0.width / r0.height
+            let horiz = l || r, vert = t || b
+            if horiz && !vert { h = w / a } else if vert && !horiz { w = h * a } else if abs(w / r0.width - 1) >= abs(h / r0.height - 1) { h = w / a } else { w = h * a }
+            if w < minW { w = minW; h = w / a }
+            if h < minH { h = minH; w = h * a }
+        }
+        let nx: CGFloat, ny: CGFloat
+        if center { nx = r0.midX - w / 2 } else if l && !r { nx = r0.maxX - w } else if r && !l { nx = r0.minX } else { nx = r0.midX - w / 2 }
+        if center { ny = r0.midY - h / 2 } else if t && !b { ny = r0.maxY - h } else if b && !t { ny = r0.minY } else { ny = r0.midY - h / 2 }
+        return CGRect(x: nx, y: ny, width: w, height: h)
+    }
+
+    /// How much a picture grows when its handle (hx, hy: 0, 0.5 or 1 across / down it) is dragged from `h0`
+    /// to `p`, the anchor (the opposite corner or side, or the centre) staying put.
+    static func scaleFactor(anchor a: CGPoint, handle h0: CGPoint, to p: CGPoint, hx: CGFloat, hy: CGFloat) -> CGFloat {
+        let vx = h0.x - a.x, vy = h0.y - a.y
+        if hy == 0.5 || abs(vy) < 0.001 { return abs(vx) < 0.001 ? 1 : (p.x - a.x) / vx }
+        if hx == 0.5 || abs(vx) < 0.001 { return (p.y - a.y) / vy }
+        return ((p.x - a.x) * vx + (p.y - a.y) * vy) / (vx * vx + vy * vy)
     }
 }

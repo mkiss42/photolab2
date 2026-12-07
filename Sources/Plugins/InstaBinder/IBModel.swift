@@ -219,6 +219,14 @@ struct IBPage: Equatable {
     var cslots: [String] = []
     /// alpha.117: the numbered custom captions of a custom layout page (one per numbered box).
     var customs: [IBCustomText] = []
+    /// alpha.128 (user): "each photo has a custom caption" - multi-picture pages only; the texts by picture
+    /// (so they go where the picture goes), in the custom caption's alignment and style, under each picture.
+    var shotCaptions = false
+    var shots: [String: String] = [:]
+
+    /// Can this page have a caption per photo? (Two pictures or more, not a custom layout, not a marker.)
+    var canShotCaption: Bool { return !isCustom && !isMarker && images.count > 1 }
+    var hasShotCaptions: Bool { return shotCaptions && canShotCaption }
     /// alpha.117: a marker page (no pictures; never exported, not counted).
     var marker: IBMarker?
     /// alpha.117: the page's own caption texts as the spelling checker last passed them (clean while equal).
@@ -229,6 +237,7 @@ struct IBPage: Equatable {
     /// The text the spelling checker reads on this page (its own global caption, custom and numbered captions).
     var spellText: String {
         return [overrideGlobal ? global : "", custom].joined(separator: "\n") + customs.map { "\n" + $0.text }.joined()
+            + (hasShotCaptions ? images.map { "\n" + (shots[$0] ?? "") }.joined() : "")
     }
 
     var spellClean: Bool { return spellChecked == spellText || spellText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -269,7 +278,7 @@ struct IBPage: Equatable {
         return ["id": id, "layout": layout.rawValue, "images": images, "fit": fit, "override": overrideGlobal, "global": global,
                 "custom": custom, "customNewLine": customNewLine, "customAlign": customAlign.rawValue, "customStyle": customStyle.rawValue,
                 "crops": crops.mapValues { $0.json }, "customLayout": customRef.map { $0.json as Any } ?? NSNull(), "cslots": cslots,
-                "customs": customs.map { $0.json }, "marker": marker.map { $0.json as Any } ?? NSNull(), "spellChecked": spellChecked.map { $0 as Any } ?? NSNull()]
+                "customs": customs.map { $0.json }, "shotCaptions": shotCaptions, "shots": shots, "marker": marker.map { $0.json as Any } ?? NSNull(), "spellChecked": spellChecked.map { $0 as Any } ?? NSNull()]
     }
 
     init?(json j: [String: Any]) {
@@ -281,6 +290,8 @@ struct IBPage: Equatable {
         }
         marker = IBMarker(json: j["marker"] as? [String: Any])
         customs = (j["customs"] as? [[String: Any]] ?? []).map { IBCustomText(json: $0) }
+        shotCaptions = ibBool(j["shotCaptions"], false)
+        shots = (j["shots"] as? [String: String]) ?? [:]
         if let ref = customRef {
             while customs.count < ref.numbered.count { customs.append(IBCustomText()) }
             if customs.count > ref.numbered.count { customs = Array(customs.prefix(ref.numbered.count)) }
@@ -690,6 +701,9 @@ enum IBSearch {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         if q.isEmpty || page.isMarker { return false }        // markers are not pages of the binder (user, alpha.117)
         for t in page.customs.map({ $0.text }) where t.range(of: q, options: [.caseInsensitive, .diacriticInsensitive]) != nil { return true }
+        if page.hasShotCaptions {
+            for t in page.shots.values where t.range(of: q, options: [.caseInsensitive, .diacriticInsensitive]) != nil { return true }
+        }
         for img in page.images where IBPlaceholder.displayName(img).range(of: q, options: [.caseInsensitive, .diacriticInsensitive]) != nil { return true }
         for t in [page.overrideGlobal ? page.global : "", page.custom] where t.range(of: q, options: [.caseInsensitive, .diacriticInsensitive]) != nil { return true }
         return false

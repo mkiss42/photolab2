@@ -4,6 +4,15 @@
 import Foundation
 
 enum IBNames {
+    /// alpha.128 (user): a drop's pictures in alphabetical order - by file name as Finder sorts (numbers by
+    /// value, no case), then by folder.
+    static func alphabetical(_ paths: [String]) -> [String] {
+        return paths.sorted {
+            let c = base($0).localizedStandardCompare(base($1))
+            return c == .orderedSame ? $0 < $1 : c == .orderedAscending
+        }
+    }
+
     /// Pictures InDesign places (a binder's links). RAWs are not binder pictures.
     static let pictureExtensions: Set<String> = ["jpg", "jpeg", "tif", "tiff", "psd", "psb", "png", "gif", "bmp", "pdf"]
 

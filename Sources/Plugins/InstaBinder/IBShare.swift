@@ -125,6 +125,8 @@ enum IBMerge {
             for e in x { xx[e["id"] as? String ?? ""] = e }
             for e in y { yy[e["id"] as? String ?? ""] = e }
             for id in Set(xx.keys).union(yy.keys) { changedPaths(xx[id], yy[id], path: path + [id], into: &out) }
+            // alpha.128 (user: "the second editor can't change the sequence"): a new order is a change too
+            if reordered(ids(x), ids(y)) { out.append(path) }
             return
         }
         out.append(path)
@@ -155,6 +157,9 @@ final class IBShare {
     /// Which pages each other Mac has selected (its name).
     var presence: [String: (name: String, pages: [String])] = [:]
     var waitingForWriter = false
+    /// alpha.128 (user): the Mac that took control - only it changes the binder meanwhile (the writer still
+    /// saves; nil: everyone edits).
+    var control: Member?
     /// Paths <-> how other Macs find them ("lab:" tokens), remembered.
     var toLab: [String: String] = [:]
     var fromLab: [String: String] = [:]

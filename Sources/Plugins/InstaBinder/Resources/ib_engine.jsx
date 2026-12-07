@@ -301,6 +301,9 @@ function placePage(doc, page, layer, pg) {
         highlightOver(doc, page, layer, fr, pg.family);
     }
     placeCaption(doc, page, layer, pg.caption);
+    // alpha.128: a caption under each picture
+    var sc = pg.shotCaptions || [];
+    for (var si = 0; si < sc.length; si++) placeCaption(doc, page, layer, sc[si]);
 }
 
 function checkFree(paths) {
