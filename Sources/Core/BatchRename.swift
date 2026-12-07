@@ -42,6 +42,8 @@ struct RenameRule {
     // (path, index in the batch) -> name; nil = not known yet (the name stays).
     var template = ""
     var render: ((String, Int) -> String?)? = nil
+    // alpha.127: Find and Replace's steps (a recipe) for the name part; when set, Replace uses it instead of find.
+    var transform: ((String) -> String)? = nil
 
     /// New name for `name`, the `index`-th item (0-based) of the batch. The extension is kept apart
     /// (folders have none), so rules change the name part only.
@@ -52,7 +54,9 @@ struct RenameRule {
         var base = isFolder || ext.isEmpty ? name : String(name.dropLast(ext.count + 1))
         switch mode {
         case .replace:
-            if !find.isEmpty {
+            if let t = transform {
+                base = t(base)
+            } else if !find.isEmpty {
                 base = base.replacingOccurrences(of: find, with: replaceWith,
                                                  options: caseSensitive ? [] : [.caseInsensitive])
             }

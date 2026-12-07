@@ -6,6 +6,11 @@
 // checked metadata writer (copy, verify, swap). One Undo for the whole run, also for names + metadata.
 // 0.18.2: names AND metadata in one go; the selection is the pane's selection at the moment you press
 // Preview / Replace (not when the window opened); the texts and choices are remembered.
+// alpha.127 (user): steps in order instead of one Find / Replace pair (FindReplace.swift): each file is read
+// once, every step runs in memory, it is written once. A step can be a regular expression (off by default).
+// Recipes: built-in ones (read-only; Save As makes an own copy) and own ones (per Mac; Export PhotoLab Data
+// takes them along). Selecting a preview row shows what each step did to it. Return = Preview (a Return
+// while typing a step must not change thousands of files).
 
 import AppKit
 
@@ -17,15 +22,34 @@ final class FindReplaceWindow: NSWindowController, NSWindowDelegate, NSTableView
 
     // Remembered between uses (and after Find quits).
     private static let d = UserDefaults.standard
-    private static var lastFind: String { get { return d.string(forKey: "FindReplace.find") ?? "" } set { d.set(newValue, forKey: "FindReplace.find") } }
-    private static var lastReplace: String { get { return d.string(forKey: "FindReplace.replace") ?? "" } set { d.set(newValue, forKey: "FindReplace.replace") } }
     private static var lastTarget: Int { get { return d.object(forKey: "FindReplace.target") as? Int ?? 0 } set { d.set(newValue, forKey: "FindReplace.target") } }
-    private static var lastCase: Bool { get { return d.bool(forKey: "FindReplace.case") } set { d.set(newValue, forKey: "FindReplace.case") } }
+    /// The steps in the window (before alpha.127: one Find / Replace pair, taken over as step 1).
+    private static var lastSteps: [FindReplaceStep] {
+        get {
+            if d.object(forKey: "FindReplace.steps") == nil {
+                return [FindReplaceStep(find: d.string(forKey: "FindReplace.find") ?? "", replaceWith: d.string(forKey: "FindReplace.replace") ?? "",
+                                        caseSensitive: d.bool(forKey: "FindReplace.case"))]
+            }
+            let s = FindReplaceRecipes.decodeSteps(d.array(forKey: "FindReplace.steps"))
+            return s.isEmpty ? [FindReplaceStep()] : s
+        }
+        set { d.set(FindReplaceRecipes.encodeSteps(newValue), forKey: "FindReplace.steps") }
+    }
+    private static var lastRecipe: String { get { return d.string(forKey: "FindReplace.recipe") ?? "" } set { d.set(newValue, forKey: "FindReplace.recipe") } }
 
     private let targetPopup = NSPopUpButton(frame: .zero, pullsDown: false)
-    private let findField = NSTextField(string: "")
-    private let replaceField = NSTextField(string: "")
-    private let matchCase = NSButton(checkboxWithTitle: "Match case", target: nil, action: nil)
+    private var steps: [FindReplaceStep] = [FindReplaceStep()]
+    /// The recipe the steps came from ("" = none).
+    private var recipeName = ""
+    private let stepsTable = NSTableView()
+    /// The step row last typed in or ticked (a click into a field doesn't select its row).
+    private var focusRow = -1
+    private let recipePopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    private var saveButton: NSButton!
+    private var saveAsButton: NSButton!
+    private var deleteButton: NSButton!
+    private let recipeNote = NSTextField(labelWithString: "")
+    private let traceView = NSTextView()
     private let scopePopup = NSPopUpButton(frame: .zero, pullsDown: false)
     private let subfolders = NSButton(checkboxWithTitle: "Include subfolders", target: nil, action: nil)
     private let folderNames = NSButton(checkboxWithTitle: "Folder names too", target: nil, action: nil)
@@ -43,6 +67,8 @@ final class FindReplaceWindow: NSWindowController, NSWindowDelegate, NSTableView
         let old: String
         let new: String
         let problem: String?
+        /// The text after each step ([0] = as it is now).
+        var trace: [String] = []
     }
     /// A worked-out set of changes (Preview shows it; Replace carries it out).
     private struct Plan {
@@ -50,6 +76,8 @@ final class FindReplaceWindow: NSWindowController, NSWindowDelegate, NSTableView
         var names: [(path: String, newName: String)] = []
         var metas: [(image: String, change: MetaChange)] = []
         var summary = ""
+        /// The steps that ran ("find -> replace"), for the per-step view.
+        var stepLabels: [String] = []
         var isEmpty: Bool { return names.isEmpty && metas.isEmpty }
     }
     private var plan: Plan?
@@ -58,11 +86,11 @@ final class FindReplaceWindow: NSWindowController, NSWindowDelegate, NSTableView
 
     init(pane: BrowserPane) {
         self.pane = pane
-        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 600),
+        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 820, height: 740),
                          styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         w.title = "Find and Replace"
         w.isReleasedWhenClosed = false
-        w.minSize = NSSize(width: 620, height: 420)
+        w.minSize = NSSize(width: 700, height: 620)
         super.init(window: w)
         w.delegate = self
         build()
@@ -97,21 +125,13 @@ final class FindReplaceWindow: NSWindowController, NSWindowDelegate, NSTableView
         scopePopup.addItems(withTitles: ["Selected items", "Everything in the folder"])
         scopePopup.autoenablesItems = false
         scopePopup.selectItem(at: selected.isEmpty ? 1 : 0)
-        findField.stringValue = FindReplaceWindow.lastFind
-        replaceField.stringValue = FindReplaceWindow.lastReplace
-        matchCase.state = FindReplaceWindow.lastCase ? .on : .off
-        for f in [findField, replaceField] {
-            f.delegate = self
-            f.translatesAutoresizingMaskIntoConstraints = false
-            f.widthAnchor.constraint(equalToConstant: 320).isActive = true
-        }
-        findField.placeholderString = "text to find"
-        replaceField.placeholderString = "empty = remove the text"
+        steps = FindReplaceWindow.lastSteps
+        recipeName = FindReplaceWindow.lastRecipe
         for c in [targetPopup, scopePopup] as [NSPopUpButton] {
             c.target = self
             c.action = #selector(changed(_:))
         }
-        for c in [matchCase, subfolders, folderNames] {
+        for c in [subfolders, folderNames] {
             c.target = self
             c.action = #selector(changed(_:))
         }
@@ -135,6 +155,53 @@ final class FindReplaceWindow: NSWindowController, NSWindowDelegate, NSTableView
         fieldsRow = row([label("In fields:") as NSView] + (cols as [NSView]) + [allCol as NSView])
         fieldsRow.alignment = .top
 
+        // Recipes
+        recipePopup.target = self
+        recipePopup.action = #selector(chooseRecipe(_:))
+        saveButton = NSButton(title: "Save", target: self, action: #selector(saveRecipe(_:)))
+        saveButton.toolTip = "Keep the steps in this recipe"
+        saveAsButton = NSButton(title: "Save As\u{2026}", target: self, action: #selector(saveRecipeAs(_:)))
+        saveAsButton.toolTip = "Keep the steps as a new recipe of your own (also to change a built-in one)"
+        deleteButton = NSButton(title: "Delete", target: self, action: #selector(deleteRecipe(_:)))
+        recipeNote.textColor = NSColor.secondaryLabelColor
+        recipeNote.font = NSFont.systemFont(ofSize: 11)
+
+        // Steps
+        let scols: [(String, String, CGFloat)] = [("n", "", 24), ("sfind", "Find", 220), ("srepl", "Replace with", 200), ("sregex", "Regex", 46), ("scase", "Match case", 72)]
+        for (id, t, w) in scols {
+            let c = NSTableColumn(identifier: itemID(id))
+            c.title = t
+            c.width = w
+            stepsTable.addTableColumn(c)
+        }
+        stepsTable.rowHeight = 24
+        stepsTable.dataSource = self
+        stepsTable.delegate = self
+        stepsTable.headerView?.toolTip = "The steps run in order on every text; each one sees what the one before left."
+        let stepsScroll = NSScrollView()
+        stepsScroll.documentView = stepsTable
+        stepsScroll.hasVerticalScroller = true
+        stepsScroll.borderType = .bezelBorder
+        stepsScroll.translatesAutoresizingMaskIntoConstraints = false
+        stepsScroll.widthAnchor.constraint(equalToConstant: 600).isActive = true
+        stepsScroll.heightAnchor.constraint(equalToConstant: 132).isActive = true
+        func small(_ t: String, _ a: Selector, _ tip: String) -> NSButton {
+            let b = NSButton(title: t, target: self, action: a)
+            b.toolTip = tip
+            b.translatesAutoresizingMaskIntoConstraints = false
+            b.widthAnchor.constraint(equalToConstant: 34).isActive = true
+            return b
+        }
+        let stepButtons = NSStackView(views: [small("+", #selector(addStep(_:)), "Add a step after the chosen one"),
+                                              small("\u{2212}", #selector(removeStep(_:)), "Remove the chosen step"),
+                                              small("\u{2191}", #selector(moveStepUp(_:)), "Move the chosen step up"),
+                                              small("\u{2193}", #selector(moveStepDown(_:)), "Move the chosen step down")])
+        stepButtons.orientation = .vertical
+        stepButtons.spacing = 4
+        stepButtons.alignment = .leading
+        let stepsRow = row([label("Steps:"), stepsScroll, stepButtons])
+        stepsRow.alignment = .top
+
         let tcols: [(String, String, CGFloat)] = [("item", "Item", 200), ("field", "Field", 110), ("old", "Now", 190), ("new", "Becomes", 190)]
         for (id, t, w) in tcols {
             let c = NSTableColumn(identifier: itemID(id))
@@ -150,25 +217,43 @@ final class FindReplaceWindow: NSWindowController, NSWindowDelegate, NSTableView
         scroll.hasVerticalScroller = true
         scroll.borderType = .bezelBorder
 
+        // What each step did to the preview's chosen row.
+        traceView.frame = NSRect(x: 0, y: 0, width: 760, height: 96)
+        traceView.minSize = NSSize(width: 0, height: 0)
+        traceView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        traceView.textContainer?.widthTracksTextView = true
+        traceView.isEditable = false
+        traceView.isSelectable = true
+        traceView.font = NSFont.systemFont(ofSize: 11)
+        traceView.textContainerInset = NSSize(width: 4, height: 3)
+        traceView.isVerticallyResizable = true
+        traceView.autoresizingMask = [.width]
+        let traceScroll = NSScrollView()
+        traceScroll.documentView = traceView
+        traceScroll.hasVerticalScroller = true
+        traceScroll.borderType = .bezelBorder
+        traceScroll.translatesAutoresizingMaskIntoConstraints = false
+        traceScroll.heightAnchor.constraint(equalToConstant: 96).isActive = true
+
         let close = NSButton(title: "Close", target: self, action: #selector(closeWindow(_:)))
         close.keyEquivalent = "\u{1b}"
         previewButton = NSButton(title: "Preview", target: self, action: #selector(preview(_:)))
+        previewButton.keyEquivalent = "\r"
         replaceButton = NSButton(title: "Replace", target: self, action: #selector(replace(_:)))
-        replaceButton.keyEquivalent = "\r"
         status.lineBreakMode = .byTruncatingTail
         status.setContentCompressionResistancePriority(NSLayoutConstraint.Priority(rawValue: 200), for: .horizontal)
         let buttons = row([status, close, previewButton, replaceButton])
 
         let top = NSStackView(views: [row([label("Replace in:"), targetPopup]),
-                                      row([label("Find:"), findField, matchCase]),
-                                      row([label("Replace with:"), replaceField]),
+                                      row([label("Recipe:"), recipePopup, saveButton, saveAsButton, deleteButton, recipeNote]),
+                                      stepsRow,
                                       row([label("Look at:"), scopePopup]),
                                       row([label(""), subfolders, folderNames]),
                                       fieldsRow])
         top.orientation = .vertical
         top.alignment = .leading
         top.spacing = 8
-        for v in [top, scroll, buttons] as [NSView] {
+        for v in [top, scroll, traceScroll, buttons] as [NSView] {
             content.addSubview(v)
             v.translatesAutoresizingMaskIntoConstraints = false
         }
@@ -179,12 +264,18 @@ final class FindReplaceWindow: NSWindowController, NSWindowDelegate, NSTableView
             scroll.topAnchor.constraint(equalTo: top.bottomAnchor, constant: 12),
             scroll.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 16),
             scroll.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -16),
-            scroll.bottomAnchor.constraint(equalTo: buttons.topAnchor, constant: -12),
+            scroll.bottomAnchor.constraint(equalTo: traceScroll.topAnchor, constant: -8),
+            traceScroll.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 16),
+            traceScroll.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -16),
+            traceScroll.bottomAnchor.constraint(equalTo: buttons.topAnchor, constant: -12),
             buttons.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 16),
             buttons.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -16),
             buttons.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -14),
         ])
-        window?.initialFirstResponder = findField
+        window?.initialFirstResponder = stepsTable
+        refreshRecipes()
+        stepsTable.reloadData()
+        showTrace()
     }
 
     private var doNames: Bool { return targetPopup.indexOfSelectedItem != 1 }
@@ -193,9 +284,7 @@ final class FindReplaceWindow: NSWindowController, NSWindowDelegate, NSTableView
 
     private var query: FindReplaceQuery {
         var q = FindReplaceQuery()
-        q.find = findField.stringValue
-        q.replaceWith = replaceField.stringValue
-        q.caseSensitive = matchCase.state == .on
+        q.steps = steps
         q.fields = fieldBoxes.filter { $0.1.state == .on }.map { $0.0 }
         return q
     }
@@ -218,17 +307,214 @@ final class FindReplaceWindow: NSWindowController, NSWindowDelegate, NSTableView
         previewToken += 1
         plan = nil
         table.reloadData()
-        let ready = !busy && !findField.stringValue.isEmpty && (!doMeta || !query.fields.isEmpty)
+        showTrace()
+        let q = query
+        let ready = !busy && !q.isEmpty && q.problem == nil && (!doMeta || !q.fields.isEmpty)
         replaceButton.isEnabled = ready
         previewButton.isEnabled = ready
-        FindReplaceWindow.lastFind = findField.stringValue
-        FindReplaceWindow.lastReplace = replaceField.stringValue
+        FindReplaceWindow.lastSteps = steps
+        FindReplaceWindow.lastRecipe = recipeName
         FindReplaceWindow.lastTarget = targetPopup.indexOfSelectedItem
-        FindReplaceWindow.lastCase = matchCase.state == .on
+        refreshRecipeButtons()
         if !busy {
-            status.stringValue = findField.stringValue.isEmpty ? "Type the text to find." : "Preview shows every change first; Replace does it now."
-            status.textColor = NSColor.secondaryLabelColor
+            if let p = q.problem {
+                status.stringValue = p
+                status.textColor = NSColor.systemRed
+            } else {
+                status.stringValue = q.isEmpty ? "Type the text to find in a step." : "Preview (Return) shows every change first; Replace does it now."
+                status.textColor = NSColor.secondaryLabelColor
+            }
         }
+    }
+
+    // MARK: Steps
+
+    /// The step chosen for -, up and down: the selected row, else the one last typed in.
+    private var chosenStep: Int {
+        let r = stepsTable.selectedRow >= 0 ? stepsTable.selectedRow : focusRow
+        return r >= 0 && r < steps.count ? r : steps.count - 1
+    }
+
+    private func reloadSteps(select: Int) {
+        window?.makeFirstResponder(nil)
+        stepsTable.reloadData()
+        if select >= 0 && select < steps.count {
+            stepsTable.selectRowIndexes(IndexSet(integer: select), byExtendingSelection: false)
+            stepsTable.scrollRowToVisible(select)
+            focusRow = select
+        }
+        changed(nil)
+    }
+
+    @objc private func addStep(_ sender: Any?) {
+        let at = min(steps.count, chosenStep + 1)
+        steps.insert(FindReplaceStep(), at: at)
+        reloadSteps(select: at)
+        // Straight into the new step's Find field.
+        if let f = stepsTable.view(atColumn: 1, row: at, makeIfNecessary: true) as? NSTextField { window?.makeFirstResponder(f) }
+    }
+
+    @objc private func removeStep(_ sender: Any?) {
+        let r = chosenStep
+        if steps.count <= 1 { steps = [FindReplaceStep()] } else { steps.remove(at: r) }
+        reloadSteps(select: min(r, steps.count - 1))
+    }
+
+    @objc private func moveStepUp(_ sender: Any?) {
+        let r = chosenStep
+        guard r > 0 else { NSSound.beep(); return }
+        steps.swapAt(r, r - 1)
+        reloadSteps(select: r - 1)
+    }
+
+    @objc private func moveStepDown(_ sender: Any?) {
+        let r = chosenStep
+        guard r + 1 < steps.count else { NSSound.beep(); return }
+        steps.swapAt(r, r + 1)
+        reloadSteps(select: r + 1)
+    }
+
+    @objc private func stepTicked(_ sender: NSButton) {
+        let r = sender.tag
+        guard r >= 0 && r < steps.count else { return }
+        focusRow = r
+        if sender.identifier?.rawValue == "sregex" {
+            steps[r].regex = sender.state == .on
+            stepsTable.reloadData(forRowIndexes: IndexSet(integer: r), columnIndexes: IndexSet([1, 2]))   // the fields' hints
+        } else {
+            steps[r].caseSensitive = sender.state == .on
+        }
+        changed(nil)
+    }
+
+    // MARK: Recipes
+
+    private func recipe(named n: String) -> FindReplaceRecipe? {
+        if n.isEmpty { return nil }
+        return (FindReplaceRecipes.builtIn + FindReplaceRecipes.own).first { $0.name == n }
+    }
+
+    /// The menu: no recipe, the built-in ones, then this Mac's own.
+    private func refreshRecipes() {
+        recipePopup.removeAllItems()
+        let menu = recipePopup.menu ?? NSMenu()
+        func add(_ title: String, _ name: String) {
+            let it = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+            it.representedObject = name
+            menu.addItem(it)
+        }
+        add("No recipe", "")
+        menu.addItem(NSMenuItem.separator())
+        for r in FindReplaceRecipes.builtIn { add(r.name + "  (built-in)", r.name) }
+        let own = FindReplaceRecipes.own
+        if !own.isEmpty { menu.addItem(NSMenuItem.separator()) }
+        for r in own { add(r.name, r.name) }
+        if recipe(named: recipeName) == nil { recipeName = "" }
+        let i = recipePopup.indexOfItem(withRepresentedObject: recipeName)
+        recipePopup.selectItem(at: max(0, i))
+        refreshRecipeButtons()
+    }
+
+    private func refreshRecipeButtons() {
+        let r = recipe(named: recipeName)
+        let edited = r != nil && r!.steps != steps
+        saveButton?.isEnabled = r != nil && !r!.builtIn && edited
+        deleteButton?.isEnabled = r != nil && !r!.builtIn
+        saveAsButton?.isEnabled = !query.isEmpty
+        if r == nil { recipeNote.stringValue = "" }
+        else if edited { recipeNote.stringValue = r!.builtIn ? "changed \u{2013} Save As keeps it as your own" : "changed \u{2013} Save keeps it" }
+        else { recipeNote.stringValue = r!.builtIn ? "built-in: Save As to change it" : "" }
+    }
+
+    @objc private func chooseRecipe(_ sender: Any?) {
+        let n = recipePopup.selectedItem?.representedObject as? String ?? ""
+        recipeName = n
+        if let r = recipe(named: n) { steps = r.steps.isEmpty ? [FindReplaceStep()] : r.steps }
+        App.log.info("Find and Replace: recipe chosen, \(steps.count) steps")
+        reloadSteps(select: -1)
+    }
+
+    @objc private func saveRecipe(_ sender: Any?) {
+        guard let r = recipe(named: recipeName), !r.builtIn else { return }
+        var own = FindReplaceRecipes.own
+        if let i = own.firstIndex(where: { $0.name == r.name }) { own[i].steps = steps }
+        FindReplaceRecipes.own = own
+        App.log.info("Find and Replace: recipe saved, \(steps.count) steps")
+        refreshRecipes()
+    }
+
+    @objc private func saveRecipeAs(_ sender: Any?) {
+        guard let w = window else { return }
+        window?.makeFirstResponder(nil)
+        let own = FindReplaceRecipes.own
+        let start = recipe(named: recipeName).map { $0.builtIn ? "My " + $0.name : $0.name } ?? "My recipe"
+        let a = NSAlert()
+        a.messageText = "Save the steps as a recipe"
+        a.informativeText = "Your recipes are kept on this Mac; File > Export PhotoLab Data takes them along."
+        let f = NSTextField(frame: NSRect(x: 0, y: 0, width: 280, height: 24))
+        f.stringValue = FindReplaceRecipes.uniqueName(start, in: own)
+        a.accessoryView = f
+        a.addButton(withTitle: "Save")
+        a.addButton(withTitle: "Cancel")
+        a.window.initialFirstResponder = f
+        a.beginSheetModal(for: w) { [weak self] resp in
+            guard let s = self, resp == .alertFirstButtonReturn else { return }
+            let name = f.stringValue.trimmingCharacters(in: .whitespaces)
+            guard !name.isEmpty else { NSSound.beep(); return }
+            if FindReplaceRecipes.builtIn.contains(where: { $0.name.lowercased() == name.lowercased() }) {
+                s.status.stringValue = "\u{201C}\(name)\u{201D} is a built-in recipe \u{2013} choose another name."
+                s.status.textColor = NSColor.systemRed
+                return
+            }
+            var list = FindReplaceRecipes.own
+            if let i = list.firstIndex(where: { $0.name.lowercased() == name.lowercased() }) {
+                list[i] = FindReplaceRecipe(name: list[i].name, steps: s.steps)
+                s.recipeName = list[i].name
+            } else {
+                list.append(FindReplaceRecipe(name: name, steps: s.steps))
+                s.recipeName = name
+            }
+            FindReplaceRecipes.own = list
+            App.log.info("Find and Replace: recipe saved as new, \(s.steps.count) steps")
+            s.refreshRecipes()
+            s.changed(nil)
+        }
+    }
+
+    @objc private func deleteRecipe(_ sender: Any?) {
+        guard let w = window, let r = recipe(named: recipeName), !r.builtIn else { return }
+        let a = NSAlert()
+        a.messageText = "Delete the recipe \u{201C}\(r.name)\u{201D}?"
+        a.informativeText = "Its steps stay in the window until you change them. No files are changed."
+        a.addButton(withTitle: "Delete")
+        a.addButton(withTitle: "Cancel")
+        a.beginSheetModal(for: w) { [weak self] resp in
+            guard let s = self, resp == .alertFirstButtonReturn else { return }
+            FindReplaceRecipes.own = FindReplaceRecipes.own.filter { $0.name != r.name }
+            s.recipeName = ""
+            App.log.info("Find and Replace: recipe deleted")
+            s.refreshRecipes()
+            s.changed(nil)
+        }
+    }
+
+    // MARK: Each step
+
+    /// The preview's chosen row, step by step.
+    private func showTrace() {
+        let r = table.selectedRow
+        guard let p = plan, r >= 0, r < p.rows.count, p.rows[r].trace.count > 1 else {
+            traceView.string = plan == nil || (plan?.rows.isEmpty ?? true) ? "" : "Select a row above to see what each step did to it."
+            return
+        }
+        let row = p.rows[r]
+        var lines = ["\(row.item) \u{2013} \(row.field)", "Now:  \(row.trace[0])"]
+        for i in 1..<row.trace.count {
+            let lbl = i - 1 < p.stepLabels.count ? p.stepLabels[i - 1] : "step \(i)"
+            let same = row.trace[i] == row.trace[i - 1]
+            lines.append("\(i). \(lbl):  " + (same ? "(no change)" : row.trace[i]))
+        }
+        traceView.string = lines.joined(separator: "\n")
     }
 
     func windowDidBecomeKey(_ notification: Notification) {
@@ -240,10 +526,23 @@ final class FindReplaceWindow: NSWindowController, NSWindowDelegate, NSTableView
     @objc private func noFields(_ sender: Any?) { for (_, b) in fieldBoxes { b.state = .off }; changed(nil) }
 
     #if swift(>=4.2)
-    func controlTextDidChange(_ obj: Notification) { changed(nil) }
+    func controlTextDidChange(_ obj: Notification) { stepTyped(obj) }
     #else
-    override func controlTextDidChange(_ obj: Notification) { changed(nil) }
+    override func controlTextDidChange(_ obj: Notification) { stepTyped(obj) }
     #endif
+
+    /// A step's Find or Replace field typed in.
+    private func stepTyped(_ obj: Notification) {
+        if let f = obj.object as? NSTextField, f.tag >= 0, f.tag < steps.count {
+            focusRow = f.tag
+            switch f.identifier?.rawValue {
+            case "sfind"?: steps[f.tag].find = f.stringValue
+            case "srepl"?: steps[f.tag].replaceWith = f.stringValue
+            default: break
+            }
+        }
+        changed(nil)
+    }
 
     @objc private func closeWindow(_ sender: Any?) { window?.performClose(nil) }
 
@@ -306,7 +605,7 @@ final class FindReplaceWindow: NSWindowController, NSWindowDelegate, NSTableView
     /// changed in the window meanwhile.
     private func makePlan(then: @escaping (Plan) -> Void) {
         let q = query
-        if q.isEmpty || busy { return }
+        if q.isEmpty || q.problem != nil || busy { return }
         previewToken += 1
         let token = previewToken
         let names = doNames, meta = doMeta, whole = wholeFolder, deep = subfolders.state == .on, folders = folderNames.state == .on
@@ -320,10 +619,14 @@ final class FindReplaceWindow: NSWindowController, NSWindowDelegate, NSTableView
         replaceButton.isEnabled = false
         status.stringValue = whole ? "Looking through \u{201C}\(Paths.lastComponent(dir))\u{201D}\u{2026}" : "Looking\u{2026}"
         status.textColor = NSColor.secondaryLabelColor
-        App.log.info("Find and Replace: \(names ? "names" : "")\(names && meta ? "+" : "")\(meta ? "metadata" : "") in \(whole ? dir + (deep ? " +subfolders" : "") : "\(sel.count) selected")")
+        App.log.info("Find and Replace: \(q.active.count) steps, \(names ? "names" : "")\(names && meta ? "+" : "")\(meta ? "metadata" : "") in \(whole ? dir + (deep ? " +subfolders" : "") : "\(sel.count) selected")")
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let g = FindReplaceWindow.gather(selected: sel, folder: dir, whole: whole, deep: deep, folders: folders && names)
             var plan = Plan()
+            plan.stepLabels = q.active.map { s in
+                (s.regex ? "regex " : "") + "\u{201C}\(s.find)\u{201D} \u{2192} " + (s.replaceWith.isEmpty ? "(removed)" : "\u{201C}\(s.replaceWith)\u{201D}")
+            }
+            let runner = FindReplaceRunner(q)
             var parts: [String] = []
             if meta {
                 // Pictures only; each one's CURRENT set (its own metadata or its sidecar, whichever is newer).
@@ -354,7 +657,8 @@ final class FindReplaceWindow: NSWindowController, NSWindowDelegate, NSTableView
                 }
                 for it in FindReplace.metadataPlan(records: recs, order: pics, query: q) {
                     for f in it.fields {
-                        plan.rows.append(Row(item: FindReplaceWindow.shortPath(it.image, under: dir), field: f.field.fullLabel, old: f.old, new: f.new, problem: nil))
+                        plan.rows.append(Row(item: FindReplaceWindow.shortPath(it.image, under: dir), field: f.field.fullLabel, old: f.old, new: f.new,
+                                             problem: nil, trace: f.trace))
                     }
                     plan.metas.append((it.image, it.change))
                 }
@@ -372,8 +676,9 @@ final class FindReplaceWindow: NSWindowController, NSWindowDelegate, NSTableView
                     return n
                 })
                 for it in np.items where !it.unchanged || it.problem != nil {
+                    let base = FindReplace.nameParts(it.oldName, isFolder: g.folderSet.contains(it.path)).base
                     plan.rows.append(Row(item: FindReplaceWindow.shortPath(it.path, under: dir), field: "Name", old: it.oldName,
-                                         new: it.newName, problem: it.problem))
+                                         new: it.newName, problem: it.problem, trace: runner.traceText(base)))
                     if it.problem == nil { plan.names.append((it.path, it.newName)) }
                 }
                 let problems = np.items.filter { $0.problem != nil }.count
@@ -399,6 +704,8 @@ final class FindReplaceWindow: NSWindowController, NSWindowDelegate, NSTableView
             guard let s = self else { return }
             s.plan = p
             s.table.reloadData()
+            if !p.rows.isEmpty { s.table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false) }
+            s.showTrace()
             s.status.stringValue = p.rows.isEmpty ? "Nothing found \u{2013} nothing would change." : p.summary
             s.status.textColor = NSColor.secondaryLabelColor
             s.replaceButton.isEnabled = !p.isEmpty
@@ -503,9 +810,50 @@ final class FindReplaceWindow: NSWindowController, NSWindowDelegate, NSTableView
 
     // MARK: Table
 
-    func numberOfRows(in tableView: NSTableView) -> Int { return plan?.rows.count ?? 0 }
+    func numberOfRows(in tableView: NSTableView) -> Int {
+        if tableView === stepsTable { return steps.count }
+        return plan?.rows.count ?? 0
+    }
+
+    func tableViewSelectionDidChange(_ notification: Notification) {
+        guard let t = notification.object as? NSTableView else { return }
+        if t === stepsTable { if t.selectedRow >= 0 { focusRow = t.selectedRow } } else { showTrace() }
+    }
+
+    /// A step's row: number, Find, Replace with, Regex, Match case.
+    private func stepCell(_ id: String, _ row: Int) -> NSView? {
+        let s = steps[row]
+        switch id {
+        case "n":
+            let l = NSTextField(labelWithString: "\(row + 1)")
+            l.alignment = .right
+            l.textColor = NSColor.secondaryLabelColor
+            return l
+        case "sfind", "srepl":
+            let f = NSTextField(string: id == "sfind" ? s.find : s.replaceWith)
+            f.identifier = NSUserInterfaceItemIdentifier(id)
+            f.tag = row
+            f.delegate = self
+            f.font = NSFont.systemFont(ofSize: 12)
+            f.placeholderString = id == "sfind" ? (s.regex ? "regular expression" : "text to find") : (s.regex ? "empty = remove ($1 = first group)" : "empty = remove the text")
+            f.lineBreakMode = .byTruncatingTail
+            f.cell?.isScrollable = true
+            return f
+        default:
+            let b = NSButton(checkboxWithTitle: "", target: self, action: #selector(stepTicked(_:)))
+            b.identifier = NSUserInterfaceItemIdentifier(id)
+            b.tag = row
+            b.state = (id == "sregex" ? s.regex : s.caseSensitive) ? .on : .off
+            b.toolTip = id == "sregex" ? "A regular expression (for those who know them) \u{2013} off: plain text" : "Upper and lower case must match"
+            return b
+        }
+    }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+        if tableView === stepsTable {
+            guard let col = tableColumn, row < steps.count else { return nil }
+            return stepCell(col.identifier.rawValue, row)
+        }
         guard let col = tableColumn, let rows = plan?.rows, row < rows.count else { return nil }
         let r = rows[row]
         let f = NSTextField(labelWithString: "")

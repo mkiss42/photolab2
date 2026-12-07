@@ -55,7 +55,7 @@ final class PhotoLabData: NSObject {
     // MARK: Export
 
     @objc func export(_ sender: Any?) {
-        let boxes = [("Settings and presets (ingest, metadata templates, variables, File Info presets, Goodbye Drill, ...)", true),
+        let boxes = [("Settings and presets (ingest, metadata templates, variables, File Info presets, Find and Replace recipes, Goodbye Drill, ...)", true),
                      ("Workspaces (window setups)", true), ("Face databases", true), ("Goodbye Drill trainings", true),
                      ("AI models: face models and CLIP (adds \(mb(modelsLocal.reduce(0) { $0 + size($1) })))", false),
                      ("Plugins added on this Mac, and their settings (shared with their apps)", true)]
@@ -263,7 +263,7 @@ final class PhotoLabData: NSObject {
            let imp = (try? PropertyListSerialization.propertyList(from: d, options: [], format: nil)) as? [String: Any] {
             let local = UserDefaults.standard.persistentDomain(forName: bundleID) ?? [:]
             var backedUp = false
-            for (k, st) in DataTransfer.compare(local: local, imported: imp) where st != .same && k != InfoPresets.key {
+            for (k, st) in DataTransfer.compare(local: local, imported: imp) where st != .same && k != InfoPresets.key && k != FindReplaceRecipes.key {
                 let v = imp[k]
                 items.append(Item(kind: DataTransfer.group(k), name: k, status: st, here: DataTransfer.describe(local[k]), imported: DataTransfer.describe(v)) { ch in
                     guard ch == .take else { return nil }
@@ -310,6 +310,38 @@ final class PhotoLabData: NSObject {
                     case .both: InfoPresets.importPreset(p, keepBoth: true)
                     }
                     return "File Info preset"
+                })
+            }
+        }
+        // alpha.127: Find and Replace recipes one by one, as the File Info presets.
+        if let d = FileManager.default.contents(atPath: Paths.join(root, "settings.plist")),
+           let imp = (try? PropertyListSerialization.propertyList(from: d, options: [], format: nil)) as? [String: Any],
+           imp[FindReplaceRecipes.key] != nil {
+            let mine = FindReplaceRecipes.own
+            var recipesBackedUp = false
+            for r in FindReplaceRecipes.decode(imp[FindReplaceRecipes.key]) {
+                let here = mine.first { $0.name == r.name }
+                if here == r { continue }
+                items.append(Item(kind: "Find and Replace recipe", name: r.name, status: here == nil ? .new : .different,
+                                  here: here.map { DataTransfer.describe(FindReplaceRecipes.describe($0.steps)) } ?? "-",
+                                  imported: DataTransfer.describe(FindReplaceRecipes.describe(r.steps)), canKeepBoth: true) { ch in
+                    switch ch {
+                    case .keep: return nil
+                    case .take:
+                        if here != nil && !recipesBackedUp {
+                            // This Mac's recipes, once, before the first one is replaced.
+                            let data = try PropertyListSerialization.data(fromPropertyList: FindReplaceRecipes.encode(FindReplaceRecipes.own), format: .xml, options: 0)
+                            let tmp = Paths.join(files.tempDir, "findreplace-\(UUID().uuidString).plist")
+                            guard files.writeData(data, to: tmp) else { throw FileOpError.refused("Find and Replace recipes backup") }
+                            defer { files.removeOwned(tmp) }
+                            try self.backup(tmp, as: "Find and Replace recipes.plist")
+                            recipesBackedUp = true
+                        }
+                        FindReplaceRecipes.own = FindReplaceRecipes.merge(r, into: FindReplaceRecipes.own, keepBoth: false)
+                    case .both:
+                        FindReplaceRecipes.own = FindReplaceRecipes.merge(r, into: FindReplaceRecipes.own, keepBoth: true)
+                    }
+                    return "Find and Replace recipe"
                 })
             }
         }

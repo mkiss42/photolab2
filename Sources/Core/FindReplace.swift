@@ -3,6 +3,11 @@
 // or in picture metadata (caption, headline, keywords ...). This file only works out the changes for the
 // preview; renaming is FileOperations.renameBatch, metadata is FileOperations.writeMetadata (both checked,
 // both one Undo). Pure Foundation, tested on Linux.
+// alpha.127 (user): several steps in order (a recipe) - each picture is read once, every step runs in
+// memory, and it is written once, only when the end result differs. A step can be a regular expression
+// (off by default). Recipes: a few built-in ones (read-only) and the user's own, kept per Mac and taken
+// along by Export PhotoLab Data. Lists (keywords...) are split again after every step, so a step that
+// makes new keywords hands them to the next step one by one.
 
 import Foundation
 
@@ -10,39 +15,242 @@ enum FindReplaceTarget: Int {
     case names = 0, metadata
 }
 
-struct FindReplaceQuery {
+/// One step: find this, put that in its place.
+struct FindReplaceStep: Equatable {
     var find = ""
     var replaceWith = ""
+    /// A regular expression ($1... in the replacement); off = plain text.
+    var regex = false
     var caseSensitive = false
-    /// Metadata: the fields searched (default: all text fields).
-    var fields: [MetaField] = MetaField.textFields
 
-    var isEmpty: Bool { return find.isEmpty }
+    init(find: String = "", replaceWith: String = "", regex: Bool = false, caseSensitive: Bool = false) {
+        self.find = find
+        self.replaceWith = replaceWith
+        self.regex = regex
+        self.caseSensitive = caseSensitive
+    }
 
-    /// `text` with every occurrence replaced (nil = nothing found).
-    func apply(_ text: String) -> String? {
-        guard !find.isEmpty, text.range(of: find, options: caseSensitive ? [] : [.caseInsensitive]) != nil else { return nil }
-        return text.replacingOccurrences(of: find, with: replaceWith, options: caseSensitive ? [] : [.caseInsensitive])
+    /// nil = fine; otherwise why the step can't run (a regular expression that doesn't parse).
+    var problem: String? {
+        guard regex, !find.isEmpty else { return nil }
+        do { _ = try NSRegularExpression(pattern: find, options: []) } catch { return "the regular expression \u{201C}\(find)\u{201D} is not valid" }
+        return nil
+    }
+
+    var dictionary: [String: Any] {
+        return ["find": find, "replace": replaceWith, "regex": regex, "case": caseSensitive]
+    }
+
+    init?(dictionary d: [String: Any]) {
+        guard let f = d["find"] as? String else { return nil }
+        self.init(find: f, replaceWith: d["replace"] as? String ?? "", regex: d["regex"] as? Bool ?? false,
+                  caseSensitive: d["case"] as? Bool ?? false)
     }
 }
 
-/// One picture's metadata change for the preview: each field's old and new text.
+struct FindReplaceQuery {
+    var steps: [FindReplaceStep] = []
+    /// Metadata: the fields searched (default: all text fields).
+    var fields: [MetaField] = MetaField.textFields
+
+    /// The steps that do something (an empty Find is skipped).
+    var active: [FindReplaceStep] { return steps.filter { !$0.find.isEmpty } }
+    var isEmpty: Bool { return active.isEmpty }
+
+    /// The first step that can't run: "Step 2: ...".
+    var problem: String? {
+        for (i, s) in steps.enumerated() { if let p = s.problem { return "Step \(i + 1): \(p)" } }
+        return nil
+    }
+}
+
+/// The steps made ready once (regular expressions compiled), then run on many texts.
+struct FindReplaceRunner {
+    private let ops: [(String) -> String]
+
+    init(_ q: FindReplaceQuery) {
+        var ops: [(String) -> String] = []
+        for s in q.active {
+            if s.regex {
+                guard let re = try? NSRegularExpression(pattern: s.find, options: s.caseSensitive ? [] : [.caseInsensitive]) else { continue }
+                let template = s.replaceWith
+                ops.append { t in
+                    re.stringByReplacingMatches(in: t, options: [], range: NSRange(location: 0, length: (t as NSString).length), withTemplate: template)
+                }
+            } else {
+                let find = s.find, repl = s.replaceWith
+                let opts: String.CompareOptions = s.caseSensitive ? [.literal] : [.literal, .caseInsensitive]
+                ops.append { t in t.replacingOccurrences(of: find, with: repl, options: opts) }
+            }
+        }
+        self.ops = ops
+    }
+
+    var isEmpty: Bool { return ops.isEmpty }
+
+    /// A text: [as it is, after step 1, after step 2, ...].
+    func traceText(_ s: String) -> [String] {
+        var out = [s]
+        var t = s
+        for op in ops { t = op(t); out.append(t) }
+        return out
+    }
+
+    /// A list (keywords...): each value on its own, the list split again after every step (so a step that
+    /// turns "/" into ", " makes new values for the next step), empty values dropped. [as it is, after 1, ...]
+    func traceList(_ values: [String]) -> [[String]] {
+        var out = [values]
+        var v = values
+        for op in ops {
+            v = v.flatMap { MetaPlan.listValues(op($0)) }
+            out.append(v)
+        }
+        return out
+    }
+
+    /// The end result of a text (nil = nothing changed).
+    func text(_ s: String) -> String? {
+        let t = traceText(s).last ?? s
+        return t == s ? nil : t
+    }
+
+    /// The end result of a list, each value once (nil = nothing changed). The same values in another
+    /// letter case count as one (the first is kept).
+    func list(_ values: [String]) -> [String]? {
+        let t = traceList(values).last ?? values
+        if t == values { return nil }
+        return FindReplaceRunner.once(t)
+    }
+
+    static func once(_ values: [String]) -> [String] {
+        var seen = Set<String>()
+        var out: [String] = []
+        for v in values where !seen.contains(v.lowercased()) { seen.insert(v.lowercased()); out.append(v) }
+        return out
+    }
+}
+
+/// One picture's metadata change for the preview: each field's old and new text, and the text after
+/// each step (the preview's "show each step").
 struct MetaReplaceItem {
     let image: String
     let change: MetaChange
-    let fields: [(field: MetaField, old: String, new: String)]
+    let fields: [(field: MetaField, old: String, new: String, trace: [String])]
+}
+
+// MARK: - Recipes
+
+/// A named list of steps. Built-in ones can't be changed or deleted (Save As makes an own copy).
+struct FindReplaceRecipe: Equatable {
+    var name: String
+    var steps: [FindReplaceStep]
+    var builtIn = false
+
+    init(name: String, steps: [FindReplaceStep], builtIn: Bool = false) {
+        self.name = name
+        self.steps = steps
+        self.builtIn = builtIn
+    }
+}
+
+enum FindReplaceRecipes {
+    /// The user's own recipes (settings; Export PhotoLab Data takes them along, Import lists them one by one).
+    static let key = "FindReplace.recipes"
+
+    /// This Mac's own recipes (any thread).
+    static var own: [FindReplaceRecipe] {
+        get { return decode(UserDefaults.standard.array(forKey: key)) }
+        set { UserDefaults.standard.set(encode(newValue), forKey: key) }
+    }
+
+    /// alpha.127 (user): a minimal set that makes sense in any job. Built-ins can't know a drive's or a
+    /// folder's name: for "Folder path -> keywords", Save As and add a first step that removes the start
+    /// of the path (e.g. "/Volumes/Share/Clients/").
+    static let builtIn: [FindReplaceRecipe] = [
+        FindReplaceRecipe(name: "Folder path \u{2192} keywords", steps: [
+            FindReplaceStep(find: "/", replaceWith: ", "),
+            // "03.Selects" -> "Selects", "01_RAWs" -> "RAWs" (1-3 digits, so a year like 2026 stays)
+            FindReplaceStep(find: "^[0-9]{1,3}[._][ ]*", replaceWith: "", regex: true),
+            FindReplaceStep(find: "[ \\t]{2,}", replaceWith: " ", regex: true),
+        ], builtIn: true),
+        FindReplaceRecipe(name: "Tidy spaces and underscores", steps: [
+            FindReplaceStep(find: "[ \\t]{2,}", replaceWith: " ", regex: true),
+            FindReplaceStep(find: "_{2,}", replaceWith: "_", regex: true),
+            FindReplaceStep(find: "[ \\t]+([,;])", replaceWith: "$1", regex: true),
+            FindReplaceStep(find: "^[ \\t]+|[ \\t]+$", replaceWith: "", regex: true),
+        ], builtIn: true),
+    ]
+
+    static func decode(_ raw: Any?) -> [FindReplaceRecipe] {
+        guard let arr = raw as? [[String: Any]] else { return [] }
+        var out: [FindReplaceRecipe] = []
+        for d in arr {
+            guard let n = d["name"] as? String, let s = d["steps"] as? [[String: Any]] else { continue }
+            let name = n.trimmingCharacters(in: .whitespaces)
+            if name.isEmpty || out.contains(where: { $0.name == name }) || builtIn.contains(where: { $0.name == name }) { continue }
+            out.append(FindReplaceRecipe(name: name, steps: s.compactMap { FindReplaceStep(dictionary: $0) }))
+        }
+        return out
+    }
+
+    static func encode(_ recipes: [FindReplaceRecipe]) -> [[String: Any]] {
+        return recipes.filter { !$0.builtIn }.map { ["name": $0.name, "steps": $0.steps.map { $0.dictionary }] }
+    }
+
+    static func encodeSteps(_ steps: [FindReplaceStep]) -> [[String: Any]] { return steps.map { $0.dictionary } }
+    static func decodeSteps(_ raw: Any?) -> [FindReplaceStep] {
+        return (raw as? [[String: Any]] ?? []).compactMap { FindReplaceStep(dictionary: $0) }
+    }
+
+    /// A name not yet used by a built-in or an own recipe: "X", "X 2", ...
+    static func uniqueName(_ base: String, in own: [FindReplaceRecipe]) -> String {
+        let taken = Set((own + builtIn).map { $0.name.lowercased() })
+        if !taken.contains(base.lowercased()) { return base }
+        var i = 2
+        while taken.contains("\(base) \(i)".lowercased()) { i += 1 }
+        return "\(base) \(i)"
+    }
+
+    /// Import PhotoLab Data: a recipe from another Mac, replacing the one of its name or beside it under a
+    /// new name ("X (imported)"). Returns the new list.
+    static func merge(_ r: FindReplaceRecipe, into own: [FindReplaceRecipe], keepBoth: Bool) -> [FindReplaceRecipe] {
+        var list = own
+        if let i = list.firstIndex(where: { $0.name == r.name }) {
+            if keepBoth {
+                let taken = Set((list + builtIn).map { $0.name.lowercased() })
+                list.append(FindReplaceRecipe(name: DataTransfer.importedName(r.name, taken: taken), steps: r.steps))
+            } else {
+                list[i] = FindReplaceRecipe(name: r.name, steps: r.steps)
+            }
+        } else {
+            list.append(FindReplaceRecipe(name: r.name, steps: r.steps))
+        }
+        return list
+    }
+
+    /// A short text for the import window: "3 steps: / -> , ; ..."
+    static func describe(_ steps: [FindReplaceStep]) -> String {
+        let parts = steps.map { s in (s.regex ? "re:" : "") + s.find + " \u{2192} " + (s.replaceWith.isEmpty ? "\u{2205}" : s.replaceWith) }
+        return "\(steps.count) step\(steps.count == 1 ? "" : "s"): " + parts.joined(separator: "; ")
+    }
 }
 
 enum FindReplace {
-    /// The names plan: every item whose NAME (not extension) contains the text. Uses the batch-rename
-    /// checks (valid names, no clash in the folder). Items that don't contain the text are left out.
+    /// A name's part the steps change (not the extension; folders have none), and the extension.
+    static func nameParts(_ name: String, isFolder: Bool) -> (base: String, ext: String) {
+        let extLen = isFolder ? 0 : Paths.fileExtension(name).count
+        if extLen == 0 { return (name, "") }
+        return (String(name.dropLast(extLen + 1)), String(name.suffix(extLen)))
+    }
+
+    /// The names plan: every item whose NAME (not extension) the steps change. Uses the batch-rename
+    /// checks (valid names, no clash in the folder). Items the steps don't change are left out.
     static func namesPlan(paths: [String], isFolder: (String) -> Bool, query: FindReplaceQuery,
                           existing: (String) -> [String]) -> RenamePlan {
+        let runner = FindReplaceRunner(query)
         var rule = RenameRule()
         rule.mode = .replace
-        rule.find = query.find
-        rule.replaceWith = query.replaceWith
-        rule.caseSensitive = query.caseSensitive
+        rule.transform = { base in runner.traceText(base).last ?? base }
         let hits = paths.filter { p in
             let n = Paths.lastComponent(p)
             return rule.apply(to: n, index: 0, isFolder: isFolder(p)) != n
@@ -50,30 +258,35 @@ enum FindReplace {
         return RenamePlan.make(paths: hits, isFolder: isFolder, rule: rule, existing: existing)
     }
 
-    /// The metadata changes: for each picture, every chosen field whose current text contains the text.
+    /// The metadata changes: for each picture, every chosen field the steps change. Pictures whose end
+    /// result is the same as now are left out (no write).
     /// `records` = each picture's current metadata (ExifTool record of its current set), by picture path.
     static func metadataPlan(records: [String: [String: Any]], order: [String], query: FindReplaceQuery) -> [MetaReplaceItem] {
         var out: [MetaReplaceItem] = []
-        guard !query.isEmpty else { return out }
+        let runner = FindReplaceRunner(query)
+        guard !runner.isEmpty else { return out }
         for img in order {
             guard let rec = records[img] else { continue }
             var c = MetaChange()
-            var fs: [(field: MetaField, old: String, new: String)] = []
+            var fs: [(field: MetaField, old: String, new: String, trace: [String])] = []
             for f in query.fields {
                 let old = MetaPlan.current(f, in: rec)
                 if old.isEmpty { continue }
                 var replaced: String? = nil
+                var trace: [String] = []
                 if f.isList {
                     // Each keyword / photographer on its own, so the separators are never touched.
                     let vals = MetaPlan.listValues(old)
-                    let nv = vals.map { query.apply($0) ?? $0 }.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-                    if nv != vals { replaced = nv.joined(separator: ", ") }
+                    let tr = runner.traceList(vals)
+                    trace = tr.map { $0.joined(separator: ", ") }
+                    if let nv = runner.list(vals) { replaced = nv.joined(separator: ", ") }
                 } else {
-                    replaced = query.apply(old)
+                    trace = runner.traceText(old)
+                    replaced = runner.text(old)
                 }
                 if let new = replaced, new != old {
                     c.set[f] = new
-                    fs.append((f, old, new))
+                    fs.append((f, old, new, trace))
                 }
             }
             if !c.isEmpty { out.append(MetaReplaceItem(image: img, change: c, fields: fs)) }

@@ -1,5 +1,46 @@
 # Changes
 
+## 1.0.0-alpha.127 — Find and Replace in steps, with recipes
+
+- **Find and Replace takes several steps in order** (Option-Command-F). Each picture is read once, every step runs on
+  it in memory, one after the other (each step sees what the one before left), and it is written once, only if the end
+  result differs from what is there now. Six steps cost the same reading and writing as one. Preview shows the end
+  result; Undo takes the whole run back. **+** adds a step after the chosen one, **−** removes it, **↑ ↓** move it.
+- **Keywords and the other lists are split again after every step**: a step that turns "/" into ", " makes new
+  keywords, and the next steps see them one by one (so "^" in a regex means the start of each keyword). Empty
+  keywords are dropped; at the end each keyword is kept once.
+- **Regex** (per step, off by default): a regular expression for those who know them; "$1" in Replace with puts the
+  first group back. A regex that doesn't work shows in red and stops Preview and Replace. Match case is per step too.
+- **Recipes**: the steps can be saved under a name (**Save As…**), chosen again from the Recipe menu, changed and
+  **Save**d, or **Delete**d. Two built-in recipes (they can't be changed; Save As makes your own copy):
+  - **Folder path → keywords**: "/" becomes a keyword break, leading folder numbers ("03.", "01_", 1–3 digits, so a
+    year stays) go, double spaces become one. Use it after a template put {folderpath} into Keywords; add a first
+    step that removes the start of the path (e.g. "/Volumes/Share/Clients/") and Save As your own.
+  - **Tidy spaces and underscores**: double spaces and double underscores become one, no space before a comma,
+    none at the start or end.
+- Recipes are kept on each Mac; **File > Export PhotoLab Data** takes your own along, and Import lists them one by one
+  (keep mine, take the imported one, or keep both).
+- **What each step did**: choosing a row in the preview shows its text after every step under the list (useful when a
+  recipe does something unexpected).
+- The steps work on file names too ("Replace in: File names", or names and metadata), as before only on the name, not
+  the extension; the batch-rename checks are unchanged.
+- **Return now runs Preview, not Replace** (a Return while typing a step must not change thousands of files).
+- The one Find / Replace pair from before becomes step 1.
+- Self-tests T-PHOTO-112 (steps in order, keywords split again, unchanged pictures not written), T-PHOTO-113 (Tidy on
+  text and names, a bad regex, "$1", match case), T-PHOTO-114 (recipes saved and read back, import keep both / replace).
+
+Test checklist (about 5 minutes, one Mac, a test folder on a share with ~20 RAWs in numbered subfolders):
+[ ] 1  Metadata template: Keywords = {folderpath}, Replace, on the RAWs. Option-Command-F, Replace in: Metadata.
+[ ] 2  Recipe: Folder path → keywords. Click step 1, press "+", then "↑" to move the new step to the top; its Find =
+       the start of the path up to the job folder (with the last "/"), Replace with empty.
+[ ] 3  Preview (Return): Becomes shows the folder names as keywords, no "03."/"01_"; click a row: the box under the
+       list shows the text after each step. Nothing has been written yet.
+[ ] 4  Add a step: Find "RAWs", Replace with empty: Preview again: "RAWs" is gone from the keywords.
+[ ] 5  Save As "Test path": it is in the Recipe menu. Replace: done, one Undo puts all keywords back.
+[ ] 6  Tick Regex on a step and type "(" in its Find: red message, Preview greyed. Fix it.
+[ ] 7  Replace in: File names, Recipe: Tidy spaces and underscores, on a file named "A__B  C.jpg": becomes "A_B C.jpg".
+[ ] 8  File > Export PhotoLab Data on this Mac, Import on another: "Find and Replace recipe: Test path" is listed.
+
 ## 1.0.0-alpha.126 — Metadata: big files in a lane of their own
 
 - **Big pictures no longer hold up the rest when metadata is written.** Pictures of 100 MB or more that are written
