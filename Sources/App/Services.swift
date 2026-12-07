@@ -5,7 +5,7 @@ import AppKit
 import CoreServices
 
 enum App {
-    static let version = "1.0.0-alpha.125"   // must match VERSION (the build checks: E-BUILD-14)
+    static let version = "1.0.0-alpha.126"   // must match VERSION (the build checks: E-BUILD-14)
     static var files: AppFiles!
     static var log: Log!
     static var ops: FileOperations!
@@ -58,6 +58,7 @@ enum App {
         MetaPlan.writeEmbeddedXMP = Prefs.metaEmbeddedXMP
         MetaPlan.writeEmbeddedIPTC = Prefs.metaEmbeddedIPTC
         MetaPlan.inPlace = Prefs.metaInPlace
+        FileOperations.metadataLanes = Prefs.metaLanes     // alpha.126
         MetaPlan.classNames = Prefs.colorClassNames      // alpha.90: written as xmp:Label, as Photo Mechanic does
         MetaPlan.inPlaceExifToolCheck = Prefs.inPlaceExifToolCheck
         MetaPlan.nativeRead = Prefs.metaNativeRead

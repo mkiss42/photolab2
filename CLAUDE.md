@@ -45,7 +45,8 @@ verdicts, the phases and the Decision Log. `docs/PROTOCOL.md` holds the peer (Ph
    The `build` run's Intel and macOS 26 self-test jobs do not turn the run red: read their result
    too. Before pushing, look at the latest daily `modern` run (`gh run list -w modern.yml -L 1`);
    if it is red, fix it or tell the user.
-6. **Small releases.** Each release: bump `VERSION`, add a section to `docs/CHANGES.md` with
+6. **Small releases.** Each release: bump `VERSION` **and** `App.version` in `Sources/App/Services.swift` (the
+   build stops with E-BUILD-14 when they differ - forgotten in alpha.123 and alpha.125), add a section to `docs/CHANGES.md` with
    a ≤5-minute test checklist for the user, covering the three test Macs when relevant.
 7. **Logs:** ASCII, one fact per line, stable codes `E-AREA-n` / `W-AREA-n`. User-visible
    errors say what happened and that nothing was lost (when true).

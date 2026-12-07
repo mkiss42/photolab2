@@ -390,6 +390,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     private let nativeSidecarCheck = NSButton(checkboxWithTitle: "Write .xmp sidecars with PhotoLab's own writer", target: nil, action: nil)
     private let nativeDoubleCheck = NSButton(checkboxWithTitle: "Also have ExifTool read back every sidecar PhotoLab wrote itself", target: nil, action: nil)
     private var flushRadios: [NSButton] = []
+    private let lanesCheck = NSButton(checkboxWithTitle: "Write big files (100 MB or more) in a lane of their own, so the other files don't wait for them", target: nil, action: nil)
     private let inPlaceCheck = NSButton(checkboxWithTitle: "Faster: change only the metadata part of the file, in place, when possible", target: nil, action: nil)
     private let stepCheck = NSButton(checkboxWithTitle: "Arrow keys step through thumbnails in whole rows, without animation", target: nil, action: nil)
     private var classWells: [NSColorWell] = []
@@ -576,6 +577,12 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
             rows.append(note(desc))
         }
         rows.append(note("In every mode the original stays as it was until the new version has been written and checked; Undo puts the old values back.", indent: false))
+        // alpha.126 (user): two lanes for metadata writes.
+        lanesCheck.state = Prefs.metaLanes ? .on : .off
+        lanesCheck.target = self
+        lanesCheck.action = #selector(lanesChanged(_:))
+        rows.append(lanesCheck)
+        rows.append(note("On (default): pictures of 100 MB or more (big PSDs, PSBs, TIFFs) are written one at a time by a writer of their own, and the other files keep going beside them - a few slow files no longer hold up a thousand quick ones. Each writer helps the other when it runs out of its own files. Off: every file in folder order, three writers side by side, as before. Nothing about how each file is written and checked changes."))
 
         // 0.18.11: Find's own reader and writer (no ExifTool in the common case).
         let nHead = NSTextField(labelWithString: "Speed: PhotoLab's own reader and writer")
@@ -726,6 +733,11 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     @objc private func inPlaceFastChanged(_ sender: NSButton) {
         Prefs.inPlaceExifToolCheck = sender.state == .off
         App.log.info("Metadata in place: check by \(Prefs.inPlaceExifToolCheck ? "ExifTool" : "PhotoLab (bytes)")")
+    }
+
+    @objc private func lanesChanged(_ sender: NSButton) {
+        Prefs.metaLanes = sender.state == .on
+        App.log.info("Metadata: separate lane for big files \(Prefs.metaLanes ? "ON" : "OFF")")
     }
 
     @objc private func inPlaceChanged(_ sender: NSButton) {

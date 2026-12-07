@@ -1372,6 +1372,8 @@ final class FileOperations {
     /// not), so cached thumbnails can follow it instead of being made again from the file.
     /// alpha.94: metadata groups written side by side (each its own read / write / check / swap).
     static var metadataWorkers = 3
+    /// alpha.126: big pictures written in a lane of their own (MetaLanes). Set from Settings > Photography.
+    static var metadataLanes = true
     static var metadataRewritten: ((String, (Int64, Double), (Int64, Double)) -> Void)?
     /// alpha.73: called with a picture whose orientation was written (Rotate, or its Undo): its saved and shown
     /// thumbnails are out of date even where the picture file itself did not change (a RAW's sidecar).
@@ -1506,9 +1508,12 @@ final class FileOperations {
         // 0.18.14: and never two jobs on one file (two of them changing it in place in one group, each
         // checking against the other's bytes, was the 0.18.13 E-OP-VERIFY on a share).
         var seenTargets = Set<String>()
+        var sizeOf: [String: Int64] = [:]           // alpha.126: for the lanes (MetaLanes), from the same look
         work = work.filter { w in
             var e: Int32 = 0
-            let k = Sys.statInfo(w.t.file, &e).map { "\($0.device):\($0.inode)" } ?? Paths.normalize(w.t.file, home: "/")
+            let st = Sys.statInfo(w.t.file, &e)
+            if let st = st { sizeOf[w.t.file] = st.size }
+            let k = st.map { "\($0.device):\($0.inode)" } ?? Paths.normalize(w.t.file, home: "/")
             if seenTargets.contains(k) {
                 if w.t.kind == .sidecarNew { report.skipped.append("\(Paths.lastComponent(w.t.image)): another picture's new sidecar has the same name (\(Paths.lastComponent(w.t.file)))") }
                 log("METADATA written once, not twice: \(w.t.file)")
@@ -1938,15 +1943,19 @@ final class FileOperations {
         }
         withoutActuallyEscaping(isCancelled) { cancelled in
             func runAll(_ list: [(t: MetaTarget, change: MetaChange)]) {
-                let size = 6
-                let groups = stride(from: 0, to: list.count, by: size).map { Array(list[$0..<min(list.count, $0 + size)]) }
-                var nextGroup = 0
-                DispatchQueue.concurrentPerform(iterations: max(1, min(FileOperations.metadataWorkers, groups.count))) { _ in
+                // alpha.126 (user): big pictures (100 MB+) in a lane of their own, so the rest never waits behind
+                // them (MetaLanes; Settings > Photography). Off: groups of 6 in order, as before.
+                let lanes = MetaLanes(sizes: list.map { sizeOf[$0.t.file] ?? -1 }, sidecar: list.map { $0.t.isSidecar },
+                                      lanes: FileOperations.metadataLanes)
+                if !lanes.big.isEmpty {
+                    log("METADATA lanes: \(lanes.big.count) big file(s) one at a time in their own lane, \(lanes.small.count) group(s) of the others")
+                }
+                var nextSmall = 0, nextBig = 0
+                DispatchQueue.concurrentPerform(iterations: lanes.workers(usual: FileOperations.metadataWorkers)) { worker in
                     while true {
                         shared.lock()
-                        if report.cancelled || nextGroup >= groups.count { shared.unlock(); return }
-                        let gi = nextGroup
-                        nextGroup += 1
+                        if report.cancelled { shared.unlock(); return }
+                        guard let job = lanes.next(worker: worker, nextSmall: &nextSmall, nextBig: &nextBig) else { shared.unlock(); return }
                         shared.unlock()
                         if cancelled() {
                             shared.lock()
@@ -1957,7 +1966,7 @@ final class FileOperations {
                             shared.unlock()
                             return
                         }
-                        let r = runGroup(groups[gi])
+                        let r = runGroup(job.map { list[$0] })
                         shared.lock()
                         report.done += r.report.done; report.unchanged += r.report.unchanged; report.skipped += r.report.skipped
                         report.failed += r.report.failed; report.notes += r.report.notes

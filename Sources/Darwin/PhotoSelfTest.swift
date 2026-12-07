@@ -451,6 +451,28 @@ final class PhotoSelfTest {
         check("T-LIST-3", "fast listing equals classic listing (home folder; warning only, it may change meanwhile)", d3.isEmpty, d3.joined(separator: " | "))
         let d4 = BulkLister.compareWithClassic("/Applications")
         check("T-LIST-4", "fast listing equals classic listing (/Applications; warning only)", d4.isEmpty, d4.joined(separator: " | "))
+        // alpha.126: metadata lanes - big pictures (100 MB+, not sidecars) one at a time on their own, the rest in
+        // groups of 6 in order; worker 0 takes the big ones first, the others the small ones; each helps the other.
+        do {
+            let mb: Int64 = 1 << 20
+            let sizes: [Int64] = [5 * mb, 200 * mb, 5 * mb, 150 * mb, 99 * mb, 300 * mb, 5 * mb, 5 * mb, 5 * mb, 5 * mb, 120 * mb]
+            let side = [false, false, false, false, false, true, false, false, false, false, false]
+            let on = MetaLanes(sizes: sizes, sidecar: side, lanes: true)
+            let off = MetaLanes(sizes: sizes, sidecar: side, lanes: false)
+            func drain(_ l: MetaLanes, _ w: Int) -> [[Int]] {
+                var ns = 0, nb = 0, out: [[Int]] = []
+                while let j = l.next(worker: w, nextSmall: &ns, nextBig: &nb) { out.append(j) }
+                return out
+            }
+            let o0 = drain(on, 0), o1 = drain(on, 1)
+            let each = (on.small + on.big).flatMap { $0 }.sorted() == Array(sizes.indices)
+                && (off.small + off.big).flatMap { $0 }.sorted() == Array(sizes.indices)
+            let ok = each && on.big == [[1], [3], [10]] && on.small == [[0, 2, 4, 5, 6, 7], [8, 9]] && off.big.isEmpty
+                && off.small == [[0, 1, 2, 3, 4, 5], [6, 7, 8, 9, 10]] && on.workers(usual: 3) == 4 && off.workers(usual: 3) == 2
+                && o0 == [[1], [3], [10], [0, 2, 4, 5, 6, 7], [8, 9]] && o1 == [[0, 2, 4, 5, 6, 7], [8, 9], [1], [3], [10]]
+            check("T-PHOTO-111", "metadata lanes: every file in exactly one job; big pictures on their own; each lane helps the other", ok,
+                  "big \(on.big) small \(on.small) off \(off.small) w0 \(o0) w1 \(o1)", safety: true)
+        }
         // alpha.125: Date Added is asked for only when shown; the shorter records must list the same.
         let d6 = BulkLister.compareWithClassic(ld, wantAdded: false)
         check("T-LIST-6", "fast listing without Date Added equals classic listing (test folder)", d6.isEmpty, d6.joined(separator: " | "), safety: true)

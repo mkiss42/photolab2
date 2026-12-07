@@ -1,5 +1,26 @@
 # Changes
 
+## 1.0.0-alpha.126 — Metadata: big files in a lane of their own
+
+- **Big pictures no longer hold up the rest when metadata is written.** Pictures of 100 MB or more that are written
+  themselves (big PSDs, PSBs, TIFFs) go one at a time to a writer of their own; RAWs, sidecars and smaller files keep
+  three writers beside it and never wait behind a big file. Each side helps the other when it runs out of its own
+  files. Before, files went in groups of 6 in folder order, so one PSD held up its group and a run of PSDs held up
+  everything. How each file is written and checked is unchanged; Stop keeps what is done; Undo is the same.
+- **Settings > Photography > Write big files (100 MB or more) in a lane of their own**: on by default; off writes in
+  folder order, as before (to compare).
+- The log says how the work was split ("METADATA lanes: N big file(s) ...").
+- Self-test T-PHOTO-111 (every file in exactly one job; the lanes; each lane helps the other).
+
+Test checklist (about 5 minutes, one Mac, a share):
+[ ] 1  A folder with ~300 RAWs and ~20 PSDs/TIFFs over 100 MB mixed in among them. Apply a metadata template to all:
+       the bar runs through the RAWs steadily (it may wait near the end for the last big files). Note the time.
+[ ] 2  Check a few RAWs and PSDs in the Info panel: the new values are there.
+[ ] 3  Settings > Photography: untick "Write big files ... in a lane of their own", apply another template to the same
+       pictures and note the time. Tick it again.
+[ ] 4  Start a template on the same folder and press Stop half way: what was written keeps its values; Undo takes
+       those back.
+
 ## 1.0.0-alpha.125 — Tabs take the focus and keep their scroll, the selection moves on after a delete, InstaBinder in PhotoLab's theme
 
 - **A click on a tab focuses its pane** (window, pane or docked sheet): before, the pane that had the focus kept it and

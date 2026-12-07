@@ -10,6 +10,9 @@ early even if its feature comes late, so nothing has to be rebuilt.
 
 ## Open
 
+- **TODO: one version number** (user 2026-12-06). The build writes `App.version` from `VERSION` itself, so a release
+  bumps one file (today both, checked by E-BUILD-14; forgotten twice). Next release that touches the build.
+
 - **TODO: Agent access (P30, not started - waiting on answers from MK)** (user 2026-12-05). PhotoLab usable by
   an AI agent: browse, metadata, previews/thumbnails, faces, CLIP, Archives, and with permission changes
   (metadata, tags, colour classes, rename, copy/move, Trash), File Router, making an InstaBinder binder, the

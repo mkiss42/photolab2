@@ -478,6 +478,11 @@ enum Prefs {
     }
 
     /// 0.18.8: change only the metadata part of files when possible (off by default).
+    /// alpha.126 (user): big pictures (100 MB+) written in a lane of their own (MetaLanes), on by default.
+    static var metaLanes: Bool {
+        get { return d.object(forKey: "metaLanes") as? Bool ?? true }
+        set { d.set(newValue, forKey: "metaLanes"); FileOperations.metadataLanes = newValue }
+    }
     static var metaInPlace: Bool {
         get { return d.object(forKey: "metaInPlace") as? Bool ?? true }   // PhotoLab S3: in place by default
         set { d.set(newValue, forKey: "metaInPlace"); MetaPlan.inPlace = newValue }
