@@ -390,45 +390,47 @@ final class PhotoSelfTest {
         check("T-PHOTO-56", "Batch Rename with variables: worked out per file, \"/\" made \"-\", extension kept", rn == "20261126_Springfield-_005.NEF", rn)
 
         // 112-114 alpha.127: Find and Replace in steps (recipes).
-        var pathSteps = [FindReplaceStep(find: "/Volumes/Share/Clients/", replaceWith: "")]
-        pathSteps += FindReplaceRecipes.builtIn[0].steps
-        pathSteps.append(FindReplaceStep(find: "^raws$", replaceWith: "", regex: true))
-        var fq = FindReplaceQuery()
-        fq.steps = pathSteps
-        fq.fields = [.keywords, .caption]
-        let frRecs: [String: [String: Any]] = [
-            "/V/a.NEF": ["XMP-dc:Subject": ["/Volumes/Share/Clients/Project Name/Shoot  Day/03.Selects/01_RAWs", "Selects"]],
-            "/V/b.NEF": ["XMP-dc:Subject": ["Boat", "boat"], "XMP-dc:Description": "Nothing to change"],
-        ]
-        let fp = FindReplace.metadataPlan(records: frRecs, order: ["/V/a.NEF", "/V/b.NEF"], query: fq)
-        let fkw = fp.first?.change.set[.keywords] ?? "-"
-        let ftrace = fp.first?.fields.first?.trace ?? []
-        check("T-PHOTO-112", "Find and Replace steps: one pass, in order; keywords split again after each step, numbers and empty values dropped, each value once; unchanged pictures not written",
-              fp.count == 1 && fkw == "Project Name, Shoot Day, Selects" && ftrace.count == pathSteps.count + 1,
-              "\(fp.count) | \(fkw) | \(ftrace.count)")
-        var tq = FindReplaceQuery()
-        tq.steps = FindReplaceRecipes.builtIn[1].steps
-        let tidyRunner = FindReplaceRunner(tq)
-        let tidy = tidyRunner.text("  Ann  and   Bob , at the__lake  ") ?? "-"
-        let tidyName = FindReplace.namesPlan(paths: ["/V/A__B  C.NEF", "/V/Fine.NEF"], isFolder: { _ in false }, query: tq,
-                                             existing: { _ in ["A__B  C.NEF", "Fine.NEF"] })
-        let tnames = tidyName.items.map { $0.newName }
-        var bad = FindReplaceQuery()
-        bad.steps = [FindReplaceStep(find: "abc"), FindReplaceStep(find: "(", regex: true)]
-        var cs = FindReplaceQuery()
-        cs.steps = [FindReplaceStep(find: "(\\w+) (\\w+)", replaceWith: "$2 $1", regex: true), FindReplaceStep(find: "X", replaceWith: "y", caseSensitive: true)]
-        let csOut = FindReplaceRunner(cs).text("ann Xx") ?? "-"
-        check("T-PHOTO-113", "Find and Replace steps: Tidy (spaces, double underscores, before commas, ends) on text and names, extension kept; a bad regex is reported; $1 and match case",
-              tidy == "Ann and Bob, at the_lake" && tnames == ["A_B C.NEF"] && bad.problem?.hasPrefix("Step 2:") == true && csOut == "yx ann",
-              "\(tidy) | \(tnames) | \(bad.problem ?? "nil") | \(csOut)")
-        let own = [FindReplaceRecipe(name: "Mine", steps: [FindReplaceStep(find: "a", replaceWith: "b", regex: true, caseSensitive: true)])]
-        let back = FindReplaceRecipes.decode(FindReplaceRecipes.encode(own + FindReplaceRecipes.builtIn))
-        let merged = FindReplaceRecipes.merge(FindReplaceRecipe(name: "Mine", steps: []), into: back, keepBoth: true)
-        let replaced = FindReplaceRecipes.merge(FindReplaceRecipe(name: "Mine", steps: []), into: back, keepBoth: false)
-        check("T-PHOTO-114", "recipes: own ones saved and read back (built-ins never saved), import keeps both as \"(imported)\" or replaces; names unique against built-ins",
-              back == own && merged.map { $0.name } == ["Mine", "Mine (imported)"] && replaced.count == 1 && replaced[0].steps.isEmpty
-                && FindReplaceRecipes.uniqueName("Tidy spaces and underscores", in: own) == "Tidy spaces and underscores 2",
-              "\(back.map { $0.name }) | \(merged.map { $0.name }) | \(replaced.count)")
+        do {
+            var pathSteps = [FindReplaceStep(find: "/Volumes/Share/Clients/", replaceWith: "")]
+            pathSteps += FindReplaceRecipes.builtIn[0].steps
+            pathSteps.append(FindReplaceStep(find: "^raws$", replaceWith: "", regex: true))
+            var fq = FindReplaceQuery()
+            fq.steps = pathSteps
+            fq.fields = [.keywords, .caption]
+            let frRecs: [String: [String: Any]] = [
+                "/V/a.NEF": ["XMP-dc:Subject": ["/Volumes/Share/Clients/Project Name/Shoot  Day/03.Selects/01_RAWs", "Selects"]],
+                "/V/b.NEF": ["XMP-dc:Subject": ["Boat", "boat"], "XMP-dc:Description": "Nothing to change"],
+            ]
+            let fp = FindReplace.metadataPlan(records: frRecs, order: ["/V/a.NEF", "/V/b.NEF"], query: fq)
+            let fkw = fp.first?.change.set[.keywords] ?? "-"
+            let ftrace = fp.first?.fields.first?.trace ?? []
+            check("T-PHOTO-112", "Find and Replace steps: one pass, in order; keywords split again after each step, numbers and empty values dropped, each value once; unchanged pictures not written",
+                  fp.count == 1 && fkw == "Project Name, Shoot Day, Selects" && ftrace.count == pathSteps.count + 1,
+                  "\(fp.count) | \(fkw) | \(ftrace.count)")
+            var tq = FindReplaceQuery()
+            tq.steps = FindReplaceRecipes.builtIn[1].steps
+            let tidyRunner = FindReplaceRunner(tq)
+            let tidy = tidyRunner.text("  Ann  and   Bob , at the__lake  ") ?? "-"
+            let tidyName = FindReplace.namesPlan(paths: ["/V/A__B  C.NEF", "/V/Fine.NEF"], isFolder: { _ in false }, query: tq,
+                                                 existing: { _ in ["A__B  C.NEF", "Fine.NEF"] })
+            let tnames = tidyName.items.map { $0.newName }
+            var bad = FindReplaceQuery()
+            bad.steps = [FindReplaceStep(find: "abc"), FindReplaceStep(find: "(", regex: true)]
+            var cs = FindReplaceQuery()
+            cs.steps = [FindReplaceStep(find: "(\\w+) (\\w+)", replaceWith: "$2 $1", regex: true), FindReplaceStep(find: "X", replaceWith: "y", caseSensitive: true)]
+            let csOut = FindReplaceRunner(cs).text("ann Xx") ?? "-"
+            check("T-PHOTO-113", "Find and Replace steps: Tidy (spaces, double underscores, before commas, ends) on text and names, extension kept; a bad regex is reported; $1 and match case",
+                  tidy == "Ann and Bob, at the_lake" && tnames == ["A_B C.NEF"] && bad.problem?.hasPrefix("Step 2:") == true && csOut == "yx ann",
+                  "\(tidy) | \(tnames) | \(bad.problem ?? "nil") | \(csOut)")
+            let own = [FindReplaceRecipe(name: "Mine", steps: [FindReplaceStep(find: "a", replaceWith: "b", regex: true, caseSensitive: true)])]
+            let back = FindReplaceRecipes.decode(FindReplaceRecipes.encode(own + FindReplaceRecipes.builtIn))
+            let merged = FindReplaceRecipes.merge(FindReplaceRecipe(name: "Mine", steps: []), into: back, keepBoth: true)
+            let replaced = FindReplaceRecipes.merge(FindReplaceRecipe(name: "Mine", steps: []), into: back, keepBoth: false)
+            check("T-PHOTO-114", "recipes: own ones saved and read back (built-ins never saved), import keeps both as \"(imported)\" or replaces; names unique against built-ins",
+                  back == own && merged.map { $0.name } == ["Mine", "Mine (imported)"] && replaced.count == 1 && replaced[0].steps.isEmpty
+                    && FindReplaceRecipes.uniqueName("Tidy spaces and underscores", in: own) == "Tidy spaces and underscores 2",
+                  "\(back.map { $0.name }) | \(merged.map { $0.name }) | \(replaced.count)")
+        }
         let j1 = tt.value(.keywords, template: "boat, Dock", mode: .append, rec: trec, path: tpath, seq: 1)
         let j2 = tt.value(.city, template: "", mode: .append, rec: trec, path: tpath, seq: 1)
         let j3 = tt.value(.city, template: "", mode: .replace, rec: trec, path: tpath, seq: 1)
