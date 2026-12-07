@@ -173,3 +173,13 @@ early even if its feature comes late, so nothing has to be rebuilt.
 - Bug: a page added by hand in InDesign (while the binder was opened there for editing) shows up in the
   Editing tab's thumbnails, but it can't be put into a 3-up or 4-up page with others. Find why (likely the
   page has no BinderDrop record/photo behind it, so Make 4-up / 3-up refuses it) and make it work.
+
+## Deliver (user, 2026-12-07)
+
+- A folder of DNGs with JPG output still opens every picture in Photoshop. The user asked for the JPGs to come
+  "straight from DNG Converter". Facts to settle with the user first: Adobe DNG Converter cannot write JPGs
+  (it only makes DNGs, with an embedded JPEG preview of up to full size). Possible fast paths:
+  (a) take the DNG's embedded full-size preview (Adobe's own rendering, matches Photoshop/ACR if the preview
+  is current; needs DNGs made with full-size previews); (b) render with macOS's RAW engine (fast, but ignores
+  the Adobe edits in the DNG, so colours differ). Either way only for JPG formats without a Photoshop action,
+  colour conversion or resize that the fast path can't do. Ask which, then build.

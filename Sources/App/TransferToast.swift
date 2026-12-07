@@ -138,10 +138,31 @@ final class TransferToast: NSObject {
             bar.startAnimation(nil)
             detail.stringValue = s.name.isEmpty ? "Working\u{2026}" : Paths.lastComponent(s.name)
         } else {
+            // alpha.129 (user: a 57 GB folder copy showed no progress here, only in Details): bytesDone grows
+            // only when a whole item (a whole folder) is finished. Like the Copies window, count the files
+            // finished inside the item being copied and the size so far of the file being written now (one
+            // quick look at one local file; a folder's unfinished copy is not walked here).
+            var cur: Int64 = 0
+            if let inner = s.innerCopy {
+                let now = Date()
+                if now.timeIntervalSince(t.partialCheckedAt) > 0.25 && !VolumeRegistry.shared.treatAsNetwork(inner) {
+                    var e: Int32 = 0
+                    t.partialBytes = Sys.lstatInfo(inner, &e).map { $0.isDirectory ? 0 : $0.size } ?? 0
+                    t.partialCheckedAt = now
+                }
+                cur = s.innerBytesDone + min(t.partialBytes, s.innerSize)
+            } else if s.currentDone > 0 {
+                cur = s.currentDone
+            } else if s.partial != nil {
+                cur = t.partialBytes            // measured by the Copies window when it is open
+            }
+            let done = s.bytesDone + min(cur, s.currentTotal > 0 ? s.currentTotal : cur)
             bar.isIndeterminate = false
-            bar.doubleValue = Double(s.bytesDone) / Double(max(1, s.bytesTotal))
-            let file = s.filesTotal > 0 ? "File \(min(s.filesDone + 1, s.filesTotal)) of \(s.filesTotal)" : ""
-            detail.stringValue = [file, Listing.sizeText(s.bytesDone) + " of " + Listing.sizeText(s.bytesTotal)]
+            bar.stopAnimation(nil)
+            bar.doubleValue = Double(done) / Double(max(1, s.bytesTotal))
+            let fileNo = min(s.filesTotal, s.filesDone + s.innerFilesDone + (s.name.isEmpty ? 0 : 1))
+            let file = s.filesTotal > 0 ? "File \(max(1, fileNo)) of \(s.filesTotal)" : ""
+            detail.stringValue = [file, Listing.sizeText(done) + " of " + Listing.sizeText(s.bytesTotal)]
                 .filter { !$0.isEmpty }.joined(separator: ", ")
         }
     }

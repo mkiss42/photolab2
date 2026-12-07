@@ -296,6 +296,76 @@ final class FolderChooser: NSObject, NSTableViewDataSource, NSTableViewDelegate,
             newFolder.centerYAnchor.constraint(equalTo: chooseButton.centerYAnchor),
         ])
         rootLabel.stringValue = root.path
+        applyTheme(ps, os, msg, nameLabel)
+        // alpha.129 (user): a folder (or file) dragged in from a PhotoLab window, Finder or the Desktop takes
+        // the chooser there - no clicking through folders
+        outline.registerForDraggedTypes([.fileURL])
+        placesTable.registerForDraggedTypes([.fileURL])
+        outline.setDraggingSourceOperationMask([], forLocal: false)
+    }
+
+    /// alpha.129 (user: light grey text on white rows, white scroll bars): the chooser in PhotoLab's theme -
+    /// its colours, rows, selection and scroll bars, as in a PhotoLab window.
+    private func applyTheme(_ ps: NSScrollView, _ os: NSScrollView, _ msg: NSTextField, _ nameLabel: NSTextField) {
+        let tm = ThemeManager.shared
+        for sv in [ps, os] {
+            sv.verticalScroller = ThemedScroller()
+            sv.scrollerStyle = .legacy
+            sv.drawsBackground = true
+        }
+        if tm.isNative { return }
+        window.backgroundColor = tm.sidebar
+        ps.backgroundColor = tm.sidebar
+        placesTable.backgroundColor = tm.sidebar
+        os.backgroundColor = tm.background
+        outline.backgroundColor = tm.background
+        for l in [rootLabel, msg, nameLabel] { l.textColor = tm.text }
+        pathLabel.textColor = tm.secondaryText
+    }
+
+    func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { return ThemedRowView() }
+    func outlineView(_ outlineView: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? { return ThemedRowView() }
+
+    // MARK: drops (alpha.129)
+
+    private func droppedPath(_ info: NSDraggingInfo) -> String? {
+        let urls = info.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        if let p = urls.first?.path { return p }
+        return (info.draggingPasteboard.propertyList(forType: NSPasteboard.PasteboardType("NSFilenamesPboardType")) as? [String])?.first
+    }
+
+    /// A folder: the chooser opens it (Choose then takes it); a file: its folder, with the file selected.
+    private func go(to p: String) -> Bool {
+        queue.async { [weak self] in                        // looked at off the main thread (a share may be slow)
+            var e: Int32 = 0
+            guard let info = Sys.statInfo(p, &e) else { return }
+            let folder = info.isDirectory && !FolderChooser.packages.contains(Paths.fileExtension(p).lowercased())
+            FolderChooser.onMain {
+                guard let s = self else { return }
+                if folder { s.setRoot(p) } else { s.setRoot(Paths.parent(p), select: p) }
+                s.window.makeKeyAndOrderFront(nil)
+            }
+        }
+        return true
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, validateDrop info: NSDraggingInfo, proposedItem item: Any?, proposedChildIndex index: Int) -> NSDragOperation {
+        guard droppedPath(info) != nil else { return [] }
+        outlineView.setDropItem(nil, dropChildIndex: NSOutlineViewDropOnItemIndex)
+        return .generic
+    }
+    func outlineView(_ outlineView: NSOutlineView, acceptDrop info: NSDraggingInfo, item: Any?, childIndex index: Int) -> Bool {
+        guard let p = droppedPath(info) else { return false }
+        return go(to: p)
+    }
+    func tableView(_ tableView: NSTableView, validateDrop info: NSDraggingInfo, proposedRow row: Int, proposedDropOperation op: NSTableView.DropOperation) -> NSDragOperation {
+        guard droppedPath(info) != nil else { return [] }
+        tableView.setDropRow(-1, dropOperation: .on)
+        return .generic
+    }
+    func tableView(_ tableView: NSTableView, acceptDrop info: NSDraggingInfo, row: Int, dropOperation: NSTableView.DropOperation) -> Bool {
+        guard let p = droppedPath(info) else { return false }
+        return go(to: p)
     }
 
     // MARK: listing (off the main thread)
@@ -384,10 +454,11 @@ final class FolderChooser: NSObject, NSTableViewDataSource, NSTableViewDelegate,
         case .header(let h):
             t.stringValue = h.uppercased()
             t.font = NSFont.boldSystemFont(ofSize: 10)
-            t.textColor = NSColor.secondaryLabelColor
+            t.textColor = ThemeManager.shared.secondaryText
         case .place(let title, _):
             t.stringValue = "   " + title
             t.font = NSFont.systemFont(ofSize: 13)
+            t.textColor = ThemeManager.shared.text
         }
         t.lineBreakMode = .byTruncatingTail
         return t
@@ -426,6 +497,7 @@ final class FolderChooser: NSObject, NSTableViewDataSource, NSTableViewDelegate,
         guard let n = item as? Node else { return nil }
         let t = NSTextField(labelWithString: n.loading ? n.name + "  \u{2026}" : n.name)
         t.lineBreakMode = .byTruncatingMiddle
+        t.textColor = ThemeManager.shared.text
         let img: NSImage = n.isFolder ? (CustomIcons.shared.image(.folder) ?? NSImage(named: NSImage.folderName) ?? NSImage()) : NSWorkspace.shared.icon(forFileType: Paths.fileExtension(n.name))
         let icon = NSImageView(image: img)
         icon.imageScaling = .scaleProportionallyUpOrDown

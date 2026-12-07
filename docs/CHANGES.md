@@ -1,5 +1,22 @@
 # Changes
 
+## 1.0.0-alpha.129 — Copy toast shows big copies moving; the folder chooser in PhotoLab's colours, and folders can be dropped on it
+
+- The small copy panel (bottom right) now moves during a big copy: before, it only counted whole items, so a
+  57 GB folder copy sat at 0 until the end (only Details showed the progress). It now counts the files
+  finished inside the folder and the size of the file being written, as the Copies window does.
+- The folder / file chooser (Choose a Folder, Save, Open...) follows Settings > Appearance: theme colours,
+  readable selected rows, PhotoLab's scroll bars. With the Native theme it looks like macOS.
+- Drag a folder onto the chooser (its list or its places): it opens that folder (Choose then takes it). A file
+  dragged on opens its folder with the file selected. From Finder or the Desktop; PhotoLab's own windows are
+  paused while the chooser is open, so drag from Finder.
+
+Test checklist (about 3 minutes):
+[ ] 1  Copy a big folder (several GB) to another drive: the bottom-right panel's bar moves and the GB count rises.
+[ ] 2  Dark theme: open any Choose a Folder (e.g. Deliver > output folder): rows readable when selected, scroll
+       bars visible. Native theme: looks like macOS.
+[ ] 3  In the chooser, drag a folder from Finder onto the list: the chooser is in that folder; Choose takes it.
+
 ## 1.0.0-alpha.128 — InstaBinder: per-photo captions, Take control, crop tool upgrades
 
 - **Every drop arrives in alphabetical order** (by file name as Finder sorts, numbers by value), wherever it lands:

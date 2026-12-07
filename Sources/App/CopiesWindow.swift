@@ -25,8 +25,8 @@ final class CopyTask {
     /// Stop: by default sets `cancel`; the copy queue pauses its copy instead.
     var onStop: (() -> Void)?
     fileprivate var samples: [(Date, Int64)] = []
-    fileprivate var partialBytes: Int64 = 0
-    fileprivate var partialCheckedAt = Date.distantPast
+    var partialBytes: Int64 = 0
+    var partialCheckedAt = Date.distantPast
 
     init(title: String, indeterminate: Bool = false) {
         self.title = title
