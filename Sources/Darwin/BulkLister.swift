@@ -36,12 +36,16 @@ enum BulkLister {
     private static let lock = NSLock()
 
     static func install() {
-        DirectoryReader.bulkLister = { dir, cancelled, emit in
-            return BulkLister.list(dir, isCancelled: cancelled, emit: emit)
+        DirectoryReader.bulkLister = { dir, wantAdded, cancelled, emit in
+            return BulkLister.list(dir, wantAdded: wantAdded, isCancelled: cancelled, emit: emit)
         }
+        DirectoryReader.networkBytesRead = { FileReads.networkBytes }
     }
 
-    static func list(_ dir: String, isCancelled: () -> Bool, emit: (BulkItem) -> Void,
+    /// `wantAdded` (alpha.125): ask for Date Added only when it is shown or sorted by. On a share it may cost
+    /// the server a look into each file's Finder info (files saved by Mac apps such as Photoshop carry it),
+    /// which can make a folder of TIFFs or PSDs slow to list.
+    static func list(_ dir: String, wantAdded: Bool = true, isCancelled: () -> Bool, emit: (BulkItem) -> Void,
                      bufferSize: Int = 256 * 1024) -> BulkOutcome {
         let fd = open(dir, O_RDONLY | O_DIRECTORY)
         if fd < 0 { return BulkOutcome(ok: false, error: errno, emitted: 0) }
@@ -56,13 +60,14 @@ enum BulkLister {
         var al = attrlist()
         al.bitmapcount = 5
         al.commonattr = cmnReturnedAttrs | cmnName | cmnError | cmnDevID | cmnObjType | cmnCrTime | cmnModTime
-            | cmnAccessMask | cmnFlags | cmnFileID | cmnAddedTime
+            | cmnAccessMask | cmnFlags | cmnFileID | (wantAdded ? cmnAddedTime : 0)
         al.fileattr = fileDataLength
         let buf = UnsafeMutableRawPointer.allocate(byteCount: bufferSize, alignment: 16)
         defer { buf.deallocate() }
         // The whole folder is collected and checked first, then handed over: a record that doesn't
         // validate means the classic reader lists the folder from scratch (never a half listing).
         var all: [BulkItem] = []
+        var oneByOne = 0
         while true {
             if isCancelled() { return BulkOutcome(ok: true, error: 0, emitted: 0) }
             let n = withUnsafeMutablePointer(to: &al) { p -> Int32 in
@@ -72,16 +77,17 @@ enum BulkLister {
             if n == 0 { break }
             var entryStart = 0
             for _ in 0..<Int(n) {
-                guard let rec = parse(buf, at: entryStart, limit: bufferSize, dir: dir) else {
+                guard let rec = parse(buf, at: entryStart, limit: bufferSize, dir: dir, wantAdded: wantAdded) else {
                     giveUp(dir, dev, "record \(all.count) did not validate")
                     return BulkOutcome(ok: false, error: EIO, emitted: 0)
                 }
                 entryStart += rec.length
+                if rec.single { oneByOne += 1 }
                 if let it = rec.item { all.append(it) }
             }
         }
         for it in all { emit(it) }
-        return BulkOutcome(ok: true, error: 0, emitted: all.count)
+        return BulkOutcome(ok: true, error: 0, emitted: all.count, oneByOne: oneByOne)
     }
 
     private static func giveUp(_ dir: String, _ dev: UInt64, _ why: String) {
@@ -123,13 +129,15 @@ enum BulkLister {
 
     /// One record. `item` is nil for "." / ".." or an entry that vanished; the whole result is nil when
     /// the record doesn't validate.
-    private static func parse(_ buf: UnsafeMutableRawPointer, at start: Int, limit: Int, dir: String) -> (length: Int, item: BulkItem?)? {
+    private static func parse(_ buf: UnsafeMutableRawPointer, at start: Int, limit: Int, dir: String, wantAdded: Bool = true) -> (length: Int, item: BulkItem?, single: Bool)? {
         guard start + 4 <= limit else { return nil }
         let len = Int(u32(buf, start))
         // Fixed layout: length 4, returned attrs 20, error 4, name ref 8, devid 4, objtype 4, crtime 16,
         // modtime 16, accessmask 4, flags 4, fileid 8, addedtime 16 = 108; then datalength 8 for files
         // only (folders on smbfs/HFS+ have none: 108 + name).
-        guard len >= 108, len <= 64 * 1024, start + len <= limit else { return nil }
+        // alpha.125: without Date Added (not asked for) the fixed part is 16 bytes shorter: 92.
+        let fixed = wantAdded ? 108 : 92
+        guard len >= fixed, len <= 64 * 1024, start + len <= limit else { return nil }
         let rec = buf + start
         var o = 4
         let retCommon = u32(rec, o)
@@ -143,14 +151,14 @@ enum BulkLister {
         guard nameLen >= 1, nameLen <= 1024, nameBase + nameOff >= 0, nameBase + nameOff + nameLen <= len else { return nil }
         let namePtr = (rec + nameBase + nameOff).assumingMemoryBound(to: CChar.self)
         guard namePtr[nameLen - 1] == 0, let name = String(validatingUTF8: namePtr), !name.isEmpty, !name.contains("/") else { return nil }
-        if name == "." || name == ".." { return (len, nil) }
+        if name == "." || name == ".." { return (len, nil, false) }
 
         if entryError != 0 || (retCommon & cmnObjType) == 0 {
             // macOS couldn't give this entry's details in bulk: ask for it on its own.
             var e: Int32 = 0
             let path = Paths.join(dir, name)
-            guard let info = Sys.lstatInfo(path, &e) else { return (len, nil) }
-            return (len, BulkItem(name: name, info: info, added: 0))
+            guard let info = Sys.lstatInfo(path, &e) else { return (len, nil, true) }
+            return (len, BulkItem(name: name, info: info, added: 0), true)
         }
 
         let dev = i32(rec, o); o += 4
@@ -160,7 +168,8 @@ enum BulkLister {
         let access = u32(rec, o); o += 4
         let flags = u32(rec, o); o += 4
         let fileID = u64(rec, o); o += 8
-        let added = ts(rec, o); o += 16
+        var added: (sec: Int64, nsec: Int64) = (0, 0)
+        if wantAdded { added = ts(rec, o); o += 16 }
         var dataLen: Int64 = 0
         if (retFile & fileDataLength) != 0 {
             guard o + 8 <= len else { return nil }
@@ -190,8 +199,8 @@ enum BulkLister {
                             device: UInt64(UInt32(bitPattern: dev)),
                             inode: fileID,
                             changed: 0)
-        let addedTime = (retCommon & cmnAddedTime) != 0 && added.sec > 0 ? Double(added.sec) + Double(added.nsec) / 1e9 : 0
-        return (len, BulkItem(name: name, info: info, added: addedTime))
+        let addedTime = wantAdded && (retCommon & cmnAddedTime) != 0 && added.sec > 0 ? Double(added.sec) + Double(added.nsec) / 1e9 : 0
+        return (len, BulkItem(name: name, info: info, added: addedTime), false)
     }
 
     // MARK: Self-test support
@@ -230,9 +239,9 @@ enum BulkLister {
     }
 
     /// List a folder both ways (for the self-test). Returns differences as text lines (empty = identical).
-    static func compareWithClassic(_ dir: String, bufferSize: Int = 256 * 1024) -> [String] {
+    static func compareWithClassic(_ dir: String, bufferSize: Int = 256 * 1024, wantAdded: Bool = true) -> [String] {
         var bulk: [String: BulkItem] = [:]
-        let out = list(dir, isCancelled: { false }, emit: { bulk[$0.name] = $0 }, bufferSize: bufferSize)
+        let out = list(dir, wantAdded: wantAdded, isCancelled: { false }, emit: { bulk[$0.name] = $0 }, bufferSize: bufferSize)
         if !out.ok { return ["bulk listing failed: error \(out.error) after \(out.emitted) entries"] }
         let saved = DirectoryReader.bulkLister
         DirectoryReader.bulkLister = nil

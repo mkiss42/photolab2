@@ -891,6 +891,10 @@ extension BrowserPane {
         let qp = QuickProgress(title: title == "Rating" || title == "Colour class" ? "Writing" : title, total: count, parent: view.window)
         qp.show()
         let started = Date()
+        // alpha.125 (user): while the progress sheet is up, the panes leave these folders alone (no re-reading
+        // after each file, no details or thumbnails read again); they are read once when the writing is done.
+        let busy = Array(Set(items.map { Paths.parent($0.image) }))
+        BusyFolders.begin(busy)
         // The one metadata queue: waits for background writes still running (never two on one file).
         BackgroundMetaWriter.shared.queue.async { [weak self] in
             let r = App.ops.writeMetadata(items, progress: { n, total in
@@ -898,6 +902,8 @@ extension BrowserPane {
                 if let p = progress { DispatchQueue.main.async { p(n, total) } }
             }, isCancelled: { qp.isCancelled })
             DispatchQueue.main.async {
+                let held = BusyFolders.end(busy)
+                if held > 0 { App.log.info("\(title): \(held) folder reload(s) / detail read(s) waited for the writing") }
                 qp.close()
                 App.log.info(String(format: "\(title): \(r.done.count) file(s) written and checked in %.1f s", Date().timeIntervalSince(started)))
                 for n in r.skipped { App.log.info("Skipped: " + n) }

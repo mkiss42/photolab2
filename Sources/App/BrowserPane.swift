@@ -30,6 +30,9 @@ final class BrowserTab {
     /// alpha.118: the FTP server this tab shows (nil: its local folder). Each tab has its own; the pane shows
     /// the front tab's. `path` stays the tab's local folder (Back at the FTP top goes there).
     var ftp: FTPBrowser?
+    /// alpha.125 (user): how far down the tab was scrolled when it was left, in which view and folder; put
+    /// back when the tab comes to the front (two tabs on one folder keep their own places).
+    var scroll: (path: String, mode: String, y: CGFloat)?
 
     func stopWatch() { watchToken += 1; watchSet?.cancelAll(); watchSet = nil }
     func forgetKept() { kept = nil; keptRecursive = nil; facts = nil; changed = false; stopWatch() }
@@ -808,6 +811,9 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
         guard active < tabs.count else { return }
         let t = tabs[active]
         t.selection = list.resultsMode ? [] : list.selectedPaths()
+        if !list.loading && ftpBrowser == nil {
+            t.scroll = (t.path, viewMode, viewMode == "list" ? list.scrollY : gridScroll.contentView.bounds.origin.y)
+        }
         // alpha.81: the Contact Sheet keeps what it shows, so coming back reads nothing.
         t.forgetKept()
         guard viewMode == "photo", ftpBrowser == nil, !isEmptySheet else { return }
@@ -927,6 +933,12 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
             photoFactsFolder = t.factsSig
         }
         t.forgetKept()
+        // alpha.125 (user): the tab's own scroll position comes back with it.
+        list.pendingScrollY = nil
+        pendingScroll = nil
+        if let s = t.scroll, s.path == t.path, s.mode == viewMode {
+            if viewMode == "list" { list.pendingScrollY = s.y } else { pendingScroll = (t.path, s.y); gridShownPath = "" }
+        }
         list.load(t.path, selectPaths: sel, showHidden: Prefs.showHidden, kept: kept, check: check)
         showLoadingSoon()
         pathBar.setPath(t.path)
@@ -1269,9 +1281,13 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
     }
 
     func tabBarSelect(_ index: Int) {
-        if index == active { return }
-        saveTabState()
-        showTab(index, select: [])
+        // alpha.125 (user): a click on a tab focuses its pane too (before, the pane that had the focus kept it).
+        if index != active {
+            saveTabState()
+            showTab(index, select: [])
+        }
+        host?.focus(self)
+        if window?.firstResponder !== focusView { window?.makeFirstResponder(focusView) }
     }
 
     func tabBarClose(_ index: Int) {

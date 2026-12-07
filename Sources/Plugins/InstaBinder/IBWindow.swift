@@ -28,9 +28,10 @@ final class IBSectionHeader: NSView {
     override var intrinsicContentSize: NSSize { return NSSize(width: NSView.noIntrinsicMetric, height: 28) }
 
     override func draw(_ dirtyRect: NSRect) {
-        PluginKit.shared.color("separator", NSColor(white: 0.5, alpha: 0.5)).setFill()
+        // alpha.125: in PhotoLab's theme (sidebar, separator, text colours and font).
+        IBTheme.separator.setFill()
         NSRect(x: 0, y: 0, width: bounds.width, height: 1).fill()
-        NSColor.labelColor.withAlphaComponent(0.05).setFill()
+        IBTheme.text.withAlphaComponent(0.05).setFill()
         NSRect(x: 0, y: 1, width: bounds.width, height: bounds.height - 1).fill()
         let tri = NSBezierPath()
         let cx: CGFloat = 10, cy = bounds.midY
@@ -40,10 +41,11 @@ final class IBSectionHeader: NSView {
             tri.move(to: NSPoint(x: cx - 2, y: cy - 4)); tri.line(to: NSPoint(x: cx + 3, y: cy)); tri.line(to: NSPoint(x: cx - 2, y: cy + 4))
         }
         tri.close()
-        NSColor.secondaryLabelColor.setFill()
+        IBTheme.secondaryText.setFill()
         tri.fill()
-        let a: [NSAttributedString.Key: Any] = [.font: NSFont.boldSystemFont(ofSize: 12), .foregroundColor: NSColor.labelColor]
-        (title as NSString).draw(at: NSPoint(x: 22, y: (bounds.height - 15) / 2), withAttributes: a)
+        let a: [NSAttributedString.Key: Any] = [.font: IBTheme.font(IBTheme.scaled(12), bold: true), .foregroundColor: IBTheme.text]
+        let h = (title as NSString).size(withAttributes: a).height
+        (title as NSString).draw(at: NSPoint(x: 22, y: (bounds.height - h) / 2), withAttributes: a)
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -112,7 +114,7 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
     private let mainGrid = IBGridView(list: .main)
     private let outsGrid = IBGridView(list: .outs)
     private weak var activeGrid: IBGridView?
-    private let tabs = NSSegmentedControl(labels: ["New Binder"], trackingMode: .selectOne, target: nil, action: nil)
+    private let tabs = IBTabStrip(frame: NSRect(x: 0, y: 0, width: 400, height: 24))   // alpha.125: PhotoLab's tab chips
     private let statusLabel = NSTextField(labelWithString: "")
     private let indesignLabel = NSTextField(labelWithString: "Looking for InDesign\u{2026}")
     private let thumbSlider = NSSlider(value: 320, minValue: 160, maxValue: 640, target: nil, action: nil)
@@ -218,7 +220,7 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
         let W = content.bounds.width, H = content.bounds.height
 
         // Top bar: binders as tabs
-        let top = NSView(frame: NSRect(x: 0, y: H - 40, width: W, height: 40))
+        let top = IBBar(frame: NSRect(x: 0, y: H - 40, width: W, height: 40), line: .bottom)   // alpha.125: PhotoLab's bars
         top.autoresizingMask = [.width, .minYMargin]
         tabs.target = self
         tabs.action = #selector(tabChosen(_:))
@@ -237,7 +239,7 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
         content.addSubview(top)
 
         // Status bar
-        let status = NSView(frame: NSRect(x: 0, y: 0, width: W, height: 30))
+        let status = IBBar(frame: NSRect(x: 0, y: 0, width: W, height: 30), line: .top)
         status.autoresizingMask = [.width, .maxYMargin]
         statusLabel.frame = NSRect(x: 12, y: 7, width: 520, height: 16)
         statusLabel.autoresizingMask = [.width]
@@ -278,7 +280,7 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
         right.isVertical = false
         right.dividerStyle = .thin
         let toolsScroll = buildTools()
-        let outsBox = NSView(frame: NSRect(x: 0, y: 0, width: 380, height: 280))
+        let outsBox = IBBar(frame: NSRect(x: 0, y: 0, width: 380, height: 280), line: .top)
         let outsTitle = NSTextField(labelWithString: "Outs \u{2014} not part of the binder, never exported")
         outsTitle.font = NSFont.boldSystemFont(ofSize: 12)
         outsTitle.frame = NSRect(x: 10, y: 280 - 24, width: 250, height: 18)
@@ -298,7 +300,7 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
         outsBox.addSubview(outsScroll)
         right.addSubview(toolsScroll)
         right.addSubview(outsBox)
-        let left = NSView(frame: NSRect(x: 0, y: 0, width: W - 390, height: H - 70))
+        let left = IBBar(frame: NSRect(x: 0, y: 0, width: W - 390, height: H - 70), line: .none)
         mainScroll.frame = NSRect(x: 0, y: 0, width: left.bounds.width, height: left.bounds.height - 34)
         mainScroll.autoresizingMask = [.width, .height]
         search.frame = NSRect(x: 10, y: left.bounds.height - 29, width: 260, height: 24)
@@ -363,7 +365,20 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
         NSApp.mainMenu?.addItem(bm)
         NotificationCenter.default.addObserver(self, selector: #selector(willTerminate(_:)), name: NSApplication.willTerminateNotification, object: nil)
         refreshAll()
+        // alpha.125 (user): PhotoLab's theme on the whole window, now and whenever PhotoLab's theme changes.
+        applyTheme()
+        NotificationCenter.default.addObserver(forName: PluginKit.themeChanged, object: nil, queue: .main) { [weak self] _ in
+            self?.applyTheme()
+        }
         startBackgroundWork()
+    }
+
+    private func applyTheme() {
+        guard let w = window, let content = w.contentView else { return }
+        w.backgroundColor = IBTheme.sidebar
+        IBTheme.apply(to: content)
+        mainGrid.needsDisplay = true
+        outsGrid.needsDisplay = true
     }
 
     private func scroll(for grid: IBGridView) -> NSScrollView {
@@ -735,6 +750,7 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
         refreshTools()
         refreshStatus()
         IBPreview.shared.redraw()
+        if let c = window?.contentView { IBTheme.apply(to: c, onlyNew: true) }   // alpha.125: controls made since
     }
 
     private func refreshTabs() {
@@ -1148,7 +1164,7 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
 
     // MARK: Binders (tabs)
 
-    @objc private func tabChosen(_ sender: NSSegmentedControl) {
+    @objc private func tabChosen(_ sender: IBTabStrip) {
         let i = sender.selectedSegment
         guard i >= 0, i < docs.count, i != current else { return }
         switchTo(i)

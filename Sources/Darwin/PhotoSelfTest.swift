@@ -451,6 +451,11 @@ final class PhotoSelfTest {
         check("T-LIST-3", "fast listing equals classic listing (home folder; warning only, it may change meanwhile)", d3.isEmpty, d3.joined(separator: " | "))
         let d4 = BulkLister.compareWithClassic("/Applications")
         check("T-LIST-4", "fast listing equals classic listing (/Applications; warning only)", d4.isEmpty, d4.joined(separator: " | "))
+        // alpha.125: Date Added is asked for only when shown; the shorter records must list the same.
+        let d6 = BulkLister.compareWithClassic(ld, wantAdded: false)
+        check("T-LIST-6", "fast listing without Date Added equals classic listing (test folder)", d6.isEmpty, d6.joined(separator: " | "), safety: true)
+        let d7 = BulkLister.compareWithClassic(ld, bufferSize: 2048, wantAdded: false)
+        check("T-LIST-7", "fast listing without Date Added, tiny buffer, equals classic", d7.isEmpty, d7.joined(separator: " | "), safety: true)
         let d5 = BulkLister.checkCapturedRecords()
         check("T-LIST-5", "folder records from the lab's SMB servers (108 bytes, no size field) parse as folders", d5.isEmpty,
               d5.joined(separator: " | "), safety: true)

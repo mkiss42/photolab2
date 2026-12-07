@@ -790,6 +790,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let lines: [String] = [
             "PL " + App.version + " | " + Ascii.clean(sys) + " | up \(up) min",
             FileReads.reportLine,
+            DirectoryReader.reportLine,         // alpha.125: slowest folder listing on a share
             StallWatch.reportLine,
             "THUMBS on disk \(thumbs)",
             WatchBudget.shared.reportLine,      // alpha.89

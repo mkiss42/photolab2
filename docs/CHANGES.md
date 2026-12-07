@@ -1,5 +1,44 @@
 # Changes
 
+## 1.0.0-alpha.125 — Tabs take the focus and keep their scroll, the selection moves on after a delete, InstaBinder in PhotoLab's theme
+
+- **A click on a tab focuses its pane** (window, pane or docked sheet): before, the pane that had the focus kept it and
+  only the tab changed.
+- **Each tab keeps its own scroll position**: switching tabs brings each back where you left it, in List and Contact
+  Sheet, also two tabs on the same folder.
+- **After Move to Trash or Delete Immediately the selection moves to the next item** (below in the list, the next tile
+  in the Contact Sheet); after the last item, to the one before.
+- **New Folder with Selection in a Contact Sheet** takes the hidden JPEG twins and XMP sidecars along, as a drag does
+  (before, the JPEGs of RAW + JPEG pairs stayed behind).
+- **Writing metadata with the progress sheet** (Metadata template, Edit Metadata on many pictures): the panes no longer
+  read the folder, the details and the thumbnails again after each file; they do it once, when the sheet closes.
+- **Folders of TIFFs listing slowly (first step)**: PhotoLab no longer asks a share for each item's Date Added unless
+  the Added column is shown or the list is sorted by it. On some servers that question costs a look into every file
+  that a Mac app saved (Photoshop's TIFFs and PSDs). Help > Short Report has a new line, **LISTS**: the slowest folder
+  listing on a share so far, how many items the server could not describe in bulk, and how much PhotoLab read from
+  shares meanwhile. If TIFF folders are still slow, please retype that line.
+- **InstaBinder follows PhotoLab's theme**: the top bar, the tools pane, Outs and the status bar in the theme's sidebar
+  colour with its separator lines; text in the theme's colours and font (family and size); buttons as PhotoLab's flat
+  text buttons; binders as PhotoLab's tab chips. It follows a theme change at once.
+- Self-tests: T-LIST-6, T-LIST-7 (fast listing without Date Added equals the classic listing).
+
+Test checklist (about 5 minutes, one Mac; a share for 6):
+[ ] 1  Window with two panes side by side, the left focused. Click a tab of the right pane: the right pane is
+       focused (its outline, the window title and the sidebar follow) and shows that tab. Type a letter: the
+       right pane takes it.
+[ ] 2  One pane, two tabs on long folders. Scroll tab 1 halfway, switch to tab 2, scroll it to the end, back to
+       tab 1: halfway. Tab 2: the end. Same in a Contact Sheet.
+[ ] 3  List: select the 5th item, Cmd-Backspace: the 6th (now 5th) is selected. Select the last item, Cmd-Backspace:
+       the one before it is selected. Contact Sheet: the same with tiles. Undo puts them back.
+[ ] 4  Contact Sheet of RAW + JPEG pairs (with .xmp): Cmd-A, Ctrl-Cmd-N: the new folder holds the RAWs, their JPEGs
+       and the .xmp files; nothing is left behind.
+[ ] 5  Apply a metadata template to 200 pictures: while the bar moves, the thumbnails and the list don't flicker or
+       reload; when it closes, the new values show.
+[ ] 6  On a share, open a folder of TIFFs in List (Added column hidden): the names come at once. Help > Short Report:
+       the LISTS line is there.
+[ ] 7  InstaBinder in a dark theme, then a light one (Settings > Appearance): the top bar, the tools on the right,
+       Outs and the status bar change with it; binders show as tab chips; text in PhotoLab's font.
+
 ## 1.0.0-alpha.124 — Crashes, freezes, updates and quitting: the rest of the first outside review
 
 The remaining findings of the outside review (docs/REVIEWING.md), each checked against the code first.

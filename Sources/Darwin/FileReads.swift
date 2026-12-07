@@ -230,6 +230,9 @@ enum FileReads {
         lock.unlock()
     }
 
+    /// alpha.125: bytes read from shares so far (DirectoryReader's LISTS line).
+    static var networkBytes: Int64 { lock.lock(); defer { lock.unlock() }; return netTally.bytes }
+
     private struct Tally { var files = 0, reads = 0, bytes: Int64 = 0 }
     private static var netTally = Tally(), localTally = Tally()
 

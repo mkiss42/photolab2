@@ -569,10 +569,25 @@ extension BrowserPane {
         }
         // Review #18 (alpha.124): the folder is made and the items moved off the main thread (a share).
         let paths = sel.map { $0.path }
+        // alpha.125 (user): in a Contact Sheet the hidden JPEG twins and the XMP sidecars go along, as with a
+        // drag (a RAW + JPEG + XMP is one tile there).
+        let companions = twinsGoAlong
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             do {
+                var moving = companions ? BrowserPane.addingTwins(paths) : paths
+                var kept: [String] = []
+                if companions {
+                    let (extra, keptBack) = Sidecars.companions(of: moving, move: true,
+                                                                list: { d in (try? FileManager.default.contentsOfDirectory(atPath: d)) ?? [] })
+                    moving += extra
+                    kept = keptBack
+                    App.log.info("New Folder with Selection: \(moving.count - paths.count) twin(s) and sidecar(s) go along")
+                }
                 let (p, rec) = try App.ops.createFolder(in: dir, name: "New Folder With Items")
-                let r = App.ops.move(paths, into: p, choose: { _ in .skip })
+                var r = App.ops.move(moving, into: p, choose: { _ in .skip })
+                for k in kept {
+                    r.notes.append("XMP sidecar \"\(Paths.lastComponent(k))\" stayed where it was: a picture with the same name was not moved, and the sidecar stays with it.")
+                }
                 DispatchQueue.main.async {
                     guard let s = self else { return }
                     s.registerUndo(rec)
@@ -614,6 +629,7 @@ extension BrowserPane {
     /// found and the items moved off the main thread (one request per item on a share); then the list.
     func trashPaths(_ paths: [String], selected: Int, twins: Bool = false) {
         if Lockdown.refuses(.delete) { return }
+        let next = neighbourAfterRemoving(paths)
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let all = twins ? BrowserPane.addingTwins(paths) : paths
             let r = App.ops.trash(all)
@@ -623,7 +639,7 @@ extension BrowserPane {
                 if s.list.resultsMode {
                     s.showNotice("Moved \(r.done.count) item\(r.done.count == 1 ? "" : "s") to the Trash", "Search results are not updated automatically; run the search again to refresh them.")
                 } else {
-                    s.refreshList(select: [])
+                    s.refreshList(select: r.done.isEmpty ? [] : next.map { [$0] } ?? [])
                 }
                 App.log.info("Trashed \(r.done.count) of \(selected) selected")
                 // 0.18.4: like Finder - items that can't go to the Trash (a shared volume usually has none) can be
@@ -644,6 +660,19 @@ extension BrowserPane {
         let sel = selection
         if sel.isEmpty { NSSound.beep(); return }
         deleteImmediately(sel.map { $0.path }, becauseNoTrash: false, twins: twinsGoAlong)
+    }
+
+    /// alpha.125 (user): what to select once `paths` are gone - the first item shown after the last of them
+    /// (the Contact Sheet's tiles in their order, or the list's rows), or at the end the one before the first.
+    /// Main thread; reads nothing.
+    func neighbourAfterRemoving(_ paths: [String]) -> String? {
+        if list.resultsMode || isFTP { return nil }
+        let gone = Set(paths)
+        let order = viewMode == "photo" ? grid.entries.map { $0.path } : list.allLoadedEntries.map { $0.path }
+        guard let first = order.firstIndex(where: { gone.contains($0) }),
+            let last = order.lastIndex(where: { gone.contains($0) }) else { return nil }
+        if let after = order[(last + 1)...].first(where: { !gone.contains($0) }) { return after }
+        return order[..<first].reversed().first(where: { !gone.contains($0) })
     }
 
     /// 0.18.10: in Photography Mode with "Show RAW + JPEG pairs as one" on, the hidden JPEG twins of the
@@ -691,6 +720,7 @@ extension BrowserPane {
         a.informativeText = info
         a.addButton(withTitle: "Cancel")
         a.addButton(withTitle: "Delete")
+        let next = neighbourAfterRemoving(paths)
         guard a.runModal() == .alertSecondButtonReturn else {
             App.log.info("Delete Immediately cancelled (\(paths.count) items)")
             return
@@ -703,7 +733,7 @@ extension BrowserPane {
             if s.list.resultsMode {
                 s.showNotice("Deleted \(r.done.count) item\(r.done.count == 1 ? "" : "s")", "Search results are not updated automatically; run the search again to refresh them.")
             } else {
-                s.refreshList(select: [])
+                s.refreshList(select: r.done.isEmpty ? [] : next.map { [$0] } ?? [])
             }
             if !r.failed.isEmpty { s.showReport("Delete Immediately", r) }
         })
