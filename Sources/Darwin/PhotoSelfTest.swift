@@ -613,8 +613,9 @@ final class PhotoSelfTest {
         let tJpgWrite = MetaPlan.targets([p("twin.JPG")]).map { $0.file }
         MetaPlan.writeEmbeddedXMP = keepXMP; MetaPlan.writeEmbeddedIPTC = keepIPTC; MetaPlan.writeSidecar = keepSide
         // alpha.131 (user): a DNG beside a NEF of its name: inside only; a DNG with no camera RAW beside it owns its sidecar.
+        let dngWant = [p("twin.DNG"), p("solo.DNG"), p("solo.xmp")]
         let dngOK: ([MetaTarget]) -> Bool = { t in
-            t.map { $0.file } == [p("twin.DNG"), p("solo.DNG"), p("solo.xmp")]
+            t.map { $0.file } == dngWant
                 && t[0].kind == .embeddedRaw && t[1].kind == .embeddedRaw && t[2].kind == .sidecarExisting }
         check("T-PHOTO-47", "DNG and JPG sidecars: a DNG beside a NEF never has one (the NEF's is not its); a DNG alone owns its own, written with it; a JPG never reads or writes one",
               tNef == p("twin.xmp") && tDng == nil && tSolo == p("solo.xmp") && tJpg == nil
