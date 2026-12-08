@@ -160,7 +160,7 @@ enum AP {
         var cur = p
         while !cur.isEmpty {
             var st = Darwin.stat()
-            if Darwin.stat(cur, &st) == 0 { return Int64(st.st_dev) }
+            if stat(cur, &st) == 0 { return Int64(st.st_dev) }
             if cur == "/" { break }
             cur = dir(cur)
         }
