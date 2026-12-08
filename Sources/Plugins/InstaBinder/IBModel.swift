@@ -595,6 +595,8 @@ struct IBBinderFile {
     /// wrote the file: InstaBinder then stops writing it), and the Mac that is writing it ({id, name, at}).
     var saveID = ""
     var editing: [String: Any]?
+    /// alpha.133: Live Binder's set-up and the PDFs it exported, by page ({config, records}); not shared between Macs.
+    var live: [String: Any]?
 
     /// What is shared and merged between Macs (no save stamp, no "editing").
     var content: [String: Any] {
@@ -610,6 +612,7 @@ struct IBBinderFile {
         var j = content
         if !saveID.isEmpty { j["saveID"] = saveID }
         if let e = editing { j["editing"] = e }
+        if let l = live { j["live"] = l }
         return try? JSONSerialization.data(withJSONObject: j, options: [.prettyPrinted, .sortedKeys])
     }
 
@@ -635,6 +638,7 @@ struct IBBinderFile {
         exportFolder = j["exportFolder"] as? String ?? ""
         saveID = j["saveID"] as? String ?? ""
         editing = j["editing"] as? [String: Any]
+        live = j["live"] as? [String: Any]
         // a page in both lists (two Macs moved it at once): it stays in the binder
         let inBinder = Set(state.pages.map { $0.id })
         state.outs.removeAll { inBinder.contains($0.id) }

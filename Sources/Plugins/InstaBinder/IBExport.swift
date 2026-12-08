@@ -190,6 +190,24 @@ enum IBExport {
     }
 }
 
+/// alpha.133 (user: a progress bar while exporting): how far an export is - the documents made, plus the one InDesign
+/// is making estimated from its pages and this Mac's pace (never more than 95 % of it until it is done).
+enum IBProgress {
+    static func fraction(docPages: [Int], index: Int, elapsed: Double, secondsPerPage: Double) -> Double {
+        let pages = docPages.map { max(1, $0) }
+        let total = pages.reduce(0, +)
+        guard total > 0 else { return 0 }
+        let i = max(0, min(index, pages.count))
+        let done = pages.prefix(i).reduce(0, +)
+        var inDoc = 0.0
+        if i < pages.count {
+            let est = max(1, Double(pages[i]) * max(0.1, secondsPerPage))
+            inDoc = min(0.95, max(0, elapsed) / est) * Double(pages[i])
+        }
+        return min(1, (Double(done) + inDoc) / Double(total))
+    }
+}
+
 /// Runs an export: one InDesign document per set, each under a free name, one after another (Stop between).
 final class IBExporter {
     let env: IBInDesignEnv
@@ -297,6 +315,12 @@ final class IBExportJob {
     let title: String
     var state = State.waiting
     var detail = ""
+    /// alpha.133 (progress bar): the pages of each InDesign document of this export, the one InDesign is making
+    /// (its index) and since when.
+    var docPages: [Int] = []
+    var docIndex = 0
+    var docStarted = Date()
+    var live = false
     let stop = PluginAtomicInt()
     var work: ((IBExportJob) -> Void)?
     init(title: String) { self.title = title }

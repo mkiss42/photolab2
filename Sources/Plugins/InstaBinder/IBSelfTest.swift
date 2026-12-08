@@ -533,6 +533,45 @@ enum IBSelfTest {
                 && alpha == ["/V/c/Apple.jpg", "/V/a/img_9.jpg", "/V/a/IMG_10.jpg", "/V/b/IMG_10.jpg"],
               "\(sgShots.shotCaps) \(sch) \(alpha)")
 
+        // T-IB-31 (alpha.133): Live Binder - revision names, the set-up kept, the stability check, which pictures a
+        // folder offers, edits seen through the fingerprint; the progress bar's estimate
+        let lf = (fixture as NSString).appendingPathComponent("live")
+        var lc = IBLiveConfig()
+        lc.source = lf
+        lc.dest = (fixture as NSString).appendingPathComponent("out")
+        let flat = Set(IBLive.scan(lc).keys.map { ($0 as NSString).lastPathComponent })
+        lc.subfolders = true
+        let deep = Set(IBLive.scan(lc).keys.map { ($0 as NSString).lastPathComponent })
+        let cfgBack = IBLiveConfig(json: ["source": "/V/in", "dest": "/V/out", "settle": 0.5, "subfolders": true])
+        let recBack = IBLiveRecord(json: IBLiveRecord(base: "Job_DSC1", rev: 2, pdf: "/V/out/Job_DSC1_RA.pdf", fingerprint: "x", source: "/V/in/DSC1.jpg").json)
+        var lp = IBPage(image: "/V/in/20261204_Job_DSC_0001.jpg")
+        let ls = IBSettings()
+        let fp1 = IBLive.fingerprint(lp, settings: ls, turns: [:], highlights: [:], number: 1, total: 3)
+        let fpMoved = IBLive.fingerprint(lp, settings: ls, turns: [:], highlights: [:], number: 2, total: 3)
+        let fpOther = IBLive.fingerprint(lp, settings: ls, turns: ["/V/other.jpg": 1], highlights: [:], number: 1, total: 3)
+        let fpTurn = IBLive.fingerprint(lp, settings: ls, turns: [lp.images[0]: 1], highlights: [:], number: 1, total: 3)
+        lp.custom = "Second line"
+        let fpCap = IBLive.fingerprint(lp, settings: ls, turns: [:], highlights: [:], number: 1, total: 3)
+        lp.custom = "Page {page}"
+        let fpTok1 = IBLive.fingerprint(lp, settings: ls, turns: [:], highlights: [:], number: 1, total: 3)
+        let fpTok2 = IBLive.fingerprint(lp, settings: ls, turns: [:], highlights: [:], number: 2, total: 3)
+        let pr0 = IBProgress.fraction(docPages: [10], index: 0, elapsed: 0, secondsPerPage: 2)
+        let prHalf = IBProgress.fraction(docPages: [10], index: 0, elapsed: 10, secondsPerPage: 2)
+        let prLong = IBProgress.fraction(docPages: [10], index: 0, elapsed: 500, secondsPerPage: 2)
+        let prTwo = IBProgress.fraction(docPages: [1, 3], index: 1, elapsed: 0, secondsPerPage: 2)
+        let prDone = IBProgress.fraction(docPages: [1, 3], index: 2, elapsed: 0, secondsPerPage: 2)
+        check("T-IB-31", "Live Binder: _R, _RA revisions; set-up and records kept; settled only after the wait; whole JPEG used, a cut one waits; hidden, z_ and (unless asked) inner folders left out; edits and turns change the fingerprint, unrelated pictures and page moves don't (unless {page}); progress estimate",
+              IBLive.name("Job_DSC1", rev: 0) == "Job_DSC1" && IBLive.name("Job_DSC1", rev: 1) == "Job_DSC1_R" && IBLive.name("Job_DSC1", rev: 3) == "Job_DSC1_RB"
+                && cfgBack?.settle == 2 && cfgBack?.subfolders == true && IBLiveConfig(json: ["source": "", "dest": "/x"]) == nil
+                && recBack?.rev == 2 && recBack?.pdf == "/V/out/Job_DSC1_RA.pdf" && recBack?.source == "/V/in/DSC1.jpg"
+                && IBLive.settled(firstSeen: 100, sig: [10, 90, 1], now: 106, settle: 5) && !IBLive.settled(firstSeen: 103, sig: [10, 90, 1], now: 106, settle: 5)
+                && !IBLive.settled(firstSeen: 100, sig: [10, 104, 1], now: 106, settle: 5) && !IBLive.settled(firstSeen: 100, sig: [0, 90, 1], now: 106, settle: 5)
+                && IBLive.looksComplete((lf as NSString).appendingPathComponent("whole.jpg")) && !IBLive.looksComplete((lf as NSString).appendingPathComponent("half.jpg"))
+                && flat == ["whole.jpg", "half.jpg"] && deep == ["whole.jpg", "half.jpg", "inner.jpg"]
+                && !fp1.isEmpty && fp1 == fpMoved && fp1 == fpOther && fp1 != fpTurn && fp1 != fpCap && fpTok1 != fpTok2
+                && pr0 == 0 && abs(prHalf - 0.5) < 0.001 && abs(prLong - 0.95) < 0.001 && abs(prTwo - 0.25) < 0.001 && prDone == 1,
+              "\(flat.sorted()) \(deep.sorted()) \(pr0) \(prHalf) \(prLong) \(prTwo)")
+
         print("PASSED \(passed) FAILED \(failed)")
         return failed == 0 ? 0 : 1
     }

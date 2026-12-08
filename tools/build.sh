@@ -449,6 +449,12 @@ if [ "$WITH_SELFTEST" = 1 ]; then
   # InstaBinder's made-up drop (alpha.110): pictures, a text file, a hidden file and a subfolder (not read)
   IBF="$BUILD/ib-fixture"; rm -rf "$IBF"; mkdir -p "$IBF/in/sub"
   for x in "in/20261204_Job_DSC_0002.jpg" "in/20261204_Job_DSC_0001.JPG" "in/20261204_Job_DSC_0010.tif" in/notes.txt in/.hidden.jpg in/sub/inner.jpg; do printf x > "$IBF/$x"; done
+  # alpha.133: Live Binder's watched folder: a whole JPEG, one still being copied (no end), a hidden one, a z_ folder
+  # and a folder inside (offered only when its folders are watched)
+  mkdir -p "$IBF/live/inner" "$IBF/live/z_Previous Versions"
+  printf '\377\330\377\340\000\004\001\002\377\332\000\002\005\377\331' > "$IBF/live/whole.jpg"
+  printf '\377\330\377\340\000\004\001\002\377\332' > "$IBF/live/half.jpg"
+  for x in live/.hidden.jpg live/inner/inner.jpg "live/z_Previous Versions/old.jpg" live/notes.txt; do printf x > "$IBF/$x"; done
   # alpha.113: an IDML (a zip) whose designmap.xml carries InstaBinder's label, read without InDesign
   ( cd "$IBF" && printf '<?xml version="1.0" encoding="UTF-8"?><Document><Properties><Label><KeyValuePair Key="instabinder" Value="{&quot;instabinder&quot;:1,&quot;name&quot;:&quot;Label Test&quot;,&quot;pages&quot;:[{&quot;id&quot;:&quot;p1&quot;,&quot;images&quot;:[&quot;/x/a.jpg&quot;]}]}"/></Label></Properties></Document>' > designmap.xml && zip -q label.idml designmap.xml && rm designmap.xml )
   # alpha.132: the Approved plugin's made-up folder: PSB / flat PSD twins (headers only), PSDs whose resources or

@@ -81,6 +81,18 @@ final class IBDoc {
     var shareTimer: Timer?
     var hereTimer: Timer?
     var controlLock = false              // read only because another Mac took control (alpha.128)
+    // alpha.133: Live Binder
+    var live: IBLiveConfig?
+    var liveRecords: [String: IBLiveRecord] = [:]      // page id -> its exported PDF
+    var liveWatcher: IBLiveWatcher?
+    var liveInFlight = Set<String>()                    // pages whose PDF InDesign is making now
+    var liveForced = Set<String>()                      // pages whose picture changed on disk (exported again on Apply)
+    var liveNote = ""
+    var liveExported = 0
+    var liveJSON: [String: Any]? {
+        guard let c = live else { return nil }
+        return ["config": c.json, "records": liveRecords.mapValues { $0.json }]
+    }
     /// May this Mac write the file (as its writer)? Not while read only - unless only because another Mac took
     /// control: the writer still saves that Mac's changes.
     var writable: Bool { return readOnly == nil || controlLock }
@@ -202,6 +214,21 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
     private var lastSearch = ""
     private var watchScheduled = false
     private let saveQueue = DispatchQueue(label: "instabinder.save")
+    // alpha.133: Live Binder and the export progress bar
+    private let liveButton = NSButton(title: "Live Binder", target: nil, action: nil)
+    private let applyButton = NSButton(title: "Apply", target: nil, action: nil)
+    private let liveBar = IBBar(frame: NSRect(x: 0, y: 0, width: 400, height: 32), line: .bottom)
+    private let liveStartB = NSButton(title: "Start", target: nil, action: nil)
+    private let livePauseB = NSButton(title: "Pause", target: nil, action: nil)
+    private let liveStopB = NSButton(title: "Stop", target: nil, action: nil)
+    private let liveSettingsB = NSButton(title: "Settings\u{2026}", target: nil, action: nil)
+    private let liveLabel = NSTextField(labelWithString: "")
+    private var leftPane: NSView?
+    private var mainScrollView: NSScrollView?
+    private let exportProgress = NSProgressIndicator(frame: NSRect(x: 12, y: 8, width: 160, height: 14))
+    private let exportProgressLabel = NSTextField(labelWithString: "")
+    private var progressTimer: Timer?
+    private var liveTimer: Timer?
 
     var binderID: String { return doc.id }
     var settings: IBSettings { return doc.settings }
@@ -235,10 +262,10 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
         top.autoresizingMask = [.width, .minYMargin]
         tabs.target = self
         tabs.action = #selector(tabChosen(_:))
-        tabs.frame = NSRect(x: 12, y: 8, width: W - 420, height: 24)
+        tabs.frame = NSRect(x: 12, y: 8, width: W - 680, height: 24)
         tabs.autoresizingMask = [.width]
         top.addSubview(tabs)
-        var x = W - 400
+        var x = W - 660
         for (t, a) in [("New Binder", #selector(newBinder(_:))), ("Open Binder\u{2026}", #selector(openBinder(_:))), ("Close Binder", #selector(closeBinder(_:)))] {
             let b = NSButton(title: t, target: self, action: a)
             b.bezelStyle = .rounded
@@ -247,6 +274,23 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
             top.addSubview(b)
             x += 130
         }
+        // alpha.133 (user): Live Binder in the top right corner; Apply beside it while edited pages wait for new PDFs
+        applyButton.frame = NSRect(x: x, y: 4, width: 128, height: 32)
+        applyButton.bezelStyle = .rounded
+        applyButton.keyEquivalent = ""
+        applyButton.target = self
+        applyButton.action = #selector(liveApply(_:))
+        applyButton.autoresizingMask = [.minXMargin]
+        applyButton.isHidden = true
+        applyButton.toolTip = "Export new PDFs of the edited pages (_R, _RA \u{2026}); the PDFs they replace go into z_Previous Versions"
+        liveButton.frame = NSRect(x: x + 130, y: 4, width: 128, height: 32)
+        liveButton.bezelStyle = .rounded
+        liveButton.target = self
+        liveButton.action = #selector(liveSettings(_:))
+        liveButton.autoresizingMask = [.minXMargin]
+        liveButton.toolTip = "Watch a folder: each new picture becomes a page and its PDF is exported at once"
+        top.addSubview(applyButton)
+        top.addSubview(liveButton)
         content.addSubview(top)
 
         // Status bar
@@ -283,7 +327,16 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
         takeControl.lineBreakMode = .byTruncatingTail
         takeControl.toolTip = "A binder open on several Macs: while ticked, only this Mac can change it; the others see every change, read only. Untick to let everyone edit again."
         statusLabel.frame = NSRect(x: 12, y: 7, width: W - 925, height: 16)
-        for v in [statusLabel, indesignLabel, pagesSize, thumbSlider, stayOnTop, takeControl] as [NSView] { status.addSubview(v) }
+        exportProgress.style = .bar
+        exportProgress.isIndeterminate = false
+        exportProgress.minValue = 0
+        exportProgress.maxValue = 1
+        exportProgress.isHidden = true
+        exportProgressLabel.frame = NSRect(x: 180, y: 7, width: 300, height: 16)
+        exportProgressLabel.font = NSFont.systemFont(ofSize: 11)
+        exportProgressLabel.lineBreakMode = .byTruncatingTail
+        exportProgressLabel.isHidden = true
+        for v in [statusLabel, indesignLabel, pagesSize, thumbSlider, stayOnTop, takeControl, exportProgress, exportProgressLabel] as [NSView] { status.addSubview(v) }
         content.addSubview(status)
 
         // The page grid | tools over Outs
@@ -343,6 +396,30 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
         left.addSubview(search)
         left.addSubview(searchCount)
         left.addSubview(mainScroll)
+        // alpha.133 (user): Live Binder's bar under the search bar (shown once a source and destination are set)
+        liveBar.frame = NSRect(x: 0, y: left.bounds.height - 34 - 34, width: left.bounds.width, height: 34)
+        liveBar.autoresizingMask = [.width, .minYMargin]
+        var lx: CGFloat = 10
+        for (b, a, w) in [(liveStartB, #selector(liveStart(_:)), 70), (livePauseB, #selector(livePause(_:)), 70), (liveStopB, #selector(liveStop(_:)), 70),
+                          (liveSettingsB, #selector(liveSettings(_:)), 96)] as [(NSButton, Selector, CGFloat)] {
+            b.bezelStyle = .rounded
+            b.controlSize = .small
+            b.font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
+            b.target = self
+            b.action = a
+            b.frame = NSRect(x: lx, y: 5, width: w, height: 24)
+            liveBar.addSubview(b)
+            lx += w + 4
+        }
+        liveLabel.frame = NSRect(x: lx + 8, y: 9, width: left.bounds.width - lx - 18, height: 16)
+        liveLabel.autoresizingMask = [.width]
+        liveLabel.font = NSFont.systemFont(ofSize: 11)
+        liveLabel.lineBreakMode = .byTruncatingMiddle
+        liveBar.addSubview(liveLabel)
+        liveBar.isHidden = true
+        left.addSubview(liveBar)
+        leftPane = left
+        mainScrollView = mainScroll
         split.addSubview(left)
         split.addSubview(right)
         split.setHoldingPriority(NSLayoutConstraint.Priority(rawValue: 250), forSubviewAt: 0)
@@ -776,6 +853,7 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
         outsGrid.reload()
         refreshTools()
         refreshStatus()
+        refreshLive()
         IBPreview.shared.redraw()
         if let c = window?.contentView { IBTheme.apply(to: c, onlyNew: true) }   // alpha.125: controls made since
     }
@@ -1048,6 +1126,7 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
         refreshTabs()
         refreshStatus()
         scheduleWatch()
+        refreshLive()
     }
 
     func windowWillReturnUndoManager(_ window: NSWindow) -> UndoManager? { return docs.isEmpty ? nil : doc.undo }
@@ -1276,6 +1355,8 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
 
     @objc private func closeBinder(_ sender: Any?) {
         let d = doc
+        d.liveWatcher?.stop()                // alpha.133: its Live Binder ends with it
+        d.liveWatcher = nil
         if d.share != nil { stopShare(d) } else if d.dirty { save(d) }
         docs.remove(at: current)
         if docs.isEmpty { docs.append(IBDoc(settings: IBStore.shared.defaults)) }
@@ -1314,6 +1395,10 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
                     d.exportFolder = file.exportFolder
                     if !file.saveID.isEmpty { d.knownSaves.insert(file.saveID); d.lastSaveID = file.saveID }
                     d.editingOnDisk = file.editing
+                    if let l = file.live {
+                        d.live = IBLiveConfig(json: l["config"] as? [String: Any])
+                        for (k, v) in l["records"] as? [String: Any] ?? [:] { if let r = IBLiveRecord(json: v) { d.liveRecords[k] = r } }
+                    }
                     IBPictures.shared.learn(file.aspects)
                     // An empty new binder that was never touched gives its place to the opened one.
                     if s.docs.count == 1, s.docs[0].savePath == nil, s.docs[0].state.pages.isEmpty, s.docs[0].state.outs.isEmpty {
@@ -1355,6 +1440,7 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
         file.state = d.state
         file.exportName = d.exportName
         file.exportFolder = d.exportFolder
+        file.live = d.liveJSON
         for img in d.state.allImages { if let a = IBPictures.shared.aspect(img) { file.aspects[img] = a } }
         // alpha.120: a stamp per save, and who is writing it (cleared when the writer closes it)
         file.saveID = ibNewID()
@@ -2205,6 +2291,20 @@ extension IBWindowController {
         case .selectedCombined: sets = [IBExportSet(base: range.isEmpty ? name : name + "_" + range, pages: pages)]
         case .full: sets = [IBExportSet(base: name, pages: pages)]
         }
+        let total = d.state.pageCount
+        let title: String
+        switch kind {
+        case .full: title = "Full binder, \(total) page\(total == 1 ? "" : "s")"
+        case .selectedCombined: title = "Pages \(range) combined"
+        case .selectedIndividual: title = "\(pages.count) page\(pages.count == 1 ? "" : "s") one by one"
+        }
+        enqueueExport(d, pages: pages, sets: sets, folder: folder, name: name, outputs: outputs, title: title + " \u{2192} " + name)
+    }
+
+    /// The export of `sets` (pages of `d`) put in the queue: captions with every variable, the pictures' shapes, then
+    /// InDesign, one document after another. alpha.133: also Live Binder's PDFs (`live`, `onDone` with the report).
+    fileprivate func enqueueExport(_ d: IBDoc, pages: [IBPage], sets: [IBExportSet], folder: String, name: String, outputs: IBOutputs,
+                                   title: String, live: Bool = false, onDone: ((IBExportReport) -> Void)? = nil) {
         // Captions with InstaBinder's own variables now; PhotoLab's below (off the main thread).
         let total = d.state.pageCount
         var captions: [String: (global: String, custom: String)] = [:]
@@ -2231,13 +2331,9 @@ extension IBWindowController {
         for p in pages { for img in p.images { if let a = IBPictures.shared.aspect(img) { aspects[img] = a } } }
         let settings = d.settings, template = templatePath, env = engine(), turnsNow = d.state.turns
         let exportName = d.exportName, exportFolder = d.exportFolder, binderName = d.name.isEmpty ? name : d.name
-        let title: String
-        switch kind {
-        case .full: title = "Full binder, \(total) page\(total == 1 ? "" : "s")"
-        case .selectedCombined: title = "Pages \(range) combined"
-        case .selectedIndividual: title = "\(pages.count) page\(pages.count == 1 ? "" : "s") one by one"
-        }
-        let job = IBExportJob(title: title + " \u{2192} " + name)
+        let job = IBExportJob(title: title)
+        job.live = live
+        job.docPages = sets.map { $0.pages.filter { !$0.isMarker }.count }
         let stop = job.stop
         job.work = { [weak self] job in
             DispatchQueue.main.async { job.detail = "checking the pictures"; self?.refreshQueue() }
@@ -2296,6 +2392,13 @@ extension IBWindowController {
                 return f.data().flatMap { String(data: $0, encoding: .utf8) } ?? ""
             }, stop: { stop.value != 0 }, progress: { k, n in
                 DispatchQueue.main.async {
+                    // alpha.133: the pace of this Mac learned from each document made (the progress bar's estimate)
+                    let now = Date()
+                    if k > job.docIndex, job.docIndex < job.docPages.count {
+                        IBStore.shared.learnPace(now.timeIntervalSince(job.docStarted), pages: job.docPages[job.docIndex])
+                    }
+                    job.docIndex = k
+                    job.docStarted = now
                     job.detail = n == 1 ? "InDesign is making it" : "InDesign is making \(min(k + 1, n)) of \(n)"
                     self?.refreshQueue()
                 }
@@ -2304,6 +2407,7 @@ extension IBWindowController {
             DispatchQueue.main.async {
                 IBPictures.shared.learn(learned)
                 self?.finishExport(report, folder: folder, missing: [], job: job)
+                onDone?(report)
             }
         }
         exportJobs.append(job)
@@ -2318,6 +2422,8 @@ extension IBWindowController {
         if exportJobs.contains(where: { $0.state == .working }) { return }
         guard let next = exportJobs.first(where: { $0.state == .waiting }) else { refreshQueue(); return }
         next.state = .working
+        next.docIndex = 0
+        next.docStarted = Date()
         refreshQueue()
         DispatchQueue.global(qos: .userInitiated).async { next.work?(next) }
     }
@@ -2347,6 +2453,7 @@ extension IBWindowController {
             queueStack.addArrangedSubview(l)
         }
         stopButton.isEnabled = exportJobs.contains { $0.state == .working || $0.state == .waiting }
+        refreshProgress()
     }
 
     @objc fileprivate func clearFinishedJobs(_ sender: Any?) {
@@ -3313,5 +3420,329 @@ extension IBWindowController {
             }
         }
         return "\(by) changed the same \(what)\(place) at the same time, so your change was not applied."
+    }
+}
+
+// MARK: - alpha.133 (user): the export progress bar, and Live Binder (BinderDrop's watched folder, in InstaBinder)
+
+/// Buttons of the Live Binder set-up panel (actions as closures).
+final class IBActionTarget: NSObject {
+    let f: () -> Void
+    init(_ f: @escaping () -> Void) { self.f = f }
+    @objc func run(_ sender: Any?) { f() }
+}
+
+extension IBWindowController {
+    /// The bar at the bottom left while an export runs: how far it is (estimated within a document from its pages and
+    /// this Mac's pace), how many wait, what it is.
+    fileprivate func refreshProgress() {
+        guard let status = exportProgress.superview else { return }
+        let W = status.bounds.width
+        let waiting = exportJobs.filter { $0.state == .waiting }.count
+        if let j = exportJobs.first(where: { $0.state == .working }) {
+            let f = IBProgress.fraction(docPages: j.docPages, index: j.docIndex, elapsed: Date().timeIntervalSince(j.docStarted),
+                                        secondsPerPage: IBStore.shared.secondsPerPage)
+            exportProgress.isHidden = false
+            exportProgressLabel.isHidden = false
+            exportProgress.doubleValue = f
+            exportProgressLabel.stringValue = "Exporting \(Int((f * 100).rounded())) %" + (waiting > 0 ? " \u{00B7} \(waiting) waiting" : "") + " \u{2014} " + j.title
+            exportProgressLabel.toolTip = exportProgressLabel.stringValue + (j.detail.isEmpty ? "" : "\n" + j.detail)
+            exportProgressLabel.frame = NSRect(x: 180, y: 7, width: 300, height: 16)
+            statusLabel.frame = NSRect(x: 490, y: 7, width: max(40, W - 925 - 478), height: 16)
+            if progressTimer == nil {
+                progressTimer = Timer.scheduledTimer(withTimeInterval: 0.3, repeats: true) { [weak self] _ in self?.refreshProgress() }
+            }
+        } else {
+            exportProgress.isHidden = true
+            exportProgressLabel.isHidden = true
+            statusLabel.frame = NSRect(x: 12, y: 7, width: max(40, W - 925), height: 16)
+            progressTimer?.invalidate()
+            progressTimer = nil
+        }
+    }
+
+    // MARK: Live Binder
+
+    /// Pages whose PDF Live Binder exported and that changed since (or whose picture changed on disk): Apply exports them.
+    fileprivate func liveDirty(_ d: IBDoc) -> [String] {
+        guard d.live != nil, !d.liveRecords.isEmpty else { return [] }
+        let total = d.state.pageCount
+        var out: [String] = []
+        for p in d.state.pages where !p.isMarker {
+            guard let r = d.liveRecords[p.id], !d.liveInFlight.contains(p.id) else { continue }
+            if d.liveForced.contains(p.id) { out.append(p.id); continue }
+            let fp = IBLive.fingerprint(p, settings: d.settings, turns: d.state.turns, highlights: d.state.highlights,
+                                        number: d.state.pageNumber(p.id), total: total)
+            if fp != r.fingerprint { out.append(p.id) }
+        }
+        return out
+    }
+
+    fileprivate func refreshLive() {
+        guard !docs.isEmpty, let left = leftPane, let ms = mainScrollView else { return }
+        let d = doc
+        let show = d.live != nil
+        if liveBar.isHidden == show {
+            liveBar.isHidden = !show
+            ms.frame = NSRect(x: 0, y: 0, width: left.bounds.width, height: left.bounds.height - 34 - (show ? 34 : 0))
+        }
+        let st = d.liveWatcher?.state ?? .stopped
+        liveStartB.title = st == .paused ? "Resume" : "Start"
+        liveStartB.isEnabled = st != .watching
+        livePauseB.isEnabled = st == .watching
+        liveStopB.isEnabled = st != .stopped
+        liveButton.title = st == .watching ? "Live: On" : st == .paused ? "Live: Paused" : "Live Binder"
+        if let c = d.live {
+            var t = (st == .watching ? "Watching " : st == .paused ? "Paused: " : "Stopped: ") + "\u{201C}\(IBNames.base(c.source))\u{201D} \u{2192} \u{201C}\(IBNames.base(c.dest))\u{201D}"
+            t += " \u{00B7} \(d.liveRecords.count) PDF\(d.liveRecords.count == 1 ? "" : "s")"
+            if !d.liveInFlight.isEmpty { t += " \u{00B7} \(d.liveInFlight.count) exporting" }
+            let w = d.liveWatcher?.waiting ?? 0
+            if w > 0 && st != .stopped { t += " \u{00B7} \(w) waiting to finish copying" }
+            if !d.liveNote.isEmpty { t += " \u{00B7} " + d.liveNote }
+            liveLabel.stringValue = t
+            liveLabel.toolTip = "Source: \(c.source)\nDestination: \(c.dest)\nA picture is used once it has not changed for \(Int(c.settle)) seconds and is complete."
+        }
+        let dirty = liveDirty(d)
+        applyButton.isHidden = dirty.isEmpty
+        applyButton.title = "Apply (\(dirty.count))"
+        let running = docs.contains { ($0.liveWatcher?.state ?? .stopped) != .stopped }
+        if running && liveTimer == nil {
+            liveTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in self?.refreshLive() }
+        } else if !running {
+            liveTimer?.invalidate()
+            liveTimer = nil
+        }
+    }
+
+    /// The set-up: source folder, destination folder, how long a picture must stay unchanged, subfolders.
+    fileprivate func askLiveConfig(_ c0: IBLiveConfig) -> IBLiveConfig? {
+        var c = c0
+        while true {
+            let a = PluginAlert()
+            a.messageText = "Live Binder"
+            a.informativeText = "Each new picture in the source folder becomes a page of this binder as soon as it has finished copying, and its PDF is exported into the destination folder at once. Pictures already in the folder when you press Start are left out. An edited page waits for Apply: its new PDF gets _R, _RA \u{2026} and the one it replaces goes into z_Previous Versions."
+            let v = NSView(frame: NSRect(x: 0, y: 0, width: 470, height: 128))
+            func lab(_ s: String, _ y: CGFloat, bold: Bool = false, x: CGFloat = 0, w: CGFloat = 90) -> NSTextField {
+                let l = NSTextField(labelWithString: s)
+                l.frame = NSRect(x: x, y: y, width: w, height: 18)
+                if bold { l.font = NSFont.boldSystemFont(ofSize: 12) }
+                l.lineBreakMode = .byTruncatingMiddle
+                v.addSubview(l)
+                return l
+            }
+            _ = lab("Source", 104, bold: true)
+            let src = lab(c.source.isEmpty ? "not chosen" : c.source, 104, x: 90, w: 290)
+            _ = lab("Destination", 74, bold: true)
+            let dst = lab(c.dest.isEmpty ? "not chosen" : c.dest, 74, x: 90, w: 290)
+            var targets: [IBActionTarget] = []
+            for (y, isSource) in [(CGFloat(100), true), (CGFloat(70), false)] {
+                let t = IBActionTarget {
+                    let r = PluginKit.shared.choose(["title": isSource ? "Live Binder: Source Folder" : "Live Binder: Destination Folder", "prompt": "Choose",
+                                                     "message": isSource ? "The folder new pictures arrive in" : "Where the PDFs go",
+                                                     "files": false, "folders": true, "start": isSource ? c.source : c.dest])
+                    guard let f = r.first else { return }
+                    if isSource { c.source = f; src.stringValue = f } else { c.dest = f; dst.stringValue = f }
+                }
+                targets.append(t)
+                let b = NSButton(title: "Choose\u{2026}", target: t, action: #selector(IBActionTarget.run(_:)))
+                b.bezelStyle = .rounded
+                b.frame = NSRect(x: 386, y: y - 4, width: 84, height: 28)
+                v.addSubview(b)
+            }
+            _ = lab("Wait", 40, bold: true)
+            let settle = NSTextField(string: String(Int(c.settle)))
+            settle.frame = NSRect(x: 90, y: 38, width: 50, height: 22)
+            v.addSubview(settle)
+            _ = lab("seconds after a picture stops changing", 40, x: 146, w: 300)
+            let sub = NSButton(checkboxWithTitle: "Also watch the folders inside the source folder", target: nil, action: nil)
+            sub.frame = NSRect(x: 88, y: 8, width: 360, height: 20)
+            sub.state = c.subfolders ? .on : .off
+            v.addSubview(sub)
+            a.accessoryView = v
+            IBTheme.apply(to: v, onlyNew: false)
+            a.addButton(withTitle: "OK")
+            a.addButton(withTitle: "Cancel")
+            let answer = a.runModal()
+            _ = targets
+            if answer.rawValue != 1000 { return nil }
+            c.settle = max(2, min(300, Double(settle.stringValue.trimmingCharacters(in: .whitespaces)) ?? 5))
+            c.subfolders = sub.state == .on
+            let s = (c.source as NSString).standardizingPath, d = (c.dest as NSString).standardizingPath
+            var problem: String? = nil
+            if c.source.isEmpty || c.dest.isEmpty { problem = "Choose both a source folder and a destination folder." }
+            else if s == d { problem = "The destination must be another folder than the source." }
+            else if c.subfolders && d.hasPrefix(s + "/") { problem = "The destination is inside the source folder: with its folders watched too, the PDFs would come back as pictures. Untick the subfolders or choose another destination." }
+            guard let p = problem else { return c }
+            let e = PluginAlert()
+            e.messageText = "Live Binder isn't set up yet"
+            e.informativeText = p
+            e.alertStyle = .warning
+            e.runModal()
+        }
+    }
+
+    /// The Live Binder button and the bar's Settings: the set-up of this binder.
+    @objc fileprivate func liveSettings(_ sender: Any?) {
+        window.makeFirstResponder(nil)
+        let d = doc
+        if let r = d.readOnly, !d.writable { NSSound.beep(); statusLabel.stringValue = r; return }
+        let start = d.live ?? IBLiveConfig(json: IBStore.shared.liveDefaults) ?? IBLiveConfig()
+        guard let c = askLiveConfig(start) else { return }
+        guard docs.contains(where: { $0 === d }) else { return }
+        if c != d.live, let w = d.liveWatcher, w.state != .stopped {
+            w.stop()
+            d.liveWatcher = nil
+            d.liveNote = "set up again: press Start"
+        }
+        d.live = c
+        IBStore.shared.liveDefaults = c.json
+        IBStore.shared.saveSettings()
+        d.dirty = true
+        scheduleSave(d)
+        refreshLive()
+    }
+
+    @objc fileprivate func liveStart(_ sender: Any?) {
+        let d = doc
+        guard let c = d.live else { liveSettings(nil); return }
+        if let r = d.readOnly, !d.writable { NSSound.beep(); statusLabel.stringValue = r; return }
+        guard needInDesign() else { return }
+        var isDir: ObjCBool = false
+        for (f, what) in [(c.source, "source"), (c.dest, "destination")] where !(FileManager.default.fileExists(atPath: f, isDirectory: &isDir) && isDir.boolValue) {
+            let a = PluginAlert()
+            a.messageText = "The \(what) folder isn't available"
+            a.informativeText = "\(f)\n\nIs its drive connected? Live Binder did not start; nothing was changed."
+            a.alertStyle = .warning
+            a.runModal()
+            return
+        }
+        let w: IBLiveWatcher
+        if let have = d.liveWatcher { w = have } else {
+            w = IBLiveWatcher(config: c)
+            w.onStable = { [weak self, weak d] path, _ in
+                guard let s = self, let dd = d else { return }
+                s.livePicture(dd, path)
+            }
+            w.onNote = { [weak self, weak d] note in
+                guard let dd = d else { return }
+                dd.liveNote = note
+                self?.refreshLive()
+            }
+            d.liveWatcher = w
+        }
+        d.liveNote = ""
+        w.start(known: d.state.allImages)
+        PluginKit.shared.log("IB-LIVE-1 InstaBinder: Live Binder started")
+        refreshLive()
+    }
+
+    @objc fileprivate func livePause(_ sender: Any?) {
+        doc.liveWatcher?.pause()
+        doc.liveNote = "new pictures wait until Resume"
+        refreshLive()
+    }
+
+    @objc fileprivate func liveStop(_ sender: Any?) {
+        doc.liveWatcher?.stop()
+        doc.liveWatcher = nil
+        doc.liveNote = ""
+        PluginKit.shared.log("IB-LIVE-2 InstaBinder: Live Binder stopped")
+        refreshLive()
+    }
+
+    /// A change on another binder than the one shown (Live Binder adds pages to its own binder).
+    fileprivate func changeDoc(_ d: IBDoc, _ name: String, _ f: (IBDoc) -> Void) {
+        if d === doc { change(name, tools: true, f); return }
+        if d.readOnly != nil && !d.writable { return }
+        let before: Snapshot = (d.state, d.settings)
+        f(d)
+        if d.state == before.state && d.settings == before.settings { return }
+        _ = registerUndo(d, before, name)
+        changed(d, tools: false)
+    }
+
+    /// A picture in the source folder is complete: a new page, exported at once; a picture already in the binder
+    /// that changed: drawn again, and its page waits for Apply.
+    fileprivate func livePicture(_ d: IBDoc, _ path: String) {
+        guard docs.contains(where: { $0 === d }), d.live != nil else { return }
+        if let page = (d.state.pages + d.state.outs).first(where: { $0.images.contains(path) }) {
+            IBPictures.shared.forget([path])
+            scheduleRedraw()
+            if d.liveRecords[page.id] != nil { d.liveForced.insert(page.id) }
+            d.liveNote = "\(IBNames.base(path)) changed" + (d.liveRecords[page.id] != nil ? ": Apply exports its page again" : "")
+            refreshLive()
+            return
+        }
+        let page = IBPage(image: path)
+        let had = !d.state.allImages.isEmpty
+        changeDoc(d, "Live Binder: Add Picture") { doc in doc.state.insert([page], into: .main, at: doc.state.pages.count) }
+        guard d.state.pages.contains(where: { $0.id == page.id }) else { return }
+        if !had && d.exportName.isEmpty {
+            d.exportName = d.defaultName
+            if d === doc { refreshExportTools() }
+        }
+        if d === doc { mainGrid.select([page.id], scrollTo: page.id) }
+        d.liveNote = ""
+        liveExport(d, [page.id], source: path)
+    }
+
+    /// Apply: the edited pages' new PDFs.
+    @objc fileprivate func liveApply(_ sender: Any?) {
+        window.makeFirstResponder(nil)
+        let d = doc
+        let ids = liveDirty(d)
+        if ids.isEmpty { refreshLive(); return }
+        guard needInDesign() else { return }
+        liveExport(d, ids)
+    }
+
+    /// A PDF for each page (PDF only, into the destination folder): the first under "<File Name>_<shots>", each
+    /// later one with the next revision ending; once it is made, the PDF it replaces goes into z_Previous Versions.
+    fileprivate func liveExport(_ d: IBDoc, _ ids: [String], source: String? = nil) {
+        guard let c = d.live else { return }
+        let total = d.state.pageCount
+        let name = d.exportName.isEmpty ? d.defaultName : d.exportName
+        var o = IBOutputs()
+        o.indd = false; o.idml = false; o.view = false; o.pdf = true
+        for id in ids {
+            guard let page = d.state.pages.first(where: { $0.id == id }), !page.isMarker else { continue }
+            let fp = IBLive.fingerprint(page, settings: d.settings, turns: d.state.turns, highlights: d.state.highlights,
+                                        number: d.state.pageNumber(id), total: total)
+            let old = d.liveRecords[id]
+            let base = old?.base ?? (name + "_" + IBExport.shotsName(page))
+            let rev = old.map { $0.rev + 1 } ?? 0
+            let src = source ?? old?.source ?? ""
+            d.liveInFlight.insert(id)
+            d.liveForced.remove(id)
+            let what = IBExport.shotsName(page)
+            enqueueExport(d, pages: [page], sets: [IBExportSet(base: IBLive.name(base, rev: rev), pages: [page])], folder: c.dest, name: name,
+                          outputs: o, title: (old == nil ? "Live: " : "Live revision: ") + what, live: true) { [weak self, weak d] rep in
+                guard let s = self, let d = d else { return }
+                d.liveInFlight.remove(id)
+                if let pdf = rep.made.first(where: { $0.lowercased().hasSuffix(".pdf") }) {
+                    d.liveRecords[id] = IBLiveRecord(base: base, rev: rev, pdf: pdf, fingerprint: fp, source: src)
+                    d.liveExported += 1
+                    if let prev = old?.pdf, !prev.isEmpty, prev != pdf { s.retireLivePDF(prev) }
+                    d.dirty = true
+                    s.scheduleSave(d)
+                } else {
+                    if old != nil { d.liveForced.insert(id) }          // Apply stays offered
+                    d.liveNote = "the PDF of \(what) was not made" + (rep.failed.first.map { ": " + $0.why } ?? "")
+                }
+                s.refreshLive()
+            }
+        }
+        refreshLive()
+    }
+
+    /// The PDF a new version replaces goes into z_Previous Versions beside it (through PhotoLab; never over a file).
+    fileprivate func retireLivePDF(_ path: String) {
+        let folder = (IBNames.folder(path) as NSString).appendingPathComponent(IBLive.previous)
+        DispatchQueue.global(qos: .utility).async {
+            guard FileManager.default.fileExists(atPath: path) else { return }
+            let r = PluginKit.shared.callAndWait("host.files.moveTo", ["path": path, "folder": folder, "name": IBNames.base(path)], timeout: 600)
+            if r.result == nil { PluginKit.shared.log("W-IB-5 InstaBinder: an earlier Live Binder PDF could not be moved into z_Previous Versions", warn: true) }
+            PluginKit.shared.foldersChanged([IBNames.folder(path), folder])
+        }
     }
 }

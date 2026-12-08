@@ -1,5 +1,28 @@
 # Changes
 
+## 1.0.0-alpha.133 — InstaBinder: export progress bar, Live Binder
+
+- **InstaBinder: progress bar.** While exporting, the bottom-left of the window shows a progress bar with the
+  percentage, how many exports wait and which one runs. Within one InDesign document it is estimated from the pages
+  and how fast this Mac has been (it learns with every export).
+- **InstaBinder: Live Binder** (BinderDrop's, built in). The Live Binder button (top right) asks for a source and a
+  destination folder; a bar under the search bar gets Start / Pause / Stop / Settings.
+  - Each new picture in the source becomes a page as soon as it has finished copying (BinderDrop's stability check)
+    and its PDF is exported into the destination at once.
+  - Edit a page that has its PDF (caption, crop, layout...) and an **Apply** button appears top right. Apply exports
+    the new PDF as _R, then _RA, _RB ...; the PDF it replaces moves into **z_Previous Versions** in the same folder.
+
+Test checklist (5 minutes, InDesign Mac):
+[ ] 1  Export a few pages (or the full binder): the bar at the bottom left fills, shows the percentage and goes away
+       when done.
+[ ] 2  Live Binder (top right): choose an empty source folder and a destination folder, OK. The bar appears under the
+       search field. Start.
+[ ] 3  Copy a picture into the source: after about 5 seconds it becomes a page and its PDF appears in the destination
+       (the progress bar shows the export).
+[ ] 4  Change that page's caption: Apply (1) appears top right. Apply: a ..._R.pdf appears; the first PDF is now in
+       destination/z_Previous Versions. Edit and Apply again: _RA.
+[ ] 5  Pause, copy another picture in: nothing happens until Resume, then it arrives. Stop: the bar says Stopped.
+
 ## 1.0.0-alpha.132 — Approved is a plugin
 
 - **New plugin: Approved** (Plugins > Add Plugin > Approved). The Approved app's page and workflow, unchanged: Setup,

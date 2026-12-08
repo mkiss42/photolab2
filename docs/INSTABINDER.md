@@ -484,3 +484,29 @@ database, no server.
   (ImageMeta.displayShape: pixel size + orientation, a RAW's sidecar first) and turns it as the file says
   (ImageMeta.matchingOrientation; only for orientations 5-8). T-PHOTO-115.
 - Self-tests T-IB-29, T-IB-30.
+
+## 23. Export progress and Live Binder (alpha.133, user)
+
+- **Progress bar.** While an export runs, the status bar (bottom left, always visible) shows a bar, the percentage,
+  how many exports wait and which one runs. InDesign makes a document in one go, so within a document the bar is an
+  estimate: its pages times this Mac's pace (seconds per page, learned from every document made and kept in
+  settings.json), never past 95 % of that document until InDesign has finished it (IBProgress, T-IB-31).
+- **Live Binder** (BinderDrop's Live Binder in InstaBinder). The Live Binder button (top right) sets up the binder
+  shown: a source folder, a destination folder, the wait (seconds a picture must stay unchanged; default 5) and
+  whether the folders inside the source are watched. A bar under the search bar then has Start (Resume), Pause, Stop
+  and Settings and says what it is doing.
+  - Start takes the pictures already in the source as the starting point; only pictures that arrive afterwards become
+    pages. Pause keeps watching but adds nothing until Resume; Stop ends it (the next Start takes a new starting
+    point). The set-up and the exported PDFs are kept in the .instabinder file; Live Binder does not start by itself.
+  - A picture is used once it is complete (BinderDrop's check): the same size, date and file for the wait, its date at
+    least that old, not empty, and a JPEG ending in FFD9, a PNG with its IEND, a TIFF whose directory is inside the
+    file (after a minute it is used anyway). Hidden files, "z_" folders and the destination are never read.
+  - A new picture becomes a page at the end of the binder (one Undo step) and its PDF is exported at once, PDF only,
+    into the destination: "<File Name>_<shots>.pdf", through the export queue (never over another file).
+  - A page whose Live PDF exists and that is edited afterwards (caption, crop, layout, pictures, turns, highlights,
+    the binder's settings; a page number only where a caption uses {page}), or whose picture changes in the source
+    folder, shows the Apply button (top right, with the number of pages). Apply exports their new PDFs with the next
+    revision ending (_R, _RA, _RB ...; BinderDrop's names) and, once each is made, moves the PDF it replaces into
+    "z_Previous Versions" beside it through PhotoLab (host.files.moveTo; never over a file). A failed export keeps
+    the earlier PDF and Apply stays offered.
+

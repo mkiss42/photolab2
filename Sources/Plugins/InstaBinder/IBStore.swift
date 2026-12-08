@@ -22,6 +22,10 @@ final class IBStore {
     var indesignPath = ""
     /// alpha.115: Stay on top (footer), the tools' open sections, words learned by the spelling checker.
     var stayOnTop = false
+    /// alpha.133: how long InDesign takes per page on this Mac (learned from exports; the progress bar's estimate).
+    var secondsPerPage: Double = 2.5
+    /// alpha.133: the last Live Binder folders and wait (offered for a binder without its own).
+    var liveDefaults: [String: Any] = [:]
     var openSections: [String: Bool] = [:]
     var learnedWords: [String] = []
     /// alpha.117: the last highlight (text, colour) and the Placeholders and Markers box (text, colour, vertical).
@@ -69,6 +73,8 @@ final class IBStore {
             markText = j["markText"] as? String ?? ""
             markColor = j["markColor"] as? String ?? "yellow"
             markVertical = ibBool(j["markVertical"], false)
+            if let v = (j["secondsPerPage"] as? NSNumber)?.doubleValue, v > 0.1, v < 600 { secondsPerPage = v }
+            liveDefaults = j["live"] as? [String: Any] ?? [:]
         }
         if let d = FileManager.default.contents(atPath: IBStore.presetsPath),
             let j = (try? JSONSerialization.jsonObject(with: d, options: [])) as? [String: Any] {
@@ -89,7 +95,15 @@ final class IBStore {
         write(["thumb": Double(thumb), "outsThumb": Double(outsThumb), "defaults": defaults.json, "pdfPresets": pdfPresets,
                "indesign": indesignPath, "stayOnTop": stayOnTop, "sections": openSections, "learnedWords": learnedWords,
                "highlightText": highlightText, "highlightColor": highlightColor, "markText": markText, "markColor": markColor,
-               "markVertical": markVertical], to: IBStore.settingsPath)
+               "markVertical": markVertical, "secondsPerPage": secondsPerPage, "live": liveDefaults], to: IBStore.settingsPath)
+    }
+
+    /// One InDesign document of `pages` pages took `seconds`: the estimate moves a third of the way towards it.
+    func learnPace(_ seconds: Double, pages: Int) {
+        guard pages > 0, seconds > 0.5 else { return }
+        let one = min(600, seconds / Double(pages))
+        secondsPerPage = secondsPerPage * 0.67 + one * 0.33
+        saveSettings()
     }
 
     func savePresets() {
