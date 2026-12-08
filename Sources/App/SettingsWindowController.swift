@@ -158,6 +158,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         }
         sections.topInset = 52
         searchField.placeholderString = "Search settings"
+        searchField.scrollsSideways()
         searchField.sendsSearchStringImmediately = true
         searchField.target = self
         searchField.action = #selector(searchSettings(_:))

@@ -88,6 +88,7 @@ final class FaceDatabaseManager: NSWindowController, NSWindowDelegate, NSTableVi
 
         // Left: search, people, the database in use.
         search.placeholderString = "Search"
+        search.scrollsSideways()
         search.delegate = self
         (search.cell as? NSSearchFieldCell)?.sendsSearchStringImmediately = true
         let col = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("n"))

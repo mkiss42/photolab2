@@ -12,6 +12,20 @@ enum SearchScope: Int {
 
 // NSResponder (an NSObject) so the 10.13-style `override func controlTextDidChange` is modelled by the
 // Linux type-check stand-ins too; nothing else changes.
+extension NSTextField {
+    /// alpha.130 (user: a search longer than the field was cut off - the end invisible and no way to move to
+    /// it): one line that scrolls sideways with the cursor, never wrapped or cut.
+    func scrollsSideways() {
+        usesSingleLineMode = true
+        maximumNumberOfLines = 1
+        lineBreakMode = .byClipping
+        cell?.wraps = false
+        cell?.isScrollable = true
+        cell?.lineBreakMode = .byClipping
+        cell?.truncatesLastVisibleLine = false
+    }
+}
+
 final class SearchBarController: NSResponder, NSSearchFieldDelegate {
     let field = NSSearchField(frame: NSRect(x: 0, y: 0, width: 220, height: 22))
     let bar = FillView()
@@ -67,6 +81,7 @@ final class SearchBarController: NSResponder, NSSearchFieldDelegate {
     override init() {
         super.init()
         field.placeholderString = "Search"
+        field.scrollsSideways()
         field.sendsWholeSearchString = true
         field.sendsSearchStringImmediately = false
         field.target = self
@@ -94,7 +109,9 @@ final class SearchBarController: NSResponder, NSSearchFieldDelegate {
         packagesCheck.toolTip = "Look inside applications and other package folders."
         insideMetaCheck.toolTip = "Also find pictures whose metadata contains the search text: caption, headline, keywords, title, photographer, copyright, place, camera, lens (in the picture and its XMP sidecar). Only the metadata part of each picture is read."
         insideDocsCheck.toolTip = "Also find PDFs and text documents (txt, csv, rtf, html, xml, md, log ...) whose text contains the search text. Word and Pages files are not read."
+        for f in [extField, minSizeField, maxSizeField, folderField] { f.scrollsSideways() }
         excludeField.placeholderString = "text"
+        excludeField.scrollsSideways()
         excludeField.toolTip = "Leave out files whose contents contain this text (in the kinds ticked; both kinds if none is ticked)."
         insideMetaCheck.target = self
         insideMetaCheck.action = #selector(insideChanged(_:))

@@ -1,5 +1,16 @@
 # Changes
 
+## 1.0.0-alpha.130 — Search fields scroll sideways
+
+- A search (or filter) longer than its field was cut off: the end was there but invisible, with no way to move
+  to it. Every search field (the window's Search, its advanced fields, the list's Filter, Settings' search, the
+  face database's search) is now one line that scrolls sideways with the cursor, as in Finder.
+
+Test checklist (1 minute):
+[ ] 1  Type a long search (longer than the field) in a window's Search: the text scrolls so the cursor stays in
+       view; the Left / Right arrows (and Cmd-Left / Cmd-Right) move through all of it.
+[ ] 2  The same in the list's Filter field (Cmd-F in a list) and in Settings' search.
+
 ## 1.0.0-alpha.129 — Copy toast shows big copies moving; the folder chooser in PhotoLab's colours, and folders can be dropped on it
 
 - The small copy panel (bottom right) now moves during a big copy: before, it only counted whole items, so a

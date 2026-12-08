@@ -507,6 +507,7 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
         // bar when Settings put it at the bottom.
         filterBar.isBar = true
         filterField.placeholderString = "Filter names (Esc clears)"
+        filterField.scrollsSideways()
         filterField.sendsSearchStringImmediately = true
         filterField.target = self
         filterField.action = #selector(filterChanged(_:))
