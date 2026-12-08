@@ -210,3 +210,19 @@ alpha.115: `host.picture` takes `preview: true` (with maxPixels > 1024): PhotoLa
 if it has one, else a full read only when the file is on a local disk or at most 80 MB, else the usual thumbnail. PluginKit:
 `PluginKit.levelFor` lets a plugin set its own windows' level (else PhotoLab's usual: above PhotoLab while it is in front);
 a dark theme gives plugin windows macOS's dark appearance (darkAqua, 10.14+; vibrantDark before).
+
+### Protocol 5 (alpha.132): finding files, Archives, downloads, ratings
+
+Plugins made for protocols 2-4 keep working unchanged (PhotoLab speaks 2-5). The Approved plugin is the first protocol 5
+plugin.
+
+| Method | Params | Result | Notes |
+|---|---|---|---|
+| `host.files.find` | roots, contains (2+ characters, any case), types (extensions), skip (folders), skipNames (folder names, lower case), limit (<= 20000, default 5000) | items [{path, size, mtime, btime, dev, ino}], scanned, unavailable (roots), cancelled, limited | PhotoLab's own lister (getattrlistbulk: one request per folder, also on shares), off the main thread. Never followed: links, packages, hidden items, every user's Library folder, Archives. Progress {call, scanned, found}; host.cancel stops it |
+| `host.archives.find` | text (3+ characters), types | items [{path ("" when its drive isn't connected here), index, name, size, mtime, connected}], status, indexes | Find Anything's indexes in PhotoLab's Archives (this Mac's), read-only |
+| `host.files.download` | url (http/https), headers, folder, name, size? | path | PhotoLab downloads (the plugin's session cookie in headers), checks the size, then puts it into `folder` with its checked copy under a free version of `name` (never over another file). Progress {call, bytes, total}; host.cancel stops it. Settings > Lockdown counts it as a copy |
+| `host.meta.write` | items [{path, set?, rating?}] | as before | `rating` 0-5 (0 removes it); `set` may be left out when only the rating is written |
+
+alpha.132: PhotoLab's metadata writer also writes PDFs (XMP only: Special Instructions, rating, the other XMP fields).
+ExifTool writes a PDF as an incremental update; PhotoLab checks that the original is an unchanged prefix of the new file
+(PDFUpdateCheck) before the new version takes its place.

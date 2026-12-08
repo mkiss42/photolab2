@@ -1,0 +1,9 @@
+{
+  "id": "com.smp.photolab.plugin.approved",
+  "name": "Approved",
+  "version": "__VERSION__",
+  "protocol": 5,
+  "executable": "Approved",
+  "icon": "icon.png",
+  "summary": "Verify approved PSDs, PSBs, PDFs and JPGs against the submission and mark them approved, locally and in Elvis"
+}

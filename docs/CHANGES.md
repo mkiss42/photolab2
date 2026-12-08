@@ -1,5 +1,37 @@
 # Changes
 
+## 1.0.0-alpha.132 — Approved is a plugin
+
+- **New plugin: Approved** (Plugins > Add Plugin > Approved). The Approved app's page and workflow, unchanged: Setup,
+  Find the shot, compare, VERIFIED / WRONG, the staging area, Process staged files (Final Files, PDFs, job folder,
+  transfer drive), the review, Retry, Roll back, interrupted work, Purge old backups, the audit trail and the Elvis
+  settings with Test Elvis. Its settings are taken over from the Approved app the first time (the app is not changed;
+  its Elvis login in the Keychain is shared).
+- What PhotoLab adds:
+  - Every change goes through PhotoLab: the verified backups, the metadata (PhotoLab's checked writer: a copy is written,
+    read back and its picture data proven unchanged before it takes the original's place), the renames, Final Files
+    (moves on the same disk, checked copies elsewhere), the job-folder and drive copies, Elvis downloads.
+  - Approved still checks every approved file itself afterwards: rating and text read back, every other field unchanged,
+    the picture data compared with the backup's.
+  - "Delete the originals" and Purge old backups put the files in the **Trash** instead of deleting them.
+  - Searching uses PhotoLab's fast folder lister (much quicker on shares) and also **PhotoLab's Archives** (Find Anything
+    indexes): instant, and matches on drives that aren't connected are named in the search line.
+  - Reveal shows the file in a PhotoLab window. Previews come from PhotoLab's caches.
+- PhotoLab's metadata writer now writes PDFs too (XMP), checked natively (the original part of the PDF must stay byte for
+  byte the same).
+
+Test checklist (5 minutes; use copies of a few files in a test folder, not real deliverables):
+[ ] 1  Plugins > Add Plugin: the chooser opens on the plugins PhotoLab carries (or the disk image's); choose
+       Approved.photolabplugin. It opens with your Approved app's settings (Elvis server, folders, field names).
+[ ] 2  New session, fill Setup (Terminal e.g. JS). Search a shot number that exists in your test folder (tick its drive;
+       on a share pick the folder). The search line shows This Mac / the drive / Archives / Elvis with counts.
+[ ] 3  Mark a PSD, a PSB with its _Flat PSD and a PDF VERIFIED. Process staged files: pick a Final Files parent folder
+       and a PDF folder, skip the copies. The review lists backups; Approve and copy.
+[ ] 4  In PhotoLab: the files are now named ..._JS Appd, in Final Files / the PDF folder; Edit Metadata shows 5 stars and
+       the Special Instructions on the PSD and the PDF; the PSB only got the new name.
+[ ] 5  Approvals in this session > Roll back: restored copies appear in "Approved Restored" next to where the files were.
+[ ] 6  Settings > Purge old backups older than 0 days: the backups go to the Trash.
+
 ## 1.0.0-alpha.131 — One rule for RAW + JPG + XMP: combined views treat them as one picture, separate views don't
 
 Decided by the user and Justin. **The view a command comes from decides.**

@@ -376,6 +376,7 @@ PPLIST
   if [ "$PN" = BinderDrop ] && [ -n "$ICONTOOL" ]; then "$ICONTOOL" "$PB/Contents/Resources/icon.png" "BD" "2FA89C" >> "$RAW" 2>&1; fi
   if [ "$PN" = Deliver ] && [ -n "$ICONTOOL" ]; then "$ICONTOOL" "$PB/Contents/Resources/icon.png" "DL" "B4632E" >> "$RAW" 2>&1; fi
   if [ "$PN" = InstaBinder ] && [ -n "$ICONTOOL" ]; then "$ICONTOOL" "$PB/Contents/Resources/icon.png" "IB" "7A4FA8" >> "$RAW" 2>&1; fi
+  if [ "$PN" = Approved ] && [ -n "$ICONTOOL" ]; then "$ICONTOOL" "$PB/Contents/Resources/icon.png" "AP" "3B8F4F" >> "$RAW" 2>&1; fi
   if [ "$EMBED_SWIFT_RUNTIME" = 1 ]; then
     xcrun swift-stdlib-tool --copy --scan-executable "$PB/Contents/MacOS/$PEXE" --platform macosx --destination "$PB/Contents/Frameworks" >> "$RAW" 2>&1
   fi
@@ -450,6 +451,17 @@ if [ "$WITH_SELFTEST" = 1 ]; then
   for x in "in/20261204_Job_DSC_0002.jpg" "in/20261204_Job_DSC_0001.JPG" "in/20261204_Job_DSC_0010.tif" in/notes.txt in/.hidden.jpg in/sub/inner.jpg; do printf x > "$IBF/$x"; done
   # alpha.113: an IDML (a zip) whose designmap.xml carries InstaBinder's label, read without InDesign
   ( cd "$IBF" && printf '<?xml version="1.0" encoding="UTF-8"?><Document><Properties><Label><KeyValuePair Key="instabinder" Value="{&quot;instabinder&quot;:1,&quot;name&quot;:&quot;Label Test&quot;,&quot;pages&quot;:[{&quot;id&quot;:&quot;p1&quot;,&quot;images&quot;:[&quot;/x/a.jpg&quot;]}]}"/></Label></Properties></Document>' > designmap.xml && zip -q label.idml designmap.xml && rm designmap.xml )
+  # alpha.132: the Approved plugin's made-up folder: PSB / flat PSD twins (headers only), PSDs whose resources or
+  # layers differ, a link, a name already taken, a picture whose backup the stand-in PhotoLab refuses
+  APF="$BUILD/ap-fixture"; rm -rf "$APF"; mkdir -p "$APF/twins" "$APF/digest" "$APF/flow"
+  ap_head() { printf '8BPS\000\00'"$1"'\000\000\000\000\000\000\000\003\000\000\000\002\000\000\000\002\000\010\000\003'; }
+  for f in twins/X_ABC1.psb twins/Y_ABC2.psb twins/Z_ABC3.psb twins/Z_ABC3.psd flow/lone_ABC7.psb; do ap_head 2 > "$APF/$f"; done
+  for f in twins/X_ABC1_Flat.psd twins/W_ABC5.psd; do ap_head 1 > "$APF/$f"; done
+  { ap_head 1; printf '\000\000\000\000\000\000\000\004ABCDLAYERS'; } > "$APF/digest/a.psd"
+  { ap_head 1; printf '\000\000\000\000\000\000\000\006ABCDEFLAYERS'; } > "$APF/digest/b.psd"
+  { ap_head 1; printf '\000\000\000\000\000\000\000\004ABCDLAYERX'; } > "$APF/digest/c.psd"
+  ln -s ../twins/X_ABC1_Flat.psd "$APF/flow/link.psd"
+  for f in "flow/conf_ABC8.jpg" "flow/conf_ABC8_JS Appd.jpg" "flow/plain_ABC9.jpg"; do printf '\377\330\377\340\000\004\001\002\377\332\000\002\005\377\331' > "$APF/$f"; done
   for PB in "$BUILD"/Plugins/*.photolabplugin; do
     [ -d "$PB" ] || continue
     PNM="$(basename "$PB" .photolabplugin)"; PEXE="$(plutil -extract executable raw -o - "$PB/Contents/Resources/plugin.json")"
@@ -487,6 +499,15 @@ if [ "$WITH_SELFTEST" = 1 ]; then
       if [ "$PEXE" = FileRouter ]; then
         ST="$BUILD/plugin-selftest-$PEXE-$R.txt"
         if [ "$R" = native ]; then "$PB/Contents/MacOS/$PEXE" --selftest "$FRF" > "$ST" 2>&1; else arch -x86_64 "$PB/Contents/MacOS/$PEXE" --selftest "$FRF" > "$ST" 2>&1; fi
+        RC=$?
+        note "[$R] $PNM self-test rc=$RC $(grep -E 'PASSED|FAILED' "$ST" | tail -n 1)"
+        grep -E '^FAIL' "$ST" | head -n 20 | while IFS= read -r l; do note "[$R]   $l"; done
+        [ $RC -ne 0 ] && { tail -n 30 "$ST" >> "$RAW"; fail "E-BUILD-17" "plugin $PNM self-test failed ($R)"; }
+      fi
+      if [ "$PEXE" = Approved ]; then
+        ST="$BUILD/plugin-selftest-$PEXE-$R.txt"
+        rm -rf "$APF/store"
+        if [ "$R" = native ]; then "$PB/Contents/MacOS/$PEXE" --selftest "$APF" > "$ST" 2>&1; else arch -x86_64 "$PB/Contents/MacOS/$PEXE" --selftest "$APF" > "$ST" 2>&1; fi
         RC=$?
         note "[$R] $PNM self-test rc=$RC $(grep -E 'PASSED|FAILED' "$ST" | tail -n 1)"
         grep -E '^FAIL' "$ST" | head -n 20 | while IFS= read -r l; do note "[$R]   $l"; done

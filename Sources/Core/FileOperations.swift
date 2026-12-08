@@ -1553,8 +1553,8 @@ final class FileOperations {
                 // 1. Old values (for Undo) and picture fingerprints of the originals (as the setting asks).
                 let mode = MetaPlan.writeMode
                 func needsPrint(_ file: String) -> Bool {
-                    // alpha.60: a PSD (layered work) is always checked, whatever the speed setting.
-                    if PSDImageCheck.isPSD(file) { return true }
+                    // alpha.60: a PSD (layered work) is always checked, whatever the speed setting. alpha.132: a PDF too.
+                    if PSDImageCheck.isPSD(file) || PDFUpdateCheck.isPDF(file) { return true }
                     switch mode {
                     case .workingCopy, .fingerprint: return true
                     case .fingerprintLocal: return !IOLog.isNetworkPath(file)
@@ -1832,6 +1832,17 @@ final class FileOperations {
                         var same: Bool
                         if JPEGImageCheck.isJPEG(j.t.file), let native = timed("JPEG picture check", 1, { JPEGImageCheck.samePicture(j.t.file, j.temp) }) {
                             same = native     // the original is still untouched, so it can be compared now
+                        } else if PDFUpdateCheck.isPDF(j.t.file) {
+                            // alpha.132: the original must be an unchanged prefix of the written PDF (incremental update).
+                            guard let diff = timed("PDF update check", 1, { PDFUpdateCheck.difference(j.t.file, j.temp) }) else {
+                                fail("it could not be read as a PDF, so it could not be checked (nothing was written)")
+                                continue
+                            }
+                            if !diff.isEmpty {
+                                fail("the PDF would have changed (\(diff))")
+                                continue
+                            }
+                            same = true
                         } else if PSDImageCheck.isPSD(j.t.file) {
                             // alpha.60: PSDs are only ever checked natively (ExifTool can't fingerprint them).
                             guard let diff = timed("PSD picture check", 1, { PSDImageCheck.difference(j.t.file, j.temp) }) else {
@@ -2509,7 +2520,7 @@ extension FileOperations {
         let mode = MetaPlan.writeMode
         func needsPrint(_ f: String) -> Bool {
             if PhotoFormats.isSidecar(Paths.lastComponent(f)) { return false }
-            if PSDImageCheck.isPSD(f) { return true }        // alpha.60: a PSD is always checked
+            if PSDImageCheck.isPSD(f) || PDFUpdateCheck.isPDF(f) { return true }        // alpha.60: a PSD is always checked (alpha.132: a PDF too)
             switch mode {
             case .workingCopy, .fingerprint: return true
             case .fingerprintLocal: return !IOLog.isNetworkPath(f)
@@ -2749,7 +2760,16 @@ extension FileOperations {
                     }
                 }
                 if !j.isNew && needsPrint(j.file) {
-                    if PSDImageCheck.isPSD(j.file) {
+                    if PDFUpdateCheck.isPDF(j.file) {
+                        guard let diff = PDFUpdateCheck.difference(j.file, r.temp) else {
+                            fail("it could not be read as a PDF, so it could not be checked (nothing was written)")
+                            continue
+                        }
+                        if !diff.isEmpty {
+                            fail("the PDF would have changed (\(diff))")
+                            continue
+                        }
+                    } else if PSDImageCheck.isPSD(j.file) {
                         guard let diff = PSDImageCheck.difference(j.file, r.temp) else {
                             fail("its PSD structure could not be read, so its picture could not be checked (nothing was written)")
                             continue

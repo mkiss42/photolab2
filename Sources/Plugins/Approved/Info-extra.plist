@@ -1,0 +1,4 @@
+  <key>NSAppTransportSecurity</key>
+  <dict><key>NSAllowsArbitraryLoads</key><true/></dict>
+  <key>NSAppleEventsUsageDescription</key>
+  <string>Approved opens files in Photoshop for you to compare.</string>

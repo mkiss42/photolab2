@@ -521,6 +521,10 @@ enum MetaPlan {
                 // alpha.60 (user): PSDs hold XMP and IPTC inside, as TIFFs do; their picture is checked
                 // natively after the write (PSDImageCheck).
                 out.append(MetaTarget(image: img, file: img, kind: .embedded(iptc: true)))
+            } else if ext == "pdf" {
+                // alpha.132 (Approved plugin): XMP inside the PDF, written by ExifTool as an incremental update and
+                // checked natively afterwards (PDFUpdateCheck: the original is an unchanged prefix of the new file).
+                out.append(MetaTarget(image: img, file: img, kind: .embedded(iptc: false)))
             } else if PhotoFormats.photoshop.contains(ext) {
                 out.append(MetaTarget(image: img, file: img, kind: .unsupported("PSB (large document) files are not written")))
             } else {

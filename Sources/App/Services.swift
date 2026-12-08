@@ -5,7 +5,7 @@ import AppKit
 import CoreServices
 
 enum App {
-    static let version = "1.0.0-alpha.131"   // must match VERSION (the build checks: E-BUILD-14)
+    static let version = "1.0.0-alpha.132"   // must match VERSION (the build checks: E-BUILD-14)
     static var files: AppFiles!
     static var log: Log!
     static var ops: FileOperations!
@@ -42,7 +42,9 @@ enum App {
             // alpha.60: the Deliver plugin's formats and output folder
             Paths.join(NSHomeDirectory(), "Library/Application Support/PhotoLab Deliver"): ["settings.json"],
             // alpha.110: InstaBinder's settings and its presets (carried by Export PhotoLab Data)
-            Paths.join(NSHomeDirectory(), "Library/Application Support/PhotoLab InstaBinder"): ["settings.json", "presets.json"]]
+            Paths.join(NSHomeDirectory(), "Library/Application Support/PhotoLab InstaBinder"): ["settings.json", "presets.json"],
+            // alpha.132: the Approved plugin's settings, sessions and approvals (state.json) and its append-only audit trail
+            Paths.join(NSHomeDirectory(), "Library/Application Support/PhotoLab Approved"): ["settings.json", "state.json", "audit.jsonl"]]
         // alpha.114: InstaBinder's custom layouts (each an IDML and a preview InDesign wrote)
         files.sharedToolFolders = [Paths.join(NSHomeDirectory(), "Library/Application Support/PhotoLab InstaBinder/Layouts")]
         log = Log(files: files)

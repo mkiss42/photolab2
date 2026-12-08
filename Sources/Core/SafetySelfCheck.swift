@@ -915,6 +915,25 @@ final class SafetySelfCheck {
                   "meta \(String(describing: sameMeta)) pixel \(String(describing: pixel)) icc \(String(describing: icc)) cut \(String(describing: broken))")
         }
 
+        // 112 alpha.132: a PDF's metadata write may only APPEND an update; the original part must stay byte for byte.
+        do {
+            let orig = Data("%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\ntrailer << /Root 1 0 R >>\n%%EOF\n".utf8)
+            var updated = orig; updated.append(Data("2 0 obj << /Type /Metadata >> stream\n<x:xmpmeta/>\nendstream endobj\nstartxref 9\n%%EOF\n".utf8))
+            var changed = updated; changed[12] = 0x39
+            var noEnd = orig; noEnd.append(Data("2 0 obj << >> endobj\n".utf8))
+            func f(_ name: String, _ d: Data) -> String { files.writeData(d, to: p(name)); return p(name) }
+            let fo = f("pdf-a.pdf", orig)
+            let filesOK = PDFUpdateCheck.difference(fo, f("pdf-upd.pdf", updated)) == ""
+                && (PDFUpdateCheck.difference(fo, f("pdf-chg.pdf", changed)) ?? "").hasPrefix("the original part changed at byte 12")
+                && PDFUpdateCheck.difference(fo, f("pdf-cut.pdf", orig.prefix(20))) == "the new file is shorter than the original"
+                && PDFUpdateCheck.difference(fo, f("pdf-noend.pdf", noEnd)) == "the appended update has no end marker"
+                && PDFUpdateCheck.difference(f("not-pdf.pdf", Data("hello world".utf8)), fo) == nil
+            check("T-SAFE-112", "PDF metadata: only an appended update passes; a changed byte in the original part, a cut file, an update without its end marker or a non-PDF fails",
+                  filesOK && PDFUpdateCheck.difference(orig, updated) == "" && PDFUpdateCheck.difference(orig, changed) == "the original part changed"
+                    && NativePictureCheck.handles("/Volumes/Share/Job/a.PDF")
+                    && MetaPlan.targets(["/Volumes/Share/Job/a.pdf"]).first.map({ t -> Bool in if case .embedded(let iptc) = t.kind { return !iptc }; return false }) == true)
+        }
+
         // 25-26 Cleanup guard refuses paths outside Find's folders
         let outside = Paths.join(Paths.parent(files.cachesDir), "find-guard-test-should-not-exist")
         check("T-SAFE-25", "cleanup refuses a path outside PhotoLab's folders", files.removeOwned(outside) == false && files.isOwned(outside) == false)

@@ -203,10 +203,56 @@ extension PSDImageCheck {
 
 /// The pictures PhotoLab checks itself after a metadata write (instead of ExifTool's picture hash).
 enum NativePictureCheck {
-    static func handles(_ path: String) -> Bool { return JPEGImageCheck.isJPEG(path) || PSDImageCheck.isPSD(path) }
+    static func handles(_ path: String) -> Bool { return JPEGImageCheck.isJPEG(path) || PSDImageCheck.isPSD(path) || PDFUpdateCheck.isPDF(path) }
 
     static func samePicture(_ a: String, _ b: String) -> Bool? {
         if PSDImageCheck.isPSD(a) { return PSDImageCheck.samePicture(a, b) }
+        if PDFUpdateCheck.isPDF(a) { return PDFUpdateCheck.difference(a, b).map { $0.isEmpty } }
         return JPEGImageCheck.samePicture(a, b)
+    }
+}
+
+/// alpha.132 (the Approved plugin writes Special Instructions and the rating into approved PDFs, as the Approved
+/// app did): a PDF's metadata is written by ExifTool as an INCREMENTAL UPDATE - the new XMP is appended after the
+/// file's last byte and the original stays byte for byte at the start (ExifTool can take the update off again with
+/// PDF-update:all=). So the check is exact and needs no PDF parser: the original must be a prefix of the new file.
+/// Anything else (a rewritten page, a changed byte anywhere in the original part) fails the write.
+enum PDFUpdateCheck {
+    static func isPDF(_ path: String) -> Bool { return Paths.fileExtension(path).lowercased() == "pdf" }
+
+    /// "" = `after` is `before` with data appended (a valid update); a text = what differs; nil = unreadable.
+    static func difference(_ before: String, _ after: String) -> String? {
+        guard let a = FileHandle(forReadingAtPath: before) else { return nil }
+        defer { a.closeFile() }
+        guard let b = FileHandle(forReadingAtPath: after) else { return nil }
+        defer { b.closeFile() }
+        let head = a.readData(ofLength: 5)
+        a.seek(toFileOffset: 0)
+        guard head == Data("%PDF-".utf8) else { return nil }
+        var offset: UInt64 = 0
+        while true {
+            let x = autoreleasepool { a.readData(ofLength: 4 << 20) }
+            if x.isEmpty { break }
+            let y = autoreleasepool { b.readData(ofLength: x.count) }
+            if y.count < x.count { return "the new file is shorter than the original" }
+            if x != y {
+                var i = 0
+                while i < x.count && x[x.startIndex + i] == y[y.startIndex + i] { i += 1 }
+                return "the original part changed at byte \(offset + UInt64(i))"
+            }
+            offset += UInt64(x.count)
+        }
+        let tail = b.readData(ofLength: 1 << 20)
+        if tail.isEmpty { return "" }                    // nothing appended: same file
+        guard tail.range(of: Data("%%EOF".utf8)) != nil else { return "the appended update has no end marker" }
+        return ""
+    }
+
+    static func difference(_ a: Data, _ b: Data) -> String? {
+        guard a.count >= 5, a.prefix(5) == Data("%PDF-".utf8) else { return nil }
+        guard b.count >= a.count else { return "the new file is shorter than the original" }
+        if b.prefix(a.count) != a { return "the original part changed" }
+        if b.count > a.count, b.suffix(from: b.startIndex + a.count).range(of: Data("%%EOF".utf8)) == nil { return "the appended update has no end marker" }
+        return ""
     }
 }

@@ -165,7 +165,8 @@ final class PluginStore {
         let dmg = "/Volumes/PhotoLab/Plugins"
         let picked = FolderChooser.chooseFiles(title: "Add Plugin", prompt: "Add",
                                                message: "Choose a plugin (\u{201C}.photolabplugin\u{201D}) - the PhotoLab disk image has them in its Plugins folder.",
-                                               start: FileManager.default.fileExists(atPath: dmg) ? dmg : nil,
+                                               // alpha.132: without the disk image (updated from the zip), the plugins PhotoLab carries
+                                               start: FileManager.default.fileExists(atPath: dmg) ? dmg : (FileManager.default.fileExists(atPath: bundledFolder) ? bundledFolder : nil),
                                                types: [PluginProtocol.fileExtension], multiple: true)
         guard !picked.isEmpty else { return }
         add(picked)
@@ -505,7 +506,7 @@ final class PluginProcess {
     /// alpha.90: the file changes Settings > Lockdown can refuse, by method.
     static let lockdownOps: [String: LockdownOp] = [
         "host.files.rename": .rename, "host.files.trash": .delete, "host.files.deletePermanently": .delete,
-        "host.files.moveTo": .move, "host.files.copy": .copy,
+        "host.files.moveTo": .move, "host.files.copy": .copy, "host.files.download": .copy,
     ]
 
     private func serve(_ method: String, id: Int?, params: [String: Any]) {
@@ -563,10 +564,16 @@ final class PluginProcess {
             guard let items = params["items"] as? [[String: Any]] else { fail(id, PluginProtocol.Code.badParams, "items"); return }
             var work: [(image: String, change: MetaChange)] = []
             for it in items {
-                guard let p = it["path"] as? String, usable(p), let set = it["set"] as? [String: String] else {
+                guard let p = it["path"] as? String, usable(p), it["set"] == nil || it["set"] is [String: String] else {
                     fail(id, PluginProtocol.Code.refused, "an item is not a picture a plugin may write"); return
                 }
+                let set = it["set"] as? [String: String] ?? [:]
                 var ch = MetaChange()
+                // alpha.132 (protocol 5, Approved): a star rating 0-5 (0 removes it) with the fields.
+                if let r = (it["rating"] as? NSNumber)?.intValue {
+                    guard (0...5).contains(r) else { fail(id, PluginProtocol.Code.badParams, "rating"); return }
+                    ch.rating = r
+                }
                 for (k, v) in set {
                     guard let f = MetaField(rawValue: k) else { fail(id, PluginProtocol.Code.badParams, "unknown field " + k); return }
                     ch.set[f] = v
@@ -886,6 +893,138 @@ final class PluginProcess {
             reply(id, ["done": r.done.map { ["from": $0.from, "to": $0.to] }, "skipped": r.skipped,
                        "failed": r.failed.map { ["path": $0.path, "why": $0.error.description] },
                        "notes": r.notes, "cancelled": r.cancelled])
+
+        // MARK: alpha.132 (protocol 5, Approved): finding files, Archives, downloads
+
+        case "host.files.find":
+            // Files whose name contains `contains` (any case), of the given types, under `roots`: PhotoLab's own fast
+            // listing (getattrlistbulk: one request per folder, also on shares), folder by folder, off the main thread.
+            // Never followed: links, packages (.app ...), hidden items, the folders in `skip`, folders named in
+            // `skipNames` (e.g. Caches), every user's own Library folder and Archives. Progress {call, scanned, found}.
+            guard let roots = strings(params["roots"]), !roots.isEmpty, roots.allSatisfyCompat({ $0.hasPrefix("/") }),
+                let needle0 = params["contains"] as? String, needle0.trimmingCharacters(in: .whitespaces).count >= 2 else {
+                fail(id, PluginProtocol.Code.badParams, "roots, contains"); return
+            }
+            let needle = needle0.precomposedStringWithCanonicalMapping.lowercased()
+            let types = Set((strings(params["types"]) ?? []).map { $0.lowercased() })
+            let skip = (strings(params["skip"]) ?? []).map { Paths.normalize($0, home: NSHomeDirectory()) }
+            let skipNames = Set((strings(params["skipNames"]) ?? []).map { $0.lowercased() })
+            let skipSuffixes = [".app", ".photoslibrary", ".framework", ".xcodeproj", ".bundle", ".photolabplugin"]
+            let limit = min(max((params["limit"] as? NSNumber)?.intValue ?? 5000, 1), 20000)
+            let flag = AtomicInt()
+            if let id = id { lock.lock(); cancelFlags[id] = flag; lock.unlock() }
+            var items: [[String: Any]] = []
+            var problems: [String] = []
+            var scanned = 0
+            var lastTick = Date()
+            var seen = Set<String>()
+            func skipped(_ p: String) -> Bool {
+                if ArchiveCatalog.isArchive(p) { return true }
+                for s in skip where p == s || p.hasPrefix(s + "/") { return true }
+                let parts = p.split(separator: "/")
+                if parts.count == 3 && parts[0] == "Users" && parts[2] == "Library" { return true }
+                return false
+            }
+            for root in roots where flag.value == 0 {
+                var e: Int32 = 0
+                guard let ri = Sys.statInfo(root, &e), ri.isDirectory else { problems.append(root); continue }
+                var stack = [root]
+                while let dir = stack.popLast(), flag.value == 0, items.count < limit {
+                    let r = DirectoryReader.read(dir, includeHidden: false, isCancelled: { flag.value != 0 })
+                    for en in r.entries {
+                        scanned += 1
+                        let low = en.name.lowercased()
+                        if en.kind == .directory {
+                            if skipNames.contains(low) || skipSuffixes.contains(where: { low.hasSuffix($0) }) { continue }
+                            if !skipped(en.path) { stack.append(en.path) }
+                            continue
+                        }
+                        guard en.kind == .file, !en.name.hasPrefix("._") else { continue }
+                        if !types.isEmpty && !types.contains(Paths.fileExtension(en.name).lowercased()) { continue }
+                        guard en.name.precomposedStringWithCanonicalMapping.lowercased().contains(needle) else { continue }
+                        guard seen.insert("\(en.device):\(en.inode)").inserted else { continue }
+                        items.append(["path": en.path, "size": en.size, "mtime": en.modified, "btime": en.created,
+                                      "dev": NSNumber(value: en.device), "ino": NSNumber(value: en.inode)])
+                    }
+                    if Date().timeIntervalSince(lastTick) > 0.5, let id = id {
+                        lastTick = Date()
+                        send(["event": "progress", "params": ["call": id, "scanned": scanned, "found": items.count]])
+                    }
+                }
+            }
+            if let id = id { lock.lock(); cancelFlags.removeValue(forKey: id); lock.unlock() }
+            reply(id, ["items": items, "scanned": scanned, "unavailable": problems, "cancelled": flag.value != 0, "limited": items.count >= limit])
+
+        case "host.archives.find":
+            // The Find Anything indexes this Mac has (Archives): names containing `text`, of the given types. Each
+            // match with its real path when its drive is connected here ("" when not). Read-only, instant.
+            guard let text = params["text"] as? String, text.trimmingCharacters(in: .whitespaces).count >= 3 else {
+                fail(id, PluginProtocol.Code.badParams, "text"); return
+            }
+            let types = (strings(params["types"]) ?? []).map { $0.lowercased() }.filter { !$0.isEmpty && !$0.contains(" ") }
+            let needle = text.precomposedStringWithCanonicalMapping.lowercased()
+            let q = "\"" + text.replacingOccurrences(of: "\"", with: "") + "\"" + (types.isEmpty ? "" : " type:" + types.joined(separator: ","))
+            let cat = ArchiveCatalog.shared
+            let res = cat.searchRows(q, scope: ArchiveCatalog.root, content: false, localOnly: true, limit: 2000)
+            var items: [[String: Any]] = []
+            for (ix, row) in res.rows where !row.isFolder {
+                guard row.name.precomposedStringWithCanonicalMapping.lowercased().contains(needle) else { continue }
+                if !types.isEmpty && !types.contains(row.ext.lowercased()) && !types.contains(Paths.fileExtension(row.name).lowercased()) { continue }
+                let real = cat.connectedRealPath(cat.virtualPath(ix, row.relPath)) ?? ""
+                items.append(["path": real, "index": ix.name, "name": row.name, "size": row.size, "mtime": row.mtime, "connected": !real.isEmpty])
+            }
+            reply(id, ["items": items, "status": ascii(res.status), "indexes": cat.visible().count])
+
+        case "host.files.download":
+            // A file from a web address (Elvis' original), saved by PhotoLab: the download lands in the system's
+            // temporary folder, is size-checked, then put into `folder` with PhotoLab's checked copy under a free
+            // version of `name` (never over another file). Headers: the plugin's own session (cookie). Progress
+            // {call, bytes, total}; host.cancel stops it.
+            guard let us = params["url"] as? String, let url = URL(string: us), let sc = url.scheme?.lowercased(), sc == "http" || sc == "https",
+                let folder = params["folder"] as? String, let name = params["name"] as? String, usable(folder),
+                !name.isEmpty, !name.contains("/"), FileOperations.nameProblem(name) == nil else {
+                fail(id, PluginProtocol.Code.refused, "not a download a plugin may ask for"); return
+            }
+            let want = (params["size"] as? NSNumber)?.int64Value ?? -1
+            var req = URLRequest(url: url)
+            req.timeoutInterval = 120
+            for (k, v) in params["headers"] as? [String: String] ?? [:] { req.setValue(v, forHTTPHeaderField: k) }
+            let cfg = URLSessionConfiguration.ephemeral
+            cfg.httpShouldSetCookies = false
+            let session = URLSession(configuration: cfg)
+            let flag = AtomicInt()
+            if let id = id { lock.lock(); cancelFlags[id] = flag; lock.unlock() }
+            let sem = DispatchSemaphore(value: 0)
+            var outPath: String? = nil, outError = "the download did not finish"
+            let task = session.downloadTask(with: req) { tmp, resp, err in
+                defer { sem.signal() }
+                if let err = err { outError = "the server could not be reached (\(err.localizedDescription))"; return }
+                let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
+                guard status == 200, let t = tmp else { outError = "the server answered HTTP \(status)"; return }
+                var e: Int32 = 0
+                let got = Sys.lstatInfo(t.path, &e)?.size ?? -1
+                if want >= 0 && got != want { outError = "\(got) bytes arrived, \(want) expected"; return }
+                do {
+                    try App.ops.ensureFolders(folder)
+                    let r = App.ops.copy([t.path], into: folder, choose: { _ in .keepBoth })
+                    guard let copied = r.done.first?.to else { outError = r.failed.first?.error.description ?? "it could not be saved"; return }
+                    let target = FileOperations.uniqueName(for: name, in: folder)
+                    if target == Paths.lastComponent(copied) { outPath = copied } else { outPath = try App.ops.rename(copied, to: target).0 }
+                } catch {
+                    outError = (error as? FileOpError)?.description ?? "\(error)"
+                }
+            }
+            task.resume()
+            while sem.wait(timeout: .now() + 0.5) == .timedOut {
+                if flag.value != 0 { task.cancel() }
+                if let id = id {
+                    send(["event": "progress", "params": ["call": id, "bytes": task.countOfBytesReceived,
+                                                          "total": max(task.countOfBytesExpectedToReceive, want)]])
+                }
+            }
+            session.finishTasksAndInvalidate()
+            if let id = id { lock.lock(); cancelFlags.removeValue(forKey: id); lock.unlock() }
+            if let p = outPath { reply(id, ["path": p]) } else { fail(id, PluginProtocol.Code.failed, flag.value != 0 ? "cancelled" : outError) }
 
         // MARK: alpha.110 (protocol 4, InstaBinder)
 
