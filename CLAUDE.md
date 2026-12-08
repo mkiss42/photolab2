@@ -36,6 +36,10 @@ verdicts, the phases and the Decision Log. `docs/PROTOCOL.md` holds the peer (Ph
    and `Sources/Darwin/DarwinPlatform.swift` may change files (Find's rule, kept). `tools/check_mutations.sh`
    enforces it; never weaken the script to make a build pass. Trash, never delete (exceptions: erasing a card after a fully checked ingest the user opted into - PLAN.md S7; shares without a Trash, after
    explicit confirmation - PLAN.md section 5, S1/S2). Never overwrite. Verify, then swap. Journal multi-step operations. Metadata writes as PLAN.md section 5 (S3-S6) describes.
+3b. **Elvis (WoodWing DAM, PLAN.md Decision Log 2026-12-08):** only `Sources/Core/ElvisClient.swift` talks to Elvis
+   (`tools/check_elvis.sh`). PhotoLab never deletes or moves anything in Elvis, and never makes Elvis read an archived
+   (tape) original. Its list of services is the user's decision - never widen it, or weaken the guard, to make a build pass.
+   No Elvis server name, field name or login in the repo.
 4. **Main thread:** never touches a network volume. Long work → background queue, with
    cancellation.
 5. **Done means CI is green.** Push, read the workflow result (`gh run list`, `gh run view
@@ -51,7 +55,7 @@ verdicts, the phases and the Decision Log. `docs/PROTOCOL.md` holds the peer (Ph
 7. **Logs:** ASCII, one fact per line, stable codes `E-AREA-n` / `W-AREA-n`. User-visible
    errors say what happened and that nothing was lost (when true).
 8. **Self-tests** live in the app and run in CI: `--selfcheck` (safety), `--searchtest`,
-   `--indextest`, `--phototest` (Find's), `--archivetest` (Archives). New core logic comes with a check in one of them; a
+   `--indextest`, `--phototest` (Find's), `--archivetest` (Archives), `--elvistest` (Elvis). New core logic comes with a check in one of them; a
    check marked `safety: true` fails the build.
 9. **Decisions:** any new architectural choice → entry in the Decision Log in PLAN.md.
 10. **The repo is public.** Never put real paths, share/server/host names, user names, IP

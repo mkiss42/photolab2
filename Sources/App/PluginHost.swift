@@ -498,7 +498,7 @@ final class PluginProcess {
     /// A path a plugin may have PhotoLab change: a plain full path (no "." or ".."), not PhotoLab's own
     /// folders (nor inside or above them), not Archives. Review #6, #8 (alpha.123).
     private func usable(_ p: String) -> Bool {
-        return Paths.isPlain(p) && !ArchiveCatalog.isArchive(p) && !App.files.touchesOwn(p)
+        return Paths.isPlain(p) && !VirtualPlaces.isVirtual(p) && !App.files.touchesOwn(p)
     }
 
     private func strings(_ v: Any?) -> [String]? { return v as? [String] }
@@ -715,7 +715,7 @@ final class PluginProcess {
         case "host.picture":
             // A picture from PhotoLab's thumbnail / preview cache, else its embedded preview (the shared
             // reader): never the RAW decoded, never a second read when PhotoLab has it already.
-            guard let p = params["path"] as? String, p.hasPrefix("/"), !ArchiveCatalog.isArchive(p) else {
+            guard let p = params["path"] as? String, p.hasPrefix("/"), !VirtualPlaces.isVirtual(p) else {
                 fail(id, PluginProtocol.Code.badParams, "path"); return
             }
             let px = min(2048, max(64, (params["maxPixels"] as? NSNumber)?.intValue ?? 1024))
@@ -745,7 +745,7 @@ final class PluginProcess {
 
         case "host.meta.read":
             // PhotoLab's own reader (only the metadata blocks; no ExifTool where it can do without).
-            guard let files = strings(params["files"]), files.count <= 5000, files.allSatisfyCompat({ $0.hasPrefix("/") && !ArchiveCatalog.isArchive($0) }) else {
+            guard let files = strings(params["files"]), files.count <= 5000, files.allSatisfyCompat({ $0.hasPrefix("/") && !VirtualPlaces.isVirtual($0) }) else {
                 fail(id, PluginProtocol.Code.badParams, "files (absolute, at most 5000)"); return
             }
             let vals = App.ops.readMetadataValues(files)
@@ -843,7 +843,7 @@ final class PluginProcess {
             // put in place; never overwrites). conflict: keepBoth / skip / replace (the existing item goes to
             // the Trash; where there is none PhotoLab asks before replacing a FILE permanently).
             guard let sources = strings(params["sources"]), !sources.isEmpty, let into = params["into"] as? String,
-                usable(into), sources.allSatisfyCompat({ $0.hasPrefix("/") && !ArchiveCatalog.isArchive($0) }) else {
+                usable(into), sources.allSatisfyCompat({ $0.hasPrefix("/") && !VirtualPlaces.isVirtual($0) }) else {
                 fail(id, PluginProtocol.Code.refused, "not a copy a plugin may ask for"); return
             }
             let conflict = params["conflict"] as? String ?? "keepBoth"
@@ -919,7 +919,7 @@ final class PluginProcess {
             var lastTick = Date()
             var seen = Set<String>()
             func skipped(_ p: String) -> Bool {
-                if ArchiveCatalog.isArchive(p) { return true }
+                if VirtualPlaces.isVirtual(p) { return true }
                 for s in skip where p == s || p.hasPrefix(s + "/") { return true }
                 let parts = p.split(separator: "/")
                 if parts.count == 3 && parts[0] == "Users" && parts[2] == "Library" { return true }
@@ -1064,7 +1064,7 @@ final class PluginProcess {
             var seen = Set<String>()
             var texts: [String] = []
             for it in items {
-                guard let p = it["path"] as? String, p.hasPrefix("/"), !ArchiveCatalog.isArchive(p) else { fail(id, PluginProtocol.Code.badParams, "path"); return }
+                guard let p = it["path"] as? String, p.hasPrefix("/"), !VirtualPlaces.isVirtual(p) else { fail(id, PluginProtocol.Code.badParams, "path"); return }
                 if seen.insert(p).inserted { paths.append(p) }
                 texts.append(it["text"] as? String ?? "")
             }
@@ -1087,7 +1087,7 @@ final class PluginProcess {
             // alpha.113: {files} (replaces the earlier list; [] stops) -> ok. PhotoLab then sends the notice
             // "files.changed" {files} when any of them changes or goes missing (PluginWatch.swift).
             guard let files = strings(params["files"]), files.count <= 50000 else { fail(id, PluginProtocol.Code.badParams, "files (at most 50000)"); return }
-            let wanted = files.filter { $0.hasPrefix("/") && !ArchiveCatalog.isArchive($0) }
+            let wanted = files.filter { $0.hasPrefix("/") && !VirtualPlaces.isVirtual($0) }
             lock.lock()
             if watch == nil && !wanted.isEmpty {
                 watch = PluginFileWatch { [weak self] changed in self?.send(["method": "files.changed", "params": ["files": changed]]) }
@@ -1099,7 +1099,7 @@ final class PluginProcess {
 
         case "host.room.join", "host.room.leave", "host.room.send":
             // alpha.120: the same file open in this plugin on several Macs (PluginRooms.swift; docs/PROTOCOL.md)
-            guard let f = params["file"] as? String, f.hasPrefix("/"), !ArchiveCatalog.isArchive(f) else { fail(id, PluginProtocol.Code.badParams, "file"); return }
+            guard let f = params["file"] as? String, f.hasPrefix("/"), !VirtualPlaces.isVirtual(f) else { fail(id, PluginProtocol.Code.badParams, "file"); return }
             switch method {
             case "host.room.join": reply(id, PluginRooms.shared.join(f, proc: self))
             case "host.room.leave": PluginRooms.shared.leave(f); reply(id, ["ok": true])
@@ -1131,7 +1131,7 @@ final class PluginProcess {
 
     /// The front PhotoLab window's folder and selection (main thread). Not FTP, not Archives.
     static func frontSelection() -> [String: Any] {
-        guard let pane = Faces.frontPane, !ArchiveCatalog.isArchive(pane.currentPath) else { return [:] }
+        guard let pane = Faces.frontPane, !VirtualPlaces.isVirtual(pane.currentPath) else { return [:] }
         let sel = pane.list.selectedPaths().filter { $0.hasPrefix("/") }
         return ["folder": pane.currentPath, "selection": Array(sel.prefix(5000))]
     }

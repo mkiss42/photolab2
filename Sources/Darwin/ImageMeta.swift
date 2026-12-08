@@ -111,6 +111,16 @@ enum ImageMeta {
     static func thumbnail(path: String, maxPixels: Int, size: Int64? = nil, modified: Double? = nil, way: Way = .all) -> CGImage? {
         // 1.0.0-alpha.22 Archives: the thumbnail Find Anything stored in its index (nothing else is read).
         if ArchiveCatalog.isArchive(path) { return ArchiveThumbs.data(path).flatMap { decodeStored($0) } }
+        // 1.0.0-alpha.134 Elvis: Elvis's own thumbnail (never the original), kept like any other thumbnail.
+        if ElvisCatalog.isElvis(path) {
+            let key = path + "|\(maxPixels)"
+            if let sz = size, let m = modified, m > 0, let store = App.thumbs, let d = store.get(path: key, size: sz, modified: m), let img = decodeStored(d) {
+                return img
+            }
+            guard let img = elvisPicture(path, maxPixels: min(maxPixels, ElvisPictures.thumbnailLimit)) else { return nil }
+            if let sz = size, let m = modified, m > 0, let store = App.thumbs, let d = jpegData(img, quality: 0.8) { store.put(d, path: key, size: sz, modified: m) }
+            return img
+        }
         if let sz = size, let m = modified, let store = App.thumbs {
             let key = path + "|\(maxPixels)"
             if let d = store.get(path: key, size: sz, modified: m), let img = decodeStored(d) { return img }
@@ -124,6 +134,24 @@ enum ImageMeta {
             return made
         }
         return preview(path: path, maxPixels: maxPixels, allowSlow: false, way: way)?.image
+    }
+
+    /// 1.0.0-alpha.134: an Elvis item's picture; a collection's is up to four members' thumbnails in a grid.
+    static func elvisPicture(_ path: String, maxPixels: Int) -> CGImage? {
+        let parts = ElvisPictures.data(path, maxPixels: maxPixels).compactMap { decodeStored($0) }
+        if parts.count <= 1 || ElvisCatalog.shared.ref(path)?.kind != .collection { return parts.first }
+        let side = 512, cell = side / 2, gap = 4
+        guard let ctx = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return parts.first }
+        ctx.interpolationQuality = .high
+        for (i, img) in parts.prefix(4).enumerated() {
+            let col = i % 2, row = 1 - i / 2
+            let box = CGRect(x: col * cell + gap, y: row * cell + gap, width: cell - 2 * gap, height: cell - 2 * gap)
+            let s = min(box.width / CGFloat(img.width), box.height / CGFloat(img.height))
+            let w = CGFloat(img.width) * s, h = CGFloat(img.height) * s
+            ctx.draw(img, in: CGRect(x: box.midX - w / 2, y: box.midY - h / 2, width: w, height: h))
+        }
+        return ctx.makeImage() ?? parts.first
     }
 
     static func decodeStored(_ d: Data) -> CGImage? {
@@ -227,6 +255,11 @@ enum ImageMeta {
         if ArchiveCatalog.isArchive(path) {
             guard let img = ArchiveThumbs.data(path).flatMap({ decodeStored($0) }) else { return nil }
             return (img, "thumbnail saved in the Find Anything index")
+        }
+        // 1.0.0-alpha.134 Elvis: Elvis's preview (1600 px) or thumbnail - its own renditions, never the original.
+        if ElvisCatalog.isElvis(path) {
+            guard let img = elvisPicture(path, maxPixels: maxPixels) else { return nil }
+            return (img, maxPixels > ElvisPictures.thumbnailLimit ? "Elvis preview" : "Elvis thumbnail")
         }
         let url = NSURL(fileURLWithPath: path)
         if way == .quickLook { return quickLookPicture(url, path: path, maxPixels: maxPixels) }

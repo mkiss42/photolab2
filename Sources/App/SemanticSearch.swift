@@ -187,7 +187,7 @@ extension BrowserPane {
     private static var semanticTop = 100
 
     @objc func findByDescription(_ sender: Any?) {
-        guard !list.resultsMode || list.scoreResults, !ArchiveCatalog.isArchive(currentPath), !isFTP else { NSSound.beep(); return }
+        guard !list.resultsMode || list.scoreResults, !VirtualPlaces.isVirtual(currentPath), !isFTP else { NSSound.beep(); return }
         if let m = SemanticSearch.missingModels(text: true) { semanticModelsMissing(m); return }
         guard let w = window else { return }
         let a = NSAlert()
@@ -239,7 +239,7 @@ extension BrowserPane {
     }
 
     @objc func findSimilarPictures(_ sender: Any?) {
-        guard !isFTP, let e = selectedPictures.first, !ArchiveCatalog.isArchive(currentPath) else { NSSound.beep(); return }
+        guard !isFTP, let e = selectedPictures.first, !VirtualPlaces.isVirtual(currentPath) else { NSSound.beep(); return }
         if let m = SemanticSearch.missingModels(text: false) { semanticModelsMissing(m); return }
         let subs = UserDefaults.standard.object(forKey: "semantic.subfolders") as? Bool ?? true
         runSemantic(.picture(e), title: "like \(e.name)", subfolders: subs, root: list.resultsMode ? Paths.parent(e.path) : nil)

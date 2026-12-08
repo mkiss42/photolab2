@@ -1431,7 +1431,10 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
             guard let me = self, me.token == myToken else { return }
             me.virtualStatus = status
             me.retire(me.roots)
-            me.roots = Listing.sorted(entries, by: me.currentSort, kindOf: KindCache.shared.kind).map { FileNode($0, parent: nil) }
+            // alpha.134: Elvis's "N more items" note stays last, whatever the sort.
+            let sorted = Listing.sorted(entries, by: me.currentSort, kindOf: KindCache.shared.kind)
+            let more = sorted.filter { ElvisCatalog.isMoreEntry($0.path) }
+            me.roots = (sorted.filter { !ElvisCatalog.isMoreEntry($0.path) } + more).map { FileNode($0, parent: nil) }
             me.loading = false
             me.table.reloadData()
             me.restoreExpansion(me.roots)          // alpha.26: folders opened in place stay open
@@ -1731,6 +1734,8 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
             if let fe = n.error { text += "  (can't open: \(fe.reason))" }
             // PhotoLab: a metadata change still being written.
             if n.entries.contains(where: { MetaPending.shared.contains($0.path) }) { text += "  \u{27F3} writing\u{2026}" }
+            // alpha.134 Elvis: archived (on tape), checked out.
+            if ElvisCatalog.isElvis(e.path) { for b in ElvisCatalog.shared.badges(e.path) { text += "   " + b } }
             v.textField?.stringValue = text
             v.imageView?.image = IconCache.shared.icon(for: e)
             v.imageView?.alphaValue = e.isHidden ? 0.5 : 1.0
@@ -1879,7 +1884,7 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
 
     func outlineView(_ outlineView: NSOutlineView, pasteboardWriterForItem item: Any) -> NSPasteboardWriting? {
         guard let n = item as? FileNode else { return nil }
-        if ArchiveCatalog.isArchive(n.path) { return nil }   // 1.0.0-alpha.22: Archives entries are not files
+        if VirtualPlaces.isVirtual(n.path) { return nil }   // 1.0.0-alpha.22: Archives (alpha.134: and Elvis) entries are not files
         return NSURL(fileURLWithPath: n.path)
     }
 

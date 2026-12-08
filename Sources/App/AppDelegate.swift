@@ -38,6 +38,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         App.start()
         StatusMenu.shared = StatusMenu()   // PhotoLab: the menu bar icon
         Archives.setup()                   // 1.0.0-alpha.22: Find Anything's indexes in the sidebar (read-only)
+        Elvis.setup()                      // 1.0.0-alpha.134: Elvis in the sidebar (read-only)
         IngestManager.shared.startWatching() // PhotoLab: Auto-ingest when a card is inserted (if it is on)
         Faces.shared.registerHotKey()        // PhotoLab P22: Identify from Screen, Ctrl-Option-Cmd-F
         PluginStore.shared.updateFromApp()   // alpha.67: installed plugins brought to this PhotoLab's version
@@ -741,6 +742,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         settings?.showSidebarTab()
     }
 
+    @objc func openElvisSettings(_ sender: Any?) {
+        openSettings(sender)
+        settings?.showElvisTab()
+    }
+
     @objc func toggleHidden(_ sender: Any?) {
         Prefs.showHidden = !Prefs.showHidden
     }
@@ -1140,6 +1146,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         go.addItem(item("Pictures", #selector(BrowserPane.goPictures(_:)), ""))
         go.addItem(item("Applications", #selector(BrowserPane.goApplications(_:)), "a", [.command, .shift]))
         go.addItem(item("Volumes", #selector(BrowserPane.goVolumes(_:)), ""))
+        go.addItem(item("Elvis", #selector(BrowserPane.goElvis(_:)), ""))   // alpha.134
         go.addItem(NSMenuItem.separator())
         go.addItem(item("Go to Folder", #selector(BrowserPane.goToFolder(_:)), "g", [.command, .shift]))
         addSubmenu(main, "Go", go)

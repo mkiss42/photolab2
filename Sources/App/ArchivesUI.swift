@@ -45,7 +45,8 @@ enum Archives {
             return Sys.exists(path)
         }
         cat.configure(sources: savedSources, hidden: savedHidden)
-        FileListController.virtualSource = source
+        VirtualPlaces.shared.add(source)        // alpha.134: Elvis is a virtual place too
+        FileListController.virtualSource = VirtualPlaces.shared
         ArchiveSharing.shared.start()      // alpha.25: other Macs sharing theirs; share this one's if ticked
         // Read the lists once in the background, so the first visit is instant.
         queue.async {

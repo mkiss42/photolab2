@@ -8,6 +8,7 @@
 //   --indextest   run the Index Self-Test the same way
 //   --phototest   run the Photo Metadata Self-Test (exit 0 passed, 1 warnings, 2 a file changed)
 //   --archivetest run the Archives Self-Test (Find Anything indexes, read-only; exit 0 passed)
+//   --elvistest   run the Elvis Self-Test (a stand-in Elvis in memory: nothing is sent; exit 0 passed)
 //   --plugintest <bundle>  PhotoLab and a built plugin agree (alpha.53)
 
 import AppKit
@@ -120,6 +121,18 @@ if let i = arguments.firstIndex(of: "--plugintest"), i + 1 < arguments.count {
     App.log.flush()
     print(r.text, terminator: "")
     exit(r.failed == 0 ? 0 : 1)
+}
+
+if arguments.contains("--elvistest") {
+    // 1.0.0-alpha.134: the Elvis client (read-only, only thumbnails and previews, login handling).
+    App.start()
+    let t = ElvisSelfTest()
+    let text = t.run(appVersion: App.version, systemInfo: App.systemInfo)
+    App.files.writeText(text, to: Paths.join(App.files.logsDir, "elvistest-\(Ascii.fileStamp()).txt"))
+    App.log.info("Command-line Elvis self-test: passed \(t.passed), failed \(t.failed)")
+    App.log.flush()
+    print(text, terminator: "")
+    exit(t.failed == 0 ? 0 : 1)
 }
 
 if arguments.contains("--archivetest") {

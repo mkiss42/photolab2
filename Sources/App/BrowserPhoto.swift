@@ -709,7 +709,7 @@ extension BrowserPane {
     /// TIFF, XMP in RAW sidecars and inside RAWs, as Settings say), never their pixels. Undo turns them back.
     func rotateSelected(_ turns: Int) {
         guard viewMode == "photo" else { NSSound.beep(); return }
-        let pics = selectedPictures.filter { !ArchiveCatalog.isArchive($0.path) }
+        let pics = selectedPictures.filter { !VirtualPlaces.isVirtual($0.path) }
         if pics.isEmpty {
             NSSound.beep()
             photoBar.status.stringValue = "Select the pictures to rotate first"

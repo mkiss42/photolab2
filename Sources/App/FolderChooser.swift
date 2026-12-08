@@ -191,7 +191,7 @@ final class FolderChooser: NSObject, NSTableViewDataSource, NSTableViewDelegate,
 
     private func buildPlaces() {
         var list: [Place] = []
-        let favs = Prefs.favorites.filter { $0.hasPrefix("/") && !ArchiveCatalog.isArchive($0) && !FTPFavorite.isFavorite($0) }
+        let favs = Prefs.favorites.filter { $0.hasPrefix("/") && !VirtualPlaces.isVirtual($0) && !FTPFavorite.isFavorite($0) }
         let names = Prefs.favoriteNames
         if !favs.isEmpty {
             list.append(.header("Favorites"))

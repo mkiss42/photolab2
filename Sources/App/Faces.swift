@@ -200,7 +200,7 @@ final class Faces: NSObject {
     static var frontFolder: String? {
         for w in [NSApp.mainWindow, NSApp.keyWindow] + NSApp.orderedWindows {
             if let bw = w?.windowController as? BrowserWindowController, let p = bw.focusedPane, !p.isFTP,
-               !ArchiveCatalog.isArchive(p.currentPath) { return p.currentPath }
+               !VirtualPlaces.isVirtual(p.currentPath) { return p.currentPath }
         }
         return nil
     }

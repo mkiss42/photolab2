@@ -1141,7 +1141,7 @@ extension BrowserPane {
 
     func paneAllows(_ item: NSMenuItem) -> Bool {
         // 1.0.0-alpha.22 Archives: read-only - nothing that changes, copies, moves or reads the files.
-        if !isFTP, ArchiveCatalog.isArchive(currentPath), let a = item.action {
+        if !isFTP, VirtualPlaces.isVirtual(currentPath), let a = item.action {
             return !BrowserPane.archiveBlocked.contains(NSStringFromSelector(a))
         }
         guard isFTP, let a = item.action else { return true }

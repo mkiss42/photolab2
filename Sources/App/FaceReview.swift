@@ -159,7 +159,7 @@ final class FaceReviewWindow: NSWindowController, NSWindowDelegate, NSTableViewD
         let pics = selection
         if pics.isEmpty {
             var d: ObjCBool = false
-            guard !root.isEmpty, FileManager.default.fileExists(atPath: root, isDirectory: &d), d.boolValue, !ArchiveCatalog.isArchive(root) else {
+            guard !root.isEmpty, FileManager.default.fileExists(atPath: root, isDirectory: &d), d.boolValue, !VirtualPlaces.isVirtual(root) else {
                 FaceWindow.alert("Choose a folder first", "Type it, drop it on the field, or press Open. Or right-click pictures > Review Unknown Faces.")
                 return
             }

@@ -72,6 +72,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     private let storageSettings = StorageSettingsController()
     private let networkSettings = NetworkSettingsController()
     private let updateSettings = UpdateSettingsController()   // alpha.108
+    private let elvisSettings = ElvisSettingsController()     // alpha.134
     private let keysSettings = KeysSettingsController()
     let advancedSettings = AdvancedSettingsController()
     private var prefsObserver: NSObjectProtocol?
@@ -133,6 +134,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         updatesTab.label = "Updates"
         updatesTab.view = scrollWrap(updateSettings.view)
         tabs.addTabViewItem(updatesTab)
+        let elvisTab = NSTabViewItem(identifier: "elvis")
+        elvisTab.label = "Elvis"
+        elvisTab.view = scrollWrap(elvisSettings.view)
+        tabs.addTabViewItem(elvisTab)
         let advancedTab = NSTabViewItem(identifier: "advanced")
         advancedTab.label = "Advanced"
         advancedTab.view = scrollWrap(advancedSettings.view)
@@ -351,6 +356,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         if id == "network" { networkSettings.refresh() }
         if id == "index" { indexSettings.refresh() }
         if id == "keys" { keysSettings.refresh() }
+        if id == "elvis" { elvisSettings.refresh() }
         if let item = tabViewItem { sections.select(tabView.indexOfTabViewItem(item)) }
         restyle()
         help.apply()   // PhotoLab: a section rebuilt its rows - explanations as the "?" says
@@ -1044,6 +1050,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
 
     func showSidebarTab() {
         tabs.selectTabViewItem(withIdentifier: "sidebar")
+    }
+
+    func showElvisTab() {
+        tabs.selectTabViewItem(withIdentifier: "elvis")
     }
 
     // MARK: Lockdown (alpha.90)

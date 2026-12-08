@@ -908,6 +908,7 @@ final class ThumbnailGrid: NSView {
             }
         }
         if sidecarPaths.contains(e.path) { badges.append("XMP") }
+        if ElvisCatalog.isElvis(e.path) { badges += ElvisCatalog.shared.badges(e.path) }   // alpha.134
         if let root = folderRoot {
             let parent = Paths.parent(e.path)
             let rel = parent == root ? "" : String(parent.dropFirst(root.count).drop(while: { $0 == "/" }))
@@ -938,6 +939,7 @@ final class ThumbnailGrid: NSView {
         if let t = twinBadges[e.path] { badges.append(t) }
         if let l = f?.label, !l.isEmpty, f?.shownColorClass == nil { badges.append(l) }
         if sidecarPaths.contains(e.path) { badges.append("XMP") }
+        if ElvisCatalog.isElvis(e.path) { badges += ElvisCatalog.shared.badges(e.path) }   // alpha.134
         if let root = folderRoot {
             let parent = Paths.parent(e.path)
             let rel = parent == root ? "" : String(parent.dropFirst(root.count).drop(while: { $0 == "/" }))
@@ -1316,7 +1318,7 @@ final class ThumbnailGrid: NSView {
     private func beginFileDrag(event: NSEvent, at start: NSPoint) {
         let idx = Array(selection).filter { $0 < entries.count }
         if idx.isEmpty { return }
-        if idx.contains(where: { ArchiveCatalog.isArchive(entries[$0].path) }) { return }   // alpha.22 Archives: not files
+        if idx.contains(where: { VirtualPlaces.isVirtual(entries[$0].path) }) { return }   // alpha.22 Archives: not files
         var items: [NSDraggingItem] = []
         let visible = visibleRect
         let big = idx.count >= FileDrag.bigDragFrom       // alpha.97b: one stack picture with the count

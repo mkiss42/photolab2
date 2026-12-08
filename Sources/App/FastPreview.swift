@@ -467,7 +467,7 @@ final class FastPreview: NSObject, NSWindowDelegate {
 
         // 1.0.0-alpha.22 Archives: only the thumbnail stored in the index can be shown (the file itself
         // may be on a drive that is not connected), so every kind goes the picture way.
-        let archived = ArchiveCatalog.isArchive(e.path)
+        let archived = VirtualPlaces.isVirtual(e.path)
         if ext != "pdf" || archived { restoreWindowShape() }
         if e.kind == .directory || e.isFolderLike {
             showInfoCard(e, gen: gen)

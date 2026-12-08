@@ -60,6 +60,8 @@ bash tools/check_mutations.sh >> "$RAW" 2>&1 || fail "E-BUILD-1" "file-safety gu
 note "guard: Swift file-changing APIs only in the allowed files"
 bash tools/check_compat.sh >> "$RAW" 2>&1 || fail "E-BUILD-1" "10.13 compatibility guard: see build-raw.txt"
 note "guard: no Swift features that need macOS 10.15+"
+bash tools/check_elvis.sh >> "$RAW" 2>&1 || fail "E-BUILD-1" "Elvis guard: see build-raw.txt"
+note "guard: only Core/ElvisClient.swift talks to Elvis (read-only services)"
 
 # ---- Compile -------------------------------------------------------------------------------
 SOURCES=()
@@ -405,7 +407,7 @@ if [ "$WITH_SELFTEST" = 1 ]; then
     [ "$HOUT" = "PhotoLab Contact Sheet $VERSION" ] || fail "E-BUILD-19" "the Contact Sheet Dock icon did not start ($R)"
   done
   for R in "${RUNNERS[@]}"; do
-    for T in selfcheck searchtest indextest phototest archivetest; do
+    for T in selfcheck searchtest indextest phototest archivetest elvistest; do
       ST="$BUILD/$T-$R.txt"
       if [ "$R" = native ]; then "$EXE" --$T > "$ST" 2>&1; else arch -x86_64 "$EXE" --$T > "$ST" 2>&1; fi
       RC=$?

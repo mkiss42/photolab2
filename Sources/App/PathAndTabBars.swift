@@ -94,6 +94,11 @@ final class PathBarView: FillView, NSTextFieldDelegate {
             setCrumbs(ArchiveCatalog.shared.crumbs(p), editText: ArchiveCatalog.shared.displayPath(p))
             return
         }
+        // 1.0.0-alpha.134: "Elvis > zone > folder".
+        if ElvisCatalog.isElvis(p) {
+            setCrumbs(ElvisCatalog.shared.crumbs(p), editText: ElvisCatalog.shared.displayPath(p))
+            return
+        }
         path = p
         customCrumbs = nil
         if !isEditing { rebuild() }

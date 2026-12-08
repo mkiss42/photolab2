@@ -122,6 +122,8 @@ final class SidebarController: NSObject, NSTableViewDataSource, NSTableViewDeleg
             case "arc":
                 // 1.0.0-alpha.22: Archives - one row, like a button (no heading).
                 list.append(.place(title: ArchiveCatalog.title, path: ArchiveCatalog.root, section: "arc"))
+                // 1.0.0-alpha.134: Elvis, read-only, under Archives.
+                list.append(.place(title: ElvisCatalog.title, path: ElvisCatalog.root, section: "arc"))
                 continue
             case "fav":
                 // 0.17.2: a favourite can have its own name (shown here only); FTP folders are favourites too.
@@ -189,7 +191,8 @@ final class SidebarController: NSObject, NSTableViewDataSource, NSTableViewDeleg
         var found = -1
         for (i, it) in items.enumerated() {
             // 1.0.0-alpha.22: anywhere inside Archives marks the Archives row.
-            if case .place(_, let p, _) = it, p == path || (p == ArchiveCatalog.root && ArchiveCatalog.isArchive(path)) {
+            if case .place(_, let p, _) = it, p == path || (p == ArchiveCatalog.root && ArchiveCatalog.isArchive(path))
+                || (p == ElvisCatalog.root && ElvisCatalog.isElvis(path)) {
                 found = i
                 break
             }
@@ -320,7 +323,7 @@ final class SidebarController: NSObject, NSTableViewDataSource, NSTableViewDeleg
 
     private func dropPath(_ row: Int) -> String? {
         guard row >= 0, row < items.count else { return nil }
-        if case .place(_, let path, _) = items[row] { return FTPFavorite.isFavorite(path) || ArchiveCatalog.isArchive(path) ? nil : path }
+        if case .place(_, let path, _) = items[row] { return FTPFavorite.isFavorite(path) || VirtualPlaces.isVirtual(path) ? nil : path }
         if case .server(_, let open, _) = items[row] { return open }   // only when connected
         return nil
     }
@@ -393,9 +396,9 @@ final class SidebarController: NSObject, NSTableViewDataSource, NSTableViewDeleg
             return v
         case .place(let title, let path, let section):
             let ejectable = (section == "dev" || section == "net") && Volumes.isEjectable(path)
-            let id = itemID(section == "arc" ? "sbArchives" : (ejectable ? "sbVolume" : "sbPlace"))
+            let id = itemID(path == ElvisCatalog.root ? "sbElvis" : section == "arc" ? "sbArchives" : (ejectable ? "sbVolume" : "sbPlace"))
             let v = (tableView.makeView(withIdentifier: id, owner: nil) as? ThemedCellView) ?? ThemedCellView.make(identifier: id, withIcon: true)
-            if section == "arc" {
+            if section == "arc" && path == ArchiveCatalog.root {
                 // 1.0.0-alpha.25: the tick box shares this Mac's Archives with the other PhotoLabs on the network.
                 let b = v.accessory as? NSButton ?? NSButton(checkboxWithTitle: "", target: ArchiveSharing.shared, action: #selector(ArchiveSharing.toggleFromSidebar(_:)))
                 b.state = ArchiveSharing.shared.isOn ? .on : .off
@@ -410,6 +413,13 @@ final class SidebarController: NSObject, NSTableViewDataSource, NSTableViewDeleg
             }
             v.secondary = false
             v.textField?.stringValue = title
+            if path == ElvisCatalog.root {
+                v.imageView?.image = namedImage("NSNetwork") ?? NSWorkspace.shared.icon(forFileType: "public.folder")
+                v.toolTip = Elvis.sidebarTooltip
+                v.badge = nil
+                v.applyTheme()
+                return v
+            }
             if path == ArchiveCatalog.root {
                 v.imageView?.image = namedImage("NSFolderSmart") ?? NSWorkspace.shared.icon(forFileType: "public.folder")
                 v.toolTip = "Archives: the drives and folders indexed by Find Anything, read-only (browse and search them even when they are not connected)"

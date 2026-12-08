@@ -75,6 +75,11 @@ extension BrowserPane {
             startArchiveSearch(q)
             return
         }
+        // 1.0.0-alpha.134: in Elvis, Elvis's own search (its query language).
+        if ElvisCatalog.isElvis(currentPath) {
+            startElvisSearch(q)
+            return
+        }
         let compiled: CompiledQuery
         do {
             compiled = try CompiledQuery(q)

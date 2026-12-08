@@ -367,6 +367,8 @@ final class InspectorController: NSObject, NSTextViewDelegate {
     /// photo sections (embedded metadata, ExifTool fallback, sidecar). Blocking: call off the main thread.
     static func details(for e: FileEntry, stillWanted: () -> Bool = { return true }) -> (general: [(String, String)], sections: [MetaSection]) {
         let path = e.path
+        // 1.0.0-alpha.134 Elvis: the asset's Elvis metadata (read-only), grouped by Elvis's field categories.
+        if ElvisCatalog.isElvis(path) { return ([], ElvisCatalog.shared.details(path)) }
         var general: [(String, String)] = []
         let attrs = try? FileManager.default.attributesOfItem(atPath: path)
         let owner = [attrs?[.ownerAccountName] as? String, attrs?[.groupOwnerAccountName] as? String].compactMap { $0 }

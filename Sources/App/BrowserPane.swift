@@ -951,6 +951,7 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
 
     func updateTabBar() {
         let titles = tabs.map { $0.ftp.map { "FTP - " + $0.title } ?? ($0.path == BrowserPane.emptySheet ? "Empty" : ArchiveCatalog.isArchive($0.path) ? ArchiveCatalog.shared.title($0.path)
+            : ElvisCatalog.isElvis($0.path) ? ElvisCatalog.shared.title($0.path)
             : (Paths.lastComponent($0.path) == "/" ? "Computer" : Paths.lastComponent($0.path))) }
         tabBar.setTabs(titles, active: active)
         // A contact sheet window always shows its tabs (they name the folders); an empty one has none.
@@ -1365,7 +1366,7 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
         list.load(path, select: select, showHidden: Prefs.showHidden)
         showLoadingSoon()
         pathBar.setPath(path)
-        if !ArchiveCatalog.isArchive(path) && path != BrowserPane.emptySheet { Prefs.noteVisit(path) }   // alpha.22: Archives stay out of Recent / Frequent
+        if !VirtualPlaces.isVirtual(path) && path != BrowserPane.emptySheet { Prefs.noteVisit(path) }   // alpha.22: Archives stay out of Recent / Frequent
         if isFocused { host?.paneChangedFolder(self) }
         updateNavButtons()
         updateTabBar()
@@ -1401,7 +1402,7 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
         if let b = ftpBrowser { b.goUp(); return }
         let p = currentPath
         // 1.0.0-alpha.26 (user): Up ends at the top of Archives (all indexes), not the disk.
-        if p == "/" || p == ArchiveCatalog.root || p == BrowserPane.emptySheet { NSSound.beep(); return }
+        if p == "/" || p == ArchiveCatalog.root || p == ElvisCatalog.root || p == BrowserPane.emptySheet { NSSound.beep(); return }
         navigate(to: Paths.parent(p), select: [Paths.lastComponent(p)])
     }
 
@@ -1416,7 +1417,7 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
         }
         backButton.isEnabled = !tabs[active].back.isEmpty
         forwardButton.isEnabled = !tabs[active].forward.isEmpty
-        upButton.isEnabled = currentPath != "/" && currentPath != ArchiveCatalog.root
+        upButton.isEnabled = currentPath != "/" && currentPath != ArchiveCatalog.root && currentPath != ElvisCatalog.root
     }
 
     /// Window title for this pane's folder ("title" itself belongs to NSViewController).
@@ -1424,6 +1425,7 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
         if let b = ftpBrowser { return b.title }
         let p = currentPath
         if ArchiveCatalog.isArchive(p) { return ArchiveCatalog.shared.title(p) }
+        if ElvisCatalog.isElvis(p) { return ElvisCatalog.shared.title(p) }
         if p == BrowserPane.emptySheet { return "PhotoLab" }
         return p == "/" ? "Computer" : Paths.lastComponent(p)
     }
@@ -1765,7 +1767,8 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
         let ticket = currentPath
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
             guard let s = self, s.currentPath == ticket, s.list.loading, s.list.rootCount == 0, s.ftpBrowser == nil else { return }
-            let name = ArchiveCatalog.isArchive(ticket) ? ArchiveCatalog.shared.title(ticket) : Paths.lastComponent(ticket)
+            let name = ArchiveCatalog.isArchive(ticket) ? ArchiveCatalog.shared.title(ticket)
+                : ElvisCatalog.isElvis(ticket) ? ElvisCatalog.shared.title(ticket) : Paths.lastComponent(ticket)
             s.overlay.stringValue = "Reading \(name)\u{2026}"
             s.overlay.textColor = ThemeManager.shared.secondaryText
             s.overlay.isHidden = false

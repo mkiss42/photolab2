@@ -34,6 +34,7 @@ enum DataTransfer {
         if k.hasPrefix("rename") || k.hasPrefix("findreplace") { return "Rename" }
         if k.hasPrefix("cs") || k.hasPrefix("sheet") || k.hasPrefix("thumb") || k.hasPrefix("photo") { return "Contact Sheet" }
         if k.contains("ftp") { return "FTP" }
+        if k.hasPrefix("elvis") { return "Elvis" }
         return "Other settings"
     }
 

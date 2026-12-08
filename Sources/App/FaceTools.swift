@@ -386,7 +386,7 @@ final class FaceToolWindow: NSWindowController, NSWindowDelegate, NSTableViewDat
             FaceWindow.alert("Choose a folder first", "Type it, drop it on the field, or press Open.")
             return
         }
-        if ArchiveCatalog.isArchive(root) { FaceWindow.alert("That is an archive", "The tools work on folders on a drive or share."); return }
+        if VirtualPlaces.isVirtual(root) { FaceWindow.alert("That place isn\u{2019}t on a drive", "The tools work on folders on a drive or share (not Archives or Elvis)."); return }
         var only: Set<String>? = nil
         var person = ""
         if kind == .findPerson {

@@ -110,7 +110,7 @@ final class PhotoInfoStore {
     /// Pictures only, on a real drive or share (not Archives' virtual places, not FTP).
     static func readable(_ e: FileEntry) -> Bool {
         return e.kind == .file && PhotoFormats.isImage(e.name) && e.path.hasPrefix("/") && !e.path.hasPrefix("/.photolab")
-            && !ArchiveCatalog.isArchive(e.path)
+            && !VirtualPlaces.isVirtual(e.path)
     }
 
     /// What is remembered for `e`, if it is all that `needs` asks for (main thread; no reads).

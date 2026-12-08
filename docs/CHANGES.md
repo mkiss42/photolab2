@@ -1,5 +1,35 @@
 # Changes
 
+## 1.0.0-alpha.134 — Elvis, read-only
+
+- **Elvis in PhotoLab** (sidebar: Elvis, under Archives; Go > Elvis). Browse Elvis like a drive: folders, collections
+  (they open like folders), thumbnails in the Contact Sheet, Space for Elvis's 1600 px preview, Elvis's metadata in the
+  inspector, the search field in Elvis's own search language (inside a folder: everything below it; inside a collection:
+  its members).
+- **Read-only.** Nothing in Elvis can be changed, moved or deleted from PhotoLab, and no original is ever downloaded - only
+  Elvis's own thumbnails and previews, so nothing is ever fetched back from tape. Double-clicking an Elvis item says so.
+- Archived assets show a tape badge (📼 Archived), checked-out ones a lock with the name.
+- A folder with more than 10,000 items (Elvis's limit) shows the first 10,000 and a last item "N more items can't be shown
+  by Elvis".
+- **Settings > Elvis** (new): the server address, Import Field Definitions (Elvis's admin page saved as HTML, or the JSON
+  made from it - needed before logging in; they stay on this Mac and travel with Export PhotoLab Data), the field that marks
+  archived assets, and Log Out.
+- Logging in: the first visit asks for user name and password and shows the server. They are kept in memory only, until
+  PhotoLab quits or you log out. When Elvis ends the session by itself, PhotoLab logs in again and carries on.
+
+Test checklist (5 minutes, any Mac):
+[ ] 1  Settings > Elvis: type the server address (http://...). Import Field Definitions: choose the admin page saved as
+       HTML (or the assetinfo.json). The line under it says how many fields were imported.
+[ ] 2  Type the archived field's name in "Field that marks archived (truncated) assets".
+[ ] 3  Click Elvis in the sidebar: the login shows the server. Log in. Elvis's top folders appear.
+[ ] 4  Open a job folder: sub-folders, collections and items; Cmd-2 Contact Sheet: thumbnails. An archived asset shows
+       "📼 Archived" under its thumbnail. Space on a picture: the preview.
+[ ] 5  Open a collection: its members. Search (Cmd-F) in a folder, e.g. a file name: results from below that folder.
+[ ] 6  Inspector (or Get Info) on an asset: Elvis metadata by category; fields marked * are the ones Elvis writes into files.
+[ ] 7  Double-click an asset: "Elvis items can't be opened here yet". Right-click: no Rename, Move to Trash or Copy.
+[ ] 8  Leave PhotoLab on an Elvis folder for 15 minutes, then go to another folder: it lists without asking you to log in.
+[ ] 9  Settings > Elvis > Log Out; click Elvis again: the login is asked again.
+
 ## 1.0.0-alpha.133 — InstaBinder: export progress bar, Live Binder
 
 - **InstaBinder: progress bar.** While exporting, the bottom-left of the window shows a progress bar with the

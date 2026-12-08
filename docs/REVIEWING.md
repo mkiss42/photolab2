@@ -53,9 +53,13 @@ second worst.
    challenge, `docs/PROTOCOL.md`), `Sources/Core/ArchiveNet.swift` (a small HTTP server). Look for: parsing that
    trusts sizes or paths from the network, path traversal, a way around the pairing check, a peer able to make
    another Mac read or write outside what it should.
-6. **Plugins**: `Sources/App/PluginHost.swift`, `Sources/Core/PluginProtocol.swift`. Plugins are separate
+6. **Elvis** (the lab's WoodWing Elvis 6 DAM): `Sources/Core/ElvisClient.swift`, `Sources/Core/ElvisCatalog.swift`,
+   `Sources/Core/ElvisPictures.swift`. PhotoLab must never delete or move anything in Elvis and never request an original
+   (archived ones are on tape). Look for: a way to send a service other than the listed ones, a picture address that
+   reaches an original or another server, a login loop, the login details written anywhere.
+7. **Plugins**: `Sources/App/PluginHost.swift`, `Sources/Core/PluginProtocol.swift`. Plugins are separate
    programs; every change they want is a request PhotoLab checks. Can a plugin's request get past those checks?
-7. **Freezes**: anything that touches a network volume on the main thread, or waits on another queue from it.
+8. **Freezes**: anything that touches a network volume on the main thread, or waits on another queue from it.
 
 Style, naming, "modernise this", formatting and documentation wording are not useful here.
 

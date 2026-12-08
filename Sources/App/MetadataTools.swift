@@ -8,8 +8,8 @@ import AppKit
 extension BrowserPane {
     /// The selected pictures for a Metadata tool, or nil (after a beep and a word in the status line).
     private func metadataToolPictures(_ what: String) -> [String]? {
-        guard ftpBrowser == nil, !ArchiveCatalog.isArchive(currentPath) else { NSSound.beep(); return nil }
-        let pics = selectedPictures.filter { !ArchiveCatalog.isArchive($0.path) }.map { $0.path }
+        guard ftpBrowser == nil, !VirtualPlaces.isVirtual(currentPath) else { NSSound.beep(); return nil }
+        let pics = selectedPictures.filter { !VirtualPlaces.isVirtual($0.path) }.map { $0.path }
         if pics.isEmpty {
             NSSound.beep()
             photoBar.status.stringValue = "Select the pictures \(what) first"

@@ -209,7 +209,10 @@ extension BrowserPane {
         // 1.0.0-alpha.22 Archives: an index entry opens the real file, when its drive is connected.
         var files: [FileEntry] = []
         var offline: [String] = []
+        var elvis = 0
         for f in files0 {
+            // 1.0.0-alpha.134 Elvis: originals are not opened in this release (only thumbnails and previews).
+            if ElvisCatalog.isElvis(f.path) { elvis += 1; continue }
             guard ArchiveCatalog.isArchive(f.path) else { files.append(f); continue }
             let cat = ArchiveCatalog.shared
             if let real = cat.connectedRealPath(f.path) {      // alpha.25: also for another Mac's index
@@ -223,6 +226,10 @@ extension BrowserPane {
             let names = Array(Set(offline)).sorted().map { "\u{201C}\($0)\u{201D}" }.joined(separator: ", ")
             showMessage(offline.count == 1 ? "This file's drive isn't connected" : "\(offline.count) files are on drives that aren't connected",
                         "Connect \(names) to open \(offline.count == 1 ? "it" : "them"). Archives shows what Find Anything indexed; nothing was changed.")
+        }
+        if elvis > 0 && offline.isEmpty {
+            showMessage("Elvis items can't be opened here yet",
+                        "This version of PhotoLab shows Elvis's thumbnails and previews only (Space shows the preview). Nothing was downloaded or changed in Elvis.")
         }
         if files.isEmpty { return }
         var paths = files.map { $0.path }
@@ -616,7 +623,7 @@ extension BrowserPane {
     /// alpha.90: files dragged from this pane onto the Dock's Trash. Hidden JPEG twins go along, as with
     /// Cmd-Backspace; the list is read again afterwards.
     func trashDragged(_ paths: [String]) {
-        if isFTP || paths.contains(where: { ArchiveCatalog.isArchive($0) }) { return }
+        if isFTP || paths.contains(where: { VirtualPlaces.isVirtual($0) }) { return }
         trashPaths(paths, selected: paths.count, twins: twinsGoAlong)
     }
 
@@ -1262,7 +1269,7 @@ extension BrowserPane {
     func pathBarMenu(for folder: String) -> NSMenu? {
         if isFTP { return nil }
         let m = NSMenu()
-        let archive = ArchiveCatalog.isArchive(folder)
+        let archive = VirtualPlaces.isVirtual(folder)
         m.addItem(menuItem("Open", #selector(crumbOpen(_:)), folder))
         m.addItem(menuItem("Open in New Tab", #selector(crumbOpenInNewTab(_:)), folder))
         m.addItem(menuItem("Open in New Pane", #selector(crumbOpenInNewPane(_:)), folder))
@@ -1450,7 +1457,7 @@ extension BrowserPane {
         m.addItem(menuItem("Quick Look", #selector(quickLook(_:))))
         let pics = sel.filter { $0.kind == .file && PhotoFormats.isImage($0.name) }.count
         if pics >= 2 && pics <= 4 { m.addItem(menuItem("Compare \(pics) Pictures", #selector(compareSelected(_:)))) }
-        if pics >= 1 && !isFTP && !ArchiveCatalog.isArchive(currentPath) {      // PhotoLab P22
+        if pics >= 1 && !isFTP && !VirtualPlaces.isVirtual(currentPath) {      // PhotoLab P22
             // alpha.97 (user): the face tools and the Goodbye Drill in one Faces submenu.
             let faces = NSMenu()
             faces.addItem(menuItem(pics == 1 ? "Identify Faces" : "Identify Faces in \(pics) Pictures", #selector(identifyFacesInSelection(_:))))
