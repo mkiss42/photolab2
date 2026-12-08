@@ -600,7 +600,7 @@ final class TurnoverQCWindow: NSWindowController, NSWindowDelegate, NSOutlineVie
             filesBox(lines: i.files, paths: i.files.map { TQC.join(parent, $0) })
         }
         var buttons: [NSButton] = []
-        let confirmable = ["empty", "sidecar", "orphan", "read", "structure", "typo"]
+        let confirmable = ["empty", "sidecar", "orphan", "read", "structure", "typo", "sync"]
         if i.resolved {
             if confirmable.contains(i.kind) && !i.resolution.hasPrefix("Replaced") { buttons.append(button("Undo", #selector(undoIssue(_:)))) }
         } else {
@@ -644,6 +644,9 @@ final class TurnoverQCWindow: NSWindowController, NSWindowDelegate, NSOutlineVie
             case "sidecar":
                 let n = i.files.count
                 buttons.append(button(n == 1 ? "Confirm: archive this raw as it is" : "Confirm: archive all \(n) raws as they are", primary: true, #selector(confirmNoSidecar(_:))))
+            case "sync":
+                buttons.append(button("Make them match (the newest wins)", primary: true, #selector(syncPairs(_:))))
+                buttons.append(button("Confirm: leave them as they are", #selector(confirmExpected(_:))))
             case "read", "structure":
                 buttons.append(button("Confirm: this is expected", primary: true, #selector(confirmExpected(_:))))
             case "fill":
@@ -1002,7 +1005,38 @@ final class TurnoverQCWindow: NSWindowController, NSWindowDelegate, NSOutlineVie
         return (errors, newRoot)
     }
 
-    private func doRenames(_ items: [(path: String, name: String)]) {
+    /// alpha.131 (user): a raw, its camera JPGs and its sidecar keep one name - renaming one of them renames
+    /// the others the same way (they keep their own endings: ".JPG", ".NEF.xmp").
+    private func withGroupMates(_ items: [(path: String, name: String)]) -> [(path: String, name: String)] {
+        guard let r = result else { return items }
+        var groupOf: [String: TQCRawItem] = [:]
+        for raw in r.raws {
+            groupOf[raw.path] = raw
+            for j in raw.jpgs { groupOf[j] = raw }
+            if let sc = raw.sidecar { groupOf[sc] = raw }
+        }
+        var out = items
+        var taken = Set(items.map { $0.path })
+        for it in items {
+            guard let raw = groupOf[it.path] else { continue }
+            let rawBase = TQC.baseNoExt(TQC.base(raw.path))
+            let oldName = TQC.base(it.path)
+            guard oldName.lowercased().hasPrefix(rawBase.lowercased()) else { continue }
+            let ending = String(oldName.dropFirst(rawBase.count))
+            guard it.name.lowercased().hasSuffix(ending.lowercased()), it.name.count > ending.count else { continue }
+            let newBase = String(it.name.dropLast(ending.count))
+            for m in [raw.path] + raw.jpgs + (raw.sidecar.map { [$0] } ?? []) where !taken.contains(m) {
+                let mn = TQC.base(m)
+                guard mn.lowercased().hasPrefix(rawBase.lowercased()) else { continue }
+                taken.insert(m)
+                out.append((path: m, name: newBase + String(mn.dropFirst(rawBase.count))))
+            }
+        }
+        return out
+    }
+
+    private func doRenames(_ itemsIn: [(path: String, name: String)]) {
+        let items = withGroupMates(itemsIn)
         let root = self.root
         runFix("Renaming") { [weak self] in
             let r: (errors: [String], newRoot: String?) = self?.renameAll(items, root: root) ?? (errors: [], newRoot: nil)
@@ -1042,7 +1076,17 @@ final class TurnoverQCWindow: NSWindowController, NSWindowDelegate, NSOutlineVie
                                                      "Copyright": "copyright", "Rights Usage Terms": "usageTerms",
                                                      "Title/Object Name": "title", "Event": "event"]
 
-    private func write(_ items: [(image: String, change: [String: String])], what: String) -> String? {
+    private func write(_ itemsIn: [(image: String, change: [String: String])], what: String) -> String? {
+        // alpha.131 (user): a fix to a raw goes to its camera JPGs too (one picture; the sidecar is written with the raw).
+        var items = itemsIn
+        if let r = result {
+            var jpgsOf: [String: [String]] = [:]
+            for raw in r.raws where !raw.jpgs.isEmpty { jpgsOf[raw.path] = raw.jpgs }
+            var seen = Set(itemsIn.map { $0.image })
+            for it in itemsIn {
+                for j in jpgsOf[it.image] ?? [] where seen.insert(j).inserted { items.append((image: j, change: it.change)) }
+            }
+        }
         if items.isEmpty { return "Nothing needed changing (the files may have been changed meanwhile). Rescan to see their state." }
         // PhotoLab writes (its checked metadata writer, where its settings say: sidecar and/or inside the raw).
         let reply = PluginKit.shared.callAndWait("host.meta.write", ["items": items.map { ["path": $0.image, "set": $0.change] }], timeout: 3600)
@@ -1051,6 +1095,59 @@ final class TurnoverQCWindow: NSWindowController, NSWindowDelegate, NSOutlineVie
         App.log.info("TQC-8 \(what): \(done) of \(items.count) picture(s) written\(failed == 0 ? "" : ", \(failed) failed")")
         if failed == 0 && (r["cancelled"] as? Bool) != true { return nil }
         return r["summary"] as? String ?? "\(failed) picture(s) could not be written."
+    }
+
+    /// alpha.131: Turnover QC's field labels -> PhotoLab's fields, for "Make them match".
+    private static let syncFields: [String: String] = {
+        var d: [String: String] = [
+            "Featured Org. Name": "featuredOrg", "Description/Caption": "caption", "Description Writers": "captionWriter",
+            "Headline": "headline", "Keywords": "keywords", "Persons Shown": "personsShown", "Creator/Photographer": "creator",
+            "Copyright": "copyright", "Rights Usage Terms": "usageTerms", "Title/Object Name": "title",
+            "Contact Address": "contactAddress", "Contact City": "contactCity", "Contact State": "contactState",
+            "Contact ZIP": "contactZip", "Contact Country": "contactCountry", "Contact Emails": "contactEmail",
+            "Contact Phones": "contactPhone", "Event": "event", "City": "city", "Location": "location",
+            "State/Province": "state", "Country": "country", "ISO Country Code": "countryCode",
+        ]
+        let members: [(String, String, String)] = [("Sublocation", "lcSublocation", "lsSublocation"), ("City", "lcCity", "lsCity"),
+                                                   ("State/Province", "lcState", "lsState"), ("Country", "lcCountry", "lsCountry"),
+                                                   ("Country Code", "lcCountryCode", "lsCountryCode")]
+        let created = TQCConfig.locationCreatedLabel + TQCScanner.sep
+        let shown = TQCConfig.locationShownLabel + " (row 1)" + TQCScanner.sep
+        for (m, lc, ls) in members {
+            d[created + m] = lc
+            d[shown + m] = ls
+        }
+        return d
+    }()
+
+    /// alpha.131 (user): each raw / camera JPG pair gets the values of whichever was changed last (S6).
+    @objc private func syncPairs(_ sender: Any?) {
+        guard let i = current, let r = result, let pairs = i.data["items"] as? [[String: Any]], !pairs.isEmpty else { return }
+        guard ask("Make \(pairs.count) camera JPG(s) and their raws match? Each pair gets the values of the one changed last, empty fields included.", "Make Them Match") else { return }
+        var items: [(image: String, change: [String: String])] = []
+        var notFixable = Set<String>()
+        for pr in pairs {
+            guard let raw = pr["raw"] as? String, let jpg = pr["jpg"] as? String,
+                let rm = r.meta[raw], let jm = r.jpgMeta[jpg] else { continue }
+            let rawNewer = (pr["newer"] as? String) != "jpg"
+            let from = rawNewer ? rm : jm
+            var ch: [String: String] = [:]
+            for label in pr["fields"] as? [String] ?? [] {
+                if label.hasPrefix("Supp Cat ") {
+                    ch["suppCategories"] = TQCScanner.suppCatList(from.rec).joined(separator: "; ")
+                } else if let mf = TurnoverQCWindow.syncFields[label] {
+                    ch[mf] = from.fields[label] ?? ""
+                } else {
+                    notFixable.insert(label)
+                }
+            }
+            if !ch.isEmpty { items.append((image: rawNewer ? jpg : raw, change: ch)) }
+        }
+        let note = notFixable.isEmpty ? nil : "These fields can\u{2019}t be written from here and were left as they are: " + notFixable.sorted().joined(separator: ", ") + ". Fix them in Photo Mechanic."
+        runFix("Making raws and JPGs match") { [weak self] in
+            let p = self?.write(items, what: "raw and JPG made to match")
+            return note.map { (p.map { $0 + "\n\n" } ?? "") + $0 } ?? p
+        }
     }
 
     @objc private func replaceTypo(_ sender: Any?) {

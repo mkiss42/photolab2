@@ -66,93 +66,55 @@ enum Sidecars {
     }
 
     /// Existing sidecar for a file, or nil. Checks the disk with lstat only (no reading).
-    /// 1.0.0-alpha.6: never for a DNG (a DNG's metadata lives inside it only).
+    /// alpha.131 (PictureGroups): only a RAW has one - a JPG / HEIC / TIFF never reads or writes a sidecar.
+    /// A DNG has one only when no camera RAW of its name is in its folder (a camera that shoots DNG); a DNG
+    /// beside a NEF was converted later and keeps its metadata inside. That one check (a few lstats) is made
+    /// only for a DNG that has a sidecar beside it.
     static func find(for path: String) -> String? {
         let dir = Paths.parent(path)
         let name = Paths.lastComponent(path)
-        if isSidecarName(name) || isDNG(name) { return nil }
-        for c in candidateNames(for: name) {
+        if isSidecarName(name) || !PhotoFormats.isRaw(name) { return nil }
+        let candidates = isDNG(name) ? [Paths.baseName(name) + ".xmp", Paths.baseName(name) + ".XMP", name + ".xmp", name + ".XMP"]
+                                     : candidateNames(for: name)
+        var found: String?
+        for c in candidates {
             let p = Paths.join(dir, c)
             var e: Int32 = 0
-            if let i = Sys.lstatInfo(p, &e), i.isRegular { return p }
+            if let i = Sys.lstatInfo(p, &e), i.isRegular { found = p; break }
         }
-        return nil
+        guard let sc = found else { return nil }
+        if isDNG(name) {
+            let base = Paths.baseName(name)
+            for ext in PhotoFormats.raw where ext != "dng" {
+                for n in [base + "." + ext.uppercased(), base + "." + ext] {
+                    var e: Int32 = 0
+                    if Sys.lstatInfo(Paths.join(dir, n), &e) != nil { return nil }
+                }
+            }
+        }
+        return sc
     }
 
-    // MARK: DNGs have no sidecar (1.0.0-alpha.6, user's rule)
-    // A DNG keeps its metadata inside the DNG, as Photo Mechanic, Lightroom and Bridge do: it is never
-    // given an .xmp sidecar and never reads one. So "DSC_1.xmp" is only ever the camera RAW's (and its
-    // JPEG twin's), and stars or metadata given to DSC_1.DNG can't show up on DSC_1.NEF, or the other
-    // way round. (alpha.5 still let a DNG use a sidecar of its own, which clashed with the NEF's.)
+    // MARK: DNGs (1.0.0-alpha.6, changed alpha.131 - user)
+    // A DNG beside a camera RAW of its name was converted later: it keeps its metadata inside and never
+    // reads or writes "DSC_1.xmp" (that is the NEF's), so stars or metadata can't cross over. A DNG with no
+    // camera RAW beside it comes from a camera that shoots DNG: it owns its sidecar, which is written with it.
 
     static func isDNG(_ name: String) -> Bool {
         return Paths.fileExtension(name).lowercased() == "dng"
     }
 
-    /// The pictures a sidecar belongs to: never a DNG.
-    static func owners(_ images: [String]) -> [String] {
-        return images.filter { !isDNG($0) }
-    }
-
     private static func isSidecarName(_ n: String) -> Bool { return PhotoFormats.isSidecar(n) }
 
-    /// Given the names in one folder, pair sidecars with images. Case-insensitive base names.
-    /// Returns (image name -> sidecar name), images with no sidecar (RAW only), sidecars with no image.
+    /// Given the names in one folder, pair sidecars with the RAW (or DNG) that owns them (PictureGroups).
+    /// Returns (owner name -> sidecar name), RAWs with no sidecar, sidecars with no owner.
     static func associate(_ names: [String]) -> (pairs: [String: String], missing: [String], orphans: [String]) {
-        var images: [String: [String]] = [:]   // lowercased key -> image names
-        var sidecars: [String] = []
-        for n in names {
-            if PhotoFormats.isSidecar(n) { sidecars.append(n); continue }
-            if PhotoFormats.isImage(n) {
-                images[Paths.baseName(n).lowercased(), default: []].append(n)
-                images[n.lowercased(), default: []].append(n)
-            }
-        }
-        var pairs: [String: String] = [:]
-        var orphans: [String] = []
-        for s in sidecars {
-            let key = Paths.baseName(s).lowercased()   // "dsc_0001" or "dsc_0001.nef"
-            if let found = images[key] {
-                for o in owners(found) where pairs[o] == nil { pairs[o] = s }
-            } else {
-                orphans.append(s)
-            }
-        }
+        let pairs = PictureGroups.sidecars(names)
+        let owned = Set(pairs.values)
         var missing: [String] = []
         for n in names where PhotoFormats.isRaw(n) && pairs[n] == nil { missing.append(n) }
+        let orphans = names.filter { PhotoFormats.isSidecar($0) && !owned.contains($0) }
         return (pairs, missing.sorted(), orphans.sorted())
-    }
-
-    /// Photography mode: the XMP sidecars that travel with `selected` when they are moved or copied
-    /// (sidecars are not shown in that view, so the user can't select them).
-    /// A sidecar belongs to every image with its base name (DSC_1.xmp -> DSC_1.NEF and DSC_1.JPG;
-    /// DSC_1.NEF.xmp -> DSC_1.NEF only). Copy: it goes along if any of its images is copied.
-    /// Move: only if ALL of its images are moved - otherwise it stays with the image left behind and is
-    /// reported in `keptBack`. Sidecars that are themselves selected are not added twice.
-    /// `list` gives the names in a folder (one call per folder).
-    static func companions(of selected: [String], move: Bool, list: (String) -> [String]) -> (extra: [String], keptBack: [String]) {
-        var byFolder: [String: [String]] = [:]
-        for p in selected { byFolder[Paths.parent(p), default: []].append(Paths.lastComponent(p)) }
-        var extra: [String] = [], kept: [String] = []
-        for (dir, picked) in byFolder.sorted(by: { $0.key < $1.key }) {
-            let pickedLower = Set(picked.map { $0.lowercased() })
-            if !picked.contains(where: { PhotoFormats.isImage($0) }) { continue }
-            let names = list(dir)
-            let images = names.filter { PhotoFormats.isImage($0) && !PhotoFormats.isSidecar($0) }
-            for s in names.sorted() where PhotoFormats.isSidecar(s) && !pickedLower.contains(s.lowercased()) {
-                let key = Paths.baseName(s).lowercased()
-                let group = Sidecars.owners(images.filter { Paths.baseName($0).lowercased() == key || $0.lowercased() == key })
-                if group.isEmpty { continue }
-                let chosen = group.filter { pickedLower.contains($0.lowercased()) }
-                if chosen.isEmpty { continue }
-                if !move || chosen.count == group.count {
-                    extra.append(Paths.join(dir, s))
-                } else {
-                    kept.append(Paths.join(dir, s))
-                }
-            }
-        }
-        return (extra, kept)
     }
 }
 
@@ -483,51 +445,5 @@ enum ExifSummary {
         desc.add("Creator", str("Creator") ?? str("By-line") ?? str("Artist"))
         desc.add("Copyright", str("Rights") ?? str("CopyrightNotice") ?? str("Copyright"))
         return [image, camera, location, desc].filter { !$0.rows.isEmpty }
-    }
-}
-
-/// 0.18.10: RAW + JPEG pairs (same name, same folder - the camera's RAW+JPEG mode). Photography Mode can
-/// show only the RAW with a "NEF+JPG" badge; the hidden JPEG then goes along with what is done to its RAW.
-enum RawTwins {
-    static func isJPEG(_ name: String) -> Bool {
-        let e = Paths.fileExtension(name).lowercased()
-        return e == "jpg" || e == "jpeg"
-    }
-
-    /// For one folder's names: RAW name -> its JPEG twin's name.
-    static func pairs(_ names: [String]) -> [String: String] {
-        var raws: [String: String] = [:]     // base (lowercased) -> RAW name
-        for n in names where PhotoFormats.isRaw(n) {
-            let b = Paths.baseName(n).lowercased()
-            if raws[b] == nil || n < raws[b]! { raws[b] = n }
-        }
-        var out: [String: String] = [:]
-        for n in names.sorted() where isJPEG(n) {
-            if let r = raws[Paths.baseName(n).lowercased()], out[r] == nil { out[r] = n }
-        }
-        return out
-    }
-
-    /// Badge text for a pair: "NEF+JPG".
-    static func badge(raw: String, jpeg: String) -> String {
-        return Paths.fileExtension(raw).uppercased() + "+" + (Paths.fileExtension(jpeg).uppercased() == "JPEG" ? "JPEG" : "JPG")
-    }
-
-    /// The JPEG twins (full paths) of the RAWs among `paths` that aren't picked themselves.
-    static func twins(of paths: [String], list: (String) -> [String]) -> [String] {
-        var byFolder: [String: [String]] = [:]
-        for p in paths where PhotoFormats.isRaw(Paths.lastComponent(p)) { byFolder[Paths.parent(p), default: []].append(Paths.lastComponent(p)) }
-        let picked = Set(paths)
-        var out: [String] = []
-        for (dir, rs) in byFolder.sorted(by: { $0.key < $1.key }) {
-            let pr = pairs(list(dir))
-            for r in rs.sorted() {
-                if let j = pr[r] {
-                    let jp = Paths.join(dir, j)
-                    if !picked.contains(jp) && !out.contains(jp) { out.append(jp) }
-                }
-            }
-        }
-        return out
     }
 }

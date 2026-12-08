@@ -360,7 +360,7 @@ final class FaceToolWindow: NSWindowController, NSWindowDelegate, NSTableViewDat
                 if c.isEmpty { already += 1; continue }
                 for p in set { work.append((image: p, change: c)) }
             }
-            let r = work.isEmpty ? nil : FilesWritten.write(work)
+            let r = work.isEmpty ? nil : FilesWritten.writeGroups(work)
             let failed = r?.failed.count ?? 0
             App.log.info("FACES find a person: name added to \(sets.count - already) picture set(s), \(already) had it, \(failed) not written")
             DispatchQueue.main.async {
@@ -512,7 +512,7 @@ final class FaceToolWindow: NSWindowController, NSWindowDelegate, NSTableViewDat
                 guard new.count > old.count else { break }
                 var c = MetaChange()
                 c.set[.personsShown] = new.joined(separator: ", ")
-                let r = FilesWritten.write(pics.map { (image: $0, change: c) })
+                let r = FilesWritten.writeGroups(pics.map { (image: $0, change: c) })
                 if r.failed.isEmpty { tagged += 1 } else { problems += 1; for f in r.failed { problem("\(Paths.lastComponent(f.path)): \(f.error.description)") } }
             case .sorter:
                 guard !res.faces.isEmpty else { break }

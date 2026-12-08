@@ -9,6 +9,8 @@ import AppKit
 final class BatchRenameSheet: NSResponder, NSTableViewDataSource, NSTableViewDelegate, NSTextFieldDelegate {
     private let panel: NSPanel
     private let entries: [FileEntry]
+    /// alpha.131: the items as groups (owner first): one number per picture in a view that combines.
+    private let groups: [[String]]
     private weak var pane: BrowserPane?
     private var plan = RenamePlan()
     private var existingCache: [String: [String]] = [:]
@@ -107,6 +109,14 @@ final class BatchRenameSheet: NSResponder, NSTableViewDataSource, NSTableViewDel
     private init(entries: [FileEntry], pane: BrowserPane) {
         self.entries = entries
         self.pane = pane
+        // A view that combines: each picture's group (the listing in memory; a selection in a folder not in it
+        // groups among its own files).
+        let combined = pane.combinesGroups
+        let inMemory = combined ? pane.namesInMemory() : [:]
+        var picked: [String: [String]] = [:]
+        for e in entries where e.kind == .file { picked[Paths.parent(e.path), default: []].append(e.name) }
+        groups = PictureGroups.operationGroups(entries.map { $0.path }, combined: combined,
+                                               list: { d in inMemory[d] ?? picked[d] ?? [] })
         // alpha.67 (user): the box opens at the size it had when last closed.
         let saved = NSSizeFromString(UserDefaults.standard.string(forKey: BatchRenameSheet.sizeKey) ?? "")
         let size = saved.width >= 780 && saved.height >= 420 ? saved : NSSize(width: 820, height: 560)
@@ -317,7 +327,7 @@ final class BatchRenameSheet: NSResponder, NSTableViewDataSource, NSTableViewDel
             readVariablesIfNeeded()
         }
         let folders = Set(entries.filter { $0.isFolderLike }.map { $0.path })
-        plan = RenamePlan.make(paths: entries.map { $0.path }, isFolder: { folders.contains($0) }, rule: rule,
+        plan = RenamePlan.make(groups: groups, isFolder: { folders.contains($0) }, rule: rule,
                                existing: { [weak self] d in self?.existing(d) ?? [] })
         table.reloadData()
         layoutColumns(centre: false)      // the note column follows its text

@@ -44,7 +44,7 @@ extension BrowserPane {
             return
         }
         App.log.info("\(move ? "Move" : "Copy") \(sel.count) item(s) to other pane: \(dest)")
-        transfer(sel.map { $0.path }, into: dest, move: move, withSidecars: viewMode == "photo", then: { [weak p] r in
+        transfer(sel.map { $0.path }, into: dest, move: move, withSidecars: combinesGroups, then: { [weak p] r in
             p?.refreshList(select: r.done.map { $0.to })
         })
     }

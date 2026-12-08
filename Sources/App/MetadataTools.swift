@@ -77,7 +77,7 @@ extension BrowserPane {
         if c.isEmpty { NSSound.beep(); return }
         let choice = c
         // XMP sidecars go to the Trash: that is a delete for Lockdown.
-        if choice.xmp && all.contains(where: { PhotoFormats.isRaw($0) && !Sidecars.isDNG($0) }) && Lockdown.refuses(.delete) { return }
+        if choice.xmp && all.contains(where: { PhotoFormats.isRaw($0) })   /* alpha.131: a DNG may own a sidecar */ && Lockdown.refuses(.delete) { return }
         App.log.info("DELETE METADATA exif \(choice.exif) iptc \(choice.iptc) xmp \(choice.xmp) tiff \(choice.tiff) icc \(choice.icc): \(all.count) picture(s)")
         runMetadataTool("Delete Metadata", images: all) { progress, cancelled in
             let r = App.ops.deleteMetadata(all, choice, progress: progress, isCancelled: cancelled)

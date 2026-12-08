@@ -21,11 +21,7 @@ enum FileSets {
         set { UserDefaults.standard.set(newValue, forKey: "fileSets") }
     }
 
-    static let others: Set<String> = ["xmp", "acr", "jpg", "jpeg", "heic", "heif"]
-
-    static func groupable(_ name: String) -> Bool {
-        return PhotoFormats.isRaw(name) || others.contains(Paths.fileExtension(name).lowercased())
-    }
+    static func groupable(_ name: String) -> Bool { return PictureGroups.role(name) != nil }
 
     /// "DSC_1" and "NEF" from "DSC_1.NEF" (the last dot; a leading dot is part of the name).
     static func split(_ name: String) -> (stem: String, ext: String) {
@@ -41,35 +37,27 @@ enum FileSets {
     }
 
     static func rows(_ entries: [FileEntry]) -> [SetRow] {
-        var byStem: [String: [FileEntry]] = [:]
-        var order: [String] = []
+        // alpha.131: the groups are PictureGroups' (the one rule of the List and the Contact Sheet).
+        var byName: [String: FileEntry] = [:]
+        for e in entries where e.kind == .file { byName[e.name] = e }
+        var groupOf: [String: [String]] = [:]       // member name -> its group (owner first)
+        for g in PictureGroups.groups(entries.filter { $0.kind == .file }.map { $0.name }) {
+            for n in g { groupOf[n] = g }
+        }
         var out: [SetRow] = []
+        var done = Set<String>()
         for e in entries {
-            guard e.kind == .file, groupable(e.name) else {
+            guard e.kind == .file, let g = groupOf[e.name] else {
                 out.append(SetRow(entry: e, members: []))
                 continue
             }
-            let stem = split(e.name).stem
-            if byStem[stem] == nil { order.append(stem) }
-            byStem[stem, default: []].append(e)
-        }
-        for stem in order {
-            var group = byStem[stem]!
-            // 1.0.0-alpha.7 (user's rule, alpha.6): a DNG never shares a row with another RAW or with a
-            // sidecar - commands and metadata on a set row reach every member, and a DNG's metadata must
-            // stay its own (DNGs have no sidecar). Such a DNG is its own row; DNG + JPEG alone stay a set.
-            let hasOtherRaw = group.contains { PhotoFormats.isRaw($0.name) && !Sidecars.isDNG($0.name) }
-            let hasSidecar = group.contains { rank($0.name) == 2 }
-            if hasOtherRaw || hasSidecar {
-                for d in group where Sidecars.isDNG(d.name) { out.append(SetRow(entry: d, members: [])) }
-                group = group.filter { !Sidecars.isDNG($0.name) }
-                if group.isEmpty { continue }
-            }
-            let m = group.sorted { a, b in
+            if done.contains(g[0]) { continue }
+            done.insert(g[0])
+            let m = g.compactMap { byName[$0] }.sorted { a, b in
                 let ra = rank(a.name), rb = rank(b.name)
                 return ra != rb ? ra < rb : a.name < b.name
             }
-            if m.count == 1 { out.append(SetRow(entry: m[0], members: [])); continue }
+            if m.count < 2 { out.append(SetRow(entry: e, members: [])); continue }
             var rep = m[0]
             rep.size = m.reduce(Int64(0)) { $0 + max(0, $1.size) }
             out.append(SetRow(entry: rep, members: m))
@@ -83,15 +71,12 @@ enum FileSets {
         return members.map { split($0.name).ext.uppercased() }.joined(separator: "+")
     }
 
-    /// Renaming a set's row to `newName`: every member gets the new stem, keeping its own extension.
-    /// Nil when the extension of the row itself would change (then only that file is renamed).
+    /// Renaming a set's row to `newName`: every member gets the new base name and keeps the rest of its
+    /// own name (".JPG", ".NEF.xmp"). Nil when the extension of the row itself would change (then only that
+    /// file is renamed).
     static func renames(members: [FileEntry], repName: String, newName: String) -> [(path: String, newName: String)]? {
-        let old = split(repName), new = split(newName)
-        guard old.ext.lowercased() == new.ext.lowercased(), !new.stem.isEmpty else { return nil }
-        return members.map { m in
-            let ext = split(m.name).ext
-            return (m.path, new.stem + (ext.isEmpty ? "" : "." + ext))
-        }
+        guard let rep = members.first(where: { $0.name == repName }) else { return nil }
+        return PictureGroups.renames(members: members.map { $0.path }, owner: rep.path, newOwnerName: newName)
     }
 
     /// "7 items (1 set, 9 total)" parts: rows, sets, files.

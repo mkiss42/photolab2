@@ -491,9 +491,15 @@ enum MetaPlan {
             if PhotoFormats.isSidecar(name) {
                 out.append(MetaTarget(image: img, file: img, kind: .unsupported("an XMP sidecar itself - rate its picture instead")))
             } else if Sidecars.isDNG(name) {
-                // 1.0.0-alpha.6: a DNG is written inside only (XMP always - stars and colour classes are
-                // XMP - and IPTC as set), never a sidecar, whatever the sidecar settings say.
+                // 1.0.0-alpha.6: a DNG is written inside (XMP always - stars and colour classes are XMP - and
+                // IPTC as set), never given a new sidecar, whatever the sidecar settings say. alpha.131 (user):
+                // a DNG from a camera that shoots DNG owns the sidecar it has (Sidecars.find), which is kept
+                // up to date with it.
                 out.append(MetaTarget(image: img, file: img, kind: .embeddedRaw))
+                if let existing = sidecarFor(img), !sidecarsSeen.contains(existing) {
+                    sidecarsSeen.insert(existing)
+                    out.append(MetaTarget(image: img, file: existing, kind: .sidecarExisting))
+                }
             } else if PhotoFormats.raw.contains(ext) {
                 // 0.18.6: the three places as set - inside the RAW (embedded XMP and/or IPTC), and its
                 // sidecar (made when there is none; one shared by several pictures is written once).

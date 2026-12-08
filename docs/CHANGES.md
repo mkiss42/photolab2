@@ -1,5 +1,50 @@
 # Changes
 
+## 1.0.0-alpha.131 — One rule for RAW + JPG + XMP: combined views treat them as one picture, separate views don't
+
+Decided by the user and Justin. **The view a command comes from decides.**
+
+- **One rule for both views** (the List's "one row" and the Contact Sheet's "one tile" were grouping differently):
+  files in the same folder with the same base name (upper / lower case ignored). A camera RAW (NEF, CR3 ...) owns its
+  JPG / JPEG / HEIC / HEIF and its .xmp / .acr ("DSC_1.xmp" or "DSC_1.NEF.xmp"). With no camera RAW there, a **DNG**
+  owns them (a camera that shoots DNG); beside a NEF of the same name a DNG stands alone (converted later). Two camera
+  RAWs of one name, or a JPG + XMP without a RAW: no group.
+- **Each view still has its own switch** (Settings > Photography), both **on by default**: List "one row", Contact
+  Sheet "one tile". **"The hidden JPEG gets the same metadata" is gone**: combined means always in sync.
+- **Combined view: everything goes to the whole picture** - copy, move, drag, paste, Copy To / Move To, the other pane,
+  New Folder with Selection, Move to Trash, Delete Immediately, rename, **Batch Rename (one number per picture: DSC_1.NEF
+  / .JPG / .xmp all become Job_001.*)**, Find and Replace (names and metadata), stars, labels, rotate, Edit Metadata,
+  templates, Adjust Dates, Delete Metadata, Finder colour tags. Before, the Contact Sheet left the JPG behind in a
+  rename, a Batch Rename, Find and Replace and colour tags, and the .xmp behind in Move to Trash and Delete.
+- **Separate view: exactly the files you pick.** A JPG moved alone leaves its RAW and XMP; an .xmp moved alone is
+  its own file. Before, the Contact Sheet always took the .xmp along, even with combining off. Metadata: a RAW's
+  metadata still goes to its .xmp (that is where it lives); its JPG is a picture of its own.
+- **A JPG never reads or writes the RAW's .xmp any more**: it shows and gets its own metadata. In a combined view they
+  are written together anyway.
+- **A DNG from a camera that shoots DNG owns its .xmp**: its metadata is written into the DNG and its sidecar (newest
+  wins when reading, as for other RAWs). A DNG beside a NEF keeps its metadata inside only, as before.
+- **Face tools and the Goodbye Drill always write the whole picture** (the RAW's JPG / HEIC get the same change).
+- **Turnover QC**: renaming one file of a raw (also "pick one and give it a name") renames its camera JPGs and its
+  sidecar the same way; fixes written to a raw go to its camera JPGs too. **New check: camera JPGs out of step with
+  their raw** (any field differs) - **Make them match** gives each pair the values of whichever was changed last (the
+  metadata date, else the file date; empty fields included), or confirm to leave them.
+- Self-tests: T-PHOTO-115 (the groups; separate = exactly the files picked - safety), T-PHOTO-116 (Batch Rename and
+  Find and Replace rename a group as one), T-PHOTO-47 changed (DNG and JPG sidecars - safety), T-TQC-9 (newest wins).
+
+Test checklist (about 5 minutes, one Mac, a test folder on a share with a few NEF + JPG + XMP shots, one JPG + XMP
+without a RAW, and a DNG + JPG + XMP without a NEF):
+[ ] 1  Contact Sheet (one tile per picture on): rename a NEF tile: its JPG and XMP get the new name. Cmd-Z.
+[ ] 2  Select 3 tiles, Batch Rename, Format "Job": each picture is one number (Job_001.NEF/.JPG/.xmp ...). Cmd-Z.
+[ ] 3  Find and Replace on names from the Contact Sheet: the JPGs are renamed with their RAWs (the bug you found).
+[ ] 4  Move a tile to the Trash: NEF, JPG and XMP all go. Put Back / Cmd-Z.
+[ ] 5  Settings > Photography: untick the Contact Sheet box. The JPGs and XMPs are tiles of their own. Drag one JPG
+       into another folder: its NEF and XMP stay. Rate a NEF: its JPG keeps its own stars. Tick the box again.
+[ ] 6  The DNG + JPG + XMP without a NEF is one tile (DNG+JPG); rate it: the DNG, the JPG and the XMP get the stars.
+[ ] 7  The JPG + XMP without a RAW are two tiles.
+[ ] 8  List view (one row on): rename a set row; Batch Rename two rows: one number per row.
+[ ] 9  Turnover QC on a test job where one camera JPG has a different caption: "JPGs out of step" lists it; Make them
+       match; Rescan: gone.
+
 ## 1.0.0-alpha.130 — Search fields scroll sideways
 
 - A search (or filter) longer than its field was cut off: the end was there but invisible, with no way to move

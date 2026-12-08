@@ -27,6 +27,29 @@ enum FilesWritten {
         }
     }
 
+    /// alpha.131 (user): the face tools and the Goodbye Drill always treat a picture as its whole group - a
+    /// RAW's JPG / HEIC get the same change (the RAW's sidecar is written with it). Off the main thread (it
+    /// lists the pictures' folders, once each).
+    static func writeGroups(_ work: [(image: String, change: MetaChange)]) -> BatchReport {
+        var listed: [String: [String]] = [:]
+        var out: [(image: String, change: MetaChange)] = []
+        var seen = Set<String>()
+        for it in work {
+            let all = PictureGroups.expand([it.image]) { d in
+                if let n = listed[d] { return n }
+                let n = (try? FileManager.default.contentsOfDirectory(atPath: d)) ?? []
+                listed[d] = n
+                return n
+            }
+            for p in all where seen.insert(p).inserted {
+                let n = Paths.lastComponent(p)
+                if p != it.image && (PhotoFormats.isSidecar(n) || !PhotoFormats.isImage(n)) { continue }
+                out.append((image: p, change: it.change))
+            }
+        }
+        return write(out)
+    }
+
     /// A write outside a pane, through the one metadata queue (never at the same time as a pane's write
     /// of the same pictures), with the panes' "writing" ring on the pictures meanwhile.
     static func write(_ work: [(image: String, change: MetaChange)]) -> BatchReport {

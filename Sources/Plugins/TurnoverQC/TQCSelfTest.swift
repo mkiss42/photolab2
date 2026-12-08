@@ -54,6 +54,13 @@ enum TQCSelfTest {
             check("T-TQC-7", "Prepare for Archive plan", false, "no scan")
         }
         TQCPaperworkSelfTest.run(job: job, check: check)
+        // alpha.131: a raw and its camera JPG out of step - the newest wins (the metadata dates, else the file dates).
+        let d1 = TQCScanner.metaDate("2026-11-27T10:30:00+01:00"), d2 = TQCScanner.metaDate("2026:11:27 09:30:00Z")
+        let d3 = TQCScanner.metaDate("2026:11:27 09:31:00Z")
+        check("T-TQC-9", "out of step: metadata dates in both forms; the newer side wins, ties to the raw; file dates when a side has none",
+              d1 != nil && d1 == d2 && TQCScanner.isNewer(d3, 0, than: d1, 100) && TQCScanner.isNewer(d1, 0, than: d2, 100)
+                && !TQCScanner.isNewer(d1, 0, than: d3, 0) && TQCScanner.isNewer(nil, 200, than: d3, 100) && TQCScanner.metaDate("") == nil,
+              "\(String(describing: d1)) \(String(describing: d2))")
         check("T-TQC-8", "nothing in the job changed (the plugin only reads)", listing() == before)
         print("PASSED \(passed) FAILED \(failed)")
         return failed == 0 ? 0 : 1

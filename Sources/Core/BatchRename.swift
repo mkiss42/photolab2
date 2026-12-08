@@ -113,10 +113,33 @@ struct RenamePlan {
     /// are case-insensitive). `existing` gives the names already in a folder.
     static func make(paths: [String], isFolder: (String) -> Bool, rule: RenameRule,
                      existing: (String) -> [String]) -> RenamePlan {
+        return make(groups: paths.map { [$0] }, isFolder: isFolder, rule: rule, existing: existing)
+    }
+
+    /// alpha.131: groups (PictureGroups.operationGroups, owner first) - the rule names the owner (one number
+    /// per group), every other member takes the owner's new base name and keeps the rest of its own name.
+    static func make(groups: [[String]], isFolder: (String) -> Bool, rule: RenameRule,
+                     existing: (String) -> [String]) -> RenamePlan {
         var plan = RenamePlan()
-        for (i, p) in paths.enumerated() {
+        for (i, g) in groups.enumerated() {
+            guard let p = g.first else { continue }
             let old = Paths.lastComponent(p)
-            plan.items.append(RenamePlanItem(path: p, oldName: old, newName: rule.apply(to: old, index: i, isFolder: isFolder(p), path: p), problem: nil))
+            let new = rule.apply(to: old, index: i, isFolder: isFolder(p), path: p)
+            plan.items.append(RenamePlanItem(path: p, oldName: old, newName: new, problem: nil))
+            if g.count < 2 { continue }
+            let ext = Paths.fileExtension(new)
+            let newBase = ext.isEmpty ? new : String(new.dropLast(ext.count + 1))
+            for m in g.dropFirst() {
+                let mo = Paths.lastComponent(m)
+                var mn = new == old ? mo : PictureGroups.newName(mo, newBase: newBase)
+                // The extension's case as the rule says (each member's own extension).
+                let me = Paths.fileExtension(mn).count
+                if me > 0 && rule.extensionCase != .keep {
+                    let e = String(mn.suffix(me))
+                    mn = String(mn.dropLast(me)) + (rule.extensionCase == .lower ? e.lowercased() : e.uppercased())
+                }
+                plan.items.append(RenamePlanItem(path: m, oldName: mo, newName: mn, problem: nil))
+            }
         }
         // Per folder: names leaving (the batch's old names) and names arriving.
         var byDir: [String: [Int]] = [:]

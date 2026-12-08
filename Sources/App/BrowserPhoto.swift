@@ -225,16 +225,15 @@ extension BrowserPane {
         var twinBadges: [String: String] = [:]
         var hiddenTwins = Set<String>()
         if viewMode == "photo" && Prefs.hideJPEGTwins {
-            // 0.18.10: a JPEG with a RAW of the same name in its folder is shown as the RAW's "NEF+JPG" badge.
-            // alpha.106 (user): and a picture's .xmp sidecar is not a tile of its own (its XMP badge shows it).
+            // alpha.131: one tile per picture (PictureGroups, the List's rule too): the RAW (or DNG) is shown
+            // with a badge ("NEF+JPG"), its JPG / HEIC and its sidecar are behind it.
             var byFolder: [String: [String]] = [:]
             for e in all where e.kind == .file { byFolder[Paths.parent(e.path), default: []].append(e.name) }
             for (dir, names) in byFolder {
-                for (r, j) in RawTwins.pairs(names) {
-                    twinBadges[Paths.join(dir, r)] = RawTwins.badge(raw: r, jpeg: j)
-                    hiddenTwins.insert(Paths.join(dir, j))
+                for g in PictureGroups.groups(names) {
+                    if let b = PictureGroups.badge(g) { twinBadges[Paths.join(dir, g[0])] = b }
+                    for n in g.dropFirst() { hiddenTwins.insert(Paths.join(dir, n)) }
                 }
-                for s in Set(Sidecars.associate(names).pairs.values) { hiddenTwins.insert(Paths.join(dir, s)) }
             }
         }
         grid.twinBadges = twinBadges
@@ -819,47 +818,36 @@ extension BrowserPane {
         applyMetadata(items: all.map { (image: $0, change: c) }, title: title, done: done)
     }
 
-    /// The pictures a metadata change to `paths` goes to: they, their set's other pictures (RAW and JPEG)
-    /// and their hidden JPEG twins when those share metadata (Settings).
+    /// The pictures a metadata change to `paths` goes to. alpha.131: a view that combines - the whole
+    /// groups (a List set row's pictures, a Contact Sheet tile's RAW, JPG and HEIC); a view that separates -
+    /// exactly these (a RAW's sidecar is always written with it, by the writer).
     func metadataFamily(_ paths: [String]) -> [String] {
-        // 0.18.10: hidden JPEG twins get the same stars, labels and metadata (Settings > Photography).
+        guard combinesGroups else { return paths }
         var all = paths
-        // PhotoLab: a set row's pictures (RAW and JPEG) get the same values (its sidecar is handled with the RAW).
+        var seen = Set(paths)
         if list.groupSets {
             for p in paths {
-                for m in list.setMembers(of: p) where m.path != p && !PhotoFormats.isSidecar(m.name) && PhotoFormats.isImage(m.name) && !all.contains(m.path) {
+                for m in list.setMembers(of: p) where !PhotoFormats.isSidecar(m.name) && PhotoFormats.isImage(m.name) && !seen.contains(m.path) {
+                    seen.insert(m.path)
                     all.append(m.path)
                 }
             }
         }
-        if viewMode == "photo" && Prefs.hideJPEGTwins && Prefs.twinsShareMetadata {
-            // PhotoLab: the twins from the listing already in memory - listing the folder again here (on
-            // the main thread) made rating hang on a slow share.
-            var byFolder: [String: [String]] = [:]
-            for e in list.rootEntries where e.kind == .file { byFolder[Paths.parent(e.path), default: []].append(e.name) }
-            all += RawTwins.twins(of: paths) { d in byFolder[d] ?? [] }
+        for p in picturesOfGroups(paths) where !seen.contains(p) {
+            seen.insert(p)
+            all.append(p)
         }
         return all
     }
 
     /// PhotoLab P19: a different change per picture (template tokens, append / prepend), each picture's
-    /// set members and hidden JPEG twin getting its change. background: the background writer (ring, Undo).
+    /// group getting its change when the view combines. background: the background writer (ring, Undo).
     func applyMetadataPerPicture(_ items: [(image: String, change: MetaChange)], title: String, background: Bool = false,
                                  done: ((BatchReport) -> Void)? = nil) {
-        var byFolder: [String: [String]] = [:]
-        let twins = viewMode == "photo" && Prefs.hideJPEGTwins && Prefs.twinsShareMetadata
-        if twins { for e in list.rootEntries where e.kind == .file { byFolder[Paths.parent(e.path), default: []].append(e.name) } }
         var all: [(image: String, change: MetaChange)] = []
         var seen = Set<String>()
         for it in items {
-            var paths = [it.image]
-            if list.groupSets {
-                for m in list.setMembers(of: it.image) where m.path != it.image && !PhotoFormats.isSidecar(m.name) && PhotoFormats.isImage(m.name) {
-                    paths.append(m.path)
-                }
-            }
-            if twins { paths += RawTwins.twins(of: [it.image]) { d in byFolder[d] ?? [] } }
-            for p in paths where !seen.contains(p) {
+            for p in metadataFamily([it.image]) where !seen.contains(p) {
                 seen.insert(p)
                 all.append((image: p, change: it.change))
             }

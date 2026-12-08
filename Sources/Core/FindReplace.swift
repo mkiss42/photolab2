@@ -247,15 +247,23 @@ enum FindReplace {
     /// checks (valid names, no clash in the folder). Items the steps don't change are left out.
     static func namesPlan(paths: [String], isFolder: (String) -> Bool, query: FindReplaceQuery,
                           existing: (String) -> [String]) -> RenamePlan {
+        return namesPlan(groups: paths.map { [$0] }, isFolder: isFolder, query: query, existing: existing)
+    }
+
+    /// alpha.131: groups (owner first, PictureGroups) - the steps change the owner's name and every member
+    /// follows it, so a RAW, its JPG and its sidecar keep one name.
+    static func namesPlan(groups: [[String]], isFolder: (String) -> Bool, query: FindReplaceQuery,
+                          existing: (String) -> [String]) -> RenamePlan {
         let runner = FindReplaceRunner(query)
         var rule = RenameRule()
         rule.mode = .replace
         rule.transform = { base in runner.traceText(base).last ?? base }
-        let hits = paths.filter { p in
+        let hits = groups.filter { g in
+            guard let p = g.first else { return false }
             let n = Paths.lastComponent(p)
             return rule.apply(to: n, index: 0, isFolder: isFolder(p)) != n
         }
-        return RenamePlan.make(paths: hits, isFolder: isFolder, rule: rule, existing: existing)
+        return RenamePlan.make(groups: hits, isFolder: isFolder, rule: rule, existing: existing)
     }
 
     /// The metadata changes: for each picture, every chosen field the steps change. Pictures whose end

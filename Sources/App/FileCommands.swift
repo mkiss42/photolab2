@@ -444,8 +444,15 @@ extension BrowserPane {
             if a.runModal() != .alertFirstButtonReturn { return nil }
         }
         // PhotoLab: renaming a set's row renames every member (DSC_1.NEF/.JPG/.xmp -> Job_1.NEF/.JPG/.xmp).
-        let members = list.groupSets ? list.setMembers(of: e.path) : []
-        if members.count > 1, let work = FileSets.renames(members: members, repName: e.name, newName: newName) {
+        // alpha.131: in a combining Contact Sheet too (its tile is the group); a separating view renames the file only.
+        var members: [String] = []
+        if list.groupSets {
+            members = list.setMembers(of: e.path).map { $0.path }
+        } else if viewMode == "photo" && combinesGroups && e.kind == .file {
+            let dir = Paths.parent(e.path)
+            members = PictureGroups.group(of: e.name, in: namesInMemory()[dir] ?? []).map { Paths.join(dir, $0) }
+        }
+        if members.count > 1, let work = PictureGroups.renames(members: members, owner: e.path, newOwnerName: newName) {
             do {
                 let (pairs, rec) = try App.ops.renameBatch(work)
                 registerUndo(rec)
@@ -569,25 +576,14 @@ extension BrowserPane {
         }
         // Review #18 (alpha.124): the folder is made and the items moved off the main thread (a share).
         let paths = sel.map { $0.path }
-        // alpha.125 (user): in a Contact Sheet the hidden JPEG twins and the XMP sidecars go along, as with a
-        // drag (a RAW + JPEG + XMP is one tile there).
-        let companions = twinsGoAlong
+        // alpha.125 (user): the whole pictures go along in a view that combines; alpha.131: exactly the picked
+        // files in one that separates.
+        let combined = twinsGoAlong
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             do {
-                var moving = companions ? BrowserPane.addingTwins(paths) : paths
-                var kept: [String] = []
-                if companions {
-                    let (extra, keptBack) = Sidecars.companions(of: moving, move: true,
-                                                                list: { d in (try? FileManager.default.contentsOfDirectory(atPath: d)) ?? [] })
-                    moving += extra
-                    kept = keptBack
-                    App.log.info("New Folder with Selection: \(moving.count - paths.count) twin(s) and sidecar(s) go along")
-                }
+                let moving = BrowserPane.operationPaths(paths, combined: combined)
                 let (p, rec) = try App.ops.createFolder(in: dir, name: "New Folder With Items")
-                var r = App.ops.move(moving, into: p, choose: { _ in .skip })
-                for k in kept {
-                    r.notes.append("XMP sidecar \"\(Paths.lastComponent(k))\" stayed where it was: a picture with the same name was not moved, and the sidecar stays with it.")
-                }
+                let r = App.ops.move(moving, into: p, choose: { _ in .skip })
                 DispatchQueue.main.async {
                     guard let s = self else { return }
                     s.registerUndo(rec)
@@ -675,15 +671,13 @@ extension BrowserPane {
         return order[..<first].reversed().first(where: { !gone.contains($0) })
     }
 
-    /// 0.18.10: in Photography Mode with "Show RAW + JPEG pairs as one" on, the hidden JPEG twins of the
-    /// picked RAWs go along (trash, delete, copy, move, drag). Main thread (it asks the pane).
-    var twinsGoAlong: Bool { return viewMode == "photo" && Prefs.hideJPEGTwins }
+    /// alpha.131: the view combines (PictureGroups): the whole groups go along (trash, delete, copy, move,
+    /// drag); a view that separates acts on exactly the picked files. Main thread (it asks the pane).
+    var twinsGoAlong: Bool { return combinesGroups }
 
-    /// The paths and their hidden JPEG twins. Reads their folders: off the main thread (review #18).
+    /// The paths and their group mates. Reads their folders: off the main thread (review #18).
     static func addingTwins(_ paths: [String]) -> [String] {
-        let t = RawTwins.twins(of: paths) { d in ((try? FileManager.default.contentsOfDirectory(atPath: d)) ?? []) }
-        for x in t { App.log.info("JPEG twin goes along: \(x)") }
-        return paths + t
+        return operationPaths(paths, combined: true)
     }
 
     /// Asks first (names the items), then deletes them permanently. No Undo. Review #18 (alpha.124): the
@@ -837,7 +831,7 @@ extension BrowserPane {
         pb.clearContents()
         pb.writeObjects(sel.map { NSURL(fileURLWithPath: $0.path) })
         // Copied in Photography mode: Paste / Move Here bring the XMP sidecars along.
-        FileDrag.photoClipboardStamp = viewMode == "photo" ? pb.changeCount : -1
+        FileDrag.photoClipboardStamp = combinesGroups ? pb.changeCount : -1   // alpha.131: copied in a combining view
     }
 
     /// The clipboard still holds what was copied in Photography mode.
@@ -896,13 +890,11 @@ extension BrowserPane {
         if Lockdown.refuses(move: move) { return }
         guard let dest = FolderChooser.choose(title: move ? "Move To" : "Copy To", prompt: move ? "Move Here" : "Copy Here", start: currentPath,
                                               message: "\(move ? "Move" : "Copy") \(sel.count) item\(sel.count == 1 ? "" : "s") to:") else { return }
-        transfer(sel.map { $0.path }, into: dest, move: move, withSidecars: viewMode == "photo")
+        transfer(sel.map { $0.path }, into: dest, move: move, withSidecars: combinesGroups)
     }
 
     /// Copy or move items into a folder. Name clashes are decided up front, then the work runs in the background.
-    /// `withSidecars`: Photography mode - the XMP sidecars of the pictures go along (Sidecars.companions).
-    /// Copy or move items into a folder. Name clashes are decided up front, then the work runs in the background.
-    /// `withSidecars`: Photography mode - the XMP sidecars of the pictures go along (Sidecars.companions).
+    /// `withSidecars`: from a view that combines - each picture's whole group goes along (alpha.131, PictureGroups).
     /// alpha.102 (user: a drop of 1,400 files took 10 s before anything happened): the look-ups before the
     /// questions (twins, sidecars, name clashes, Trash on each volume) run in the background - the drop
     /// returns at once and a share is never read on the main thread; only the questions come back to it.
@@ -914,24 +906,15 @@ extension BrowserPane {
         App.log.info("DROP-T start: \(picked.count) item(s), sidecars \(withSidecars ? "yes" : "no"), folders in memory \(FileDrag.photoDragFolders.count)")
         let folderNames = FileDrag.photoDragFolders          // the drag's listings (cleared when the drop returns)
         if picked.count >= 50 { statusNote("Preparing to \(move ? "move" : "copy") \(picked.count) items\u{2026}") }   // shown at once
-        let hideTwins = Prefs.hideJPEGTwins
         func namesIn(_ d: String) -> [String] { return folderNames[d] ?? ((try? FileManager.default.contentsOfDirectory(atPath: d)) ?? []) }
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             var sources = picked
-            var sidecarNotes: [String] = []
-            if withSidecars && hideTwins {
-                // 0.18.10: the hidden JPEG twins of the RAWs go along.
-                let t = RawTwins.twins(of: picked) { d in namesIn(d) }   // alpha.28: listing in memory
-                sources += t
-                App.log.info("DROP-T twins: \(t.count) at \(ms()) ms")
-            }
+            let sidecarNotes: [String] = []
             if withSidecars {
-                let (extra, kept) = Sidecars.companions(of: sources, move: move, list: { d in namesIn(d) })
-                sources += extra
-                App.log.info("DROP-T sidecars: \(extra.count) go along, \(kept.count) kept back at \(ms()) ms")
-                for k in kept {
-                    sidecarNotes.append("XMP sidecar \"\(Paths.lastComponent(k))\" stayed in \"\(Paths.lastComponent(Paths.parent(k)))\": a picture with the same name (e.g. the RAW) was not moved, and the sidecar stays with it.")
-                }
+                // alpha.131: from a view that combines, each picture's whole group goes along (PictureGroups;
+                // alpha.28: from the drag's listing in memory when it has the folder).
+                sources = PictureGroups.expand(picked, list: { d in namesIn(d) })
+                App.log.info("DROP-T groups: \(sources.count - picked.count) file(s) go along at \(ms()) ms")
             }
             let inSources = Set(sources)
             let clashes = FileOperations.conflicts(sources, into: dest).map { Paths.lastComponent($0) }
@@ -1100,7 +1083,9 @@ extension BrowserPane {
             applied.insert(i)
         }
         view.applied = applied
-        let paths = sel.map { $0.path }
+        // alpha.131: in a view that combines, the whole groups get the label (from the listing in memory).
+        let names = combinesGroups ? namesInMemory() : [:]
+        let paths = PictureGroups.forOperation(sel.map { $0.path }, combined: combinesGroups, list: { names[$0] ?? [] })
         view.onPick = { [weak self] idx in
             // Run after the menu has closed.
             DispatchQueue.main.async { self?.applyColorLabel(paths, idx) }

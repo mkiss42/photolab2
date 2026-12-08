@@ -352,7 +352,7 @@ final class GoodbyeDrillWindow: NSWindowController, NSWindowDelegate, NSTableVie
         var c = MetaChange()
         c.colorClass = 0
         DispatchQueue.global(qos: .userInitiated).async {
-            let r = FilesWritten.write(files.map { (image: $0, change: c) })
+            let r = FilesWritten.writeGroups(files.map { (image: $0, change: c) })
             DispatchQueue.main.async {
                 for i in rows { self.hits[i].unmarked = true }
                 self.table.reloadData()
@@ -497,7 +497,7 @@ final class GoodbyeDrillWindow: NSWindowController, NSWindowDelegate, NSTableVie
                 if mark > 0 {
                     var c = MetaChange()
                     c.colorClass = mark
-                    let r = FilesWritten.write(pics.map { (image: $0, change: c) })
+                    let r = FilesWritten.writeGroups(pics.map { (image: $0, change: c) })
                     if r.failed.isEmpty { marked += 1 } else { problems += 1 }
                 }
                 let hit = Hit(path: p.path, members: pics, reasons: why[i] ?? [])

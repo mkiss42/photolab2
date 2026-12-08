@@ -372,7 +372,6 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     private var etModeRadios: [NSButton] = []
     private let setsCheck = NSButton(checkboxWithTitle: "List view: a RAW, its JPEG and its .xmp sidecar are one row (Ext column \u{201C}NEF+JPG+XMP\u{201D})", target: nil, action: nil)
     private let twinCheck = NSButton(checkboxWithTitle: "Contact Sheet: a RAW, its JPEG and its .xmp sidecar are one picture (the RAW, with a \u{201C}NEF+JPG\u{201D} badge)", target: nil, action: nil)
-    private let twinMetaCheck = NSButton(checkboxWithTitle: "The hidden JPEG gets the same stars, colour classes and metadata", target: nil, action: nil)
     private let thumbMemPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     private let thumbAheadPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     private let thumbThreadsPopup = NSPopUpButton(frame: .zero, pullsDown: false)
@@ -466,16 +465,13 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         setsCheck.target = self
         setsCheck.action = #selector(setsChanged(_:))
         rows.append(setsCheck)
-        rows.append(note("Copy, move, drag, Trash and rename act on the whole set; stars and metadata go to its RAW and JPEG. A DNG is never in a set with another RAW."))
         twinCheck.state = Prefs.hideJPEGTwins ? .on : .off
         twinCheck.target = self
         twinCheck.action = #selector(twinChanged(_:))
-        twinMetaCheck.state = Prefs.twinsShareMetadata ? .on : .off
-        twinMetaCheck.target = self
-        twinMetaCheck.action = #selector(twinChanged(_:))
         rows.append(twinCheck)
-        rows.append(twinMetaCheck)
-        rows.append(note("Contact Sheet: a JPEG (and an .xmp sidecar) with a RAW of the same name in the same folder is hidden; the RAW shows the badge. Copying, moving, dragging, Move to Trash and Delete go to both. Folders with JPEGs only show them as always. The two boxes are separate: each view has its own."))
+        // alpha.131 (user and Justin): one rule for both views, each view switched on or off on its own.
+        rows.append(note("One rule for both views: a RAW (NEF, CR3 ...) with its JPG / HEIC and its .xmp of the same name in the same folder is one picture. With no other RAW there, a DNG is the RAW of its group; beside a NEF of the same name it stands alone. JPG + XMP without a RAW are not a group."))
+        rows.append(note("Box on: copy, move, drag, Trash, Delete, rename, Batch Rename (one number per picture), Find and Replace, stars, labels and every metadata change go to the whole picture. Box off: exactly the files you pick (a RAW's metadata still goes to its .xmp, where it lives; its JPG is separate)."))
 
         // PhotoLab P18: which Edit Metadata window I opens.
         let meCheck = NSButton(checkboxWithTitle: "Edit Metadata (I): PhotoLab's editor - follows the selection, with the picture, carry fields and the smart field", target: self, action: #selector(metaEditorChanged(_:)))
@@ -785,8 +781,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
 
     @objc private func twinChanged(_ sender: NSButton) {
         Prefs.hideJPEGTwins = twinCheck.state == .on
-        Prefs.twinsShareMetadata = twinMetaCheck.state == .on
-        App.log.info("Contact Sheet: RAW + JPEG + XMP as one \(Prefs.hideJPEGTwins ? "ON" : "OFF"), JPEG gets the metadata \(Prefs.twinsShareMetadata ? "ON" : "OFF")")
+        App.log.info("Contact Sheet: RAW + JPEG + XMP as one \(Prefs.hideJPEGTwins ? "ON" : "OFF")")
         NotificationCenter.default.post(name: .findPrefsChanged, object: nil)
     }
 

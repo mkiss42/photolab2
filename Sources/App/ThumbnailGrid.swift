@@ -1336,7 +1336,8 @@ final class ThumbnailGrid: NSView {
             }
             items.append(item)
         }
-        FileDrag.photoDrag = photoMode ? Set(idx.map { entries[$0].path }) : nil
+        // alpha.131: the whole pictures go along only when the Contact Sheet combines them (Settings).
+        FileDrag.photoDrag = photoMode && Prefs.hideJPEGTwins ? Set(idx.map { entries[$0].path }) : nil
         FileDrag.photoDragFolders = photoMode ? (onFolderNames?() ?? [:]) : [:]
         App.log.info("DRAG \(items.count) item(s) from the contact sheet" + (photoMode ? " (XMP sidecars go along)" : ""))
         let t0 = Date()

@@ -448,20 +448,16 @@ enum Prefs {
         get { return d.bool(forKey: "photoSortDescending") }
         set { d.set(newValue, forKey: "photoSortDescending") }
     }
-    /// 0.18.10: Photography Mode shows RAW + JPEG pairs as one (the RAW, badge "NEF+JPG"); off by default.
+    /// 0.18.10: the Contact Sheet shows a RAW, its JPEG / HEIC and its sidecar as one picture (the RAW, badge
+    /// "NEF+JPG"). alpha.106: on by default; alpha.131: the groups are PictureGroups' (the List's rule too).
     static var hideJPEGTwins: Bool {
-        get { return d.bool(forKey: "hideJPEGTwins") }
+        get { return d.object(forKey: "hideJPEGTwins") as? Bool ?? true }
         set { d.set(newValue, forKey: "hideJPEGTwins") }
     }
-    /// ... and the hidden JPEG gets the same stars, labels and metadata (default on).
     /// PhotoLab P18: I opens PhotoLab 1's editor (MetaEditWindow); off: Find's.
     static var photoLabMetaEditor: Bool {
         get { return d.object(forKey: "photoLabMetaEditor") as? Bool ?? true }
         set { d.set(newValue, forKey: "photoLabMetaEditor") }
-    }
-    static var twinsShareMetadata: Bool {
-        get { return d.object(forKey: "twinsShareMetadata") as? Bool ?? true }
-        set { d.set(newValue, forKey: "twinsShareMetadata") }
     }
     /// 0.18.10 Thumbnails: memory for ready-drawn thumbnails (MB), screens prepared ahead, decoding threads.
     static var thumbMemoryMB: Int {

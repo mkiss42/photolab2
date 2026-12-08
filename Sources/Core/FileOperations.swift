@@ -2923,8 +2923,8 @@ extension FileOperations {
                     wrote = true
                 }
             }
-            // A camera RAW's sidecar.
-            if raw && !dng {
+            // A RAW's sidecar (a DNG's only when it owns one - alpha.131).
+            if raw {
                 if let s = Sidecars.find(for: img) {
                     let srec = recs[s] ?? [:]
                     var new = CaptureTimes.plan(srec, adjust)

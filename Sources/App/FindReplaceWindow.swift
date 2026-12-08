@@ -571,16 +571,14 @@ final class FindReplaceWindow: NSWindowController, NSWindowDelegate, NSTableView
         var folderSet = Set<String>()
         if !whole {
             var paths: [String] = []
-            let chosen = Set(selected.map { $0.path })
             for e in selected {
                 let isFolder = e.isFolderLike && !KindCache.shared.isPackage(e)
                 if isFolder {
                     if folders { paths.append(e.path); folderSet.insert(e.path) }
                     continue
                 }
+                // alpha.131: exactly the picked files; their groups are added by the caller when the view combines.
                 paths.append(e.path)
-                // A picture's sidecar goes with it (names), so the two keep matching names.
-                if let sc = Sidecars.find(for: e.path), !chosen.contains(sc), !paths.contains(sc) { paths.append(sc) }
             }
             return (paths, folderSet, false)
         }
@@ -610,6 +608,7 @@ final class FindReplaceWindow: NSWindowController, NSWindowDelegate, NSTableView
         let token = previewToken
         let names = doNames, meta = doMeta, whole = wholeFolder, deep = subfolders.state == .on, folders = folderNames.state == .on
         let sel = selected, dir = folder
+        let combined = pane?.combinesGroups ?? false   // alpha.131: the window behind decides
         if !whole && sel.isEmpty {
             status.stringValue = "Nothing is selected in the window behind. Select items, or choose \u{201C}Everything in the folder\u{201D}."
             return
@@ -622,6 +621,17 @@ final class FindReplaceWindow: NSWindowController, NSWindowDelegate, NSTableView
         App.log.info("Find and Replace: \(q.active.count) steps, \(names ? "names" : "")\(names && meta ? "+" : "")\(meta ? "metadata" : "") in \(whole ? dir + (deep ? " +subfolders" : "") : "\(sel.count) selected")")
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let g = FindReplaceWindow.gather(selected: sel, folder: dir, whole: whole, deep: deep, folders: folders && names)
+            var listed: [String: [String]] = [:]
+            func listing(_ d: String) -> [String] {
+                if let c = listed[d] { return c }
+                let n = (try? FileManager.default.contentsOfDirectory(atPath: d)) ?? []
+                listed[d] = n
+                return n
+            }
+            // alpha.131: a view that combines works on whole pictures (owner first): the owner's name and
+            // metadata are worked out and its group follows; a view that separates: each file on its own.
+            let groups = PictureGroups.operationGroups(g.paths.filter { !g.folderSet.contains($0) }, combined: combined, list: { listing($0) })
+                + g.paths.filter { g.folderSet.contains($0) }.map { [$0] }
             var plan = Plan()
             plan.stepLabels = q.active.map { s in
                 (s.regex ? "regex " : "") + "\u{201C}\(s.find)\u{201D} \u{2192} " + (s.replaceWith.isEmpty ? "(removed)" : "\u{201C}\(s.replaceWith)\u{201D}")
@@ -632,7 +642,12 @@ final class FindReplaceWindow: NSWindowController, NSWindowDelegate, NSTableView
                 // Pictures only; each one's CURRENT set (its own metadata or its sidecar, whichever is newer).
                 var pics: [String] = []
                 var unsupported = 0
-                for t in MetaPlan.targets(g.paths.filter { !g.folderSet.contains($0) && PhotoFormats.isImage(Paths.lastComponent($0)) }) {
+                var matesOf: [String: [String]] = [:]     // owner -> the group's other pictures (they get its change)
+                for grp in groups where grp.count > 1 {
+                    matesOf[grp[0]] = grp.dropFirst().filter { PhotoFormats.isImage(Paths.lastComponent($0)) && !PhotoFormats.isSidecar(Paths.lastComponent($0)) }
+                }
+                let owners = groups.compactMap { $0.first }.filter { !g.folderSet.contains($0) && PhotoFormats.isImage(Paths.lastComponent($0)) }
+                for t in MetaPlan.targets(owners) {
                     if case .unsupported = t.kind {
                         if !PhotoFormats.isSidecar(Paths.lastComponent(t.image)) { unsupported += 1 }
                         continue
@@ -661,6 +676,7 @@ final class FindReplaceWindow: NSWindowController, NSWindowDelegate, NSTableView
                                              problem: nil, trace: f.trace))
                     }
                     plan.metas.append((it.image, it.change))
+                    for m in matesOf[it.image] ?? [] { plan.metas.append((m, it.change)) }
                 }
                 var t = "\(plan.metas.count) picture\(plan.metas.count == 1 ? "" : "s")' metadata (of \(pics.count) read)"
                 if unsupported > 0 { t += ", \(unsupported) file\(unsupported == 1 ? "" : "s") PhotoLab doesn't write (PSD and others) left out" }
@@ -668,13 +684,7 @@ final class FindReplaceWindow: NSWindowController, NSWindowDelegate, NSTableView
                 parts.append(t)
             }
             if names {
-                var cache: [String: [String]] = [:]
-                let np = FindReplace.namesPlan(paths: g.paths, isFolder: { g.folderSet.contains($0) }, query: q, existing: { d in
-                    if let c = cache[d] { return c }
-                    let n = (try? FileManager.default.contentsOfDirectory(atPath: d)) ?? []
-                    cache[d] = n
-                    return n
-                })
+                let np = FindReplace.namesPlan(groups: groups, isFolder: { g.folderSet.contains($0) }, query: q, existing: { d in listing(d) })
                 for it in np.items where !it.unchanged || it.problem != nil {
                     let base = FindReplace.nameParts(it.oldName, isFolder: g.folderSet.contains(it.path)).base
                     plan.rows.append(Row(item: FindReplaceWindow.shortPath(it.path, under: dir), field: "Name", old: it.oldName,

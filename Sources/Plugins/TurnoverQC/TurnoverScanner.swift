@@ -51,6 +51,8 @@ final class TQCScanResult {
     var selects: [String] = []
     var allEntries: [(path: String, isDir: Bool)] = []
     var meta: [String: TQCFileMeta] = [:]
+    /// alpha.131: the camera JPGs' metadata (the "out of step with its raw" check).
+    var jpgMeta: [String: TQCFileMeta] = [:]
     private(set) var issueOrder: [String] = []
     private(set) var issues: [String: TQCIssue] = [:]
 
@@ -74,7 +76,7 @@ final class TQCScanResult {
 
 enum TQCScanner {
     static let sep = " \u{203A} "
-    static let kinds = ["structure", "fill", "name", "pathlen", "suppcat", "empty", "typo", "sidecar", "orphan", "read"]
+    static let kinds = ["structure", "fill", "name", "pathlen", "suppcat", "empty", "typo", "sidecar", "orphan", "sync", "read"]
 
     static func kindTitle(_ k: String) -> String {
         switch k {
@@ -88,6 +90,7 @@ enum TQCScanner {
         case "sidecar": return "Raws without an XMP sidecar"
         case "orphan": return "Camera JPGs without a matching raw"
         case "read": return "Files ExifTool could not read"
+        case "sync": return "Camera JPGs out of step with their raw"
         default: return k
         }
     }
@@ -103,6 +106,7 @@ enum TQCScanner {
         case "sidecar": return "Missing sidecars"
         case "orphan": return "Unmatched JPGs"
         case "read": return "Unreadable files"
+        case "sync": return "JPGs out of step"
         default: return k
         }
     }
@@ -244,6 +248,49 @@ enum TQCScanner {
             if TQC.isNull(v) { v = nil }
         }
         return v
+    }
+
+    /// alpha.131: the labels whose values differ between a raw and its camera JPG.
+    static func outOfStep(_ a: TQCFileMeta, _ b: TQCFileMeta) -> [String] {
+        var labels = a.fieldOrder
+        for l in b.fieldOrder where !labels.contains(l) { labels.append(l) }
+        return labels.filter { (a.fields[$0] ?? "") != (b.fields[$0] ?? "") }
+    }
+
+    /// PhotoLab S6: the metadata dates when both have one, else the file dates. Ties: the raw.
+    static func isNewer(_ aDate: Double?, _ aModified: Double, than bDate: Double?, _ bModified: Double) -> Bool {
+        if let x = aDate, let y = bDate { return x >= y }
+        return aModified >= bModified
+    }
+
+    static func modified(_ path: String) -> Double {
+        let d = (try? FileManager.default.attributesOfItem(atPath: path))?[.modificationDate] as? Date
+        return d?.timeIntervalSince1970 ?? 0
+    }
+
+    /// An XMP / ExifTool date ("2026-11-27T10:30:00+01:00", "2026:11:27 10:30:00Z") as seconds, nil if none.
+    static func metaDate(_ v: Any?) -> Double? {
+        let t = TQC.str(v).trimmingCharacters(in: .whitespaces)
+        let pattern = "^([0-9]{4})[-:]([0-9]{2})[-:]([0-9]{2})[T ]([0-9]{2}):([0-9]{2})(?::([0-9]{2}))?(?:\\.[0-9]+)?(Z|[+-][0-9]{2}:?[0-9]{2})?"
+        guard let re = try? NSRegularExpression(pattern: pattern, options: []),
+            let m = re.firstMatch(in: t, options: [], range: NSRange(location: 0, length: (t as NSString).length)) else { return nil }
+        func part(_ i: Int) -> String? {
+            let r = m.range(at: i)
+            return r.location == NSNotFound ? nil : (t as NSString).substring(with: r)
+        }
+        var c = DateComponents()
+        c.year = Int(part(1) ?? ""); c.month = Int(part(2) ?? ""); c.day = Int(part(3) ?? "")
+        c.hour = Int(part(4) ?? ""); c.minute = Int(part(5) ?? ""); c.second = Int(part(6) ?? "0")
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 0)!
+        guard let d = cal.date(from: c) else { return nil }
+        var offset = 0
+        if let z = part(7), z != "Z" {
+            let digits = z.dropFirst().replacingOccurrences(of: ":", with: "")
+            let h = Int(digits.prefix(2)) ?? 0, mi = Int(digits.suffix(2)) ?? 0
+            offset = (h * 3600 + mi * 60) * (z.hasPrefix("-") ? -1 : 1)
+        }
+        return d.timeIntervalSince1970 - Double(offset)
     }
 
     static func extractFields(_ fm: TQCFileMeta) {
@@ -559,6 +606,31 @@ enum TQCScanner {
                              files: files, data: ["label": label]))
         }
         if stop() { return nil }
+
+        // ---- alpha.131 (user): a raw and its camera JPG are one picture - their metadata must match.
+        let jpgPairs = res.raws.flatMap { raw in raw.jpgs.map { (raw: raw.path, jpg: $0) } }.filter { res.meta[$0.raw] != nil }
+        if !jpgPairs.isEmpty {
+            progress("Reading \(jpgPairs.count) camera JPG(s)\u{2026}", 0.86)
+            let got = readExif(jpgPairs.map { $0.jpg }, { _, _ in }, stop)
+            if stop() { return nil }
+            var items: [[String: Any]] = []
+            for pr in jpgPairs {
+                guard let rm = res.meta[pr.raw], let jrec = got[TQC.normPath(pr.jpg)] else { continue }
+                let jm = TQCFileMeta(path: pr.jpg, source: pr.jpg, rec: jrec)
+                extractFields(jm)
+                res.jpgMeta[pr.jpg] = jm
+                let differ = outOfStep(rm, jm)
+                if differ.isEmpty { continue }
+                let rawNewer = isNewer(TQCScanner.metaDate(rm.rec["XMP-xmp:MetadataDate"]), modified(rm.source),
+                                       than: TQCScanner.metaDate(jrec["XMP-xmp:MetadataDate"]), modified(pr.jpg))
+                items.append(["raw": pr.raw, "jpg": pr.jpg, "fields": differ, "newer": rawNewer ? "raw" : "jpg"])
+            }
+            if !items.isEmpty {
+                res.add(TQCIssue("sync:all", "sync", "\(items.count) camera JPG(s) out of step with their raw",
+                                 "A raw and its camera JPG are one picture, but their metadata differs. \u{201C}Make them match\u{201D} gives each pair the values of whichever was changed last (the metadata date, else the file date) \u{2014} empty fields included.",
+                                 files: items.map { res.rel($0["jpg"] as? String ?? "") }, data: ["items": items]))
+            }
+        }
 
         // ---- spelling
         progress("Checking spelling\u{2026}", 0.9)

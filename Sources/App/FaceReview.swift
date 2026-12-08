@@ -356,7 +356,7 @@ final class FaceReviewWindow: NSWindowController, NSWindowDelegate, NSTableViewD
                     guard new.count > old.count else { continue }
                     var c = MetaChange()
                     c.set[.personsShown] = new.joined(separator: ", ")
-                    let r = FilesWritten.write(f.members.map { (image: $0, change: c) })
+                    let r = FilesWritten.writeGroups(f.members.map { (image: $0, change: c) })
                     if r.failed.isEmpty { written += 1 } else { failedN += 1 }
                 }
             }

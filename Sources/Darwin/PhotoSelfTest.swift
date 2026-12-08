@@ -410,6 +410,39 @@ final class PhotoSelfTest {
         let rn = rr.apply(to: "_ABC1234.NEF", index: 4, isFolder: false, path: tpath)
         check("T-PHOTO-56", "Batch Rename with variables: worked out per file, \"/\" made \"-\", extension kept", rn == "20261126_Springfield-_005.NEF", rn)
 
+        // 115-116 alpha.131: one rule for picture groups (List and Contact Sheet); a separate view acts on exactly the files picked.
+        do {
+            let gn = ["A.NEF", "A.JPG", "a.heic", "A.xmp", "B.DNG", "B.JPG", "B.xmp", "C.NEF", "C.DNG", "C.JPG", "C.xmp", "C.DNG.xmp",
+                      "D.NEF", "D.CR2", "D.JPG", "E.JPG", "E.xmp", "F.NEF", "F.NEF.xmp", "F.JPG", "notes.txt"]
+            let gs = Set(PictureGroups.groups(gn).map { $0.joined(separator: "|") })
+            let wantGroups: Set<String> = ["A.NEF|A.JPG|a.heic|A.xmp", "B.DNG|B.JPG|B.xmp", "C.NEF|C.JPG|C.xmp", "F.NEF|F.JPG|F.NEF.xmp"]
+            let lst: (String) -> [String] = { _ in gn }
+            let sepRaw = PictureGroups.forOperation(["/d/A.NEF"], combined: false, list: lst)
+            let sepJpg = PictureGroups.forOperation(["/d/A.JPG", "/d/A.xmp"], combined: false, list: lst)
+            let comb = PictureGroups.forOperation(["/d/A.JPG"], combined: true, list: lst)
+            let alone = PictureGroups.forOperation(["/d/E.JPG", "/d/C.DNG", "/d/D.NEF", "/d/notes.txt"], combined: true, list: lst)
+            check("T-PHOTO-115", "picture groups: RAW + JPG/HEIC + XMP; a DNG owns them only with no camera RAW; JPG+XMP, two RAWs, a converted DNG stand alone; separate = exactly the files picked",
+                  gs == wantGroups && sepRaw == ["/d/A.NEF"] && sepJpg == ["/d/A.JPG", "/d/A.xmp"]
+                    && comb == ["/d/A.JPG", "/d/A.NEF", "/d/a.heic", "/d/A.xmp"] && alone == ["/d/E.JPG", "/d/C.DNG", "/d/D.NEF", "/d/notes.txt"],
+                  "\(gs.sorted()) | \(sepRaw) | \(sepJpg) | \(comb) | \(alone)", safety: true)
+            var fr = RenameRule()
+            fr.mode = .format
+            fr.baseName = "Job"
+            let og = PictureGroups.operationGroups(["/d/A.NEF", "/d/A.JPG", "/d/E.JPG", "/d/F.NEF"], combined: true, list: lst)
+            let bp = RenamePlan.make(groups: og, isFolder: { _ in false }, rule: fr, existing: { _ in gn })
+            let bn = Set(bp.items.map { "\($0.oldName)>\($0.newName)" })
+            let wantNames: Set<String> = ["A.NEF>Job_001.NEF", "A.JPG>Job_001.JPG", "a.heic>Job_001.heic", "A.xmp>Job_001.xmp",
+                                          "E.JPG>Job_002.JPG", "F.NEF>Job_003.NEF", "F.JPG>Job_003.JPG", "F.NEF.xmp>Job_003.NEF.xmp"]
+            var sq = FindReplaceQuery()
+            sq.steps = [FindReplaceStep(find: "F", replaceWith: "Shot_7")]
+            let fp = FindReplace.namesPlan(groups: PictureGroups.operationGroups(["/d/F.NEF"], combined: true, list: lst), isFolder: { _ in false },
+                                           query: sq, existing: { _ in gn })
+            let fn = Set(fp.items.map { $0.newName })
+            check("T-PHOTO-116", "a group renamed as one: Batch Rename numbers each picture once, every file keeps its own ending (.NEF.xmp); Find and Replace renames the group by its RAW",
+                  bn == wantNames && bp.canRun && fn == ["Shot_7.NEF", "Shot_7.JPG", "Shot_7.NEF.xmp"],
+                  "\(bn.sorted()) | \(fn.sorted())")
+        }
+
         // 112-114 alpha.127: Find and Replace in steps (recipes).
         do {
             var pathSteps = [FindReplaceStep(find: "/Volumes/Share/Clients/", replaceWith: "")]
@@ -565,9 +598,11 @@ final class PhotoSelfTest {
         files.writeText("not really a raw file", to: p("solo.DNG"))
         files.writeText("<x:xmpmeta><rdf:RDF><rdf:Description xmp:Rating=\"4\"/></rdf:RDF></x:xmpmeta>", to: p("twin.xmp"))
         files.writeText("<x:xmpmeta><rdf:RDF><rdf:Description xmp:Rating=\"2\"/></rdf:RDF></x:xmpmeta>", to: p("solo.xmp"))
+        files.writeText("not really a jpeg", to: p("twin.JPG"))
         let tNef = Sidecars.find(for: p("twin.NEF")), tDng = Sidecars.find(for: p("twin.DNG")), tSolo = Sidecars.find(for: p("solo.DNG"))
+        let tJpg = Sidecars.find(for: p("twin.JPG"))
         let tAssoc = Sidecars.associate(["twin.NEF", "twin.DNG", "twin.xmp", "twin.JPG", "solo.DNG", "solo.xmp"]).pairs
-        let tCopy = Sidecars.companions(of: [p("twin.DNG")], move: false) { _ in ["twin.NEF", "twin.DNG", "twin.xmp"] }.extra
+        let tCopy = PictureGroups.expand([p("twin.DNG")]) { _ in ["twin.NEF", "twin.DNG", "twin.xmp", "twin.JPG"] }
         let keepXMP = MetaPlan.writeEmbeddedXMP, keepIPTC = MetaPlan.writeEmbeddedIPTC, keepSide = MetaPlan.writeSidecar
         MetaPlan.writeEmbeddedXMP = true; MetaPlan.writeEmbeddedIPTC = true; MetaPlan.writeSidecar = true
         let tIn = MetaPlan.targets([p("twin.DNG"), p("solo.DNG")])
@@ -575,16 +610,18 @@ final class PhotoSelfTest {
         let tOff = MetaPlan.targets([p("twin.DNG"), p("solo.DNG")])
         let tOffXMP = tOff.allSatisfyCompat { MetaPlan.places(for: $0).xmp }
         let tNefWrite = MetaPlan.targets([p("twin.NEF")]).map { $0.file }
+        let tJpgWrite = MetaPlan.targets([p("twin.JPG")]).map { $0.file }
         MetaPlan.writeEmbeddedXMP = keepXMP; MetaPlan.writeEmbeddedIPTC = keepIPTC; MetaPlan.writeSidecar = keepSide
-        let dngFiles = [p("twin.DNG"), p("solo.DNG")]
-        let insideOnly: ([MetaTarget]) -> Bool = { t in
-            t.map { $0.file } == dngFiles && t.allSatisfyCompat { $0.kind == .embeddedRaw } }
-        check("T-PHOTO-47", "a DNG never has an XMP sidecar: read, written and copied inside itself only",
-              tNef == p("twin.xmp") && tDng == nil && tSolo == nil
-                && tAssoc["twin.NEF"] == "twin.xmp" && tAssoc["twin.JPG"] == "twin.xmp" && tAssoc["twin.DNG"] == nil && tAssoc["solo.DNG"] == nil
-                && tCopy.isEmpty && insideOnly(tIn) && insideOnly(tOff) && tOffXMP && tNefWrite == [p("twin.xmp")],
-              "nef=\(tNef == nil ? "-" : "xmp") dng=\(tDng == nil ? "-" : "xmp") solo=\(tSolo == nil ? "-" : "xmp") "
-                + "assoc=\(tAssoc.count) copy=\(tCopy.count) in=\(tIn.count) off=\(tOff.count) offXMP=\(tOffXMP) nef=\(tNefWrite.count)",
+        // alpha.131 (user): a DNG beside a NEF of its name: inside only; a DNG with no camera RAW beside it owns its sidecar.
+        let dngOK: ([MetaTarget]) -> Bool = { t in
+            t.map { $0.file } == [p("twin.DNG"), p("solo.DNG"), p("solo.xmp")]
+                && t[0].kind == .embeddedRaw && t[1].kind == .embeddedRaw && t[2].kind == .sidecarExisting }
+        check("T-PHOTO-47", "DNG and JPG sidecars: a DNG beside a NEF never has one (the NEF's is not its); a DNG alone owns its own, written with it; a JPG never reads or writes one",
+              tNef == p("twin.xmp") && tDng == nil && tSolo == p("solo.xmp") && tJpg == nil
+                && tAssoc["twin.NEF"] == "twin.xmp" && tAssoc["twin.JPG"] == nil && tAssoc["twin.DNG"] == nil && tAssoc["solo.DNG"] == "solo.xmp"
+                && tCopy == [p("twin.DNG")] && dngOK(tIn) && dngOK(tOff) && tOffXMP && tNefWrite == [p("twin.xmp")] && tJpgWrite == [p("twin.JPG")],
+              "nef=\(tNef == nil ? "-" : "xmp") dng=\(tDng == nil ? "-" : "xmp") solo=\(tSolo == nil ? "-" : "xmp") jpg=\(tJpg == nil ? "-" : "xmp") "
+                + "assoc=\(tAssoc) copy=\(tCopy.count) in=\(tIn.map { Paths.lastComponent($0.file) }) off=\(tOff.count) offXMP=\(tOffXMP) nef=\(tNefWrite.count) jpg=\(tJpgWrite)",
               safety: true)
 
         // 12 Reading never changed the files.
