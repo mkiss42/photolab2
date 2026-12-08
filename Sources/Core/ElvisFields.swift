@@ -140,7 +140,7 @@ enum ElvisFields {
                     while v.hasPrefix("=") { v.removeFirst() }
                     v = v.trimmingCharacters(in: .whitespacesAndNewlines)
                     let low = v.lowercased()
-                    e[key] = low == "true" ? true : low == "false" ? false : v
+                    if low == "true" { e[key] = true } else if low == "false" { e[key] = false } else { e[key] = v }
                 }
             }
             out.append(field(name, e))
