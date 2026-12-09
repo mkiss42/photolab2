@@ -1,5 +1,37 @@
 # Changes
 
+## 1.0.0-alpha.139 — Elvis looks like Elvis; the Elvis Tools panel (Metadata, Relations, Print)
+
+- **Elvis panes look like Elvis.** A faint Elvis wordmark sits in the button bar (after Back / Forward / Up,
+  fading in and out, cut a little at top and bottom; it runs behind the buttons when the pane is narrow), a
+  2-point Elvis-blue line runs along the top of the pane, and Elvis tabs have a blue line along their foot.
+  The letters are black on a light bar and white on a dark one (chosen from the bar's brightness, so any
+  theme works). The wordmark was made for PhotoLab by the user; it is not WoodWing's logo or font.
+- **Elvis Tools panel** (replaces the Elvis Metadata window), after Elvis Browser's right sidebar: a skinny
+  strip of icons on its right edge (the name shows beside an icon when the mouse is over it), a click opens or
+  shuts a tool, open tools are stacked top to bottom (drag the dividers). Docked on the right of the window
+  (drag its left edge to resize; the window grows by its width, like the Inspector) or floating in a window of
+  its own: the button at the foot of the strip switches, and the choice is remembered. It follows the pane in
+  front. **I** in an Elvis pane opens it with Metadata; Metadata > Elvis Tools shows or hides it.
+- Tools: **Metadata** (as before, now in the panel), **Relations** (new, read-only: what Elvis relates the
+  selected asset to - one search, the first 200 by name, with thumbnails and the tape badge; double-click
+  shows it in its folder), **Print** (the Print window for the selection; Cmd-P as before).
+- Next in the panel, in the user's order: Rushes, the LTO restore queue, Downloads.
+- Self-tests: T-ELVIS-66 (Relations query, read-only, nothing asked for a folder), T-ELVIS-67..68 (the panel's
+  open tools and width).
+
+**Test (5 minutes):**
+1. Open Elvis in a pane: the wordmark shows faintly in the button bar, the blue line on top of the pane and
+   under its tab. Make the pane narrow: the wordmark slides behind the buttons. Go to a normal folder: all gone.
+2. Switch to a light theme (Settings > Appearance): the letters turn black. Back to dark: white.
+3. Select an Elvis asset and press **I**: the panel opens docked on the right with Metadata. Arrow through
+   the Contact Sheet: Metadata follows. Hover the strip's icons: names show beside them.
+4. Click the Relations icon: Relations opens under Metadata. Pick an asset with related files (a layout, a
+   retouch): they are listed; double-click one: the pane goes to its folder with it selected.
+5. Drag the panel's left edge wider; click the float button at the foot of the strip: the panel moves to its
+   own window; click it again: back in the window. Close it with the x; **I** brings it back as you left it.
+6. Intel Mac (10.13) and macOS 26 Mac: steps 1 and 3 (icons are letters on 10.13).
+
 ## 1.0.0-alpha.138 — Elvis in Elvis's order, the Elvis Metadata window, Print
 
 - **Elvis lists are in Elvis's order, never re-sorted on the Mac.** The order is part of the question to Elvis

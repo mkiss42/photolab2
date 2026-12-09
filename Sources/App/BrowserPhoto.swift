@@ -771,8 +771,8 @@ extension BrowserPane {
     }
 
     @objc func editMetadata(_ sender: Any?) {
-        // alpha.138: in Elvis, the Elvis Metadata window (Elvis's fields, not the file's)
-        if ElvisCatalog.isElvis(currentPath) { ElvisMetaWindow.show(for: self); return }
+        // alpha.139: in Elvis, the Elvis Tools panel with Metadata (Elvis's fields, not the file's)
+        if ElvisCatalog.isElvis(currentPath) { ElvisTools.shared.open("metadata", for: self); return }
         let pics = selectedPictures
         if pics.isEmpty {
             NSSound.beep()

@@ -407,6 +407,8 @@ final class TabChip: NSView {
     var title = "" {
         didSet { needsDisplay = true }
     }
+    /// alpha.139: an Elvis tab carries Elvis's blue line along its foot.
+    var elvis = false
     weak var bar: TabBarView?
     private let closeButton: ThemedButton
 
@@ -460,6 +462,10 @@ final class TabChip: NSView {
         }
         path.lineWidth = 1
         path.stroke()
+        if elvis {
+            ElvisWatermark.blue.setFill()
+            NSRect(x: r.minX + 5, y: isFlipped ? r.maxY - 2.5 : r.minY + 0.5, width: max(0, r.width - 10), height: 2).fill()
+        }
         let t = attributed(title, font: active ? tm.boldFont : tm.font, color: active ? tm.text : tm.secondaryText)
         let s = t.size()
         let maxW = r.width - 40
@@ -513,7 +519,7 @@ final class TabBarView: FillView {
         return chips.count
     }
 
-    func setTabs(_ titles: [String], active: Int) {
+    func setTabs(_ titles: [String], active: Int, elvis: [Bool] = []) {
         let tm = ThemeManager.shared
         fillColor = tm.sidebar
         bottomLine = tm.separator
@@ -527,6 +533,7 @@ final class TabBarView: FillView {
             chip.index = i
             chip.active = i == active
             chip.title = t
+            chip.elvis = i < elvis.count && elvis[i]
             chip.bar = self
             chip.applyTheme()
             stack.addArrangedSubview(chip)

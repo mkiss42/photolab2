@@ -216,6 +216,8 @@ if [ "$HAVE_ORT" = 1 ]; then
 fi
 
 # ExifTool (Perl, run by /usr/bin/perl): metadata reading/writing (Find's ExifToolServer).
+# alpha.139: the Elvis wordmark (two grey masks; PhotoLab tints them)
+cp -R Resources/Elvis "$APP/Contents/Resources/Elvis" || fail "E-BUILD-1" "copy Resources/Elvis"
 if [ -f Resources/exiftool/exiftool ] && cp -R Resources/exiftool "$APP/Contents/Resources/exiftool"; then
   note "ExifTool bundled: $(/usr/bin/perl "$APP/Contents/Resources/exiftool/exiftool" -config "" -ver 2>&1 | head -1)"
 else

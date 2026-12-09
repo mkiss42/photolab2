@@ -379,6 +379,29 @@ final class ElvisCatalog {
         }
     }
 
+    // MARK: Relations (alpha.139, Elvis Tools; read-only)
+
+    /// Elvis's query for the assets related to `id` (as Elvis Browser's Relations panel asks it).
+    static func relationsQuery(_ id: String) -> String {
+        return "relatedTo:" + ElvisClient.quoted(id)
+    }
+
+    /// The assets related to the asset at `path` (the first 200, by name).
+    func related(_ path: String) -> Listing {
+        guard let c = client else { return Listing(entries: [], status: "Not logged in to Elvis", error: ElvisError(.notLoggedIn, "Not logged in to Elvis.")) }
+        guard let r = ref(path), r.kind == .asset, !r.id.isEmpty else { return Listing(entries: [], status: "Not an Elvis asset", error: nil) }
+        do {
+            let p = try page(c, query: ElvisCatalog.relationsQuery(r.id), sort: "filename", start: 0, scope: ElvisCatalog.root)
+            let n = p.total
+            return Listing(entries: p.entries, status: n == 0 ? "No relations" : "\(ElvisCatalog.number(n)) related asset\(n == 1 ? "" : "s")" + (p.next == nil ? "" : " (showing the first \(p.entries.count))"),
+                           error: nil, next: nil, total: n)
+        } catch let e as ElvisError {
+            return Listing(entries: [], status: e.message, error: e)
+        } catch {
+            return Listing(entries: [], status: "\(error)", error: ElvisError(.server, "\(error)"))
+        }
+    }
+
     static func query(text: String, extensions: [String], scope: String, collectionID: String?) -> String {
         var parts: [String] = []
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)

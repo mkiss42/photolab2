@@ -28,6 +28,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSSpl
     private var splitViews: [ThemedSplitView] = []
     private var rootView: NSView?
     private var inspectorWidth: NSLayoutConstraint!
+    /// alpha.139: the Elvis Tools panel's place when docked - between the panes and the inspector (0 wide when empty).
+    private let toolsDock = NSView()
+    private var toolsWidth: NSLayoutConstraint?
     private var observers: [NSObjectProtocol] = []
     private var lastSidebarWidth: CGFloat = 190
     /// 0.16 Glass under the sidebar.
@@ -125,17 +128,23 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSSpl
         sidebarGlass = GlassBacking(in: sidebarPane)
         sidebar.delegate = self
 
-        for v in [paneArea, inspector.view] as [NSView] {
+        for v in [paneArea, toolsDock, inspector.view] as [NSView] {
             workArea.addSubview(v)
             v.translatesAutoresizingMaskIntoConstraints = false
         }
+        let tw = toolsDock.widthAnchor.constraint(equalToConstant: 0)
+        toolsWidth = tw
         inspectorWidth = inspector.view.widthAnchor.constraint(equalToConstant: Prefs.showInspector ? InspectorController.width : 0)
         inspector.view.isHidden = !Prefs.showInspector
         NSLayoutConstraint.activate([
             paneArea.topAnchor.constraint(equalTo: workArea.topAnchor),
             paneArea.bottomAnchor.constraint(equalTo: workArea.bottomAnchor),
             paneArea.leadingAnchor.constraint(equalTo: workArea.leadingAnchor),
-            paneArea.trailingAnchor.constraint(equalTo: inspector.view.leadingAnchor),
+            paneArea.trailingAnchor.constraint(equalTo: toolsDock.leadingAnchor),
+            toolsDock.topAnchor.constraint(equalTo: workArea.topAnchor),
+            toolsDock.bottomAnchor.constraint(equalTo: workArea.bottomAnchor),
+            toolsDock.trailingAnchor.constraint(equalTo: inspector.view.leadingAnchor),
+            tw,
             inspector.view.topAnchor.constraint(equalTo: workArea.topAnchor),
             inspector.view.bottomAnchor.constraint(equalTo: workArea.bottomAnchor),
             inspector.view.trailingAnchor.constraint(equalTo: workArea.trailingAnchor),
@@ -378,6 +387,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSSpl
         paneChangedFolder(p)
         paneTitleChanged(p)
         updateInspector()
+        ElvisTools.shared.paneFocused(p)      // alpha.139
     }
 
     func paneChangedFolder(_ p: BrowserPane) {
@@ -709,8 +719,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSSpl
         guard let w = window else { return }
         let side = sidebarCollapsed ? 0 : sidebarPane.frame.width
         let insp = inspector.view.isHidden ? 0 : InspectorController.width
+        let tools = toolsWidth?.constant ?? 0
         let m = minSize(layout)
-        w.minSize = NSSize(width: max(520, side + insp + m.width), height: max(300, m.height))
+        w.minSize = NSSize(width: max(520, side + insp + tools + m.width), height: max(300, m.height))
     }
 
     /// The pane after `p` (wrapping), for Tab and F5 / F6.
@@ -754,6 +765,52 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSSpl
         if show { updateInspector() } else { inspector.clear() }
         Log.shared?.info("Inspector \(show ? "shown" : "hidden")")
     }
+
+    // MARK: Elvis Tools docked (alpha.139)
+
+    /// Whether this window can hold the Elvis Tools panel (the combo window has no room for it).
+    var canDockElvisTools: Bool { return !isCombo && toolsWidth != nil }
+
+    /// Put `panel` in this window's dock (nil takes it out). Like the inspector, the window grows by the panel's
+    /// width as far as the screen allows, so the panes keep their size; taking it out gives the width back.
+    func dockElvisTools(_ panel: NSView?, width: CGFloat) {
+        guard canDockElvisTools, let tw = toolsWidth, let w = window else { return }
+        for v in toolsDock.subviews where v !== panel { v.removeFromSuperview() }
+        if let p = panel, p.superview !== toolsDock {
+            p.removeFromSuperview()
+            toolsDock.addSubview(p)
+            p.translatesAutoresizingMaskIntoConstraints = false
+            p.pinEdges(to: toolsDock)
+        }
+        let new = panel == nil ? 0 : width
+        let delta = new - tw.constant
+        var f = w.frame
+        if let vis = (w.screen ?? NSScreen.main)?.visibleFrame, delta != 0 {
+            if delta > 0 {
+                f.size.width += min(delta, max(0, vis.width - f.width))
+                if f.maxX > vis.maxX { f.origin.x = max(vis.minX, vis.maxX - f.width) }
+            } else {
+                f.size.width = max(520, f.width + delta)
+            }
+        }
+        tw.constant = new
+        updateMinSize()
+        w.setFrame(f, display: true)
+        w.contentView?.layoutSubtreeIfNeeded()
+        panesResized()
+    }
+
+    /// The docked panel dragged wider or narrower (the window keeps its size; the panes give or take).
+    func setElvisToolsWidth(_ width: CGFloat) {
+        guard let tw = toolsWidth, tw.constant > 0 else { return }
+        let most = max(ElvisToolsPanel.minWidth, workArea.bounds.width - 240)
+        tw.constant = min(width, most)
+        updateMinSize()
+        workArea.layoutSubtreeIfNeeded()
+        panesResized()
+    }
+
+    var elvisToolsWidth: CGFloat { return toolsWidth?.constant ?? 0 }
 
     // MARK: Reopening (0.13)
 

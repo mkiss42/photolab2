@@ -120,6 +120,7 @@ final class ElvisSelfTest {
         logins()
         listings()
         queries()
+        toolsState()
         templates()
         fieldDefinitions()
         ElvisCatalog.shared.client = nil
@@ -311,6 +312,9 @@ final class ElvisSelfTest {
             if q == "parentContainerIds:\"COL1\"" {
                 return ElvisSelfTest.json(["totalHits": 2, "hits": [self.hit("A1", "/Zone/Job/DSC_0001.NEF"), self.hit("B9", "/Zone/Other/IMG_9.JPG")]])
             }
+            if q == "relatedTo:\"A1\"" {
+                return ElvisSelfTest.json(["totalHits": 2, "hits": [self.hit("R1", "/Zone/Job/Layout/DSC_0001.psd"), self.hit("R2", "/Zone/Out/DSC_0001.jpg")]])
+            }
             if q.hasPrefix("id:(") {
                 let ids = q.dropFirst(4).dropLast().components(separatedBy: " OR ")
                 return ElvisSelfTest.json(["totalHits": ids.count, "hits": ids.map { ["id": $0, "metadata": ["assetPath": "/Zone/Big/x", "description": "d"]] as [String: Any] }])
@@ -373,6 +377,15 @@ final class ElvisSelfTest {
               err == nil && asked.count == 3 && asked.allSatisfy { ($0.query["q"] ?? "").hasPrefix("id:(") && $0.query["metadataToReturn"] == nil }
                 && again == nil && srv.fake.sent.filter { $0.service == "search" }.count == 3,
               "\(asked.count) requests, \(err ?? "ok")")
+        srv.fake.reset()
+        let rel = cat.related(job + "/DSC_0001.NEF")
+        let relAsked = srv.fake.sent.filter { $0.service == "search" }
+        let notAsset = cat.related(job + "/Selects")
+        check("T-ELVIS-66", "Relations: one search relatedTo:\"id\" by name, read-only; a folder has none (Elvis not asked)",
+              rel.entries.map { $0.name } == ["DSC_0001.psd", "DSC_0001.jpg"] && rel.status == "2 related assets" && relAsked.count == 1
+                && relAsked[0].query["sort"] == "filename" && ElvisCatalog.relationsQuery("a\"b") == "relatedTo:\"a\\\"b\""
+                && notAsset.entries.isEmpty && srv.fake.sent.filter { $0.service == "search" }.count == 1,
+              "\(rel.entries.map { $0.name }) \(rel.status) / \(relAsked.count) asked")
         cat.archivedField = ""
         _ = cat.listing(job)
         check("T-ELVIS-37", "no archived field set: no archived badges", cat.badges(job + "/DSC_0001.NEF").isEmpty)
@@ -424,6 +437,18 @@ final class ElvisSelfTest {
         check("T-ELVIS-62", "Elvis's order follows the list's sort",
               ElvisCatalog.sortParam("name", ascending: true) == "filename" && ElvisCatalog.sortParam("modified", ascending: false) == "assetModified-desc"
                 && ElvisCatalog.sortParam("size", ascending: true) == "fileSize" && ElvisCatalog.sortParam("match", ascending: true) == "filename")
+    }
+
+    private func toolsState() {
+        let known = ["metadata", "relations", "print"]
+        check("T-ELVIS-67", "Elvis Tools: open tools kept in the strip's order, unknown and doubled ones dropped, one toggles open and shut",
+              ElvisToolsState.parse("print, metadata,bogus,print", known: known) == ["metadata", "print"]
+                && ElvisToolsState.toggled(["print"], "relations", known: known) == ["relations", "print"]
+                && ElvisToolsState.toggled(["metadata", "print"], "metadata", known: known) == ["print"]
+                && ElvisToolsState.encode(["print", "metadata"], known: known) == "metadata,print" && ElvisToolsState.parse("", known: known).isEmpty)
+        check("T-ELVIS-68", "Elvis Tools: the docked width stays usable",
+              ElvisToolsState.clampWidth(10) == ElvisToolsState.minWidth && ElvisToolsState.clampWidth(5000) == ElvisToolsState.maxWidth
+                && ElvisToolsState.clampWidth(.nan) == 340 && ElvisToolsState.clampWidth(400) == 400)
     }
 
     private func queries() {

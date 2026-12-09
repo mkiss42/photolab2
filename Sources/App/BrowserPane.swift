@@ -125,6 +125,9 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
     var pendingSearchFolders: [String] = []
     var lastFolderSizeOption = Prefs.folderSizeSignature
     let mainPane = FillView()
+    /// alpha.139 (user): an Elvis pane's look - the wordmark behind the button row and a blue line on top.
+    private let elvisMark = ElvisWatermark()
+    private let elvisLine = ElvisLine()
     /// 0.17.4: Glass behind the list / thumbnails (its own setting), under the list area.
     private let contentGlassHost = FillView()
     private var contentGlass: GlassBacking?
@@ -342,6 +345,7 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
         navStack = NSStackView(views: [backButton, forwardButton, upButton, archiveButton])
         navStack.orientation = .horizontal
         navStack.spacing = 10
+        navRow.addSubview(elvisMark)        // alpha.139: first, so it stays behind every button
         navRow.addSubview(navStack)
         navRow.addSubview(pathBar)
         navRow.addSubview(search.field)
@@ -421,6 +425,20 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
         searchMinWidth = search.field.widthAnchor.constraint(greaterThanOrEqualToConstant: 90)
         searchMinWidth.isActive = true
         applySplitButtons()
+        // alpha.139: the Elvis wordmark on the button row, just after Back / Forward / Up; behind them when narrow
+        elvisMark.translatesAutoresizingMaskIntoConstraints = false
+        elvisMark.isHidden = true
+        let markAfterButtons = elvisMark.leadingAnchor.constraint(equalTo: navStack.trailingAnchor, constant: 8)
+        markAfterButtons.priority = .defaultLow
+        let markInside = elvisMark.trailingAnchor.constraint(lessThanOrEqualTo: navRow.trailingAnchor, constant: -4)
+        markInside.priority = NSLayoutConstraint.Priority(900)
+        NSLayoutConstraint.activate([
+            elvisMark.bottomAnchor.constraint(equalTo: navRow.bottomAnchor),
+            elvisMark.heightAnchor.constraint(equalToConstant: 30),
+            elvisMark.widthAnchor.constraint(equalToConstant: (30 * 1.16 * ElvisWatermark.aspect).rounded()),
+            elvisMark.leadingAnchor.constraint(greaterThanOrEqualTo: navRow.leadingAnchor, constant: 2),
+            markAfterButtons, markInside,
+        ])
 
         statusBar.addSubview(statusLabel)
         statusBar.addSubview(problemButton)
@@ -587,6 +605,17 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
             photoOutline.trailingAnchor.constraint(equalTo: gridScroll.trailingAnchor),
         ])
 
+        // alpha.139: the Elvis-blue line along the top of an Elvis pane
+        mainPane.addSubview(elvisLine)
+        elvisLine.translatesAutoresizingMaskIntoConstraints = false
+        elvisLine.isHidden = true
+        NSLayoutConstraint.activate([
+            elvisLine.topAnchor.constraint(equalTo: mainPane.topAnchor),
+            elvisLine.leadingAnchor.constraint(equalTo: mainPane.leadingAnchor),
+            elvisLine.trailingAnchor.constraint(equalTo: mainPane.trailingAnchor),
+            elvisLine.heightAnchor.constraint(equalToConstant: 2),
+        ])
+
         // 0.16: the dim veil / focus glow covers the whole pane; clicks go through it.
         mainPane.addSubview(paneOverlay)
         paneOverlay.translatesAutoresizingMaskIntoConstraints = false
@@ -658,7 +687,7 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
             s.updateInspector()
             if !s.syncingSelection && s.viewMode != "list" { s.grid.setSelection(paths: s.list.selectedPaths()) }
             MetaEditWindow.selectionChanged(in: s)
-            ElvisMetaWindow.selectionChanged(in: s)      // alpha.138
+            ElvisTools.shared.selectionChanged(in: s)      // alpha.139: the Elvis Tools panel follows
         }
         list.onRootsChanged = { [weak self] in self?.refreshGrid() }
         list.onOpen = { [weak self] e in self?.openClicked(e) }
@@ -776,6 +805,7 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
         let tm = ThemeManager.shared
         mainPane.fillColor = tm.background
         navRow.fillColor = tm.sidebar
+        elvisMark.behind = tm.sidebar        // alpha.139: black or white letters by the bar's brightness
         paneOverlay.needsDisplay = true
         statusBar.needsDisplay = true
         navRow.bottomLine = isFocused && (host?.panes.count ?? 1) > 1 ? tm.accent : tm.separator
@@ -956,7 +986,7 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
         let titles = tabs.map { $0.ftp.map { "FTP - " + $0.title } ?? ($0.path == BrowserPane.emptySheet ? "Empty" : ArchiveCatalog.isArchive($0.path) ? ArchiveCatalog.shared.title($0.path)
             : ElvisCatalog.isElvis($0.path) ? ElvisCatalog.shared.title($0.path)
             : (Paths.lastComponent($0.path) == "/" ? "Computer" : Paths.lastComponent($0.path))) }
-        tabBar.setTabs(titles, active: active)
+        tabBar.setTabs(titles, active: active, elvis: tabs.map { $0.ftp == nil && ElvisCatalog.isElvis($0.path) })
         // A contact sheet window always shows its tabs (they name the folders); an empty one has none.
         let show = tabs.count > 1 || (isContactSheet && !isEmptySheet)
         tabBarHeight.constant = show ? 28 : 0
@@ -1411,6 +1441,8 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
 
     private func updateNavButtons() {
         guard active < tabs.count else { return }
+        let inElvis = ElvisCatalog.isElvis(currentPath) && ftpBrowser == nil      // alpha.139: Elvis's look
+        if elvisMark.isHidden == inElvis { elvisMark.isHidden = !inElvis; elvisLine.isHidden = !inElvis }
         archiveButton.isHidden = !ArchiveCatalog.isArchive(currentPath) || isFTP
         if let b = ftpBrowser {
             backButton.isEnabled = true

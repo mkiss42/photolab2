@@ -1156,6 +1156,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let meta = NSMenu(title: "Metadata")
         meta.addItem(item("Edit Metadata (key: I)", #selector(BrowserPane.editMetadata(_:)), ""))
         meta.addItem(item("Elvis Metadata", #selector(BrowserPane.showElvisMetadata(_:)), ""))   // alpha.138
+        meta.addItem(item("Elvis Tools", #selector(BrowserPane.toggleElvisTools(_:)), ""))       // alpha.139
         meta.addItem(item("Metadata Template", #selector(BrowserPane.metadataTemplate(_:)), "i", [.command, .shift]))
         meta.addItem(NSMenuItem.separator())
         meta.addItem(item("Adjust Camera Dates and Times\u{2026}", #selector(BrowserPane.adjustCaptureTimes(_:)), ""))
