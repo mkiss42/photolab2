@@ -72,6 +72,7 @@ final class WindowDocking {
         timer?.invalidate()
         timer = nil
         hideOverlay()
+        hideGhost()
         current = nil
         hoverKey = ""
         hoverSince = nil
@@ -113,8 +114,18 @@ final class WindowDocking {
         var key = ""
         var cancelled = false
         while true {
-            guard let e = NSApp.nextEvent(matching: [.leftMouseDragged, .leftMouseUp, .keyDown], until: .distantFuture,
-                                          inMode: .eventTracking, dequeue: true) else { continue }
+            // alpha.140: never wait forever - a mouse-up can be lost (Mission Control or a desktop switch during the
+            // drag). Then the next click would have been taken as the drop. Button up and no mouse-up: cancelled.
+            guard let e = NSApp.nextEvent(matching: [.leftMouseDragged, .leftMouseUp, .keyDown], until: Date(timeIntervalSinceNow: 0.25),
+                                          inMode: .eventTracking, dequeue: true) else {
+                if NSEvent.pressedMouseButtons & 1 == 0,
+                   NSApp.nextEvent(matching: .leftMouseUp, until: Date(), inMode: .eventTracking, dequeue: true) == nil {
+                    cancelled = true
+                    App.log.info("W-DOCK-1 drag ended without a mouse-up: cancelled")
+                    break
+                }
+                continue
+            }
             if e.type == .keyDown {
                 if e.keyCode == 53 { cancelled = true; break }   // Esc
                 continue
@@ -136,20 +147,32 @@ final class WindowDocking {
         let m = NSEvent.mouseLocation
         if let t = found?.target {
             WindowDocking.drop(s, on: t, at: m)
-        } else if !pointIsOverAWindow(m) {
+        } else if !pointIsOverABrowserWindow(m) {
             WindowDocking.undock(s, at: m)
         }
     }
 
-    private func pointIsOverAWindow(_ m: NSPoint) -> Bool {
-        return NSApp.orderedWindows.contains { $0.isVisible && !$0.isMiniaturized && $0 !== ghost && $0 !== overlay && $0.frame.contains(m) }
+    /// alpha.140: only a PhotoLab browser window on THIS desktop keeps a drop from popping the pane out. Before,
+    /// any PhotoLab window counted - windows on other desktops (Spaces), the PhotoLab Desktop (a window over the
+    /// whole screen on every desktop), the dock, palettes - so the drop was often ignored.
+    private func pointIsOverABrowserWindow(_ m: NSPoint) -> Bool {
+        return NSApp.orderedWindows.contains {
+            $0.windowController is BrowserWindowController && WindowDocking.takesPart($0) && $0.frame.contains(m)
+        }
+    }
+
+    /// A window the pointer can be over now: shown, not in the Dock, on the desktop (Space) in front. NSWindow.isVisible
+    /// is also true for windows on other desktops (alpha.140: their dock areas lit up and took drops).
+    /// Windows below the normal level (the PhotoLab Desktop) are not windows a drop lands on.
+    static func takesPart(_ w: NSWindow) -> Bool {
+        return w.isVisible && !w.isMiniaturized && w.isOnActiveSpace && w.level.rawValue >= NSWindow.Level.normal.rawValue
     }
 
     // MARK: Targets
 
     /// The frontmost PhotoLab window under the pointer decides (not the one being dragged).
     private func target(at m: NSPoint, for s: DockSource, skipping skip: NSWindow?) -> (target: DockTarget, rect: NSRect, label: String)? {
-        for w in NSApp.orderedWindows where w !== skip && w !== overlay && w !== ghost && w.isVisible && !w.isMiniaturized {
+        for w in NSApp.orderedWindows where w !== skip && w !== overlay && w !== ghost && WindowDocking.takesPart(w) {
             guard w.frame.contains(m) else { continue }
             guard let c = w.windowController as? BrowserWindowController, !c.isCombo else { return nil }
             // alpha.106: a floating Contact Sheet is an ordinary window - its edges and bars take drops as any.
@@ -323,6 +346,7 @@ final class WindowDocking {
             // alpha.104 (user): a floating panel of its own, not a child of the window under it - attaching
             // it brought that window in front of the one being dragged, and it stayed there after passing
             np.level = .floating
+            WindowDocking.makeTransient(np)
             let v = NSView(frame: NSRect(origin: .zero, size: r.size))
             v.wantsLayer = true
             v.autoresizingMask = [.width, .height]
@@ -350,10 +374,23 @@ final class WindowDocking {
             label.stringValue = text
             label.textColor = tm.text
         }
-        _ = w
+        // alpha.140: the target's window must be on this desktop (a stale target from another one is not shown).
+        guard WindowDocking.takesPart(w) else { hideOverlay(); return }
         p.setFrame(r, display: true)
         p.orderFront(nil)
-        ghost?.orderFront(nil)
+        // alpha.140: the ghost back in front only while a pane or tab drag shows it. A WINDOW drag brought the
+        // hidden ghost of an earlier tab drag back (its old title) and nothing hid it again: the stuck tab title,
+        // on every desktop.
+        if let g = ghost, g.isVisible { g.orderFront(nil) }
+    }
+
+    /// The highlight and the ghost: on the desktop in front only, out of Mission Control and Cmd-`, and never
+    /// hidden / re-shown by AppKit when PhotoLab goes to the back and comes forward again (alpha.140).
+    private static func makeTransient(_ p: NSPanel) {
+        p.collectionBehavior = [.transient, .ignoresCycle]
+        p.hidesOnDeactivate = false
+        p.isExcludedFromWindowsMenu = true
+        p.isReleasedWhenClosed = false
     }
 
     private func hideOverlay() {
@@ -371,6 +408,7 @@ final class WindowDocking {
             np.ignoresMouseEvents = true
             np.hasShadow = true
             np.level = .floating
+            WindowDocking.makeTransient(np)
             let v = NSView(frame: NSRect(x: 0, y: 0, width: 180, height: 26))
             v.wantsLayer = true
             v.autoresizingMask = [.width, .height]

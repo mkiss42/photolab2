@@ -1,5 +1,33 @@
 # Changes
 
+## 1.0.0-alpha.140 — Docking stays on this desktop; no stuck tab title; panes dropped outside pop out
+
+- **Dragging a window, pane or tab only lights and docks into windows on the desktop (Space) you are on.** Windows on
+  other desktops were taken as if they were under the pointer (macOS calls them "visible"), so their dock areas lit up
+  and took the drop.
+- **The stuck tab title is gone.** After a tab or pane had been dragged once, dragging a WINDOW onto a dock area
+  brought that old drag's title label back, and nothing hid it again: it floated above everything, on every desktop,
+  until PhotoLab quit. The label is now shown only during a pane or tab drag, belongs to the desktop in front only, and
+  a window drag clears it.
+- **A pane or tab let go where there is no dock area pops out** (a Contact Sheet as a floating sheet, a List as a new
+  window), unless it is let go over a PhotoLab window on this desktop. Before, any PhotoLab window anywhere counted -
+  windows on other desktops, PhotoLab's Desktop (which covers the whole screen) and its dock, palettes - so the drop
+  was mostly ignored.
+- A pane or tab drag whose mouse-up never arrives (Mission Control or a desktop switch in the middle of it) is now
+  cancelled (log W-DOCK-1); before, the next click anywhere was taken as the drop.
+
+**Test (5 minutes):**
+1. Two desktops, a PhotoLab window on each, at about the same place. On desktop 1 drag a pane by its bar and a tab
+   around: only desktop 1's window lights up. Same with a window dragged by its title bar.
+2. Drag a tab out and let go on a dock area; then drag a window by its title bar onto another window's dock area and
+   hold: no tab-title label appears near the pointer. Switch desktops: nothing is left floating.
+3. Window with two panes: drag one pane by its bar onto the empty Desktop (PhotoLab Desktop on and off): a Contact
+   Sheet pane becomes a floating sheet, a List pane a new window, under the pointer. Drag a tab out the same way.
+4. Let go of a pane over the middle of another PhotoLab window (no light): nothing happens.
+5. Start dragging a pane, swipe to another desktop with the button still down, let go: nothing docks; click
+   somewhere afterwards: nothing docks either.
+6. Intel Mac (10.13): steps 1 and 3.
+
 ## 1.0.0-alpha.139 — Elvis looks like Elvis; the Elvis Tools panel (Metadata, Relations, Print)
 
 - **Elvis panes look like Elvis.** A faint Elvis wordmark sits in the button bar (after Back / Forward / Up,

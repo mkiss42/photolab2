@@ -82,14 +82,15 @@ One drop engine for everything dragged. Drop targets inside a PhotoLab window (n
 A window dragged by its title bar must hold over a target a moment (0.35 s, as window docking before);
 pane and tab drags light their target at once (Esc cancels). The lit area shows where the pane will go. What can be dragged:
 
-| Dragged | Onto an edge | Onto a tab bar / top bar | Outside every window |
+| Dragged | Onto an edge | Onto a tab bar / top bar | Anywhere but a PhotoLab window on this desktop (alpha.140) |
 |---|---|---|---|
 | A floating sheet (title bar) | docked as a sheet pane, all its tabs | its tabs join that pane (sheet -> sheet; another floating sheet: tabs join, the dragged one closes) | stays where it is dropped |
 | A normal window (title bar) | its panes, with their modes and tabs | its tabs join | - |
 | A docked pane (its top bar) | moved there (same or another window) | its tabs join | undocked: a sheet becomes a floating sheet, a List / Thumbnails pane a new window (as Move Pane to New Window) |
 | A tab | a new pane with that tab, **in the mode of the pane it came from** | joins that pane in that pane's mode (a Subfolders sheet tab into a list: rule of section 2); same bar = reorder | a sheet tab: a new floating sheet; a List / Thumbnails tab: a new window (as Move Tab to New Window) |
 
-Undocking a sheet while a floating sheet is already open makes a second floating sheet (the user
+Only windows on the desktop (Space) in front take part: windows on other desktops are never lit or docked into
+(alpha.140). Undocking a sheet while a floating sheet is already open makes a second floating sheet (the user
 joins them by dragging one onto the other). The last tab dragged out of a pane closes the pane (or the
 window, if it was its only pane). Esc in a docked sheet does nothing (Esc hides only a floating sheet).
 
