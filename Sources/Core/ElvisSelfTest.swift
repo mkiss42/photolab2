@@ -537,9 +537,9 @@ final class ElvisSelfTest {
               blocked == 7 && none && keysOK && writes.map { $0.service } == ["createFolder", "create", "create"]
                 && writes[1].query["assetPath"] == "/Zone/Job/New/DSC_0009.NEF" && writes[2].query["assetType"] == "collection",
               safety: true, "blocked \(blocked), writes \(writes.map { $0.service })")
-        check("T-ELVIS-69", "upload: one streamed multipart create (the file part only; the size Elvis holds read back), after a quick check of the session",
+        check("T-ELVIS-69", "upload: one streamed multipart create (the file part only; the size Elvis holds read back), after the path (and the session) is checked",
               made?.id == "NEW1" && made?.size == 10 && up.map { $0.length > ElvisSelfTest.anySize && $0.length < ElvisSelfTest.anySize + 1000 } == true
-                && (up?.head.contains("name=\"Filedata\"; filename=\"DSC_0009.NEF\"") ?? false) && srv.fake.count("profile") >= 1 && col == "NEW1",
+                && (up?.head.contains("name=\"Filedata\"; filename=\"DSC_0009.NEF\"") ?? false) && srv.fake.count("search") >= 1 && col == "NEW1",
               "\(made.map { "\($0)" } ?? "nil"), \(up?.length ?? -1)")
 
         srv.fake.reset()

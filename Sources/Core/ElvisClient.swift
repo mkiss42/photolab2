@@ -591,8 +591,9 @@ final class ElvisClient {
         }
         let params: [(String, String)] = [("assetPath", assetPath), ("metadataToReturn", "assetPath,fileSize,filename")]
         try ElvisClient.checkWrite("create", params)
+        // The path is asked for first - also a quick request that logs in again if Elvis has ended the session, so a
+        // big upload is not sent into an ended one.
         if try assetExists(assetPath) { throw ElvisError(.blocked, "Already in Elvis: \(assetPath). Nothing was replaced.", code: 409) }
-        _ = try profile()       // a quick request first: a big upload is not sent into a session Elvis has ended
         var attempt = 0
         while true {
             attempt += 1

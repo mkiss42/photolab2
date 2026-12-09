@@ -22,6 +22,8 @@
   quoted it, so Elvis found nothing.
 - Elvis services (your decision, Decision Log): read ones as before, plus only create, createFolder and
   createRelation; nothing that updates, moves, renames, copies or removes. `tools/check_elvis.sh` pins the lists.
+- Found on the way: the client's own word filter refused "profile" (it contains "file"); nothing used it, and
+  uploads now rely on the path check before them instead.
 - Self-tests: T-ELVIS-5..9 (safety: never over an asset, no replace policy, only "contains" from a collection,
   never an archived original, never a wrong-sized file), T-ELVIS-69..77 (upload, plans, sidecars, body, re-login).
 - Not yet: dragging Elvis assets straight into Finder (use Download from Elvis...), copying inside Elvis,
