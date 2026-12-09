@@ -3942,14 +3942,14 @@ extension IBWindowController {
                 if FileManager.default.fileExists(atPath: target) {
                     let r = PluginKit.shared.callAndWait("host.files.moveTo", ["path": target, "folder": (folder as NSString).appendingPathComponent(IBLive.previous),
                                                                             "name": name + "." + ext], timeout: 600)
-                    if r.error != nil {
+                    if r.result == nil {
                         PluginKit.shared.log("W-IB-7 InstaBinder: a replaced combined file could not go into z_Previous Versions; the new one keeps its own name", warn: true)
                         ok = false
                         continue
                     }
                 }
                 let r = PluginKit.shared.callAndWait("host.files.rename", ["path": m, "name": name + "." + ext], timeout: 120)
-                if r.error != nil {
+                if r.result == nil {
                     PluginKit.shared.log("W-IB-8 InstaBinder: a new combined file could not take the binder's name; it keeps its own", warn: true)
                     ok = false
                 }
