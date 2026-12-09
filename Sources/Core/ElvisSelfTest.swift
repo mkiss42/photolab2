@@ -115,8 +115,15 @@ final class ElvisSelfTest {
         var expiry: (Sent) -> ElvisResponse = { _ in ElvisSelfTest.json(["errorcode": 401, "message": "Not logged in"]) }
         var search: (Sent) -> ElvisResponse = { _ in ElvisSelfTest.json(["totalHits": 0, "hits": [Any]()]) }
         var browse: (Sent) -> ElvisResponse = { _ in ElvisSelfTest.jsonList([]) }
-        var create: (Sent) -> ElvisResponse = { s in ElvisSelfTest.json(["id": "NEW1", "metadata": ["assetPath": s.query["assetPath"] ?? "", "fileSize": ["value": 10] as [String: Any]] as [String: Any]]) }
-        var write: (Sent) -> ElvisResponse = { s in ElvisSelfTest.json([s.query["path"] ?? "x": "created"]) }
+        var create: (Sent) -> ElvisResponse = { (s: Sent) -> ElvisResponse in
+            let md: [String: Any] = ["assetPath": s.query["assetPath"] ?? "", "fileSize": ["value": 10] as [String: Any]]
+            let answer: [String: Any] = ["id": "NEW1", "metadata": md]
+            return ElvisSelfTest.json(answer)
+        }
+        var write: (Sent) -> ElvisResponse = { (s: Sent) -> ElvisResponse in
+            let answer: [String: Any] = [s.query["path"] ?? "x": "created"]
+            return ElvisSelfTest.json(answer)
+        }
         var download: (Sent) -> (status: Int, file: String?) = { _ in (404, nil) }
         var acceptPassword = "p"
 
@@ -140,7 +147,7 @@ final class ElvisSelfTest {
                 default: return ElvisSelfTest.json([String: Any]())
                 }
             }
-            fake.downloadFile = { [unowned self] s in
+            fake.downloadFile = { [unowned self] (s: Sent) -> (status: Int, file: String?) in
                 self.lock.lock(); let ok = s.auth == "Bearer " + self.valid; self.lock.unlock()
                 if !ok { return (status: 401, file: ElvisSelfTest.anyFile as String?) }
                 return self.download(s)
@@ -492,12 +499,14 @@ final class ElvisSelfTest {
         let srv = Server()
         guard let c = loggedIn(srv) else { check("T-ELVIS-5", "stand-in login", false); return }
         var taken: Set<String> = ["/Zone/Job/DSC_0001.NEF", "/Zone/Job/Best.collection"]
-        srv.search = { s in
+        srv.search = { (s: Sent) -> ElvisResponse in
             let q = s.query["q"] ?? ""
             if q.hasPrefix("assetPath:\"") {
                 let p = String(q.dropFirst("assetPath:\"".count).dropLast())
-                return ElvisSelfTest.json(["totalHits": taken.contains(p) ? 1 : 0,
-                                           "hits": taken.contains(p) ? [["id": "X", "metadata": ["assetPath": p]] as [String: Any]] : [Any]()])
+                var hits: [Any] = []
+                if taken.contains(p) { hits.append(["id": "X", "metadata": ["assetPath": p]] as [String: Any]) }
+                let answer: [String: Any] = ["totalHits": hits.count, "hits": hits]
+                return ElvisSelfTest.json(answer)
             }
             if q == "id:COL" { return ElvisSelfTest.json(["totalHits": 1, "hits": [["id": "COL", "metadata": ["assetDomain": "container", "assetPath": "/Z/Best.collection"]] as [String: Any]]]) }
             if q == "id:A9" { return ElvisSelfTest.json(["totalHits": 1, "hits": [["id": "A9", "metadata": ["assetDomain": "image", "assetPath": "/Z/a.jpg"]] as [String: Any]]]) }
@@ -560,7 +569,7 @@ final class ElvisSelfTest {
             return ["id": id, "originalUrl": url, "metadata": ["assetPath": "/Z/\(id).jpg", "filename": "\(id).jpg", "fileSize": ["value": size] as [String: Any],
                                                                 "cf_Archived": archived, "assetDomain": "image"] as [String: Any]]
         }
-        srv.search = { s in
+        srv.search = { (s: Sent) -> ElvisResponse in
             switch s.query["q"] ?? "" {
             case "id:Z1": return ElvisSelfTest.json(["totalHits": 1, "hits": [hit("Z1", archived: "true", url: "/file/Z1/*/Z1.jpg", size: size)]])
             case "id:Z2": return ElvisSelfTest.json(["totalHits": 1, "hits": [hit("Z2", archived: "", url: "http://elvis.example.org/file/Z2/*/Z2.jpg?_=1", size: size)]])
@@ -572,7 +581,7 @@ final class ElvisSelfTest {
             }
         }
         var firstAsk = true
-        srv.download = { _ in
+        srv.download = { (_: Sent) -> (status: Int, file: String?) in
             if firstAsk && ElvisSelfTest.relogTest { firstAsk = false; return (status: 401, file: ElvisSelfTest.anyFile as String?) }
             return (status: 200, file: ElvisSelfTest.anyFile as String?)
         }
