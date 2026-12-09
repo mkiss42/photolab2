@@ -215,19 +215,25 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
     private var watchScheduled = false
     private let saveQueue = DispatchQueue(label: "instabinder.save")
     // alpha.133: Live Binder and the export progress bar
-    private let liveButton = NSButton(title: "Live Binder", target: nil, action: nil)
-    private let applyButton = NSButton(title: "Apply", target: nil, action: nil)
+    // alpha.135 (user): the top bar's buttons in one row at the right, outlined: New, Live, Open, Close (Apply before them)
+    private let newButton = IBOutlineButton.make(IBTopBar.titles[0], nil, nil)
+    private let liveButton = IBOutlineButton.make(IBTopBar.titles[1], nil, nil)
+    private let openButton = IBOutlineButton.make(IBTopBar.titles[2], nil, nil)
+    private let closeButton = IBOutlineButton.make(IBTopBar.titles[3], nil, nil)
+    private let applyButton = IBOutlineButton.make("Apply", nil, nil)
+    private var topBar: NSView?
     private let liveBar = IBBar(frame: NSRect(x: 0, y: 0, width: 400, height: 32), line: .bottom)
-    private let liveStartB = NSButton(title: "Start", target: nil, action: nil)
-    private let livePauseB = NSButton(title: "Pause", target: nil, action: nil)
-    private let liveStopB = NSButton(title: "Stop", target: nil, action: nil)
-    private let liveSettingsB = NSButton(title: "Settings\u{2026}", target: nil, action: nil)
+    private let liveStartB = IBOutlineButton.make("Start", nil, nil)
+    private let livePauseB = IBOutlineButton.make("Pause", nil, nil)
+    private let liveStopB = IBOutlineButton.make("Stop", nil, nil)
+    private let liveSettingsB = IBOutlineButton.make("Settings\u{2026}", nil, nil)
     private let liveLabel = NSTextField(labelWithString: "")
     private var leftPane: NSView?
     private var mainScrollView: NSScrollView?
-    private let exportProgress = NSProgressIndicator(frame: NSRect(x: 12, y: 8, width: 160, height: 14))
-    private let exportProgressLabel = NSTextField(labelWithString: "")
+    private let exportProgress = IBProgressView(frame: NSRect(x: 12, y: 5, width: 380, height: 20))   // alpha.135: drawn by InstaBinder
+    private let panelProgress = IBProgressView(frame: NSRect(x: 0, y: 0, width: 300, height: 20))     // the same in the Export section
     private var progressTimer: Timer?
+    private var lastFinished: (text: String, at: Date)?     // alpha.135: the bar stays a moment at 100 % (a short export is seen too)
     private var liveTimer: Timer?
 
     var binderID: String { return doc.id }
@@ -265,32 +271,22 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
         tabs.frame = NSRect(x: 12, y: 8, width: W - 680, height: 24)
         tabs.autoresizingMask = [.width]
         top.addSubview(tabs)
-        var x = W - 660
-        for (t, a) in [("New Binder", #selector(newBinder(_:))), ("Open Binder\u{2026}", #selector(openBinder(_:))), ("Close Binder", #selector(closeBinder(_:)))] {
-            let b = NSButton(title: t, target: self, action: a)
-            b.bezelStyle = .rounded
-            b.frame = NSRect(x: x, y: 4, width: 128, height: 32)
+        tabs.closeAction = #selector(tabCloseClicked(_:))
+        for (b, a, tip) in [(newButton, #selector(newBinder(_:)), "A new, empty binder in a new tab"),
+                            (liveButton, #selector(liveSettings(_:)), "Watch a folder: each new picture becomes a page and its PDF is exported at once"),
+                            (openButton, #selector(openBinder(_:)), "Open a binder (.instabinder, or one made in InDesign)"),
+                            (closeButton, #selector(closeBinder(_:)), "Close this binder (it is saved first)"),
+                            (applyButton, #selector(liveApply(_:)), "Export new PDFs of the edited pages (_R, _RA \u{2026}); the PDFs they replace go into z_Previous Versions")]
+            as [(IBOutlineButton, Selector, String)] {
+            b.target = self
+            b.action = a
+            b.toolTip = tip
             b.autoresizingMask = [.minXMargin]
             top.addSubview(b)
-            x += 130
         }
-        // alpha.133 (user): Live Binder in the top right corner; Apply beside it while edited pages wait for new PDFs
-        applyButton.frame = NSRect(x: x, y: 4, width: 128, height: 32)
-        applyButton.bezelStyle = .rounded
-        applyButton.keyEquivalent = ""
-        applyButton.target = self
-        applyButton.action = #selector(liveApply(_:))
-        applyButton.autoresizingMask = [.minXMargin]
         applyButton.isHidden = true
-        applyButton.toolTip = "Export new PDFs of the edited pages (_R, _RA \u{2026}); the PDFs they replace go into z_Previous Versions"
-        liveButton.frame = NSRect(x: x + 130, y: 4, width: 128, height: 32)
-        liveButton.bezelStyle = .rounded
-        liveButton.target = self
-        liveButton.action = #selector(liveSettings(_:))
-        liveButton.autoresizingMask = [.minXMargin]
-        liveButton.toolTip = "Watch a folder: each new picture becomes a page and its PDF is exported at once"
-        top.addSubview(applyButton)
-        top.addSubview(liveButton)
+        topBar = top
+        layoutTopBar()
         content.addSubview(top)
 
         // Status bar
@@ -327,16 +323,9 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
         takeControl.lineBreakMode = .byTruncatingTail
         takeControl.toolTip = "A binder open on several Macs: while ticked, only this Mac can change it; the others see every change, read only. Untick to let everyone edit again."
         statusLabel.frame = NSRect(x: 12, y: 7, width: W - 925, height: 16)
-        exportProgress.style = .bar
-        exportProgress.isIndeterminate = false
-        exportProgress.minValue = 0
-        exportProgress.maxValue = 1
         exportProgress.isHidden = true
-        exportProgressLabel.frame = NSRect(x: 180, y: 7, width: 300, height: 16)
-        exportProgressLabel.font = NSFont.systemFont(ofSize: 11)
-        exportProgressLabel.lineBreakMode = .byTruncatingTail
-        exportProgressLabel.isHidden = true
-        for v in [statusLabel, indesignLabel, pagesSize, thumbSlider, stayOnTop, takeControl, exportProgress, exportProgressLabel] as [NSView] { status.addSubview(v) }
+        exportProgress.toolTip = "The export: estimated within an InDesign document from its pages and this Mac's pace"
+        for v in [statusLabel, indesignLabel, pagesSize, thumbSlider, stayOnTop, takeControl, exportProgress] as [NSView] { status.addSubview(v) }
         content.addSubview(status)
 
         // The page grid | tools over Outs
@@ -400,16 +389,14 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
         liveBar.frame = NSRect(x: 0, y: left.bounds.height - 34 - 34, width: left.bounds.width, height: 34)
         liveBar.autoresizingMask = [.width, .minYMargin]
         var lx: CGFloat = 10
-        for (b, a, w) in [(liveStartB, #selector(liveStart(_:)), 70), (livePauseB, #selector(livePause(_:)), 70), (liveStopB, #selector(liveStop(_:)), 70),
-                          (liveSettingsB, #selector(liveSettings(_:)), 96)] as [(NSButton, Selector, CGFloat)] {
-            b.bezelStyle = .rounded
-            b.controlSize = .small
-            b.font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
+        for (b, a) in [(liveStartB, #selector(liveStart(_:))), (livePauseB, #selector(livePause(_:))), (liveStopB, #selector(liveStop(_:))),
+                       (liveSettingsB, #selector(liveSettings(_:)))] as [(IBOutlineButton, Selector)] {
             b.target = self
             b.action = a
+            let w = max(78, b.fittingWidth)
             b.frame = NSRect(x: lx, y: 5, width: w, height: 24)
             liveBar.addSubview(b)
-            lx += w + 4
+            lx += w + 6
         }
         liveLabel.frame = NSRect(x: lx + 8, y: 9, width: left.bounds.width - lx - 18, height: 16)
         liveLabel.autoresizingMask = [.width]
@@ -472,6 +459,7 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
         guard let w = window, let content = w.contentView else { return }
         w.backgroundColor = IBTheme.sidebar
         IBTheme.apply(to: content)
+        layoutTopBar()                      // the titles' widths in the theme's font
         mainGrid.needsDisplay = true
         outsGrid.needsDisplay = true
     }
@@ -680,6 +668,9 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
         shelf.onExport = { [weak self] ids in self?.exportLayouts(ids) }
         setUpExportControls()
 
+        panelProgress.translatesAutoresizingMaskIntoConstraints = false
+        panelProgress.heightAnchor.constraint(equalToConstant: 20).isActive = true
+        panelProgress.isHidden = true
         queueStack.orientation = .vertical
         queueStack.alignment = .leading
         queueStack.spacing = 2
@@ -777,9 +768,10 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
             row([label("Export Location"), button("Choose\u{2026}", #selector(chooseExportFolder(_:))), button("Clear", #selector(clearExportFolder(_:)))], spacing: 6),
             folderLabel,
             exportStatus,
+            panelProgress,
             row([label("Queue", bold: true), stopButton, clearB], spacing: 8),
             queueStack,
-        ], fullWidth: [folderLabel, exportStatus, queueStack])
+        ], fullWidth: [folderLabel, exportStatus, panelProgress, queueStack])
         let stack = NSStackView(views: [captions, markSection, layoutSection, customSection, presetSection, exportSection])
         stack.orientation = .vertical
         stack.alignment = .leading
@@ -2462,7 +2454,11 @@ extension IBWindowController {
     }
 
     fileprivate func finishExport(_ report: IBExportReport?, folder: String, missing: [String], job: IBExportJob) {
-        defer { refreshQueue(); runNextJob() }
+        defer {
+            lastFinished = ((job.state == .done ? "Exported 100 % \u{2014} " : job.state == .stopped ? "Stopped \u{2014} " : "Not all exported \u{2014} ") + job.title, Date())
+            refreshQueue()
+            runNextJob()
+        }
         if !missing.isEmpty {
             job.state = .failed
             job.detail = "\(missing.count) picture\(missing.count == 1 ? " is" : "s are") missing"
@@ -3425,13 +3421,6 @@ extension IBWindowController {
 
 // MARK: - alpha.133 (user): the export progress bar, and Live Binder (BinderDrop's watched folder, in InstaBinder)
 
-/// Buttons of the Live Binder set-up panel (actions as closures).
-final class IBActionTarget: NSObject {
-    let f: () -> Void
-    init(_ f: @escaping () -> Void) { self.f = f }
-    @objc func run(_ sender: Any?) { f() }
-}
-
 extension IBWindowController {
     /// The bar at the bottom left while an export runs: how far it is (estimated within a document from its pages and
     /// this Mac's pace), how many wait, what it is.
@@ -3442,22 +3431,94 @@ extension IBWindowController {
         if let j = exportJobs.first(where: { $0.state == .working }) {
             let f = IBProgress.fraction(docPages: j.docPages, index: j.docIndex, elapsed: Date().timeIntervalSince(j.docStarted),
                                         secondsPerPage: IBStore.shared.secondsPerPage)
-            exportProgress.isHidden = false
-            exportProgressLabel.isHidden = false
-            exportProgress.doubleValue = f
-            exportProgressLabel.stringValue = "Exporting \(Int((f * 100).rounded())) %" + (waiting > 0 ? " \u{00B7} \(waiting) waiting" : "") + " \u{2014} " + j.title
-            exportProgressLabel.toolTip = exportProgressLabel.stringValue + (j.detail.isEmpty ? "" : "\n" + j.detail)
-            exportProgressLabel.frame = NSRect(x: 180, y: 7, width: 300, height: 16)
-            statusLabel.frame = NSRect(x: 490, y: 7, width: max(40, W - 925 - 478), height: 16)
+            let t = IBProgress.text(fraction: f, waiting: waiting, title: j.title)
+            for v in [exportProgress, panelProgress] {
+                v.isHidden = false
+                v.fraction = f
+                v.text = t
+                v.toolTip = t + (j.detail.isEmpty ? "" : "\n" + j.detail)
+            }
+            statusLabel.frame = NSRect(x: 404, y: 7, width: max(40, W - 925 - 392), height: 16)
             if progressTimer == nil {
-                progressTimer = Timer.scheduledTimer(withTimeInterval: 0.3, repeats: true) { [weak self] _ in self?.refreshProgress() }
+                let timer = Timer(timeInterval: 0.3, repeats: true) { [weak self] _ in self?.refreshProgress() }
+                RunLoop.main.add(timer, forMode: .common)      // also while a menu or a dialog is open
+                progressTimer = timer
+            }
+        } else if let lf = lastFinished, Date().timeIntervalSince(lf.at) < 4 {
+            for v in [exportProgress, panelProgress] {
+                v.isHidden = false
+                v.fraction = 1
+                v.text = lf.text
+                v.toolTip = lf.text
+            }
+            statusLabel.frame = NSRect(x: 404, y: 7, width: max(40, W - 925 - 392), height: 16)
+            if progressTimer == nil {
+                let timer = Timer(timeInterval: 0.3, repeats: true) { [weak self] _ in self?.refreshProgress() }
+                RunLoop.main.add(timer, forMode: .common)
+                progressTimer = timer
             }
         } else {
+            lastFinished = nil
             exportProgress.isHidden = true
-            exportProgressLabel.isHidden = true
+            panelProgress.isHidden = true
             statusLabel.frame = NSRect(x: 12, y: 7, width: max(40, W - 925), height: 16)
             progressTimer?.invalidate()
             progressTimer = nil
+        }
+    }
+
+    /// The top bar's buttons right-aligned in one row, each as wide as its title, 6 points apart: (Apply) New Binder,
+    /// Live Binder, Open Binder, Close Binder; the binders' tabs take the room to their left.
+    fileprivate func layoutTopBar() {
+        guard let top = topBar else { return }
+        IBTopBar.layout([applyButton, newButton, liveButton, openButton, closeButton], in: top, tabs: tabs)
+        top.needsDisplay = true
+    }
+
+    /// The X on a binder's tab (alpha.135, user): close it (saved) or cancel it (its working file into the Trash).
+    @objc fileprivate func tabCloseClicked(_ sender: Any?) {
+        let i = tabs.closingSegment
+        guard i >= 0 && i < docs.count else { return }
+        window.makeFirstResponder(nil)
+        if i != current { switchTo(i) }
+        let d = doc
+        let a = PluginAlert()
+        a.messageText = "Close \u{201C}\(d.title)\u{201D}?"
+        let shared = d.share?.isShared ?? false
+        let canTrash = d.savePath != nil && d.writable && !shared
+        a.informativeText = "Close Binder: it is saved and can be opened again.\n\nCancel Binder: it is closed without saving"
+            + (canTrash ? ", and its working file (.instabinder) goes to the Trash." : shared ? " here (other Macs have it open, so its working file stays)." : ".")
+            + " Exported PDFs and the pictures are never touched."
+        a.addButton(withTitle: "Close Binder")
+        a.addButton(withTitle: "Cancel Binder")
+        a.addButton(withTitle: "Keep Open")
+        let r = a.runModal().rawValue
+        guard docs.contains(where: { $0 === d }) else { return }
+        if r == 1000 { closeBinder(nil); return }
+        if r != 1001 { return }
+        d.liveWatcher?.stop()
+        d.liveWatcher = nil
+        d.saveTimer?.invalidate()
+        d.dirty = false
+        if shared { stopShare(d) }          // others have it open: it stays theirs as it is
+        else if let sh = d.share {          // leave the room without saving
+            d.share = nil
+            d.shareTimer?.invalidate()
+            let f = sh.file
+            IBShareQ.out.async { _ = PluginKit.shared.callAndWait("host.room.leave", ["file": f], timeout: 5) }
+        }
+        let file = canTrash ? d.savePath : nil
+        if let k = docs.firstIndex(where: { $0 === d }) { docs.remove(at: k) }
+        if docs.isEmpty { docs.append(IBDoc(settings: IBStore.shared.defaults)) }
+        switchTo(min(current, docs.count - 1))
+        guard let f = file else { return }
+        DispatchQueue.global(qos: .userInitiated).async {
+            let r = PluginKit.shared.callAndWait("host.files.trash", ["paths": [f]], timeout: 60)
+            let ok = (r.result?["done"] as? [String] ?? []).count == 1
+            DispatchQueue.main.async { [weak self] in
+                if !ok { PluginKit.shared.log("W-IB-6 InstaBinder: a cancelled binder's working file could not go to the Trash", warn: true) }
+                self?.statusLabel.stringValue = ok ? "Binder cancelled: its working file is in the Trash." : "Binder closed; its working file could not go to the Trash (nothing was lost)."
+            }
         }
     }
 
@@ -3503,8 +3564,14 @@ extension IBWindowController {
             liveLabel.toolTip = "Source: \(c.source)\nDestination: \(c.dest)\nA picture is used once it has not changed for \(Int(c.settle)) seconds and is complete."
         }
         let dirty = liveDirty(d)
-        applyButton.isHidden = dirty.isEmpty
-        applyButton.title = "Apply (\(dirty.count))"
+        let applyTitle = "Apply (\(dirty.count))"
+        if applyButton.isHidden != dirty.isEmpty || applyButton.title != applyTitle {
+            applyButton.isHidden = dirty.isEmpty
+            applyButton.title = applyTitle
+            IBTheme.style(applyButton)
+        }
+        for b in [liveButton, liveStartB, livePauseB, liveStopB] { IBTheme.style(b) }   // the title's colour follows isEnabled
+        layoutTopBar()
         let running = docs.contains { ($0.liveWatcher?.state ?? .stopped) != .stopped }
         if running && liveTimer == nil {
             liveTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in self?.refreshLive() }
@@ -3531,24 +3598,9 @@ extension IBWindowController {
                 return l
             }
             _ = lab("Source", 104, bold: true)
-            let src = lab(c.source.isEmpty ? "not chosen" : c.source, 104, x: 90, w: 290)
+            _ = lab(c.source.isEmpty ? "not chosen" : c.source, 104, x: 90, w: 380)
             _ = lab("Destination", 74, bold: true)
-            let dst = lab(c.dest.isEmpty ? "not chosen" : c.dest, 74, x: 90, w: 290)
-            var targets: [IBActionTarget] = []
-            for (y, isSource) in [(CGFloat(100), true), (CGFloat(70), false)] {
-                let t = IBActionTarget {
-                    let r = PluginKit.shared.choose(["title": isSource ? "Live Binder: Source Folder" : "Live Binder: Destination Folder", "prompt": "Choose",
-                                                     "message": isSource ? "The folder new pictures arrive in" : "Where the PDFs go",
-                                                     "files": false, "folders": true, "start": isSource ? c.source : c.dest])
-                    guard let f = r.first else { return }
-                    if isSource { c.source = f; src.stringValue = f } else { c.dest = f; dst.stringValue = f }
-                }
-                targets.append(t)
-                let b = NSButton(title: "Choose\u{2026}", target: t, action: #selector(IBActionTarget.run(_:)))
-                b.bezelStyle = .rounded
-                b.frame = NSRect(x: 386, y: y - 4, width: 84, height: 28)
-                v.addSubview(b)
-            }
+            _ = lab(c.dest.isEmpty ? "not chosen" : c.dest, 74, x: 90, w: 380)
             _ = lab("Wait", 40, bold: true)
             let settle = NSTextField(string: String(Int(c.settle)))
             settle.frame = NSRect(x: 90, y: 38, width: 50, height: 22)
@@ -3559,14 +3611,24 @@ extension IBWindowController {
             sub.state = c.subfolders ? .on : .off
             v.addSubview(sub)
             a.accessoryView = v
-            IBTheme.apply(to: v, onlyNew: false)
+            // alpha.135 (user: the Choose buttons could not be clicked): the folders are chosen with the dialog's own
+            // buttons; the dialog closes, PhotoLab's folder chooser opens, and the dialog comes back with the folder.
             a.addButton(withTitle: "OK")
             a.addButton(withTitle: "Cancel")
-            let answer = a.runModal()
-            _ = targets
-            if answer.rawValue != 1000 { return nil }
+            a.addButton(withTitle: "Choose Source\u{2026}")
+            a.addButton(withTitle: "Choose Destination\u{2026}")
+            let answer = a.runModal().rawValue
             c.settle = max(2, min(300, Double(settle.stringValue.trimmingCharacters(in: .whitespaces)) ?? 5))
             c.subfolders = sub.state == .on
+            if answer == 1002 || answer == 1003 {
+                let isSource = answer == 1002
+                let r = PluginKit.shared.choose(["title": isSource ? "Live Binder: Source Folder" : "Live Binder: Destination Folder", "prompt": "Choose",
+                                                 "message": isSource ? "The folder new pictures arrive in" : "Where the PDFs go",
+                                                 "files": false, "folders": true, "start": isSource ? c.source : c.dest])
+                if let f = r.first { if isSource { c.source = f } else { c.dest = f } }
+                continue
+            }
+            if answer != 1000 { return nil }
             let s = (c.source as NSString).standardizingPath, d = (c.dest as NSString).standardizingPath
             var problem: String? = nil
             if c.source.isEmpty || c.dest.isEmpty { problem = "Choose both a source folder and a destination folder." }

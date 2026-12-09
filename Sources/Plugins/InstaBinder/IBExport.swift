@@ -206,6 +206,23 @@ enum IBProgress {
         }
         return min(1, (Double(done) + inDoc) / Double(total))
     }
+
+    /// The progress bar's text (alpha.135).
+    static func text(fraction: Double, waiting: Int, title: String) -> String {
+        return "Exporting \(Int((max(0, min(1, fraction)) * 100).rounded())) %" + (waiting > 0 ? " \u{00B7} \(waiting) waiting" : "") + " \u{2014} " + title
+    }
+
+    /// A row of controls `widths` wide, right-aligned at `right`, `gap` apart, left to right: (x, width) each.
+    static func rowFrames(widths: [CGFloat], right: CGFloat, gap: CGFloat) -> [(x: CGFloat, width: CGFloat)] {
+        var x = right
+        var out: [(x: CGFloat, width: CGFloat)] = []
+        for w in widths.reversed() {
+            x -= w
+            out.insert((x: x, width: w), at: 0)
+            x -= gap
+        }
+        return out
+    }
 }
 
 /// Runs an export: one InDesign document per set, each under a free name, one after another (Stop between).

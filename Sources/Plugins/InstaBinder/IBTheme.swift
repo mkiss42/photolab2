@@ -177,6 +177,9 @@ final class IBBar: NSView {
 final class IBTabStrip: NSView {
     weak var target: AnyObject?
     var action: Selector?
+    /// alpha.135 (user): an X on each chip; clicking it sends `closeAction` with `closingSegment` set.
+    var closeAction: Selector?
+    private(set) var closingSegment = -1
     private var labels: [String] = []
     var selectedSegment = -1 { didSet { needsDisplay = true } }
     var segmentCount: Int {
@@ -192,7 +195,16 @@ final class IBTabStrip: NSView {
 
     private static let maxChip: CGFloat = 220
 
-    private func chipRects() -> [NSRect] {
+    /// The X of chip `i` (in the strip's coordinates), at the chip's right end.
+    func closeRect(_ i: Int) -> NSRect {
+        let rs = chipRects()
+        guard i >= 0 && i < rs.count else { return .zero }
+        let r = rs[i].insetBy(dx: 2, dy: 1)
+        let side: CGFloat = min(16, r.height - 4)
+        return NSRect(x: r.maxX - side - 4, y: r.midY - side / 2, width: side, height: side)
+    }
+
+    func chipRects() -> [NSRect] {
         guard !labels.isEmpty else { return [] }
         let w = min(IBTabStrip.maxChip, bounds.width / CGFloat(labels.count))
         return labels.indices.map { NSRect(x: CGFloat($0) * w, y: 0, width: w, height: bounds.height) }
@@ -218,14 +230,122 @@ final class IBTabStrip: NSView {
             p.lineBreakMode = .byTruncatingTail
             let a: [NSAttributedString.Key: Any] = [.font: f, .foregroundColor: active ? IBTheme.text : IBTheme.secondaryText, .paragraphStyle: p]
             let h = (labels[i] as NSString).size(withAttributes: a).height
-            (labels[i] as NSString).draw(in: NSRect(x: r.minX + 8, y: r.midY - h / 2, width: r.width - 16, height: h), withAttributes: a)
+            (labels[i] as NSString).draw(in: NSRect(x: r.minX + 8, y: r.midY - h / 2, width: r.width - 30, height: h), withAttributes: a)
+            // the X
+            let x = closeRect(i).insetBy(dx: 4, dy: 4)
+            let cross = NSBezierPath()
+            cross.move(to: NSPoint(x: x.minX, y: x.minY)); cross.line(to: NSPoint(x: x.maxX, y: x.maxY))
+            cross.move(to: NSPoint(x: x.minX, y: x.maxY)); cross.line(to: NSPoint(x: x.maxX, y: x.minY))
+            cross.lineWidth = 1.5
+            cross.lineCapStyle = .round
+            (active ? IBTheme.text : IBTheme.secondaryText).setStroke()
+            cross.stroke()
         }
     }
 
     override func mouseDown(with event: NSEvent) {
         let p = convert(event.locationInWindow, from: nil)
+        click(at: p)
+    }
+
+    /// A click at `p`: on a chip's X sends `closeAction`, elsewhere on a chip selects it (`action`).
+    func click(at p: NSPoint) {
         guard let i = chipRects().firstIndex(where: { $0.contains(p) }) else { return }
+        if let c = closeAction, closeRect(i).insetBy(dx: -3, dy: -3).contains(p) {
+            closingSegment = i
+            NSApp.sendAction(c, to: target, from: self)
+            return
+        }
         selectedSegment = i
         if let a = action { NSApp.sendAction(a, to: target, from: self) }
+    }
+}
+
+/// alpha.135 (user: "they should have a graphic outline so they look like buttons"): a flat button in the theme's
+/// font and text colour (IBTheme.style leaves it borderless) inside a rounded outline; filled with the accent while
+/// pressed. `fittingWidth` is the width its title needs.
+final class IBOutlineButton: NSButton {
+    static func make(_ title: String, _ target: AnyObject?, _ action: Selector?) -> IBOutlineButton {
+        let b = IBOutlineButton(frame: NSRect(x: 0, y: 0, width: 100, height: 26))
+        b.title = title
+        b.target = target
+        b.action = action
+        b.isBordered = false
+        b.setButtonType(.momentaryPushIn)
+        (b.cell as? NSButtonCell)?.highlightsBy = []
+        b.font = IBTheme.font(IBTheme.scaled(13))
+        return b
+    }
+
+    /// The width its title needs, with room for the outline.
+    var fittingWidth: CGFloat {
+        let t = attributedTitle.length > 0 ? attributedTitle.size().width
+            : (title as NSString).size(withAttributes: [.font: font ?? NSFont.systemFont(ofSize: 13)]).width
+        return ceil(t) + 24
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let r = bounds.insetBy(dx: 1, dy: 1)
+        let path = NSBezierPath(roundedRect: r, xRadius: 5, yRadius: 5)
+        if isHighlighted {
+            IBTheme.accent.withAlphaComponent(0.35).setFill()
+            path.fill()
+        } else {
+            IBTheme.background.withAlphaComponent(0.6).setFill()
+            path.fill()
+        }
+        (isEnabled ? IBTheme.text.withAlphaComponent(0.45) : IBTheme.separator).setStroke()
+        path.lineWidth = 1
+        path.stroke()
+        super.draw(dirtyRect)
+    }
+}
+
+/// alpha.135 (user: "I see no progress bar anywhere"): the export's progress, drawn by InstaBinder itself in the
+/// theme's colours (a rounded track, the accent filling `fraction` of it, the text on top), so it shows the same on
+/// every macOS and theme.
+final class IBProgressView: NSView {
+    var fraction: Double = 0 { didSet { needsDisplay = true } }
+    var text = "" { didSet { needsDisplay = true } }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let r = bounds.insetBy(dx: 0.5, dy: 0.5)
+        let track = NSBezierPath(roundedRect: r, xRadius: 4, yRadius: 4)
+        IBTheme.background.setFill()
+        track.fill()
+        let f = CGFloat(max(0, min(1, fraction)))
+        if f > 0 {
+            NSGraphicsContext.saveGraphicsState()
+            track.addClip()
+            IBTheme.accent.setFill()
+            NSRect(x: r.minX, y: r.minY, width: r.width * f, height: r.height).fill()
+            NSGraphicsContext.restoreGraphicsState()
+        }
+        IBTheme.text.withAlphaComponent(0.45).setStroke()
+        track.lineWidth = 1
+        track.stroke()
+        guard !text.isEmpty else { return }
+        let p = NSMutableParagraphStyle()
+        p.alignment = .center
+        p.lineBreakMode = .byTruncatingTail
+        let a: [NSAttributedString.Key: Any] = [.font: NSFont.boldSystemFont(ofSize: 11), .foregroundColor: IBTheme.text, .paragraphStyle: p]
+        let h = (text as NSString).size(withAttributes: a).height
+        (text as NSString).draw(in: NSRect(x: 6, y: (bounds.height - h) / 2, width: bounds.width - 12, height: h), withAttributes: a)
+    }
+}
+
+/// alpha.135 (user): the top bar's buttons - in this order, right-aligned, each as wide as its title, `gap` apart;
+/// Apply (when shown) goes first; the binders' tabs take the room to their left.
+enum IBTopBar {
+    static let titles = ["New Binder", "Live Binder", "Open Binder\u{2026}", "Close Binder"]
+    static let gap: CGFloat = 6
+
+    static func layout(_ buttons: [IBOutlineButton], in top: NSView, tabs: NSView) {
+        let shown = buttons.filter { !$0.isHidden }
+        let xs = IBProgress.rowFrames(widths: shown.map { $0.fittingWidth }, right: top.bounds.width - 10, gap: gap)
+        let y = ((top.bounds.height - 26) / 2).rounded()
+        for (b, r) in zip(shown, xs) { b.frame = NSRect(x: r.x, y: y, width: r.width, height: 26) }
+        let left = (xs.first?.x ?? top.bounds.width) - 12
+        tabs.frame = NSRect(x: 12, y: ((top.bounds.height - 24) / 2).rounded(), width: max(60, left - 12), height: 24)
     }
 }

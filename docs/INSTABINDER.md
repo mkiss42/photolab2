@@ -509,4 +509,10 @@ database, no server.
     revision ending (_R, _RA, _RB ...; BinderDrop's names) and, once each is made, moves the PDF it replaces into
     "z_Previous Versions" beside it through PhotoLab (host.files.moveTo; never over a file). A failed export keeps
     the earlier PDF and Apply stays offered.
+- alpha.135 (user's first test): the top bar's buttons are New Binder, Live Binder, Open Binder, Close Binder, right-
+  aligned and outlined (IBOutlineButton, IBTopBar); each tab has an X asking Close Binder / Cancel Binder (closed
+  unsaved, its working file into the Trash through host.files.trash; not for a binder other Macs have open) / Keep
+  Open; Live Binder's folders are chosen with the dialog's own buttons (a chooser opened from inside a modal dialog
+  never came up); the progress bar is InstaBinder's own view (IBProgressView) in the status bar and in the Export
+  section, held at 100 % for 4 seconds after an export. T-IB-32..34 draw them off screen.
 

@@ -1,0 +1,110 @@
+// IBUICheck.swift - alpha.135: checks of InstaBinder's own controls, drawn off screen in the self-test (CI), so a
+// button without its outline, a progress bar that draws nothing or a tab X that does not answer fails the build
+// instead of being found by the user.
+
+import AppKit
+
+final class IBUICheckTarget: NSObject {
+    var closed = -1, chosen = -1
+    @objc func closeTab(_ sender: Any?) { closed = (sender as? IBTabStrip)?.closingSegment ?? -2 }
+    @objc func chooseTab(_ sender: Any?) { chosen = (sender as? IBTabStrip)?.selectedSegment ?? -2 }
+}
+
+enum IBUICheck {
+    /// The view drawn into a bitmap (its own size, 1x), or nil.
+    static func render(_ v: NSView) -> NSBitmapImageRep? {
+        guard let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { return nil }
+        v.cacheDisplay(in: v.bounds, to: rep)
+        return rep
+    }
+
+    /// The colour at (x, y) in view points (y from the bottom), as RGB 0...1.
+    static func rgb(_ rep: NSBitmapImageRep, _ v: NSView, _ x: CGFloat, _ y: CGFloat) -> (Double, Double, Double) {
+        let sx = CGFloat(rep.pixelsWide) / max(1, v.bounds.width), sy = CGFloat(rep.pixelsHigh) / max(1, v.bounds.height)
+        let px = min(rep.pixelsWide - 1, max(0, Int(x * sx))), py = min(rep.pixelsHigh - 1, max(0, Int((v.bounds.height - y) * sy)))
+        guard let c = rep.colorAt(x: px, y: py)?.usingColorSpace(.deviceRGB) else { return (0, 0, 0) }
+        return (Double(c.redComponent), Double(c.greenComponent), Double(c.blueComponent))
+    }
+
+    static func differ(_ a: (Double, Double, Double), _ b: (Double, Double, Double)) -> Bool {
+        return abs(a.0 - b.0) + abs(a.1 - b.1) + abs(a.2 - b.2) > 0.12
+    }
+
+    /// Runs the checks: (code, what, passed, detail) each, for the self-test to count.
+    static func run() -> [(code: String, what: String, ok: Bool, detail: String)] {
+        var out: [(code: String, what: String, ok: Bool, detail: String)] = []
+        func check(_ code: String, _ what: String, _ ok: Bool, _ detail: String) { out.append((code: code, what: what, ok: ok, detail: detail)) }
+        _ = NSApplication.shared
+
+        // The progress bar draws its fill: left of the fraction differs from right of it; empty and full both draw.
+        let pv = IBProgressView(frame: NSRect(x: 0, y: 0, width: 300, height: 20))
+        pv.fraction = 0.5
+        var progressOK = false
+        var pDetail = "no bitmap"
+        if let r = render(pv) {
+            let left = rgb(r, pv, 40, 4), right = rgb(r, pv, 260, 4)
+            pv.fraction = 1
+            let full = render(pv).map { rgb($0, pv, 260, 4) } ?? (0, 0, 0)
+            progressOK = differ(left, right) && !differ(left, full)
+            pDetail = "left \(left) right \(right) full \(full)"
+        }
+        let text = IBProgress.text(fraction: 0.426, waiting: 2, title: "Binder")
+        check("T-IB-32", "export progress bar: drawn by InstaBinder, filled up to its fraction; its text", progressOK
+              && text == "Exporting 43 % \u{00B7} 2 waiting \u{2014} Binder", pDetail + " / " + text)
+
+        // The top bar: New, Live, Open, Close in this order at the right, 6 points apart, each with an outline;
+        // Apply (when shown) before New; the tabs end left of the first button.
+        let top = NSView(frame: NSRect(x: 0, y: 0, width: 1360, height: 40))
+        let tabs = IBTabStrip(frame: NSRect(x: 0, y: 0, width: 400, height: 24))
+        top.addSubview(tabs)
+        let bs = IBTopBar.titles.map { IBOutlineButton.make($0, nil, nil) }
+        let apply = IBOutlineButton.make("Apply (2)", nil, nil)
+        for b in [apply] + bs { top.addSubview(b); IBTheme.style(b) }
+        apply.isHidden = true
+        IBTopBar.layout([apply] + bs, in: top, tabs: tabs)
+        var orderOK = abs(bs.last!.frame.maxX - 1350) < 0.5
+        for i in 1..<bs.count where abs(bs[i].frame.minX - bs[i - 1].frame.maxX - IBTopBar.gap) > 0.5 { orderOK = false }
+        orderOK = orderOK && !bs.contains { !($0.frame.width >= 60 && $0.frame.width < 200 && $0.frame.minY >= 0 && $0.frame.maxY <= 40) }
+        orderOK = orderOK && tabs.frame.maxX < bs[0].frame.minX
+        let groupWidth = bs.last!.frame.maxX - bs[0].frame.minX
+        apply.isHidden = false
+        IBTopBar.layout([apply] + bs, in: top, tabs: tabs)
+        let applyOK = abs(bs[0].frame.minX - apply.frame.maxX - IBTopBar.gap) < 0.5 && abs(bs.last!.frame.maxX - 1350) < 0.5 && tabs.frame.maxX < apply.frame.minX
+        var outlineOK = false
+        var oDetail = "no bitmap"
+        let b0 = bs[0]
+        b0.frame = NSRect(x: 0, y: 0, width: b0.frame.width, height: 26)
+        if let r = render(b0) {
+            let edge = rgb(r, b0, 1, 13), inside = rgb(r, b0, 5, 13)
+            outlineOK = differ(edge, inside)
+            oDetail = "edge \(edge) inside \(inside)"
+        }
+        check("T-IB-33", "top bar: New Binder, Live Binder, Open Binder, Close Binder at the right, close together, outlined; Apply before them; tabs to the left",
+              orderOK && applyOK && outlineOK && groupWidth < 600,
+              "order \(orderOK) apply \(applyOK) outline \(outlineOK) (\(oDetail)) width \(groupWidth) frames \(bs.map { $0.frame })")
+
+        // A tab's X sends the close action for that tab; elsewhere on the chip it is chosen.
+        let strip = IBTabStrip(frame: NSRect(x: 0, y: 0, width: 600, height: 24))
+        let t = IBUICheckTarget()
+        strip.target = t
+        strip.action = #selector(IBUICheckTarget.chooseTab(_:))
+        strip.closeAction = #selector(IBUICheckTarget.closeTab(_:))
+        strip.segmentCount = 3
+        for i in 0..<3 { strip.setLabel("Binder \(i + 1)", forSegment: i) }
+        strip.selectedSegment = 0
+        let x1 = strip.closeRect(1)
+        strip.click(at: NSPoint(x: x1.midX, y: x1.midY))
+        let closedOK = t.closed == 1 && strip.selectedSegment == 0 && t.chosen == -1
+        let c2 = strip.chipRects()[2]
+        strip.click(at: NSPoint(x: c2.minX + 12, y: c2.midY))
+        let chosenOK = t.chosen == 2 && t.closed == 1
+        var xDrawn = false
+        if let r = render(strip) {
+            let x0 = strip.closeRect(0)
+            xDrawn = differ(rgb(r, strip, x0.midX, x0.midY), rgb(r, strip, x0.minX - 30, x0.midY + 6))
+        }
+        check("T-IB-34", "binder tabs: an X on each, clicking it asks to close that tab; clicking the tab chooses it",
+              closedOK && chosenOK && xDrawn && x1.width > 8, "closed \(t.closed) chosen \(t.chosen) selected \(strip.selectedSegment) x drawn \(xDrawn) x \(x1)")
+        return out
+    }
+}

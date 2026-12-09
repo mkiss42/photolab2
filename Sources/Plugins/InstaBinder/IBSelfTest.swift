@@ -572,6 +572,9 @@ enum IBSelfTest {
                 && pr0 == 0 && abs(prHalf - 0.5) < 0.001 && abs(prLong - 0.95) < 0.001 && abs(prTwo - 0.25) < 0.001 && prDone == 1,
               "\(flat.sorted()) \(deep.sorted()) \(pr0) \(prHalf) \(prLong) \(prTwo)")
 
+        // T-IB-32..34 (alpha.135): the progress bar, the top bar's buttons and the tabs' X, drawn off screen
+        for r in IBUICheck.run() { check(r.code, r.what, r.ok, r.detail) }
+
         print("PASSED \(passed) FAILED \(failed)")
         return failed == 0 ? 0 : 1
     }

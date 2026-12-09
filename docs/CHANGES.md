@@ -1,5 +1,30 @@
 # Changes
 
+## 1.0.0-alpha.135 — InstaBinder: top bar buttons, tab X, Live Binder folders, progress bar you can see
+
+From the user's first test of alpha.133:
+- **Top bar:** New Binder, Live Binder, Open Binder, Close Binder, in that order, close together at the far right, each
+  with an outline so it looks like a button. Apply (when pages wait for new PDFs) appears just left of New Binder.
+- **Tabs:** every binder's tab has an X. It asks: **Close Binder** (saved, can be opened again), **Cancel Binder**
+  (closed without saving; its working .instabinder file goes to the Trash - exported PDFs and pictures are never
+  touched; a binder other Macs have open is only closed here) or **Keep Open**.
+- **Live Binder set-up:** the folders are chosen with the dialog's own **Choose Source...** and **Choose
+  Destination...** buttons (the old Choose links could not be clicked). The dialog comes back with the folder filled in.
+- **Progress bar:** drawn by InstaBinder itself, in two places: the bottom-left of the window and the Export section
+  (above the Queue). It fills in the theme's accent colour with the percentage on it, and stays at 100 % for a few
+  seconds after an export, so even a one-page export is seen. Self-tests T-IB-32..34 draw the bar, the buttons and the
+  tabs' X off screen and check them in CI.
+
+Test checklist (5 minutes, InDesign Mac):
+[ ] 1  Top right: New Binder, Live Binder, Open Binder..., Close Binder, outlined, side by side at the right edge.
+[ ] 2  Open two binders. Click the X on one tab: the question appears; Keep Open does nothing; Close Binder closes it.
+       Cancel Binder on a test binder: it closes and its .instabinder file is in the Trash.
+[ ] 3  Live Binder: Choose Source... opens the folder chooser; pick a folder; the dialog comes back showing it. Same
+       for Choose Destination.... OK: the Start / Pause / Stop / Settings bar appears under the search field.
+[ ] 4  Export one page as PDF: a blue bar with "Exporting .. %" fills at the bottom left AND in the Export section,
+       shows "Exported 100 %" and goes away after a few seconds.
+[ ] 5  Live Binder test from alpha.133 (steps 3-5): new picture -> page + PDF; edit -> Apply -> _R; Pause/Resume/Stop.
+
 ## 1.0.0-alpha.134 — Elvis, read-only
 
 - **Elvis in PhotoLab** (sidebar: Elvis, under Archives; Go > Elvis). Browse Elvis like a drive: folders, collections
