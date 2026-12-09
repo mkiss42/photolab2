@@ -210,7 +210,27 @@ final class PhotoBar: FillView, NSTextFieldDelegate {
 
     /// Photography mode shows the filters and tools; the plain thumbnail view only the size slider.
     func setPhotoMode(_ on: Bool) {
-        for v in filterViews { v.isHidden = !on }
+        photoOn = on
+        applyVisibility()
+    }
+
+    /// alpha.143 (user): an Elvis sheet shows only what works there - size, Elvis's order, Subfolders. The rest
+    /// (rating, colour classes, camera filter, file types, metadata buttons, PDF, Compare, Auto rescan) work on
+    /// files on the drive; they come back one by one as they work with Elvis.
+    func setElvisMode(_ on: Bool) {
+        if on == elvisMode { return }
+        elvisMode = on
+        applyVisibility()
+    }
+
+    private var photoOn = true
+    private(set) var elvisMode = false
+
+    private func applyVisibility() {
+        for v in filterViews {
+            let inElvis = v === sortMenu || v === subfoldersButton
+            v.isHidden = !photoOn || (elvisMode && !inElvis)
+        }
         needsLayout = true
     }
 

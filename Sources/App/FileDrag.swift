@@ -296,7 +296,9 @@ enum FileDrag {
 extension BrowserPane {
     /// The folder a drop on the empty part of this pane goes into (nil in search results).
     var dropFolder: String? {
-        if list.resultsMode || currentPath.isEmpty { return nil }
+        if currentPath.isEmpty { return nil }
+        // alpha.143 (user): a Subfolders view takes drops into the folder it shows (search results don't)
+        if list.resultsMode { return recursiveRoot == currentPath ? currentPath : nil }
         return currentPath
     }
 

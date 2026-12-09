@@ -1604,6 +1604,12 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
         // too. Shift-Space on a file: its folder in a new Contact Sheet tab, with the file selected.
         let rows = selectedRowEntries()
         let shift = NSEvent.modifierFlags.contains(.shift)
+        // alpha.143 (user): nothing selected - as if Space was pressed on the folder shown
+        if rows.isEmpty, !path.isEmpty, let d = NSApp.delegate as? AppDelegate {
+            FastPreview.shared.close()
+            d.openContactSheet(path, newTab: true, from: sheetSource?())
+            return
+        }
         if rows.count == 1, let f = rows.first, let d = NSApp.delegate as? AppDelegate {
             if f.kind == .directory && FileDrag.isDropFolder(f) {
                 FastPreview.shared.close()
@@ -1707,6 +1713,20 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
 
     /// The text typed in the filter bar ("" = everything).
     private(set) var filterText = ""
+    /// alpha.143: where a drop on the empty area goes while results are shown (a Subfolders view: its folder).
+    var resultsDropFolder: (() -> String?)?
+    /// alpha.143 (user): "Dirs Only" - the list view shows folders (and collections) only.
+    private(set) var foldersOnly = false
+
+    func setFoldersOnly(_ on: Bool) {
+        if on == foldersOnly { return }
+        let keep = selectedPaths()
+        foldersOnly = on
+        filterCache.removeAll(); rootFilterCache = nil
+        table.reloadData()
+        select(paths: keep, scroll: true)
+        onRootsChanged?()
+    }
     private var filterCache: [ObjectIdentifier: (count: Int, list: [FileNode])] = [:]
     private var rootFilterCache: (count: Int, list: [FileNode])?
 
@@ -1728,13 +1748,15 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
     /// A level as shown (filtered). Cached per level; a changed level (other count) is filtered again.
     private func shown(_ n: FileNode?) -> [FileNode] {
         let all = n == nil ? roots : (n!.children ?? [])
-        if filterText.isEmpty { return all }
+        if filterText.isEmpty && !foldersOnly { return all }
         if let n = n {
             if let c = filterCache[ObjectIdentifier(n)], c.count == all.count { return c.list }
         } else if let c = rootFilterCache, c.count == all.count {
             return c.list
         }
-        let list = all.filter { matches($0) || ($0.children != nil && table.isItemExpanded($0)) }
+        let list = all.filter {
+            (!foldersOnly || isExpandable($0)) && (filterText.isEmpty || matches($0) || ($0.children != nil && table.isItemExpanded($0)))
+        }
         if let n = n { filterCache[ObjectIdentifier(n)] = (all.count, list) } else { rootFilterCache = (all.count, list) }
         return list
     }
@@ -1949,11 +1971,13 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
             guard FileDrag.isDropFolder(n.entry) else {
                 // On a file: into the folder that file is in (its parent row, or the list's folder).
                 if let p = n.parent { return (p.path, p) }
-                return resultsMode ? nil : (path, nil)
+                if resultsMode { return resultsDropFolder?().map { ($0, nil) } }
+                return (path, nil)
             }
             return (n.path, n)
         }
-        if resultsMode || path.isEmpty { return nil }
+        if path.isEmpty { return nil }
+        if resultsMode { return resultsDropFolder?().map { ($0, nil) } }     // alpha.143: a Subfolders view: its folder
         return (path, nil)
     }
 

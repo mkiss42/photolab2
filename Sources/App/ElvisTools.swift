@@ -1,161 +1,147 @@
 // ElvisTools.swift
-// 1.0.0-alpha.139 (user, Decision Log 2026-12-08): the Elvis Tools panel, after Elvis Browser's right sidebar.
-//   - one panel for the app; docked on the right of a window (between the panes and the inspector) or floating
-//     in a window of its own (the button at the foot of the strip switches; the choice is remembered);
-//   - a skinny strip of icons on its right edge, each with its name on hover; a click opens or shuts a tool;
-//   - the open tools are stacked top to bottom in the strip's order, each with its own title bar and close box;
-//   - it follows the pane in front (docked: the focused pane of its window; floating: of the front window).
-// Edit Metadata (I) in an Elvis pane opens it with Metadata. Tools now: Metadata (was the Elvis Metadata window),
-// Relations (read-only, relatedTo:), Print. Next, in the user's order: Rushes, LTO restore queue, Downloads.
+// 1.0.0-alpha.139 (user, Decision Log 2026-12-08): the Elvis Tools, after Elvis Browser's right sidebar.
+// alpha.143 (user): the tools belong to each Elvis pane (no more one panel docked in a window or floating): an
+// Elvis pane has a skinny strip of icons along its right edge, beside its list or Contact Sheet; a click opens
+// that tool beside it (the name shows on hover), open tools are stacked top to bottom, the x at the foot of the
+// strip folds them away, the left edge drags wider. The tools follow their own pane's selection - so it is always
+// clear which pane they are about. I (Edit Metadata) opens Metadata. Which tools are open and how wide they are
+// is remembered for every Elvis pane. Tools: Metadata (alpha.143: a list with pinned fields), Relations,
+// Print, Transfers. Next, in the user's order: Rushes, LTO restore queue.
 // Nothing here changes anything in Elvis.
 
 import AppKit
 
-/// One tool in the panel.
 protocol ElvisTool: AnyObject {
     var view: NSView { get }
-    /// The pane the panel follows changed, or its selection did (nil: no window).
+    /// The pane changed folder, or its selection changed (nil: no pane).
     func follow(_ pane: BrowserPane?)
 }
 
-final class ElvisTools: NSObject, NSWindowDelegate {
-    static let shared = ElvisTools()
-
+enum ElvisTools {
     struct Kind { let id: String; let title: String; let symbol: String; let glyph: String; let tip: String }
     static let kinds = [
-        Kind(id: "metadata", title: "Metadata", symbol: "info.circle", glyph: "\u{24D8}", tip: "Metadata: every Elvis field of the selected asset"),
+        Kind(id: "metadata", title: "Metadata", symbol: "info.circle", glyph: "\u{24D8}", tip: "Metadata: every Elvis field of the selected asset (right-click a field to pin it to the top)"),
         Kind(id: "relations", title: "Relations", symbol: "link", glyph: "\u{21C4}", tip: "Relations: the assets Elvis relates to the selected one"),
         Kind(id: "print", title: "Print", symbol: "printer", glyph: "\u{2399}", tip: "Print: contact sheets, layout prints and boards of the selection"),
         Kind(id: "transfers", title: "Transfers", symbol: "arrow.up.arrow.down", glyph: "\u{21C5}", tip: "Transfers: downloads from and uploads to Elvis, with their progress"),
     ]
     static var known: [String] { return kinds.map { $0.id } }
 
-    private enum Key {
+    enum Key {
         static let open = "elvis.tools.open"
-        static let docked = "elvis.tools.docked"
         static let width = "elvis.tools.width"
+        static let expanded = "elvis.tools.expanded"
     }
 
-    private(set) var panel: ElvisToolsPanel?
-    private weak var dockHost: BrowserWindowController?
-    private var floating: NSWindow?
-    private var tools: [String: ElvisTool] = [:]
-    private weak var followed: BrowserPane?
-    private var pendingFollow = false
-
-    var docked: Bool {
-        get { return UserDefaults.standard.object(forKey: Key.docked) as? Bool ?? true }
-        set { UserDefaults.standard.set(newValue, forKey: Key.docked) }
+    static var openTools: [String] {
+        get { return ElvisToolsState.parse(UserDefaults.standard.string(forKey: Key.open) ?? "metadata", known: known) }
+        set { UserDefaults.standard.set(ElvisToolsState.encode(newValue, known: known), forKey: Key.open) }
     }
-    var openTools: [String] {
-        get { return ElvisToolsState.parse(UserDefaults.standard.string(forKey: Key.open) ?? "metadata", known: ElvisTools.known) }
-        set { UserDefaults.standard.set(ElvisToolsState.encode(newValue, known: ElvisTools.known), forKey: Key.open) }
-    }
-    var width: CGFloat {
+    static var width: CGFloat {
         get { return CGFloat(ElvisToolsState.clampWidth(UserDefaults.standard.double(forKey: Key.width))) }
         set { UserDefaults.standard.set(ElvisToolsState.clampWidth(Double(newValue)), forKey: Key.width) }
     }
-
-    var isShowing: Bool {
-        if let w = floating, w.isVisible { return true }
-        if let h = dockHost, h.window?.isVisible == true, h.elvisToolsWidth > 0, panel?.window === h.window { return true }
-        return false
+    static var expanded: Bool {
+        get { return UserDefaults.standard.bool(forKey: Key.expanded) }
+        set { UserDefaults.standard.set(newValue, forKey: Key.expanded) }
     }
 
-    override init() {
+    /// I in an Elvis pane: its tools with `tool` open.
+    static func open(_ tool: String?, for pane: BrowserPane) { pane.elvisSide?.open(tool) }
+    /// Metadata > Elvis Tools: show or fold away the pane's tools.
+    static func toggle(for pane: BrowserPane) { pane.elvisSide?.toggleExpanded() }
+    static func selectionChanged(in pane: BrowserPane) { pane.elvisSide?.follow(now: false) }
+
+    /// Transfers started from `pane`: shown in it if it is an Elvis pane, else in an Elvis pane of its window,
+    /// else in a small window of their own.
+    static func showTransfers(near pane: BrowserPane?) {
+        if let p = pane, ElvisCatalog.isElvis(p.currentPath), let s = p.elvisSide { s.open("transfers"); return }
+        if let other = pane?.host?.panes.first(where: { ElvisCatalog.isElvis($0.currentPath) && $0.elvisSide != nil }) {
+            other.elvisSide?.open("transfers")
+            return
+        }
+        TransfersWindow.show()
+    }
+
+    /// The Elvis assets (and collections) selected in `pane`; the first one.
+    static func selected(in pane: BrowserPane?) -> (entries: [FileEntry], first: FileEntry?) {
+        guard let p = pane else { return ([], nil) }
+        let sel = p.list.selectedRowEntries().filter {
+            ElvisCatalog.isElvis($0.path) && ElvisCatalog.shared.ref($0.path).map { $0.kind == .asset || $0.kind == .collection } == true
+        }
+        return (sel, sel.first)
+    }
+}
+
+/// One Elvis pane's tools: the strip and, when unfolded, the open tools beside its list or Contact Sheet.
+final class ElvisPaneTools: NSObject {
+    let panel = ElvisToolsPanel()
+    private weak var pane: BrowserPane?
+    private let widthConstraint: NSLayoutConstraint
+    private var tools: [String: ElvisTool] = [:]
+    private var expanded = ElvisTools.expanded
+    private var shown = false
+    private var pendingFollow = false
+
+    init(pane: BrowserPane, host: NSView, width: NSLayoutConstraint) {
+        self.pane = pane
+        widthConstraint = width
         super.init()
-        NotificationCenter.default.addObserver(self, selector: #selector(mainWindowChanged(_:)), name: NSWindow.didBecomeMainNotification, object: nil)
-    }
-
-    // MARK: Showing
-
-    /// Show the panel for `pane` with `tool` open (I in an Elvis pane: "metadata").
-    func open(_ tool: String?, for pane: BrowserPane) {
-        if let t = tool, !openTools.contains(t) { openTools = ElvisToolsState.toggled(openTools, t, known: ElvisTools.known) }
-        if openTools.isEmpty { openTools = ["metadata"] }
-        show(near: pane)
-        followed = pane
+        host.addSubview(panel)
+        panel.translatesAutoresizingMaskIntoConstraints = false
+        panel.pinEdges(to: host)
+        panel.onToggle = { [weak self] id in self?.toggleTool(id) }
+        panel.onClose = { [weak self] in self?.setExpanded(false) }
+        panel.onResize = { [weak self] w in
+            ElvisTools.width = w - ElvisToolsPanel.stripWidth
+            self?.applyWidth()
+        }
         rebuild()
-        refollow(now: true)
-        if let t = tool { panel?.reveal(t) }
     }
 
-    /// View > Elvis Tools: show or hide.
-    func toggle(for pane: BrowserPane) {
-        if isShowing { close() } else { open(nil, for: pane) }
+    /// The pane went to (or left) Elvis.
+    func apply(inElvis: Bool) {
+        let was = shown
+        shown = inElvis
+        panel.isHidden = !inElvis
+        applyWidth()
+        if inElvis { follow(now: !was) }
     }
 
-    private func makePanel() -> ElvisToolsPanel {
-        if let p = panel { return p }
-        let p = ElvisToolsPanel()
-        p.onToggle = { [weak self] id in self?.toggleTool(id) }
-        p.onDockToggle = { [weak self] in self?.switchDocking() }
-        p.onClose = { [weak self] in self?.close() }
-        p.onResize = { [weak self] w in
-            guard let s = self, let h = s.dockHost else { return }
-            h.setElvisToolsWidth(w)
-            s.width = h.elvisToolsWidth
-        }
-        panel = p
-        return p
+    private func applyWidth() {
+        let w: CGFloat = shown ? (expanded ? ElvisToolsPanel.stripWidth + ElvisTools.width : ElvisToolsPanel.stripWidth) : 0
+        if widthConstraint.constant != w { widthConstraint.constant = w }
+        panel.setExpanded(expanded)
     }
 
-    private func show(near pane: BrowserPane) {
-        let p = makePanel()
-        if docked, let h = pane.host, h.canDockElvisTools {
-            if let f = floating { f.contentView = NSView(); f.orderOut(nil) }
-            if let old = dockHost, old !== h { old.dockElvisTools(nil, width: 0) }
-            dockHost = h
-            p.setDocked(true)
-            h.dockElvisTools(p, width: width)
-        } else {
-            if let old = dockHost { old.dockElvisTools(nil, width: 0); dockHost = nil }
-            let w = floating ?? makeWindow()
-            p.removeFromSuperview()
-            p.setDocked(false)
-            w.contentView = p
-            w.makeKeyAndOrderFront(nil)
-        }
-        Log.shared?.info("Elvis Tools shown (" + (dockHost != nil ? "docked" : "floating") + ")")
+    func open(_ tool: String?) {
+        if let t = tool, !ElvisTools.openTools.contains(t) { ElvisTools.openTools = ElvisToolsState.toggled(ElvisTools.openTools, t, known: ElvisTools.known) }
+        if ElvisTools.openTools.isEmpty { ElvisTools.openTools = ["metadata"] }
+        rebuild()
+        setExpanded(true)
+        follow(now: true)
+        if let t = tool { panel.reveal(t) }
     }
 
-    private func makeWindow() -> NSWindow {
-        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 380, height: 720), styleMask: [.titled, .closable, .resizable, .miniaturizable],
-                         backing: .buffered, defer: false)
-        w.title = "Elvis Tools"
-        w.minSize = NSSize(width: ElvisToolsPanel.minWidth, height: 300)
-        w.isReleasedWhenClosed = false
-        w.setFrameAutosaveName("ElvisToolsWindow")
-        if w.frame.origin == .zero { w.center() }
-        w.delegate = self
-        floating = w
-        return w
-    }
+    func toggleExpanded() { if expanded { setExpanded(false) } else { open(nil) } }
 
-    func windowWillClose(_ notification: Notification) {
-        guard (notification.object as? NSWindow) === floating else { return }
-        Log.shared?.info("Elvis Tools closed")
-    }
-
-    func close() {
-        if let h = dockHost { h.dockElvisTools(nil, width: 0); dockHost = nil }
-        if let w = floating, w.isVisible { w.orderOut(nil) }
-        Log.shared?.info("Elvis Tools closed")
-    }
-
-    private func switchDocking() {
-        let pane = followed ?? frontPane()
-        docked.toggle()
-        guard let p = pane else { close(); return }
-        if docked, p.host?.canDockElvisTools != true { docked = false; NSSound.beep() }
-        show(near: p)
-        refollow(now: true)
+    private func setExpanded(_ on: Bool) {
+        expanded = on
+        ElvisTools.expanded = on
+        applyWidth()
+        if on { rebuild(); follow(now: true) }
+        Log.shared?.info("Elvis Tools " + (on ? "unfolded" : "folded away"))
     }
 
     private func toggleTool(_ id: String) {
-        openTools = ElvisToolsState.toggled(openTools, id, known: ElvisTools.known)
+        if !expanded {
+            open(id)
+            return
+        }
+        ElvisTools.openTools = ElvisToolsState.toggled(ElvisTools.openTools, id, known: ElvisTools.known)
+        if ElvisTools.openTools.isEmpty { setExpanded(false); rebuild(); return }
         rebuild()
-        refollow(now: true)
+        follow(now: true)
     }
 
     private func tool(_ id: String) -> ElvisTool? {
@@ -173,47 +159,15 @@ final class ElvisTools: NSObject, NSWindowDelegate {
     }
 
     private func rebuild() {
-        guard let p = panel else { return }
-        let open = openTools
-        p.setTools(open.compactMap { id -> (ElvisTools.Kind, NSView)? in
+        panel.setTools(ElvisTools.openTools.compactMap { id -> (ElvisTools.Kind, NSView)? in
             guard let k = ElvisTools.kinds.first(where: { $0.id == id }), let t = tool(id) else { return nil }
             return (k, t.view)
         })
     }
 
-    // MARK: Following the pane in front
-
-    private func frontPane() -> BrowserPane? {
-        if let h = dockHost, isShowing { return h.focusedPane }
-        for w in [NSApp.mainWindow, NSApp.keyWindow] {
-            if let h = w?.windowController as? BrowserWindowController, let p = h.focusedPane { return p }
-        }
-        return followed
-    }
-
-    /// The pane's selection changed.
-    func selectionChanged(in pane: BrowserPane) {
-        guard isShowing, pane === frontPane() else { return }
-        followed = pane
-        refollow(now: false)
-    }
-
-    /// A pane became the focused one in its window.
-    func paneFocused(_ pane: BrowserPane) {
-        guard isShowing, pane === frontPane() else { return }
-        followed = pane
-        refollow(now: false)
-    }
-
-    @objc private func mainWindowChanged(_ n: Notification) {
-        guard isShowing, dockHost == nil, let h = (n.object as? NSWindow)?.windowController as? BrowserWindowController,
-              let p = h.focusedPane else { return }
-        followed = p
-        refollow(now: false)
-    }
-
-    /// Tell the open tools; arrow keys through a contact sheet make many changes, so wait a moment for the last.
-    private func refollow(now: Bool) {
+    /// Tell the open tools (only while unfolded); arrow keys through a sheet make many changes - the last counts.
+    func follow(now: Bool) {
+        guard shown, expanded else { return }
         if now { pendingFollow = false; deliver(); return }
         if pendingFollow { return }
         pendingFollow = true
@@ -225,17 +179,28 @@ final class ElvisTools: NSObject, NSWindowDelegate {
     }
 
     private func deliver() {
-        let p = followed
-        for id in openTools { tools[id]?.follow(p) }
+        for id in ElvisTools.openTools { tools[id]?.follow(pane) }
     }
+}
 
-    /// The first Elvis asset (or collection) selected in `pane`, and how many are selected.
-    static func selected(in pane: BrowserPane?) -> (entries: [FileEntry], first: FileEntry?) {
-        guard let p = pane else { return ([], nil) }
-        let sel = p.list.selectedRowEntries().filter {
-            ElvisCatalog.isElvis($0.path) && ElvisCatalog.shared.ref($0.path).map { $0.kind == .asset || $0.kind == .collection } == true
+/// Transfers started where no Elvis pane is open: a small window of their own.
+enum TransfersWindow {
+    private static var window: NSWindow?
+    private static var tool: ElvisTransfersTool?
+    static func show() {
+        if window == nil {
+            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 380, height: 360), styleMask: [.titled, .closable, .resizable],
+                             backing: .buffered, defer: false)
+            w.title = "Elvis Transfers"
+            w.isReleasedWhenClosed = false
+            w.setFrameAutosaveName("ElvisTransfersWindow")
+            if w.frame.origin == .zero { w.center() }
+            let t = ElvisTransfersTool()
+            w.contentView = t.view
+            tool = t
+            window = w
         }
-        return (sel, sel.first)
+        window?.makeKeyAndOrderFront(nil)
     }
 }
 
@@ -246,7 +211,6 @@ final class ElvisToolsPanel: FillView {
     static let stripWidth: CGFloat = 34
 
     var onToggle: ((String) -> Void)?
-    var onDockToggle: (() -> Void)?
     var onClose: (() -> Void)?
     var onResize: ((CGFloat) -> Void)?
 
@@ -256,10 +220,9 @@ final class ElvisToolsPanel: FillView {
     private let hint = NSTextField(labelWithString: "")
     private let empty = NSTextField(wrappingLabelWithString: "Click an icon on the right to open a tool.")
     private var buttons: [String: ElvisStripButton] = [:]
-    private let dockButton = ElvisStripButton()
     private let closeButton = ElvisStripButton()
     private var boxes: [String: ElvisToolBox] = [:]
-    private var docked = true
+    private var expanded = true
 
     init() {
         super.init(frame: NSRect(x: 0, y: 0, width: 340, height: 600))
@@ -303,18 +266,13 @@ final class ElvisToolsPanel: FillView {
             buttons[k.id] = b
             last = b
         }
-        dockButton.target = self
-        dockButton.action = #selector(dockClicked(_:))
-        dockButton.onHover = { [weak self] on in self?.showHint(on ? (self?.docked == true ? "Float" : "Dock") : nil, at: self?.dockButton) }
-        closeButton.configure(symbol: "xmark", glyph: "\u{00D7}", tip: "Close Elvis Tools")
+        closeButton.configure(symbol: "sidebar.right", glyph: "\u{00BB}", tip: "Fold the tools away (the icons stay)")
         closeButton.target = self
         closeButton.action = #selector(closeClicked(_:))
-        closeButton.onHover = { [weak self] on in self?.showHint(on ? "Close" : nil, at: self?.closeButton) }
-        for b in [dockButton, closeButton] {
-            strip.addSubview(b)
-            b.translatesAutoresizingMaskIntoConstraints = false
-            b.isToggle = false
-        }
+        closeButton.onHover = { [weak self] on in self?.showHint(on ? "Fold Away" : nil, at: self?.closeButton) }
+        strip.addSubview(closeButton)
+        closeButton.translatesAutoresizingMaskIntoConstraints = false
+        closeButton.isToggle = false
         hint.font = NSFont.systemFont(ofSize: 11)
         hint.drawsBackground = true
         hint.isBordered = false
@@ -322,7 +280,6 @@ final class ElvisToolsPanel: FillView {
         hint.layer?.cornerRadius = 4
         hint.isHidden = true
         hint.translatesAutoresizingMaskIntoConstraints = true
-        addSubview(hint)
         grip.onDrag = { [weak self] w in self?.onResize?(w) }
         grip.panelWidth = { [weak self] in self?.bounds.width ?? 0 }
         NSLayoutConstraint.activate([
@@ -335,40 +292,45 @@ final class ElvisToolsPanel: FillView {
             line.bottomAnchor.constraint(equalTo: strip.bottomAnchor),
             line.widthAnchor.constraint(equalToConstant: 2),
             closeButton.bottomAnchor.constraint(equalTo: strip.bottomAnchor, constant: -8),
-            dockButton.bottomAnchor.constraint(equalTo: closeButton.topAnchor, constant: -4),
             stack.topAnchor.constraint(equalTo: topAnchor),
             stack.bottomAnchor.constraint(equalTo: bottomAnchor),
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 1),
             stack.trailingAnchor.constraint(equalTo: strip.leadingAnchor),
             empty.centerYAnchor.constraint(equalTo: centerYAnchor),
-            empty.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 20),
             empty.trailingAnchor.constraint(equalTo: strip.leadingAnchor, constant: -20),
             grip.topAnchor.constraint(equalTo: topAnchor),
             grip.bottomAnchor.constraint(equalTo: bottomAnchor),
             grip.leadingAnchor.constraint(equalTo: leadingAnchor),
             grip.widthAnchor.constraint(equalToConstant: 5),
         ])
-        for b in [dockButton, closeButton] {
-            NSLayoutConstraint.activate([
-                b.centerXAnchor.constraint(equalTo: strip.centerXAnchor, constant: 1),
-                b.widthAnchor.constraint(equalToConstant: 28), b.heightAnchor.constraint(equalToConstant: 28),
-            ])
+        NSLayoutConstraint.activate([
+            closeButton.centerXAnchor.constraint(equalTo: strip.centerXAnchor, constant: 1),
+            closeButton.widthAnchor.constraint(equalToConstant: 28), closeButton.heightAnchor.constraint(equalToConstant: 28),
+        ])
+        // Folded to the strip, the tools have no room: these give way then.
+        for c in [stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 1),
+                  empty.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 20)] {
+            c.priority = NSLayoutConstraint.Priority(700)
+            c.isActive = true
         }
-        setDocked(true)
     }
 
-    func setDocked(_ d: Bool) {
-        docked = d
-        grip.isHidden = !d
-        dockButton.configure(symbol: d ? "rectangle.portrait.on.rectangle.portrait" : "sidebar.right",
-                             glyph: d ? "\u{29C9}" : "\u{25E7}",
-                             tip: d ? "Float: put Elvis Tools in a window of its own" : "Dock: put Elvis Tools on the right of the window")
+    /// Unfolded: the open tools beside the strip; folded: the strip only.
+    func setExpanded(_ on: Bool) {
+        expanded = on
+        stack.isHidden = !on
+        grip.isHidden = !on
+        empty.isHidden = !on || !stack.arrangedSubviews.isEmpty
+        closeButton.isHidden = !on
+        if !on { for b in buttons.values { b.isOn = false } } else { refreshLit() }
     }
+
+    private var openIDs = Set<String>()
+    private func refreshLit() { for (id, b) in buttons { b.isOn = expanded && openIDs.contains(id) } }
 
     /// The open tools, top to bottom.
     func setTools(_ list: [(ElvisTools.Kind, NSView)]) {
-        let ids = Set(list.map { $0.0.id })
-        for (id, b) in buttons { b.isOn = ids.contains(id) }
+        openIDs = Set(list.map { $0.0.id })
+        refreshLit()
         for v in stack.arrangedSubviews { stack.removeArrangedSubview(v); v.removeFromSuperview() }
         for (k, v) in list {
             let box = boxes[k.id] ?? ElvisToolBox(title: k.title)
@@ -377,7 +339,7 @@ final class ElvisToolsPanel: FillView {
             boxes[k.id] = box
             stack.addArrangedSubview(box)
         }
-        empty.isHidden = !list.isEmpty
+        empty.isHidden = !expanded || !list.isEmpty
         layoutSubtreeIfNeeded()
         let n = stack.arrangedSubviews.count
         if n > 1 {
@@ -396,14 +358,16 @@ final class ElvisToolsPanel: FillView {
         })
     }
 
+    /// The name beside an icon - drawn in the window above everything, so it shows when the tools are folded.
     private func showHint(_ text: String?, at b: NSView?) {
-        guard let t = text, let b = b else { hint.isHidden = true; return }
+        guard let t = text, let b = b, let host = window?.contentView else { hint.isHidden = true; return }
+        if hint.superview !== host { hint.removeFromSuperview(); host.addSubview(hint, positioned: .above, relativeTo: nil) }
         let tm = ThemeManager.shared
         hint.stringValue = " " + t + " "
         hint.textColor = tm.text
         hint.backgroundColor = tm.sidebar.blended(withFraction: 0.25, of: ElvisWatermark.blue) ?? tm.sidebar
         hint.sizeToFit()
-        let r = convert(b.bounds, from: b)
+        let r = host.convert(b.bounds, from: b)
         let size = NSSize(width: hint.frame.width + 4, height: max(20, hint.frame.height + 4))
         hint.frame = NSRect(x: r.minX - size.width - 4, y: r.midY - size.height / 2, width: size.width, height: size.height)
         hint.isHidden = false
@@ -413,7 +377,6 @@ final class ElvisToolsPanel: FillView {
         guard let id = sender.identifier?.rawValue else { return }
         onToggle?(id)
     }
-    @objc private func dockClicked(_ sender: Any?) { hint.isHidden = true; onDockToggle?() }
     @objc private func closeClicked(_ sender: Any?) { hint.isHidden = true; onClose?() }
 }
 
@@ -527,7 +490,7 @@ final class ElvisStripButton: NSButton {
     }
 }
 
-/// The docked panel's left edge: drag it to make the panel wider or narrower.
+/// The tools' left edge: drag it to make them wider or narrower.
 final class ElvisToolsGrip: NSView {
     var onDrag: ((CGFloat) -> Void)?
     var panelWidth: (() -> CGFloat)?
@@ -541,161 +504,6 @@ final class ElvisToolsGrip: NSView {
             onDrag?(max(ElvisToolsPanel.minWidth, min(CGFloat(ElvisToolsState.maxWidth), wanted)))
             if e.type == .leftMouseUp { return }
         }
-    }
-}
-
-// MARK: - Metadata (was the Elvis Metadata window, alpha.138)
-
-final class ElvisMetaTool: NSObject, ElvisTool, NSSearchFieldDelegate {
-    let view: NSView = FillView()
-    private weak var pane: BrowserPane?
-    private var path: String?
-    private var gen = 0
-    private let header = NSTextField(wrappingLabelWithString: "")
-    private let legend = NSTextField(wrappingLabelWithString: "")
-    private let find = NSSearchField()
-    private let emptyCheck = NSButton(checkboxWithTitle: "Show empty", target: nil, action: nil)
-    private let textView = NSTextView()
-    private var record: [String: Any] = [:]
-
-    override init() {
-        super.init()
-        build()
-    }
-
-    private func build() {
-        let tm = ThemeManager.shared
-        header.font = NSFont.boldSystemFont(ofSize: 12)
-        header.textColor = tm.text
-        header.isSelectable = true
-        header.maximumNumberOfLines = 2
-        legend.font = NSFont.systemFont(ofSize: 10)
-        legend.textColor = tm.secondaryText
-        legend.stringValue = "Read-only for now.  * Elvis also writes it into the file  \u{00B7}  \u{1F512} not editable in Elvis"
-        find.placeholderString = "Find a field or value"
-        find.delegate = self
-        find.target = self
-        find.action = #selector(redraw(_:))
-        find.sendsSearchStringImmediately = true
-        find.controlSize = .small
-        emptyCheck.target = self
-        emptyCheck.action = #selector(redraw(_:))
-        emptyCheck.controlSize = .small
-        emptyCheck.state = UserDefaults.standard.bool(forKey: "elvis.meta.showEmpty") ? .on : .off
-        emptyCheck.attributedTitle = NSAttributedString(string: "Show empty", attributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: tm.secondaryText])
-        textView.isEditable = false
-        textView.isSelectable = true
-        textView.drawsBackground = false
-        textView.textContainerInset = NSSize(width: 4, height: 4)
-        textView.isVerticallyResizable = true
-        textView.autoresizingMask = [.width]
-        textView.textContainer?.widthTracksTextView = true
-        let scroll = NSScrollView()
-        scroll.hasVerticalScroller = true
-        scroll.drawsBackground = false
-        scroll.documentView = textView
-        for v in [header, legend, find, emptyCheck, scroll] as [NSView] {
-            v.translatesAutoresizingMaskIntoConstraints = false
-            view.addSubview(v)
-        }
-        find.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        NSLayoutConstraint.activate([
-            header.topAnchor.constraint(equalTo: view.topAnchor, constant: 6),
-            header.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 10),
-            header.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -8),
-            legend.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 2),
-            legend.leadingAnchor.constraint(equalTo: header.leadingAnchor),
-            legend.trailingAnchor.constraint(equalTo: header.trailingAnchor),
-            find.topAnchor.constraint(equalTo: legend.bottomAnchor, constant: 6),
-            find.leadingAnchor.constraint(equalTo: header.leadingAnchor),
-            emptyCheck.centerYAnchor.constraint(equalTo: find.centerYAnchor),
-            emptyCheck.leadingAnchor.constraint(equalTo: find.trailingAnchor, constant: 8),
-            emptyCheck.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -8),
-            find.widthAnchor.constraint(lessThanOrEqualToConstant: 240),
-            find.widthAnchor.constraint(greaterThanOrEqualToConstant: 100),
-            scroll.topAnchor.constraint(equalTo: find.bottomAnchor, constant: 6),
-            scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 4),
-            scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            scroll.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-        ])
-        let wide = find.widthAnchor.constraint(equalToConstant: 240)
-        wide.priority = .defaultLow
-        wide.isActive = true
-    }
-
-    func controlTextDidChange(_ obj: Notification) { redraw(nil) }
-
-    func follow(_ p: BrowserPane?) {
-        pane = p
-        load()
-    }
-
-    /// The selection's first Elvis asset, read in the background (Elvis remembers the last 2,000).
-    private func load() {
-        gen += 1
-        let my = gen
-        guard let p = pane else { path = nil; show("No window"); return }
-        let got = ElvisTools.selected(in: p)
-        guard let e = got.first else {
-            path = nil
-            show(ElvisCatalog.isElvis(p.currentPath) ? "Select an Elvis asset." : "Select an asset in an Elvis pane.")
-            return
-        }
-        if e.path == path, !record.isEmpty { return }
-        path = e.path
-        let more = got.entries.count > 1 ? "  (\(got.entries.count) selected - the first)" : ""
-        header.stringValue = e.name + more
-        if let m = ElvisCatalog.shared.cachedRecord(e.path) { record = m; redraw(nil); return }
-        textView.alphaValue = 0.4
-        Elvis.queue.async { [weak self] in
-            let r = ElvisCatalog.shared.record(e.path)
-            DispatchQueue.main.async {
-                guard let s = self, s.gen == my else { return }
-                s.textView.alphaValue = 1
-                if let m = r.metadata { s.record = m; s.redraw(nil) } else { s.show(r.error ?? "Elvis sent nothing for this asset.") }
-            }
-        }
-    }
-
-    private func show(_ note: String) {
-        record = [:]
-        if path == nil { header.stringValue = "Metadata" }
-        textView.alphaValue = 1
-        textView.textStorage?.setAttributedString(NSAttributedString(string: note, attributes: [.font: NSFont.systemFont(ofSize: 12), .foregroundColor: ThemeManager.shared.secondaryText]))
-    }
-
-    @objc private func redraw(_ sender: Any?) {
-        UserDefaults.standard.set(emptyCheck.state == .on, forKey: "elvis.meta.showEmpty")
-        guard let p = path, let r = ElvisCatalog.shared.ref(p), !record.isEmpty else { return }
-        let tm = ThemeManager.shared
-        let rows = ElvisCatalog.metaRows(record, fields: ElvisCatalog.shared.fields, showEmpty: emptyCheck.state == .on, find: find.stringValue)
-        let out = NSMutableAttributedString()
-        let small = NSFont.systemFont(ofSize: 11)
-        let bold = NSFont.boldSystemFont(ofSize: 11)
-        let para = NSMutableParagraphStyle()
-        let tab: CGFloat = max(110, min(180, (textView.bounds.width - 20) * 0.42))
-        para.tabStops = [NSTextTab(textAlignment: .left, location: tab)]
-        para.headIndent = tab
-        para.paragraphSpacing = 2
-        func line(_ s: String, _ attrs: [NSAttributedString.Key: Any]) { out.append(NSAttributedString(string: s + "\n", attributes: attrs)) }
-        var top = r.elvisPath + "\n"
-        if !ElvisCatalog.shared.archivedField.isEmpty {
-            top += r.archived ? "\u{1F4FC} Archived (on tape): fields marked * will not be editable until it is restored.\n" : "On disk (not archived).\n"
-        }
-        if !r.checkedOutBy.isEmpty { top += "\u{1F512} Checked out by \(r.checkedOutBy)\n" }
-        line(top, [.font: small, .foregroundColor: tm.secondaryText])
-        var current: String? = nil
-        for row in rows {
-            if row.category != current {
-                current = row.category
-                line((row.category.isEmpty ? "Other" : row.category), [.font: bold, .foregroundColor: tm.text])
-            }
-            let mark = (row.fileFields ? "* " : "") + (row.editable ? "" : "\u{1F512} ")
-            line(mark + row.name + "\t" + row.value, [.font: small, .foregroundColor: row.value.isEmpty ? tm.secondaryText.withAlphaComponent(0.6) : tm.text,
-                                                       .paragraphStyle: para])
-        }
-        if rows.isEmpty { line(find.stringValue.isEmpty ? "Elvis has no values for this asset." : "No field matches.", [.font: small, .foregroundColor: tm.secondaryText]) }
-        textView.textStorage?.setAttributedString(out)
     }
 }
 

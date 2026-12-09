@@ -1,5 +1,50 @@
 # Changes
 
+## 1.0.0-alpha.143 — Elvis Tools in each Elvis pane; a new Metadata tool with pinned fields; faster uploads; fixes
+
+- **Elvis Tools belong to each Elvis pane.** A skinny strip of icons runs along the right edge of every Elvis pane,
+  beside its list or Contact Sheet (the name shows on hover). Click an icon: that tool opens beside the pane's
+  contents, following that pane's selection - so it is always clear which pane it is about. Open tools stack top
+  to bottom; the button at the foot of the strip folds them away (the icons stay); drag the left edge wider.
+  **I** opens Metadata. The window-docked / floating panel of alpha.139 is gone.
+- **Metadata tool, after the Elvis Browser's panel:** categories that fold open and shut (click the heading;
+  **+/-** folds all), each field's name beside its value, Find, Empty (show empty fields), Long (whole long
+  values). One fast list - rows are only made when they scroll into view. Elvis ID is always on top. **Right-click
+  a field: Pin to Top** - it shows under Elvis ID (and stays in its category); drag pinned fields to put them in
+  your order; right-click again to unpin. Copy Value / Copy Field Name on the same menu. Several assets
+  selected: one value where they agree, "[ multiple values ]" where they don't. Still read-only.
+- **Uploads start at once.** Getting ready only looks at the files on the drive now. The checks with Elvis (name
+  already there, file that came from Elvis) and the sidecar comparisons run as the upload goes, 50 files at a time,
+  and RAWs whose newer sidecar must be embedded first are embedded beside the upload while the other files go
+  up. (Before, a 9,000-file folder was read file by file for its Elvis ID and asked of Elvis before the dialog.)
+  Transfers' **Details...** lists what was skipped on purpose and any problems.
+- **Uploads: no byte count** (user): Elvis counts bytes its own way; an upload Elvis answers without an error is
+  a success (the two sizes go to the log).
+- **Elvis Contact Sheet toolbar trimmed** to what works there: size, Elvis's order, Subfolders. The rest comes
+  back as it works with Elvis. Normal folders keep the whole toolbar.
+- **Subfolders tab fixed:** coming back to an Elvis tab with Subfolders on showed only folders; it is asked
+  again now (one quick query).
+- **Drops on the empty area of a Subfolders view** (list or Contact Sheet) go into the folder it shows - in
+  Elvis an upload into the folder you are in, on the drive a copy or move as usual.
+- **Dirs Only** (status bar, list view): folders (and Elvis collections) only.
+- **Space with nothing selected** in a list does what Space on the folder shown does (opens it in the Contact
+  Sheet window).
+- The Elvis wordmark sits 2 points higher.
+- Self-tests: T-ELVIS-78 (pins), T-ELVIS-79 (several assets' metadata).
+
+**Test (5 minutes):**
+1. Elvis pane: the icon strip is on its right. Hover: names. Click Metadata: it opens beside; arrow through the
+   Contact Sheet: it follows. Open a second Elvis pane: its tools follow it, not the first one.
+2. Metadata: right-click Description, Pin to Top; pin Keywords too; drag Keywords above Description. Fold a
+   category, +/-, Find "camera". Select three assets: "[ multiple values ]" where they differ.
+3. Contact Sheet in Elvis, Subfolders on; switch to another tab and back: the pictures are there.
+4. Drag a folder of a few hundred files (some RAW + newer XMP) onto an Elvis test folder: the dialog comes at
+   once; Upload; files start going up right away. Transfers > Details when done.
+5. Drag a file from a normal pane onto the empty area of an Elvis Contact Sheet with Subfolders on: upload dialog.
+6. List view: tick Dirs Only. Click on empty space so nothing is selected, press Space: the folder opens in
+   the Contact Sheet window.
+7. Intel Mac (10.13) and macOS 26 Mac: steps 1 and 3.
+
 ## 1.0.0-alpha.142 — Live Binder builds the combined files as it goes and resumes; Undo History; What's New; plugins in PhotoLab's look
 
 - **Live Binder: the combined InDesign and PDF follow along.** Besides each page's PDF, the whole binder is made as

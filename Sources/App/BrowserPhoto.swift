@@ -124,6 +124,7 @@ extension BrowserPane {
 
     func applyViewMode(focus: Bool) {
         if isFTP { return }   // an FTP pane has its own list
+        applyDirsOnly()       // alpha.143: the list view's Dirs Only
         // Leaving Photography mode ends Include subfolders.
         if viewMode != "photo" && (subfoldersOn || recursiveRoot != nil) {
             subfoldersOn = false
@@ -210,6 +211,7 @@ extension BrowserPane {
         guard viewMode != "list" else { return }
         let elvis = ElvisCatalog.isElvis(currentPath)
         photoBar.setElvisSort(elvis ? elvisSort : nil)        // alpha.138: Elvis's orders in Elvis
+        photoBar.setElvisMode(elvis)                            // alpha.143: only the tools that work in Elvis
         if !elvis && photoBar.folder != currentPath { photoBar.applyFolderSort(currentPath) }   // alpha.102: per-folder order
         let all = list.shownRootEntries   // PhotoLab: the filter (Cmd-F) applies to the thumbnails too
         // Sidecars pair with pictures in their own folder (search results and Include subfolders mix folders).
@@ -772,7 +774,7 @@ extension BrowserPane {
 
     @objc func editMetadata(_ sender: Any?) {
         // alpha.139: in Elvis, the Elvis Tools panel with Metadata (Elvis's fields, not the file's)
-        if ElvisCatalog.isElvis(currentPath) { ElvisTools.shared.open("metadata", for: self); return }
+        if ElvisCatalog.isElvis(currentPath) { ElvisTools.open("metadata", for: self); return }
         let pics = selectedPictures
         if pics.isEmpty {
             NSSound.beep()

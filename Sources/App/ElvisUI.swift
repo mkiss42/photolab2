@@ -383,9 +383,9 @@ extension BrowserPane {
     @objc func goElvis(_ sender: Any?) { navigate(to: ElvisCatalog.root) }
 
     /// alpha.138: the Elvis Metadata window (follows the selection of the pane in front).
-    @objc func showElvisMetadata(_ sender: Any?) { ElvisTools.shared.open("metadata", for: self) }
+    @objc func showElvisMetadata(_ sender: Any?) { ElvisTools.open("metadata", for: self) }
     /// alpha.139: Metadata > Elvis Tools - show or hide the panel.
-    @objc func toggleElvisTools(_ sender: Any?) { ElvisTools.shared.toggle(for: self) }
+    @objc func toggleElvisTools(_ sender: Any?) { ElvisTools.toggle(for: self) }
 
     /// The search field in Elvis: Elvis's own query language; inside a folder everything below it, inside a
     /// collection its members. alpha.136: Elvis's own search bar (the term and a way back), 200 at a time.

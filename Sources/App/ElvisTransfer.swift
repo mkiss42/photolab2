@@ -57,6 +57,8 @@ final class ElvisJob {
         var totalBytes: Int64 = 0
         var finished = false
         var problems: [String] = []
+        /// alpha.143: what was skipped on purpose (already in Elvis, came from Elvis) - not problems.
+        var notes: [String] = []
     }
     let title: String
     let stop = AtomicFlag()
@@ -163,7 +165,7 @@ enum ElvisTransfer {
 
     private static func start(_ job: ElvisJob, from pane: BrowserPane?) {
         ElvisJobs.shared.add(job)
-        if let p = pane { ElvisTools.shared.open("transfers", for: p) }
+        ElvisTools.showTransfers(near: pane)
     }
 
     private static func finish(_ job: ElvisJob, _ summary: String) {
@@ -273,14 +275,17 @@ enum ElvisTransfer {
         }
     }
 
+    /// alpha.143 (user): getting ready only looks at the files on the drive (a folder of 9,000 files took long when
+    /// every file was also read for its Elvis ID and asked of Elvis first). The checks with Elvis and the sidecar
+    /// comparisons happen as the upload goes, 50 files at a time; RAWs whose sidecar must be embedded first are
+    /// embedded beside the upload while the other files go up.
     static func upload(_ sources: [String], into dest: String, from pane: BrowserPane) {
         guard ElvisDrag.canUploadInto(dest), !sources.isEmpty, !sources.contains(where: { VirtualPlaces.isVirtual($0) }) else { NSSound.beep(); return }
-        let cat = ElvisCatalog.shared
         let elvisDir = ElvisCatalog.elvisPath(dest)
         Elvis.whenLoggedIn { ok in
             guard ok else { return }
             let job = ElvisJob("Upload to \(ElvisCatalog.shared.displayPath(dest))")
-            job.change { $0.status = "Getting ready: looking at \(n(sources.count, "item")) and asking Elvis" }
+            job.change { $0.status = "Getting ready: looking at \(n(sources.count, "item")) on the drive" }
             start(job, from: pane)
             Elvis.queue.async {
                 let dragged: [(path: String, node: ElvisUploadPlan.Node)] = sources.compactMap { p in
@@ -288,58 +293,19 @@ enum ElvisTransfer {
                     guard let i = Sys.lstatInfo(p, &e) else { return nil }
                     return (path: p, node: ElvisUploadPlan.Node(name: Paths.lastComponent(p), isDir: i.isDirectory, isLink: i.isSymlink, size: i.size, modified: i.modified))
                 }
-                var plan = ElvisUploadPlan.make(dragged: dragged, into: elvisDir, children: localChildren, sidecarFor: { Sidecars.find(for: $0) })
-                var problem: String? = nil
-                var inElvis: [ElvisUploadPlan.Item] = []
-                do { inElvis = plan.takeOut(existing: try cat.existingAssetPaths(plan.items.map { $0.assetPath })) } catch { problem = message(error) }
-                // what came from Elvis (Elvis writes its asset id into every file it hands out)
-                var fromElvis: [ElvisUploadPlan.Item] = []
-                var embed: [(image: String, sidecar: String)] = []
-                if problem == nil, let tool = App.ops.metadataTool {
-                    let tag = ElvisUploadPlan.elvisIDTag(cat.fields)
-                    var marked = Set<String>()
-                    var i = 0
-                    let files = plan.items.map { $0.local }
-                    while i < files.count && !job.stopped {
-                        let chunk = Array(files[i..<min(files.count, i + 100)])
-                        i += 100
-                        job.change { $0.status = "Getting ready: reading \(min(i, files.count)) of \(files.count) files" }
-                        for (f, v) in tool.read(["-" + tag], files: chunk) where v.contains(where: { $0.key.hasSuffix(":ElvisID") && !ElvisClient.str($0.value).isEmpty }) {
-                            marked.insert(f)
-                        }
-                    }
-                    fromElvis = plan.items.filter { marked.contains($0.local) }
-                    // sidecars newer than their RAW, with values the RAW doesn't hold: embedded on the drive first
-                    for it in plan.items {
-                        guard let sc = it.sidecar else { continue }
-                        var e1: Int32 = 0, e2: Int32 = 0
-                        guard let ri = Sys.lstatInfo(it.local, &e1), let si = Sys.lstatInfo(sc, &e2), si.modified > ri.modified else { continue }
-                        let r = tool.read(["-XMP:all"], files: [it.local, sc])
-                        if ElvisUploadPlan.sidecarNeedsEmbedding(raw: r[it.local] ?? [:], sidecar: r[sc] ?? [:], sidecarNewer: true) {
-                            embed.append((it.local, sc))
-                        }
-                    }
-                }
+                let plan = ElvisUploadPlan.make(dragged: dragged, into: elvisDir, children: localChildren, sidecarFor: { Sidecars.find(for: $0) })
                 DispatchQueue.main.async {
                     if job.stopped { finish(job, "Nothing uploaded."); return }
-                    if let p = problem {
-                        job.change { $0.problems.append(p) }
-                        finish(job, "Nothing uploaded.")
-                        tell("Elvis couldn't be asked", p + "\nNothing was uploaded.")
-                        return
-                    }
-                    confirmUpload(job, plan, inElvis: inElvis, fromElvis: fromElvis, embed: embed, dest: dest, from: pane)
+                    confirmUpload(job, plan, dest: dest, from: pane)
                 }
             }
         }
     }
 
-    private static func confirmUpload(_ job: ElvisJob, _ plan: ElvisUploadPlan, inElvis: [ElvisUploadPlan.Item], fromElvis: [ElvisUploadPlan.Item],
-                                      embed: [(image: String, sidecar: String)], dest: String, from pane: BrowserPane) {
+    private static func confirmUpload(_ job: ElvisJob, _ plan: ElvisUploadPlan, dest: String, from pane: BrowserPane) {
         let where_ = ElvisCatalog.shared.displayPath(dest)
         if plan.items.isEmpty {
             var why: [String] = []
-            if !inElvis.isEmpty { why.append("\(n(inElvis.count, "file")) already in Elvis there (nothing is replaced).") }
             if !plan.sidecarsLeftOut.isEmpty { why.append("XMP sidecars are uploaded only when they are dragged on their own.") }
             if !plan.unreadable.isEmpty { why.append("Can't be read: \(names(plan.unreadable))") }
             job.change { $0.problems += why }
@@ -348,50 +314,34 @@ enum ElvisTransfer {
             return
         }
         var lines = ["Into \(where_). Nothing in Elvis is replaced, moved or removed."]
-        let newFolders = plan.folders.count
-        if newFolders > 0 { lines.append("\(n(newFolders, "folder")) made in Elvis for the dragged folders (one that is there already is used as it is).") }
-        if !inElvis.isEmpty { lines.append("\(n(inElvis.count, "file")) already in Elvis under the same name: skipped - \(names(inElvis.map { $0.local })).") }
+        if !plan.folders.isEmpty { lines.append("\(n(plan.folders.count, "folder")) made in Elvis for the dragged folders (one that is there already is used as it is).") }
+        lines.append("Each file is checked with Elvis just before it goes up: one already in Elvis under the same name is skipped (nothing is replaced); one that came from Elvis (it carries an Elvis ID) is skipped unless ticked below. Both are listed at the end.")
+        let raws = plan.items.filter { $0.sidecar != nil }.count
+        if raws > 0 {
+            lines.append("\(n(raws, "RAW file")) have an XMP sidecar: where it is newer than its RAW and holds other metadata, it is embedded into the RAW on the drive first (checked, as every metadata write) - beside the upload, while the other files go up.")
+        }
         if !plan.sidecarsLeftOut.isEmpty { lines.append("\(n(plan.sidecarsLeftOut.count, "XMP sidecar")) stay behind (an XMP goes up only when dragged on its own).") }
-        if !embed.isEmpty {
-            lines.append("\(n(embed.count, "RAW file")) have a newer XMP sidecar with other metadata: it is embedded into the RAW on the drive first (checked, as every metadata write), then the RAW is uploaded - \(names(embed.map { $0.image })).")
-        }
-        if !fromElvis.isEmpty {
-            lines.append("\(n(fromElvis.count, "file")) came from Elvis (they carry an Elvis ID): uploading makes new, separate assets - \(names(fromElvis.map { $0.local })).")
-        }
         if plan.hiddenLeftOut > 0 || !plan.linksLeftOut.isEmpty { lines.append("Hidden files and links stay behind (\(plan.hiddenLeftOut + plan.linksLeftOut.count)).") }
         if !plan.sameNameLeftOut.isEmpty { lines.append("\(n(plan.sameNameLeftOut.count, "file")) with a name already in this upload: left out - \(names(plan.sameNameLeftOut)).") }
         if !plan.unreadable.isEmpty { lines.append("Can't be read, left out: \(names(plan.unreadable)).") }
-        let opts: [(String, Bool)] = fromElvis.isEmpty ? [] : [("Upload the \(fromElvis.count) that came from Elvis too (as new assets)", false)]
-        guard let chosen = confirm("Upload \(n(plan.items.count, "file")) (\(size(plan.totalBytes))) to Elvis?", lines, go: "Upload", options: opts,
-                                   window: pane.view.window) else {
+        guard let chosen = confirm("Upload \(n(plan.items.count, "file")) (\(size(plan.totalBytes))) to Elvis?", lines, go: "Upload",
+                                   options: [("Upload files that came from Elvis too (as new, separate assets)", false)], window: pane.view.window) else {
             finish(job, "Cancelled - nothing uploaded.")
             return
         }
-        var p = plan
-        if chosen.first != true, !fromElvis.isEmpty {
-            let out = p.takeOut(locals: Set(fromElvis.map { $0.local }))
-            job.change { $0.problems += out.map { "\(Paths.lastComponent($0.local)): came from Elvis - left out (not ticked)" } }
-        }
-        let keep = Set(p.items.map { $0.local })
-        let embedNow = embed.filter { keep.contains($0.image) }
-        job.change { $0.total = p.items.count; $0.totalBytes = p.totalBytes; $0.status = "Waiting for the transfer before it" }
-        queue.async { runUpload(job, p, embed: embedNow) }
+        let fromElvisToo = chosen.first == true
+        job.change { $0.total = plan.items.count; $0.totalBytes = plan.totalBytes; $0.status = "Waiting for the transfer before it" }
+        queue.async { runUpload(job, plan, fromElvisToo: fromElvisToo) }
     }
 
-    private static func runUpload(_ job: ElvisJob, _ planIn: ElvisUploadPlan, embed: [(image: String, sidecar: String)]) {
+    /// Embedding runs here, beside the upload (one RAW group at a time).
+    private static let embedQueue = DispatchQueue(label: "photolab.elvis.embed", qos: .userInitiated)
+
+    private static func runUpload(_ job: ElvisJob, _ plan: ElvisUploadPlan, fromElvisToo: Bool) {
         guard let c = ElvisCatalog.shared.client else { job.change { $0.problems.append("Not logged in to Elvis.") }; finish(job, "Nothing uploaded."); return }
-        var items = planIn.items
-        if !embed.isEmpty && !job.stopped {
-            job.change { $0.status = "Embedding \(n(embed.count, "sidecar")) into their RAW files on the drive" }
-            let r = App.ops.embedSidecars(embed, isCancelled: { job.stopped })
-            let failed = Set(r.failed.map { $0.path })
-            for f in r.failed { job.change { $0.problems.append("\(Paths.lastComponent(f.path)): kept back - its newer sidecar could not be embedded (\(f.why)), so the drive and Elvis would differ.") } }
-            for note in r.notes { Log.shared?.info("Elvis upload: \(note)") }
-            items.removeAll { failed.contains($0.local) }
-            if r.cancelled { job.change { $0.problems.append("Stopped while embedding sidecars.") } }
-        }
+        let cat = ElvisCatalog.shared
         var badFolders: [String] = []
-        for f in planIn.folders where !job.stopped {
+        for f in plan.folders where !job.stopped {
             if badFolders.contains(where: { f.lowercased().hasPrefix($0.lowercased() + "/") }) { continue }
             job.change { $0.status = "Making the Elvis folder \(f)" }
             do { try c.createFolder(f) } catch {
@@ -399,34 +349,130 @@ enum ElvisTransfer {
                 job.change { $0.problems.append("Folder \(f): \(message(error)) - its files were not uploaded.") }
             }
         }
-        var base: Int64 = 0
-        var sent = 0
-        for it in items {
-            if job.stopped { break }
+        var sent = 0, inElvis = 0, fromElvis = 0, embedded = 0
+        var sessionGone = false
+        let readyLock = NSLock()
+        var ready: [ElvisUploadPlan.Item] = []
+        let embeds = DispatchGroup()
+
+        func uploadOne(_ it: ElvisUploadPlan.Item) {
             let name = Paths.lastComponent(it.local)
-            if badFolders.contains(where: { it.assetPath.lowercased().hasPrefix($0.lowercased() + "/") }) { job.change { $0.done += 1 }; continue }
             var e: Int32 = 0
             guard let info = Sys.lstatInfo(it.local, &e), info.isRegular else {
                 job.change { $0.problems.append("\(name): can't be read any more - not uploaded."); $0.done += 1 }
-                continue
+                return
             }
+            let base = job.state.bytes
             job.change { $0.status = "Uploading \(name)" }
             do {
                 let r = try c.createAsset(file: it.local, size: info.size, at: it.assetPath, progress: { b in job.change { $0.bytes = base + b } },
                                           isCancelled: { job.stopped })
-                if let held = r.size, held != info.size {
-                    job.change { $0.problems.append("\(name): Elvis holds \(held) bytes, the file has \(info.size) - look at it in Elvis.") }
-                }
+                // alpha.143 (user): Elvis counts bytes its own way - no answer error is the success; the sizes are logged
+                if let held = r.size, held != info.size { Log.shared?.info("Elvis upload: \(name) - Elvis gives \(held) bytes, the file has \(info.size)") }
                 sent += 1
+            } catch let x as ElvisError where x.code == 409 {
+                inElvis += 1
+                job.change { $0.notes.append("\(name): already in Elvis - skipped") }
             } catch {
-                let m = message(error)
-                if !job.stopped { job.change { $0.problems.append("\(name): \(m)") } }
-                if let x = error as? ElvisError, x.kind == .notLoggedIn { break }
+                if !job.stopped { job.change { $0.problems.append("\(name): \(message(error))") } }
+                if let x = error as? ElvisError, x.kind == .notLoggedIn { sessionGone = true }
             }
-            base += info.size
-            job.change { $0.done += 1; $0.bytes = base }
+            job.change { $0.done += 1; $0.bytes = base + info.size }
         }
-        finish(job, "\(n(sent, "file")) uploaded.")
+        func drainReady() {
+            while !job.stopped && !sessionGone {
+                readyLock.lock()
+                let next = ready.isEmpty ? nil : ready.removeFirst()
+                readyLock.unlock()
+                guard let it = next else { return }
+                uploadOne(it)
+            }
+        }
+
+        var i = 0
+        let items = plan.items.filter { it in !badFolders.contains(where: { it.assetPath.lowercased().hasPrefix($0.lowercased() + "/") }) }
+        if items.count < plan.items.count { job.change { $0.done += plan.items.count - items.count } }
+        while i < items.count && !job.stopped && !sessionGone {
+            let batch = Array(items[i..<min(items.count, i + 50)])
+            i += 50
+            job.change { $0.status = "Checking \(batch.count) files with Elvis" }
+            var taken = Set<String>()
+            do { taken = try cat.existingAssetPaths(batch.map { $0.assetPath }) } catch {
+                job.change { $0.problems.append("Elvis couldn't be asked about the next files: \(message(error)) - stopped there.") }
+                break
+            }
+            var marked = Set<String>()
+            var needsEmbed = Set<String>()
+            if let tool = App.ops.metadataTool {
+                if !fromElvisToo {
+                    let tag = ElvisUploadPlan.elvisIDTag(cat.fields)
+                    for (f, v) in tool.read(["-" + tag], files: batch.map { $0.local })
+                        where v.contains(where: { $0.key.hasSuffix(":ElvisID") && !ElvisClient.str($0.value).isEmpty }) { marked.insert(f) }
+                }
+                let candidates = batch.filter { it in
+                    guard let sc = it.sidecar, !taken.contains(it.assetPath.lowercased()), !marked.contains(it.local) else { return false }
+                    var e1: Int32 = 0, e2: Int32 = 0
+                    guard let ri = Sys.lstatInfo(it.local, &e1), let si = Sys.lstatInfo(sc, &e2) else { return false }
+                    return si.modified > ri.modified
+                }
+                if !candidates.isEmpty {
+                    let r = tool.read(["-XMP:all"], files: candidates.flatMap { [$0.local, $0.sidecar ?? $0.local] })
+                    for it in candidates where ElvisUploadPlan.sidecarNeedsEmbedding(raw: r[it.local] ?? [:], sidecar: r[it.sidecar ?? ""] ?? [:], sidecarNewer: true) {
+                        needsEmbed.insert(it.local)
+                    }
+                }
+            }
+            var now: [ElvisUploadPlan.Item] = []
+            var toEmbed: [ElvisUploadPlan.Item] = []
+            for it in batch {
+                let name = Paths.lastComponent(it.local)
+                if taken.contains(it.assetPath.lowercased()) {
+                    inElvis += 1
+                    job.change { $0.notes.append("\(name): already in Elvis - skipped"); $0.done += 1; $0.bytes += it.size }
+                } else if marked.contains(it.local) {
+                    fromElvis += 1
+                    job.change { $0.notes.append("\(name): came from Elvis (Elvis ID) - skipped"); $0.done += 1; $0.bytes += it.size }
+                } else if needsEmbed.contains(it.local) {
+                    toEmbed.append(it)
+                } else {
+                    now.append(it)
+                }
+            }
+            if !toEmbed.isEmpty {
+                embeds.enter()
+                embedQueue.async {
+                    defer { embeds.leave() }
+                    if job.stopped { job.change { $0.done += toEmbed.count }; return }
+                    let r = App.ops.embedSidecars(toEmbed.map { (image: $0.local, sidecar: $0.sidecar ?? "") }, isCancelled: { job.stopped })
+                    let failed = Set(r.failed.map { $0.path })
+                    for f in r.failed {
+                        job.change { $0.problems.append("\(Paths.lastComponent(f.path)): kept back - its newer sidecar could not be embedded (\(f.why)), so the drive and Elvis would differ."); $0.done += 1 }
+                    }
+                    for note in r.notes { Log.shared?.info("Elvis upload: \(note)") }
+                    let ok = toEmbed.filter { !failed.contains($0.local) }
+                    if r.cancelled { job.change { $0.done += ok.count }; return }
+                    readyLock.lock(); ready += ok; embedded += ok.count; readyLock.unlock()
+                }
+            }
+            for it in now {
+                if job.stopped || sessionGone { break }
+                uploadOne(it)
+                drainReady()
+            }
+            drainReady()
+        }
+        // what is still being embedded goes up as it comes
+        while !job.stopped && !sessionGone {
+            drainReady()
+            if embeds.wait(timeout: .now() + 0.5) == .success { drainReady(); break }
+            job.change { $0.status = "Embedding sidecars into their RAW files on the drive" }
+        }
+        if sessionGone { job.change { $0.problems.append("Elvis ended the session - log in again and drag the rest again (what is in Elvis already is skipped).") } }
+        var summary = "\(n(sent, "file")) uploaded."
+        if inElvis > 0 { summary += " \(inElvis) already in Elvis." }
+        if fromElvis > 0 { summary += " \(fromElvis) from Elvis skipped." }
+        if embedded > 0 { summary += " \(n(embedded, "sidecar")) embedded first." }
+        finish(job, summary)
     }
 
     // MARK: Collections and folders
@@ -631,7 +677,7 @@ final class ElvisJobRow: NSView {
     private let status = NSTextField(wrappingLabelWithString: "")
     private let bar = NSProgressIndicator()
     private let stopButton = NSButton(title: "Stop", target: nil, action: nil)
-    private let problemsButton = NSButton(title: "Problems\u{2026}", target: nil, action: nil)
+    private let problemsButton = NSButton(title: "Details\u{2026}", target: nil, action: nil)
 
     init(_ j: ElvisJob) {
         job = j
@@ -686,7 +732,7 @@ final class ElvisJobRow: NSView {
         bar.isHidden = s.finished
         stopButton.isHidden = s.finished
         stopButton.isEnabled = !job.stopped
-        problemsButton.isHidden = !s.finished || s.problems.isEmpty
+        problemsButton.isHidden = !s.finished || (s.problems.isEmpty && s.notes.isEmpty)
     }
 
     @objc private func stopClicked(_ sender: Any?) {
@@ -695,7 +741,8 @@ final class ElvisJobRow: NSView {
     }
 
     @objc private func problemsClicked(_ sender: Any?) {
-        let p = job.state.problems
+        let st = job.state
+        let p = (st.problems.isEmpty ? [] : ["Problems:"] + st.problems) + (st.notes.isEmpty ? [] : ["Skipped on purpose:"] + st.notes)
         let a = NSAlert()
         a.messageText = job.title
         a.informativeText = p.prefix(40).joined(separator: "\n") + (p.count > 40 ? "\n\u{2026} and \(p.count - 40) more (all in the log)" : "")

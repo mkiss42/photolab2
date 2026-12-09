@@ -128,6 +128,27 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
     /// alpha.139 (user): an Elvis pane's look - the wordmark behind the button row and a blue line on top.
     private let elvisMark = ElvisWatermark()
     private let elvisLine = ElvisLine()
+    /// alpha.143 (user): an Elvis pane's own tools, right of its list / Contact Sheet (0 wide elsewhere).
+    private let elvisSideHost = NSView()
+    private var elvisSideWidth: NSLayoutConstraint!
+    private(set) var elvisSide: ElvisPaneTools?
+    /// alpha.143 (user): the list view's "Dirs Only" (the last choice is where new panes start).
+    private let dirsOnlyBox = NSButton(checkboxWithTitle: "Dirs Only", target: nil, action: nil)
+    private(set) var dirsOnly = UserDefaults.standard.bool(forKey: "list.dirsOnly")
+
+    @objc private func dirsOnlyClicked(_ sender: Any?) {
+        dirsOnly = dirsOnlyBox.state == .on
+        UserDefaults.standard.set(dirsOnly, forKey: "list.dirsOnly")
+        applyDirsOnly()
+        App.log.info("Dirs Only " + (dirsOnly ? "on" : "off"))
+    }
+
+    /// Only in the list view: the Contact Sheet always shows what is there.
+    func applyDirsOnly() {
+        let listView = viewMode != "photo" && ftpBrowser == nil
+        dirsOnlyBox.isHidden = !listView
+        list.setFoldersOnly(dirsOnly && listView)
+    }
     /// 0.17.4: Glass behind the list / thumbnails (its own setting), under the list area.
     private let contentGlassHost = FillView()
     private var contentGlass: GlassBacking?
@@ -433,7 +454,7 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
         let markInside = elvisMark.trailingAnchor.constraint(lessThanOrEqualTo: navRow.trailingAnchor, constant: -4)
         markInside.priority = NSLayoutConstraint.Priority(900)
         NSLayoutConstraint.activate([
-            elvisMark.bottomAnchor.constraint(equalTo: navRow.bottomAnchor),
+            elvisMark.bottomAnchor.constraint(equalTo: navRow.bottomAnchor, constant: -2),   // alpha.143: 2 points up (user)
             elvisMark.heightAnchor.constraint(equalToConstant: 30),
             elvisMark.widthAnchor.constraint(equalToConstant: (30 * 1.16 * ElvisWatermark.aspect).rounded()),
             elvisMark.leadingAnchor.constraint(greaterThanOrEqualTo: navRow.leadingAnchor, constant: 2),
@@ -478,7 +499,14 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
         includePopup.toolTip = "What the Contact Sheet shows: folders, photos and each file type here"
         // alpha.108: the Update badge (hidden unless a new PhotoLab is on the share) sits left of the include popup.
         let updateBadge = UpdateBadge()
-        includeStack = NSStackView(views: [updateBadge, includeLabel, includePopup])
+        // alpha.143 (user): "Dirs Only" in the list view - folders (and collections) only.
+        dirsOnlyBox.controlSize = .small
+        dirsOnlyBox.font = NSFont.systemFont(ofSize: 11)
+        dirsOnlyBox.target = self
+        dirsOnlyBox.action = #selector(dirsOnlyClicked(_:))
+        dirsOnlyBox.state = dirsOnly ? .on : .off
+        dirsOnlyBox.toolTip = "Show folders (and Elvis collections) only, no files"
+        includeStack = NSStackView(views: [updateBadge, dirsOnlyBox, includeLabel, includePopup])
         includeStack.orientation = .horizontal
         includeStack.spacing = 2
         includeStack.setCustomSpacing(10, after: updateBadge)
@@ -535,10 +563,12 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
         filterBar.addSubview(filterField)
         pathRow.isBar = true
         filterBar.isHidden = true
-        for v in [tabBar, navRow, search.bar, filterBar, photoBar, list.scroll, gridScroll, pathRow, statusBar] as [NSView] {
+        for v in [tabBar, navRow, search.bar, filterBar, photoBar, list.scroll, gridScroll, elvisSideHost, pathRow, statusBar] as [NSView] {
             mainPane.addSubview(v)
             v.translatesAutoresizingMaskIntoConstraints = false
         }
+        elvisSideWidth = elvisSideHost.widthAnchor.constraint(equalToConstant: 0)
+        elvisSideWidth.isActive = true
         tabBarHeight = tabBar.heightAnchor.constraint(equalToConstant: 0)
         navRowHeight = navRow.heightAnchor.constraint(equalToConstant: 62)
         photoBarHeight = photoBar.heightAnchor.constraint(equalToConstant: 0)
@@ -583,7 +613,10 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
             contentGlassHost.leadingAnchor.constraint(equalTo: list.scroll.leadingAnchor),
             contentGlassHost.trailingAnchor.constraint(equalTo: list.scroll.trailingAnchor),
             list.scroll.leadingAnchor.constraint(equalTo: mainPane.leadingAnchor),
-            list.scroll.trailingAnchor.constraint(equalTo: mainPane.trailingAnchor),
+            list.scroll.trailingAnchor.constraint(equalTo: elvisSideHost.leadingAnchor),
+            elvisSideHost.topAnchor.constraint(equalTo: list.scroll.topAnchor),
+            elvisSideHost.bottomAnchor.constraint(equalTo: list.scroll.bottomAnchor),
+            elvisSideHost.trailingAnchor.constraint(equalTo: mainPane.trailingAnchor),
             list.scroll.bottomAnchor.constraint(equalTo: pathRow.topAnchor),
             pathRow.leadingAnchor.constraint(equalTo: mainPane.leadingAnchor),
             pathRow.trailingAnchor.constraint(equalTo: mainPane.trailingAnchor),
@@ -677,6 +710,7 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
         }
         grid.onFocus = { [weak self] in self?.tookFocus() }
         list.onLoaded = { [weak self] in self?.listLoaded() }
+        list.resultsDropFolder = { [weak self] in self?.dropFolder }      // alpha.143
         list.onRowsChanged = { [weak self] in self?.updateStatus() }
         list.factsProvider = { [weak self] p in self?.photoFacts[p] }
         list.onBackgroundCheck = { [weak self] on in self?.backgroundCheck(on) }
@@ -687,7 +721,7 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
             s.updateInspector()
             if !s.syncingSelection && s.viewMode != "list" { s.grid.setSelection(paths: s.list.selectedPaths()) }
             MetaEditWindow.selectionChanged(in: s)
-            ElvisTools.shared.selectionChanged(in: s)      // alpha.139: the Elvis Tools panel follows
+            ElvisTools.selectionChanged(in: s)      // alpha.139: the pane's Elvis Tools follow
         }
         list.onRootsChanged = { [weak self] in self?.refreshGrid() }
         list.onOpen = { [weak self] e in self?.openClicked(e) }
@@ -947,7 +981,9 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
         // (Auto rescan: the whole folder). A Subfolders tab is not checked (Cmd-R reads its tree again).
         var kept: KeptListing? = nil
         var check = KeptCheck.full
-        if viewMode == "photo", ftpBrowser == nil, let k = t.kept, k.path == t.path {
+        // alpha.143 (user): an Elvis tab is asked again (its Subfolders view is one quick query; the memory held
+        // only the folder's own listing, so the pictures were missing).
+        if viewMode == "photo", ftpBrowser == nil, !ElvisCatalog.isElvis(t.path), let k = t.kept, k.path == t.path {
             if let r = t.keptRecursive {
                 // alpha.88: its tree's folders were watched - shown again unless one reported a change.
                 if isContactSheet && t.recursive && !Prefs.autoRescan && !t.changed {
@@ -1443,6 +1479,9 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
         guard active < tabs.count else { return }
         let inElvis = ElvisCatalog.isElvis(currentPath) && ftpBrowser == nil      // alpha.139: Elvis's look
         if elvisMark.isHidden == inElvis { elvisMark.isHidden = !inElvis; elvisLine.isHidden = !inElvis }
+        // alpha.143: the pane's own Elvis Tools (made the first time it shows Elvis)
+        if inElvis && elvisSide == nil { elvisSide = ElvisPaneTools(pane: self, host: elvisSideHost, width: elvisSideWidth) }
+        elvisSide?.apply(inElvis: inElvis)
         archiveButton.isHidden = !ArchiveCatalog.isArchive(currentPath) || isFTP
         if let b = ftpBrowser {
             backButton.isEnabled = true

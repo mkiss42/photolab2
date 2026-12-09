@@ -677,6 +677,17 @@ final class ElvisSelfTest {
                 && ElvisToolsState.toggled(["print"], "relations", known: known) == ["relations", "print"]
                 && ElvisToolsState.toggled(["metadata", "print"], "metadata", known: known) == ["print"]
                 && ElvisToolsState.encode(["print", "metadata"], known: known) == "metadata,print" && ElvisToolsState.parse("", known: known).isEmpty)
+        let pins = ["description", "keywords", "cameraModel"]
+        check("T-ELVIS-78", "Metadata pins: pin and unpin; dragged pins land where dropped, only among the pins",
+              ElvisMetaPins.toggled(pins, "keywords") == ["description", "cameraModel"] && ElvisMetaPins.toggled(pins, "rating") == pins + ["rating"]
+                && ElvisMetaPins.moved(pins, ["cameraModel"], to: 0) == ["cameraModel", "description", "keywords"]
+                && ElvisMetaPins.moved(pins, ["description"], to: 3) == ["keywords", "cameraModel", "description"]
+                && ElvisMetaPins.moved(pins, ["description"], to: 2) == ["keywords", "description", "cameraModel"]
+                && ElvisMetaPins.moved(pins, ["notPinned"], to: 0) == pins)
+        let merged = ElvisMetaPins.merge([["a": "x", "b": "1", "c": "same"], ["a": "y", "c": "same"]])
+        check("T-ELVIS-79", "Metadata of several assets: one value where they agree, \u{201C}[ multiple values ]\u{201D} where they don't",
+              ElvisClient.display(merged["c"]) == "same" && ElvisClient.display(merged["a"]) == ElvisMetaPins.multiple
+                && ElvisClient.display(merged["b"]) == ElvisMetaPins.multiple && ElvisMetaPins.merge([]).isEmpty)
         check("T-ELVIS-68", "Elvis Tools: the docked width stays usable",
               ElvisToolsState.clampWidth(10) == ElvisToolsState.minWidth && ElvisToolsState.clampWidth(5000) == ElvisToolsState.maxWidth
                 && ElvisToolsState.clampWidth(.nan) == 340 && ElvisToolsState.clampWidth(400) == 400)

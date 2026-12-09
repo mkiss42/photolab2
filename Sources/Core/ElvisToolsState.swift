@@ -30,3 +30,39 @@ enum ElvisToolsState {
         return min(maxWidth, max(minWidth, w))
     }
 }
+
+/// alpha.143 (user): the Metadata tool's pinned fields - a list of field names shown on top (below Elvis ID), in
+/// the user's order, kept as they are in their own category too. Reordered only among themselves.
+enum ElvisMetaPins {
+    static func toggled(_ pins: [String], _ field: String) -> [String] {
+        if pins.contains(field) { return pins.filter { $0 != field } }
+        return pins + [field]
+    }
+
+    /// `moving` dropped at `index` of the pinned list (an index counted before they were taken out).
+    static func moved(_ pins: [String], _ moving: [String], to index: Int) -> [String] {
+        let set = Set(moving)
+        let keep = moving.filter { pins.contains($0) }
+        if keep.isEmpty { return pins }
+        let before = pins.prefix(max(0, min(index, pins.count))).filter { !set.contains($0) }.count
+        var rest = pins.filter { !set.contains($0) }
+        rest.insert(contentsOf: keep, at: min(before, rest.count))
+        return rest
+    }
+
+    static let multiple = "[ multiple values ]"
+
+    /// Several assets' records as one: a field the same everywhere shows its value, otherwise "[ multiple values ]".
+    static func merge(_ records: [[String: Any]]) -> [String: Any] {
+        guard let first = records.first else { return [:] }
+        if records.count == 1 { return first }
+        var keys = Set<String>()
+        for r in records { keys.formUnion(r.keys) }
+        var out: [String: Any] = [:]
+        for k in keys {
+            let vals = records.map { ElvisClient.display($0[k]) }
+            out[k] = Set(vals).count == 1 ? vals[0] : multiple
+        }
+        return out
+    }
+}

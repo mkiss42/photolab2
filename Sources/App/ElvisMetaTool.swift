@@ -1,0 +1,474 @@
+// ElvisMetaTool.swift
+// 1.0.0-alpha.143 (user): the Elvis Tools' Metadata, after the Elvis Browser's metadata panel - categories that
+// fold open and shut, a field's name beside its value, Find, Show empty, Long values, fold all - but one list
+// whose rows are made only when they scroll into view (the Elvis Browser's panel made a widget per field, which
+// was slow; a plain text view could not be clicked). On top, always: Elvis ID. Under it, the user's pinned
+// fields (right-click a field: Pin to Top; they stay in their category too), in the order the user drags them to.
+// Several assets selected: one value where they agree, "[ multiple values ]" where they don't.
+// Read-only for now (editing is the next stage).
+
+import AppKit
+
+final class ElvisMetaTool: NSObject, ElvisTool, NSOutlineViewDataSource, NSOutlineViewDelegate, NSSearchFieldDelegate, NSMenuDelegate {
+    final class Node {
+        enum Kind { case id, pinnedHeader, header, field }
+        let kind: Kind
+        let title: String          // header: the category; field: the field's name
+        let value: String
+        let fileFields: Bool
+        let editable: Bool
+        let pinnedCopy: Bool
+        var children: [Node] = []
+        init(_ kind: Kind, _ title: String, value: String = "", fileFields: Bool = false, editable: Bool = true, pinnedCopy: Bool = false) {
+            self.kind = kind; self.title = title; self.value = value; self.fileFields = fileFields; self.editable = editable; self.pinnedCopy = pinnedCopy
+        }
+    }
+
+    static let pinnedKey = "elvis.meta.pinned"
+    static let collapsedKey = "elvis.meta.collapsed"
+    static let pinType = NSPasteboard.PasteboardType("com.photolab.elvis-pinned-field")
+    static let longLimit = 300
+
+    let view: NSView = FillView()
+    private weak var pane: BrowserPane?
+    private var paths: [String] = []
+    private var record: [String: Any] = [:]
+    private var gen = 0
+    private var roots: [Node] = []
+    private let header = NSTextField(labelWithString: "Metadata")
+    private let sub = NSTextField(wrappingLabelWithString: "")
+    private let find = NSSearchField()
+    private let emptyBox = NSButton(checkboxWithTitle: "Empty", target: nil, action: nil)
+    private let longBox = NSButton(checkboxWithTitle: "Long", target: nil, action: nil)
+    private let foldButton = NSButton(title: "+/\u{2212}", target: nil, action: nil)
+    private let outline = NSOutlineView()
+    private let note = NSTextField(wrappingLabelWithString: "")
+
+    private var pins: [String] {
+        get { return UserDefaults.standard.stringArray(forKey: ElvisMetaTool.pinnedKey) ?? [] }
+        set { UserDefaults.standard.set(newValue, forKey: ElvisMetaTool.pinnedKey) }
+    }
+    private var collapsed: Set<String> {
+        get { return Set(UserDefaults.standard.stringArray(forKey: ElvisMetaTool.collapsedKey) ?? []) }
+        set { UserDefaults.standard.set(Array(newValue).sorted(), forKey: ElvisMetaTool.collapsedKey) }
+    }
+
+    override init() {
+        super.init()
+        build()
+    }
+
+    private func build() {
+        let tm = ThemeManager.shared
+        header.font = NSFont.boldSystemFont(ofSize: 12)
+        header.textColor = tm.text
+        header.lineBreakMode = .byTruncatingMiddle
+        sub.font = NSFont.systemFont(ofSize: 10)
+        sub.textColor = tm.secondaryText
+        sub.maximumNumberOfLines = 3
+        find.placeholderString = "Find a field or value"
+        find.controlSize = .small
+        find.sendsSearchStringImmediately = true
+        find.delegate = self
+        find.target = self
+        find.action = #selector(reload(_:))
+        for (b, key, tip) in [(emptyBox, "elvis.meta.showEmpty", "Show the fields that have no value"),
+                              (longBox, "elvis.meta.showLong", "Show long values whole (otherwise the first \(ElvisMetaTool.longLimit) characters)")] {
+            b.controlSize = .small
+            b.state = UserDefaults.standard.bool(forKey: key) ? .on : .off
+            b.attributedTitle = NSAttributedString(string: b.title, attributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: tm.secondaryText])
+            b.toolTip = tip
+            b.target = self
+            b.action = #selector(optionChanged(_:))
+        }
+        foldButton.bezelStyle = .rounded
+        foldButton.controlSize = .small
+        foldButton.toolTip = "Fold all categories shut, or open them all"
+        foldButton.target = self
+        foldButton.action = #selector(foldAll(_:))
+        let col = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("meta"))
+        outline.addTableColumn(col)
+        outline.outlineTableColumn = col
+        outline.headerView = nil
+        outline.indentationPerLevel = 0
+        outline.backgroundColor = .clear
+        outline.intercellSpacing = NSSize(width: 0, height: 0)
+        outline.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
+        outline.selectionHighlightStyle = .regular
+        outline.allowsMultipleSelection = false
+        outline.dataSource = self
+        outline.delegate = self
+        outline.target = self
+        outline.action = #selector(clicked(_:))
+        outline.registerForDraggedTypes([ElvisMetaTool.pinType])
+        outline.setDraggingSourceOperationMask(.move, forLocal: true)
+        let menu = NSMenu()
+        menu.delegate = self
+        outline.menu = menu
+        let scroll = NSScrollView()
+        scroll.hasVerticalScroller = true
+        scroll.drawsBackground = false
+        scroll.documentView = outline
+        scroll.contentView.postsFrameChangedNotifications = true
+        NotificationCenter.default.addObserver(self, selector: #selector(resized(_:)), name: NSView.frameDidChangeNotification, object: scroll.contentView)
+        note.font = NSFont.systemFont(ofSize: 11)
+        note.textColor = tm.secondaryText
+        note.isHidden = true
+        for v in [header, sub, find, emptyBox, longBox, foldButton, scroll, note] as [NSView] {
+            v.translatesAutoresizingMaskIntoConstraints = false
+            view.addSubview(v)
+        }
+        find.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        NSLayoutConstraint.activate([
+            header.topAnchor.constraint(equalTo: view.topAnchor, constant: 6),
+            header.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 10),
+            header.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -8),
+            sub.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 1),
+            sub.leadingAnchor.constraint(equalTo: header.leadingAnchor),
+            sub.trailingAnchor.constraint(equalTo: header.trailingAnchor),
+            find.topAnchor.constraint(equalTo: sub.bottomAnchor, constant: 6),
+            find.leadingAnchor.constraint(equalTo: header.leadingAnchor),
+            emptyBox.leadingAnchor.constraint(equalTo: find.trailingAnchor, constant: 6),
+            emptyBox.centerYAnchor.constraint(equalTo: find.centerYAnchor),
+            longBox.leadingAnchor.constraint(equalTo: emptyBox.trailingAnchor, constant: 4),
+            longBox.centerYAnchor.constraint(equalTo: find.centerYAnchor),
+            foldButton.leadingAnchor.constraint(equalTo: longBox.trailingAnchor, constant: 4),
+            foldButton.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -6),
+            foldButton.centerYAnchor.constraint(equalTo: find.centerYAnchor),
+            find.widthAnchor.constraint(greaterThanOrEqualToConstant: 70),
+            scroll.topAnchor.constraint(equalTo: find.bottomAnchor, constant: 6),
+            scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            scroll.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            note.topAnchor.constraint(equalTo: scroll.topAnchor, constant: 8),
+            note.leadingAnchor.constraint(equalTo: header.leadingAnchor),
+            note.trailingAnchor.constraint(equalTo: header.trailingAnchor),
+        ])
+    }
+
+    // MARK: Following the pane
+
+    func follow(_ p: BrowserPane?) {
+        pane = p
+        gen += 1
+        let my = gen
+        guard let p = p else { show(nil, "No pane."); return }
+        let got = ElvisTools.selected(in: p).entries
+        guard !got.isEmpty else {
+            paths = []
+            show(nil, ElvisCatalog.isElvis(p.currentPath) ? "Select an Elvis asset." : "Select an asset in an Elvis pane.")
+            return
+        }
+        let want = Array(got.prefix(50).map { $0.path })
+        let cat = ElvisCatalog.shared
+        header.stringValue = got.count == 1 ? got[0].name : "\(got.count) selected" + (got.count > 50 ? " (the first 50 compared)" : "")
+        if want == paths && !record.isEmpty { return }
+        paths = want
+        let cached = want.compactMap { cat.cachedRecord($0) }
+        if cached.count == want.count { record = ElvisMetaPins.merge(cached); rebuild(); return }
+        outline.alphaValue = 0.4
+        Elvis.queue.async { [weak self] in
+            let err = cat.fetchRecords(want)
+            let recs = want.compactMap { cat.cachedRecord($0) }
+            DispatchQueue.main.async {
+                guard let s = self, s.gen == my else { return }
+                s.outline.alphaValue = 1
+                if recs.isEmpty { s.show(nil, err ?? "Elvis sent nothing for this asset."); return }
+                s.record = ElvisMetaPins.merge(recs)
+                s.rebuild()
+            }
+        }
+    }
+
+    private func show(_ title: String?, _ text: String) {
+        record = [:]
+        roots = []
+        if let t = title { header.stringValue = t } else if paths.isEmpty { header.stringValue = "Metadata" }
+        sub.stringValue = ""
+        note.stringValue = text
+        note.isHidden = false
+        outline.alphaValue = 1
+        outline.reloadData()
+    }
+
+    // MARK: The rows
+
+    private func rebuild() {
+        let cat = ElvisCatalog.shared
+        let showEmpty = emptyBox.state == .on
+        let q = find.stringValue
+        let rows = ElvisCatalog.metaRows(record, fields: cat.fields, showEmpty: showEmpty, find: q)
+        let all = ElvisCatalog.metaRows(record, fields: cat.fields, showEmpty: true, find: "")
+        var byName: [String: ElvisCatalog.MetaRow] = [:]
+        for r in all where byName[r.name] == nil { byName[r.name] = r }
+        var out: [Node] = []
+        // Elvis ID, always first
+        let ids = paths.compactMap { cat.ref($0)?.id }
+        let idValue = Set(ids).count == 1 ? (ids.first ?? "") : (ids.isEmpty ? "" : ElvisMetaPins.multiple)
+        out.append(Node(.id, "Elvis ID", value: idValue, editable: false))
+        // the pinned fields
+        let low = q.trimmingCharacters(in: .whitespaces).lowercased()
+        let pinned = pins.compactMap { name -> Node? in
+            let r = byName[name]
+            let v = r?.value ?? ""
+            if !low.isEmpty && !name.lowercased().contains(low) && !v.lowercased().contains(low) { return nil }
+            return Node(.field, name, value: v, fileFields: r?.fileFields ?? false, editable: r?.editable ?? true, pinnedCopy: true)
+        }
+        let pinHeader = Node(.pinnedHeader, "Pinned")
+        pinHeader.children = pinned
+        if !pins.isEmpty { out.append(pinHeader) }
+        // the categories, in the definitions' order
+        var current: Node? = nil
+        for r in rows {
+            let c = r.category.isEmpty ? "Other" : r.category
+            if current?.title != c {
+                let h = Node(.header, c)
+                out.append(h)
+                current = h
+            }
+            current?.children.append(Node(.field, r.name, value: r.value, fileFields: r.fileFields, editable: r.editable))
+        }
+        roots = out
+        updateSub()
+        note.isHidden = !(rows.isEmpty && pinned.isEmpty)
+        note.stringValue = low.isEmpty ? "Elvis has no values for this." : "No field matches."
+        outline.reloadData()
+        let shut = collapsed
+        for n in roots where n.kind == .header || n.kind == .pinnedHeader {
+            if !low.isEmpty || !shut.contains(n.title) { outline.expandItem(n) }
+        }
+    }
+
+    private func updateSub() {
+        guard let first = paths.first, let r = ElvisCatalog.shared.ref(first) else { sub.stringValue = ""; return }
+        var t = paths.count == 1 ? r.elvisPath : "\(paths.count) assets"
+        if !ElvisCatalog.shared.archivedField.isEmpty && paths.count == 1 {
+            t += r.archived ? "\n\u{1F4FC} Archived (on tape): fields marked * can't be changed until it is restored." : ""
+        }
+        if !r.checkedOutBy.isEmpty && paths.count == 1 { t += "\n\u{1F512} Checked out by \(r.checkedOutBy)" }
+        t += "\n* also written into the file  \u{00B7}  \u{1F512} not editable in Elvis  \u{00B7}  read-only for now"
+        sub.stringValue = t
+    }
+
+    @objc private func reload(_ sender: Any?) { if !record.isEmpty { rebuild() } }
+    func controlTextDidChange(_ obj: Notification) { reload(nil) }
+
+    @objc private func optionChanged(_ sender: Any?) {
+        UserDefaults.standard.set(emptyBox.state == .on, forKey: "elvis.meta.showEmpty")
+        UserDefaults.standard.set(longBox.state == .on, forKey: "elvis.meta.showLong")
+        reload(nil)
+    }
+
+    @objc private func foldAll(_ sender: Any?) {
+        let heads = roots.filter { $0.kind == .header || $0.kind == .pinnedHeader }
+        let anyOpen = heads.contains { outline.isItemExpanded($0) }
+        if anyOpen {
+            for h in heads { outline.collapseItem(h) }
+            collapsed = Set(heads.map { $0.title })
+        } else {
+            for h in heads { outline.expandItem(h) }
+            collapsed = []
+        }
+    }
+
+    @objc private func clicked(_ sender: Any?) {
+        let r = outline.clickedRow
+        guard r >= 0, let n = outline.item(atRow: r) as? Node, n.kind == .header || n.kind == .pinnedHeader else { return }
+        var c = collapsed
+        if outline.isItemExpanded(n) { outline.collapseItem(n); c.insert(n.title) } else { outline.expandItem(n); c.remove(n.title) }
+        collapsed = c
+    }
+
+    @objc private func resized(_ n: Notification) {
+        outline.noteHeightOfRows(withIndexesChanged: IndexSet(integersIn: 0..<outline.numberOfRows))
+    }
+
+    // MARK: Data source and look
+
+    func outlineView(_ outlineView: NSOutlineView, numberOfChildrenOfItem item: Any?) -> Int {
+        if let n = item as? Node { return n.children.count }
+        return roots.count
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, child index: Int, ofItem item: Any?) -> Any {
+        if let n = item as? Node { return n.children[index] }
+        return roots[index]
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, isItemExpandable item: Any) -> Bool {
+        guard let n = item as? Node else { return false }
+        return n.kind == .header || n.kind == .pinnedHeader
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, shouldShowOutlineCellForItem item: Any) -> Bool { return false }
+
+    private var nameWidth: CGFloat { return max(80, min(170, (outline.bounds.width - 20) * 0.38)) }
+
+    private func shownValue(_ n: Node) -> String {
+        if n.value.isEmpty { return "\u{2014}" }
+        if longBox.state == .on || !find.stringValue.isEmpty || n.value.count <= ElvisMetaTool.longLimit { return n.value }
+        return String(n.value.prefix(ElvisMetaTool.longLimit)) + "\u{2026}"
+    }
+
+    private static let valueFont = NSFont.systemFont(ofSize: 11)
+    private static let nameFont = NSFont.systemFont(ofSize: 11)
+
+    func outlineView(_ outlineView: NSOutlineView, heightOfRowByItem item: Any) -> CGFloat {
+        guard let n = item as? Node else { return 18 }
+        if n.kind != .field && n.kind != .id { return 22 }
+        let w = max(40, outline.bounds.width - nameWidth - 22)
+        let r = (shownValue(n) as NSString).boundingRect(with: NSSize(width: w, height: 10000), options: [.usesLineFragmentOrigin, .usesFontLeading],
+                                                         attributes: [.font: ElvisMetaTool.valueFont])
+        return max(18, ceil(r.height) + 4)
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
+        guard let n = item as? Node else { return nil }
+        let tm = ThemeManager.shared
+        if n.kind == .header || n.kind == .pinnedHeader {
+            let id = NSUserInterfaceItemIdentifier("metaHeader")
+            let cell = outlineView.makeView(withIdentifier: id, owner: nil) as? ElvisMetaHeaderCell ?? ElvisMetaHeaderCell()
+            cell.identifier = id
+            let open = outlineView.isItemExpanded(n)
+            cell.label.stringValue = (open ? "\u{25BE} " : "\u{25B8} ") + n.title + (n.kind == .pinnedHeader ? "  (drag to reorder)" : "")
+            cell.label.textColor = tm.text
+            cell.fill.fillColor = n.kind == .pinnedHeader ? ElvisWatermark.blue.withAlphaComponent(0.18) : tm.sidebar
+            return cell
+        }
+        let id = NSUserInterfaceItemIdentifier("metaField")
+        let cell = outlineView.makeView(withIdentifier: id, owner: nil) as? ElvisMetaFieldCell ?? ElvisMetaFieldCell()
+        cell.identifier = id
+        let mark = (n.fileFields ? "* " : "") + (n.editable ? "" : "\u{1F512} ")
+        cell.name.stringValue = mark + n.title
+        cell.name.textColor = n.kind == .id ? tm.text : tm.secondaryText
+        cell.name.font = n.kind == .id ? NSFont.boldSystemFont(ofSize: 11) : ElvisMetaTool.nameFont
+        cell.value.stringValue = shownValue(n)
+        cell.value.textColor = n.value.isEmpty ? tm.secondaryText.withAlphaComponent(0.6) : (n.value == ElvisMetaPins.multiple ? tm.secondaryText : tm.text)
+        cell.value.font = ElvisMetaTool.valueFont
+        cell.setNameWidth(nameWidth)
+        cell.toolTip = n.value.count > ElvisMetaTool.longLimit ? nil : (n.title + (n.value.isEmpty ? "" : ": " + n.value))
+        return cell
+    }
+
+    func outlineViewItemDidExpand(_ notification: Notification) { refreshHeader(notification) }
+    func outlineViewItemDidCollapse(_ notification: Notification) { refreshHeader(notification) }
+    private func refreshHeader(_ n: Notification) {
+        guard let item = n.userInfo?["NSObject"] else { return }
+        let r = outline.row(forItem: item)
+        if r >= 0 { outline.reloadData(forRowIndexes: IndexSet(integer: r), columnIndexes: IndexSet(integer: 0)) }
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, shouldSelectItem item: Any) -> Bool {
+        guard let n = item as? Node else { return false }
+        return n.kind == .field || n.kind == .id
+    }
+
+    // MARK: Right-click: pin, unpin, copy
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        let r = outline.clickedRow
+        guard r >= 0, let n = outline.item(atRow: r) as? Node, n.kind == .field || n.kind == .id else { return }
+        if n.kind == .field {
+            let pinned = pins.contains(n.title)
+            let i = menu.addItem(withTitle: pinned ? "Unpin \u{201C}\(n.title)\u{201D}" : "Pin \u{201C}\(n.title)\u{201D} to Top", action: #selector(togglePin(_:)), keyEquivalent: "")
+            i.target = self
+            i.representedObject = n.title
+            menu.addItem(NSMenuItem.separator())
+        }
+        let c = menu.addItem(withTitle: "Copy Value", action: #selector(copyValue(_:)), keyEquivalent: "")
+        c.target = self
+        c.representedObject = n.value
+        let f = menu.addItem(withTitle: "Copy Field Name", action: #selector(copyValue(_:)), keyEquivalent: "")
+        f.target = self
+        f.representedObject = n.title
+    }
+
+    @objc private func togglePin(_ sender: NSMenuItem) {
+        guard let name = sender.representedObject as? String else { return }
+        pins = ElvisMetaPins.toggled(pins, name)
+        Log.shared?.info("Elvis Metadata: \(pins.contains(name) ? "pinned" : "unpinned") a field (\(pins.count) pinned)")
+        rebuild()
+    }
+
+    @objc private func copyValue(_ sender: NSMenuItem) {
+        guard let t = sender.representedObject as? String else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(t, forType: .string)
+    }
+
+    // MARK: Dragging pinned fields among themselves
+
+    func outlineView(_ outlineView: NSOutlineView, pasteboardWriterForItem item: Any) -> NSPasteboardWriting? {
+        guard let n = item as? Node, n.kind == .field, n.pinnedCopy else { return nil }
+        let p = NSPasteboardItem()
+        p.setString(n.title, forType: ElvisMetaTool.pinType)
+        return p
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, validateDrop info: NSDraggingInfo, proposedItem item: Any?, proposedChildIndex index: Int) -> NSDragOperation {
+        guard info.draggingSource as? NSOutlineView === outline, let pinHead = roots.first(where: { $0.kind == .pinnedHeader }) else { return [] }
+        if let n = item as? Node, n === pinHead, index >= 0 { return .move }
+        if let n = item as? Node, n.pinnedCopy, let i = pinHead.children.firstIndex(where: { $0 === n }) {
+            outlineView.setDropItem(pinHead, dropChildIndex: i)
+            return .move
+        }
+        return []
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, acceptDrop info: NSDraggingInfo, item: Any?, childIndex index: Int) -> Bool {
+        let names = (info.draggingPasteboard.pasteboardItems ?? []).compactMap { $0.string(forType: ElvisMetaTool.pinType) }
+        guard !names.isEmpty, let pinHead = roots.first(where: { $0.kind == .pinnedHeader }) else { return false }
+        // the index counts the rows shown (Find may hide some pins): translate it to the whole pinned list
+        let shown = pinHead.children.map { $0.title }
+        let target = index >= 0 && index < shown.count ? (pins.firstIndex(of: shown[index]) ?? pins.count) : pins.count
+        pins = ElvisMetaPins.moved(pins, names, to: target)
+        rebuild()
+        return true
+    }
+}
+
+final class ElvisMetaHeaderCell: NSTableCellView {
+    let fill = FillView()
+    let label = NSTextField(labelWithString: "")
+    init() {
+        super.init(frame: NSRect(x: 0, y: 0, width: 300, height: 22))
+        label.font = NSFont.boldSystemFont(ofSize: 11)
+        label.lineBreakMode = .byTruncatingTail
+        for v in [fill, label] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
+        NSLayoutConstraint.activate([
+            fill.topAnchor.constraint(equalTo: topAnchor, constant: 1),
+            fill.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -1),
+            fill.leadingAnchor.constraint(equalTo: leadingAnchor),
+            fill.trailingAnchor.constraint(equalTo: trailingAnchor),
+            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
+            label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
+            label.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+    }
+    required init?(coder: NSCoder) { fatalError("not used") }
+}
+
+final class ElvisMetaFieldCell: NSTableCellView {
+    let name = NSTextField(labelWithString: "")
+    let value = NSTextField(wrappingLabelWithString: "")
+    private var nameWidthC: NSLayoutConstraint!
+    init() {
+        super.init(frame: NSRect(x: 0, y: 0, width: 300, height: 18))
+        name.lineBreakMode = .byTruncatingTail
+        name.alignment = .right
+        value.isSelectable = false
+        for v in [name, value] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
+        nameWidthC = name.widthAnchor.constraint(equalToConstant: 120)
+        NSLayoutConstraint.activate([
+            name.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6),
+            name.topAnchor.constraint(equalTo: topAnchor, constant: 2),
+            nameWidthC,
+            value.leadingAnchor.constraint(equalTo: name.trailingAnchor, constant: 8),
+            value.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
+            value.topAnchor.constraint(equalTo: topAnchor, constant: 2),
+        ])
+    }
+    required init?(coder: NSCoder) { fatalError("not used") }
+    func setNameWidth(_ w: CGFloat) { if nameWidthC.constant != w { nameWidthC.constant = w } }
+}
