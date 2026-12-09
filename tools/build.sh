@@ -284,11 +284,15 @@ cat > "$HELPER/Contents/Info.plist" <<HPLIST
 </plist>
 HPLIST
 plutil -lint "$HELPER/Contents/Info.plist" >> "$RAW" 2>&1 || fail "E-BUILD-19" "the Contact Sheet Dock icon: Info.plist is not valid"
+# alpha.144 (user): the Contact Sheet Dock icon is the chosen artwork (Resources/SheetDock.iconset, drawn from
+# Resources/SheetDock-icon.svg); the drawn one (tools/sheetdock_icon) stays as the fallback
 SHEETICON="$OBJ/make_sheet_icon"
-if "$SWIFTC" -O -sdk "$SDK" tools/sheetdock_icon/make_sheet_icon.swift -o "$SHEETICON" >> "$RAW" 2>&1 \
+if iconutil -c icns Resources/SheetDock.iconset -o "$HELPER/Contents/Resources/AppIcon.icns" >> "$RAW" 2>&1; then
+  note "Contact Sheet Dock icon: icon ok"
+elif "$SWIFTC" -O -sdk "$SDK" tools/sheetdock_icon/make_sheet_icon.swift -o "$SHEETICON" >> "$RAW" 2>&1 \
    && "$SHEETICON" "$OBJ/SheetDock.iconset" >> "$RAW" 2>&1 \
    && iconutil -c icns "$OBJ/SheetDock.iconset" -o "$HELPER/Contents/Resources/AppIcon.icns" >> "$RAW" 2>&1; then
-  note "Contact Sheet Dock icon: icon ok"
+  note "WARN the Contact Sheet Dock icon's artwork could not be used: the drawn one instead"
 else
   note "WARN the Contact Sheet Dock icon's icon could not be drawn (generic icon)"
 fi

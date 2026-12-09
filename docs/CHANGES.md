@@ -1,5 +1,18 @@
 # Changes
 
+## 1.0.0-alpha.144 — New icons: PhotoLab and the Contact Sheet Dock icon
+
+- **PhotoLab's icon:** a silver camera on a dark grey tile with a red outline; the lens shows nine dark aperture
+  blades and a bright glowing yellow lightning bolt across it (Resources/PhotoLab-icon.svg).
+- **Contact Sheet Dock icon** (the second Dock icon while PhotoLab is open): a grid of coloured thumbnails with a
+  magnifier over a sunset photo (Resources/SheetDock-icon.svg). The build uses this artwork; the old drawn icon is
+  only the fallback.
+
+Test checklist (1 minute):
+[ ] 1  After the update: the Dock shows the camera with the yellow bolt and the red outline (if the old icon still
+       shows, quit PhotoLab and open it again - macOS caches icons).
+[ ] 2  With the Contact Sheet Dock icon on (Settings), the second Dock icon is the thumbnail grid with the magnifier.
+
 ## 1.0.0-alpha.143 — Elvis Tools in each Elvis pane; a new Metadata tool with pinned fields; faster uploads; fixes
 
 - **Elvis Tools belong to each Elvis pane.** A skinny strip of icons runs along the right edge of every Elvis pane,
