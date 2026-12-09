@@ -10,4 +10,4 @@ PluginApp.run(name: "Approved",
                   let a = CommandLine.arguments
                   guard let i = a.firstIndex(of: "--selftest"), i + 1 < a.count else { print("usage: --selftest <fixture>"); return 2 }
                   return APSelfTest.run(a[i + 1])
-              })
+              }, photoLabLook: true)

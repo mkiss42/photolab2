@@ -522,6 +522,20 @@ final class PhotoSelfTest {
             }
         }
 
+        // 118 alpha.142: What's New - the release notes are in the app, their newest section is this version, the
+        // testers' checklists are left out, and after an update the releases since the last start are shown.
+        do {
+            let all = WhatsNewWindow.allSections()
+            let md = "## 1.0.0-alpha.3 \u{2014} Three\n- **New** thing\n\n**Test (5 minutes):**\n1. step\n\n## 1.0.0-alpha.2 - Two\n- two\n\nTest checklist (5 minutes):\n[ ] 1  x\n\n## 1.0.0-alpha.1 \u{2014} One\n- one\n"
+            let s3 = WhatsNewText.sections(md)
+            let since = WhatsNewText.since(s3, seen: "1.0.0-alpha.1", current: "1.0.0-alpha.3").map { $0.version }
+            let leak = all.prefix(20).contains { $0.lines.contains { $0.contains("[ ]") || $0.lowercased().hasPrefix("**test") } }
+            check("T-PHOTO-118", "What's New: the release notes are in the app, newest = this version; checklists left out; the releases since the last start",
+                  all.first?.version == App.version && !leak && s3.count == 3 && s3[0].lines == ["- **New** thing"] && s3[1].lines == ["- two"]
+                    && since == ["1.0.0-alpha.3", "1.0.0-alpha.2"] && WhatsNewText.since(s3, seen: nil, current: "1.0.0-alpha.3").isEmpty,
+                  "bundled \(all.count), first \(all.first?.version ?? "none"), leak \(leak), parsed \(s3.map { $0.lines }), since \(since)")
+        }
+
         // 112-114 alpha.127: Find and Replace in steps (recipes).
         do {
             var pathSteps = [FindReplaceStep(find: "/Volumes/Share/Clients/", replaceWith: "")]

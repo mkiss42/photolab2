@@ -89,9 +89,20 @@ final class IBDoc {
     var liveForced = Set<String>()                      // pages whose picture changed on disk (exported again on Apply)
     var liveNote = ""
     var liveExported = 0
+    // alpha.142 (user): the combined InDesign + PDF of the whole binder, rebuilt as it goes
+    var liveCombinedTimer: Timer?
+    var liveCombinedJob: IBExportJob?
+    var liveCombinedAt: Date?
+    // alpha.142 (user): Resume - the source's pictures Live Binder has seen (so the ones that arrive while the binder
+    // is closed can be told apart), and whether it was watching when saved
+    var liveKnown = Set<String>()
+    var liveWasRunning = false
     var liveJSON: [String: Any]? {
         guard let c = live else { return nil }
-        return ["config": c.json, "records": liveRecords.mapValues { $0.json }]
+        var known = liveKnown
+        if let w = liveWatcher { known.formUnion(w.known) }
+        let running = liveWatcher.map { $0.state != .stopped } ?? false
+        return ["config": c.json, "records": liveRecords.mapValues { $0.json }, "known": Array(known).sorted(), "running": running]
     }
     /// May this Mac write the file (as its writer)? Not while read only - unless only because another Mac took
     /// control: the writer still saves that Mac's changes.
@@ -1349,9 +1360,13 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
         let d = doc
         // alpha.136 (user): a Live Binder that made PDFs offers the combined files of the whole binder first
         if d.live != nil && !d.liveRecords.isEmpty && !askLiveCombined(d) { return }
+        d.liveCombinedTimer?.invalidate()
+        d.liveCombinedTimer = nil
+        // alpha.142: saved while its Live Binder still runs (so reopening it offers Resume), then stopped
+        if d.liveWatcher != nil { d.dirty = true }
+        if d.share != nil { stopShare(d) } else if d.dirty { save(d) }
         d.liveWatcher?.stop()                // alpha.133: its Live Binder ends with it
         d.liveWatcher = nil
-        if d.share != nil { stopShare(d) } else if d.dirty { save(d) }
         docs.remove(at: current)
         if docs.isEmpty { docs.append(IBDoc(settings: IBStore.shared.defaults)) }
         switchTo(min(current, docs.count - 1))
@@ -1392,6 +1407,8 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
                     if let l = file.live {
                         d.live = IBLiveConfig(json: l["config"] as? [String: Any])
                         for (k, v) in l["records"] as? [String: Any] ?? [:] { if let r = IBLiveRecord(json: v) { d.liveRecords[k] = r } }
+                        d.liveKnown = Set(l["known"] as? [String] ?? [])
+                        d.liveWasRunning = (l["running"] as? Bool ?? false) && d.live != nil
                     }
                     IBPictures.shared.learn(file.aspects)
                     // An empty new binder that was never touched gives its place to the opened one.
@@ -1405,6 +1422,10 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
                 }
                 if let l = last { s.switchTo(l) }
                 for d in s.docs where d.share == nil && d.savePath != nil { s.startShare(d) }
+                // alpha.142 (user): a Live Binder that was watching when it was closed offers to resume
+                let resumable = s.docs.filter { $0.liveWasRunning && $0.liveWatcher == nil && $0.writable }
+                for d in resumable { d.liveWasRunning = false }
+                if !resumable.isEmpty { DispatchQueue.main.async { for d in resumable { s.offerLiveResume(d) } } }
             }
         }
     }
@@ -1494,6 +1515,7 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
         for d in docs {
             d.saveTimer?.invalidate()
             if d.saving { continue }          // already on its way to PhotoLab
+            if d.liveWatcher != nil { d.dirty = true }      // alpha.142: Live Binder's state (Resume next time)
             // alpha.120: the writer of a shared binder clears its "editing" stamp (PhotoLab tells the other Macs it left)
             if let sh = d.share, sh.joined, sh.isWriter, d.writable { d.dirty = true; save(d, wait: true, closing: true); continue }
             if d.dirty { save(d, wait: true) }
@@ -2297,8 +2319,9 @@ extension IBWindowController {
 
     /// The export of `sets` (pages of `d`) put in the queue: captions with every variable, the pictures' shapes, then
     /// InDesign, one document after another. alpha.133: also Live Binder's PDFs (`live`, `onDone` with the report).
+    @discardableResult
     fileprivate func enqueueExport(_ d: IBDoc, pages: [IBPage], sets: [IBExportSet], folder: String, name: String, outputs: IBOutputs,
-                                   title: String, live: Bool = false, onDone: ((IBExportReport) -> Void)? = nil) {
+                                   title: String, live: Bool = false, onDone: ((IBExportReport) -> Void)? = nil) -> IBExportJob {
         // Captions with InstaBinder's own variables now; PhotoLab's below (off the main thread).
         let total = d.state.pageCount
         var captions: [String: (global: String, custom: String)] = [:]
@@ -2408,6 +2431,7 @@ extension IBWindowController {
         exportStatus.stringValue = exportJobs.contains { $0.state == .working } ? "Added to the queue." : ""
         refreshQueue()
         runNextJob()
+        return job
     }
 
     // MARK: The export queue (alpha.115, user): exports wait their turn instead of blocking
@@ -2465,6 +2489,7 @@ extension IBWindowController {
             job.state = .failed
             job.detail = "\(missing.count) picture\(missing.count == 1 ? " is" : "s are") missing"
             exportStatus.stringValue = "Not exported: \(missing.count) picture\(missing.count == 1 ? " is" : "s are") missing."
+            if job.live { return }          // alpha.142: Live Binder's exports never stop the work with a dialog
             let a = PluginAlert()
             a.messageText = "Not exported: pictures are missing"
             var names = missing.prefix(10).map { IBNames.base($0) }.joined(separator: "\n")
@@ -2483,6 +2508,12 @@ extension IBWindowController {
         exportStatus.stringValue = t
         job.state = r.stopped ? .stopped : (r.failed.isEmpty ? .done : .failed)
         job.detail = "\(r.made.count) file\(r.made.count == 1 ? "" : "s")" + (r.failed.isEmpty ? "" : ", \(r.failed.count) failed")
+        if job.live {
+            // alpha.142: Live Binder's exports (pages, combined files) run unattended: their notes go into the status
+            // line and the queue, never a dialog that would hold up the next one
+            if let first = r.failed.first.map({ "\($0.name): \($0.why)" }) ?? r.notes.first { exportStatus.stringValue = t + " \u{2014} " + first }
+            return
+        }
         if !r.failed.isEmpty || !r.notes.isEmpty {
             let a = PluginAlert()
             a.messageText = r.failed.isEmpty ? "Exported, with notes from InDesign" : "Some files were not exported"
@@ -3559,6 +3590,13 @@ extension IBWindowController {
             if !d.liveInFlight.isEmpty { t += " \u{00B7} \(d.liveInFlight.count) exporting" }
             let w = d.liveWatcher?.waiting ?? 0
             if w > 0 && st != .stopped { t += " \u{00B7} \(w) waiting to finish copying" }
+            if d.liveCombinedJob.map({ $0.state == .waiting || $0.state == .working }) ?? false { t += " \u{00B7} combined updating" }
+            else if d.liveCombinedTimer != nil { t += " \u{00B7} combined updates soon" }
+            else if let at = d.liveCombinedAt {
+                let f = DateFormatter()
+                f.dateFormat = "HH:mm"
+                t += " \u{00B7} combined \(f.string(from: at))"
+            }
             if !d.liveNote.isEmpty { t += " \u{00B7} " + d.liveNote }
             liveLabel.stringValue = t
             liveLabel.toolTip = "Source: \(c.source)\nDestination: \(c.dest)\nA picture is used once it has not changed for \(Int(c.settle)) seconds and is complete."
@@ -3669,15 +3707,39 @@ extension IBWindowController {
         guard let c = d.live else { liveSettings(nil); return }
         if let r = d.readOnly, !d.writable { NSSound.beep(); statusLabel.stringValue = r; return }
         guard needInDesign() else { return }
-        var isDir: ObjCBool = false
-        for (f, what) in [(c.source, "source"), (c.dest, "destination")] where !(FileManager.default.fileExists(atPath: f, isDirectory: &isDir) && isDir.boolValue) {
-            let a = PluginAlert()
-            a.messageText = "The \(what) folder isn't available"
-            a.informativeText = "\(f)\n\nIs its drive connected? Live Binder did not start; nothing was changed."
-            a.alertStyle = .warning
-            a.runModal()
+        // alpha.142: the folders are checked off the main thread (they may be on a share)
+        if sender as? String != "checked" {
+            liveFoldersMissing(c) { [weak self, weak d] missing in
+                guard let s = self, let d = d, s.docs.contains(where: { $0 === d }) else { return }
+                if let (f, what) = missing {
+                    let a = PluginAlert()
+                    a.messageText = "The \(what) folder isn't available"
+                    a.informativeText = "\(f)\n\nIs its drive connected? Live Binder did not start; nothing was changed."
+                    a.alertStyle = .warning
+                    a.runModal()
+                    return
+                }
+                if d === s.doc { s.liveStart("checked") } else { s.startWatcher(d, known: d.state.allImages) }
+            }
             return
         }
+        startWatcher(d, known: d.state.allImages)
+    }
+
+    /// The first of the source and destination folders that isn't there (checked on a background thread).
+    fileprivate func liveFoldersMissing(_ c: IBLiveConfig, _ done: @escaping ((String, String)?) -> Void) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            var missing: (String, String)?
+            for (f, what) in [(c.source, "source"), (c.dest, "destination")] {
+                var isDir: ObjCBool = false
+                if !(FileManager.default.fileExists(atPath: f, isDirectory: &isDir) && isDir.boolValue) { missing = (f, what); break }
+            }
+            DispatchQueue.main.async { done(missing) }
+        }
+    }
+
+    fileprivate func startWatcher(_ d: IBDoc, known: Set<String>) {
+        guard let c = d.live else { return }
         let w: IBLiveWatcher
         if let have = d.liveWatcher { w = have } else {
             w = IBLiveWatcher(config: c)
@@ -3693,8 +3755,9 @@ extension IBWindowController {
             d.liveWatcher = w
         }
         d.liveNote = ""
-        w.start(known: d.state.allImages)
+        w.start(known: known)
         PluginKit.shared.log("IB-LIVE-1 InstaBinder: Live Binder started")
+        scheduleSave(d)
         refreshLive()
     }
 
@@ -3705,8 +3768,10 @@ extension IBWindowController {
     }
 
     @objc fileprivate func liveStop(_ sender: Any?) {
+        if let w = doc.liveWatcher { doc.liveKnown.formUnion(w.known) }
         doc.liveWatcher?.stop()
         doc.liveWatcher = nil
+        scheduleSave(doc)
         doc.liveNote = ""
         PluginKit.shared.log("IB-LIVE-2 InstaBinder: Live Binder stopped")
         refreshLive()
@@ -3746,6 +3811,7 @@ extension IBWindowController {
         if d === doc { mainGrid.select([page.id], scrollTo: page.id) }
         d.liveNote = ""
         liveExport(d, [page.id], source: path)
+        scheduleLiveCombined(d)
     }
 
     /// Apply: the edited pages' new PDFs.
@@ -3768,6 +3834,7 @@ extension IBWindowController {
             if !retire.isEmpty { d.dirty = true; s.scheduleSave(d) }
             s.refreshLive()
         }
+        liveCombined(d)                     // alpha.142 (user): the combined files follow every Apply at once
     }
 
     /// A PDF for each page (PDF only, into the destination folder): the first under "<File Name>_<shots>", each
@@ -3815,6 +3882,141 @@ extension IBWindowController {
         }
         if pending == 0 { then?(true) }
         refreshLive()
+    }
+
+    // MARK: Live Binder - the combined files (alpha.142, user)
+
+    /// The combined InDesign + PDF of the whole binder follow new pictures: 20 seconds after the last one arrived.
+    fileprivate func scheduleLiveCombined(_ d: IBDoc) {
+        d.liveCombinedTimer?.invalidate()
+        let t = Timer(timeInterval: IBLive.combinedQuiet, repeats: false) { [weak self, weak d] _ in
+            guard let s = self, let d = d else { return }
+            d.liveCombinedTimer = nil
+            s.liveCombined(d)
+        }
+        RunLoop.main.add(t, forMode: .common)
+        d.liveCombinedTimer = t
+        refreshLive()
+    }
+
+    /// Queues the combined files of the whole binder: "<File Name>.indd" and ".pdf" in the destination folder. A
+    /// rebuild still waiting in the queue gives its place to this one (it has the newer pages).
+    fileprivate func liveCombined(_ d: IBDoc) {
+        d.liveCombinedTimer?.invalidate()
+        d.liveCombinedTimer = nil
+        guard let c = d.live, docs.contains(where: { $0 === d }) else { return }
+        let pages = d.state.pages
+        guard pages.contains(where: { !$0.isMarker }) else { refreshLive(); return }
+        if let old = d.liveCombinedJob, old.state == .waiting, let i = exportJobs.firstIndex(where: { $0 === old }) {
+            exportJobs.remove(at: i)
+        }
+        var o = IBOutputs()
+        o.indd = true; o.pdf = true; o.idml = false; o.view = false
+        let name = d.exportName.isEmpty ? d.defaultName : d.exportName
+        let total = d.state.pageCount
+        let folder = c.dest
+        d.liveCombinedJob = enqueueExport(d, pages: pages, sets: [IBExportSet(base: name, pages: pages)], folder: folder, name: name,
+                                          outputs: o, title: "Live combined, \(total) page\(total == 1 ? "" : "s") \u{2192} " + name,
+                                          live: true) { [weak self, weak d] rep in
+            guard let s = self else { return }
+            s.swapLiveCombined(rep.made, name: name, folder: folder) { ok in
+                guard let d = d else { return }
+                if ok { d.liveCombinedAt = Date() } else { d.liveNote = "the combined files were made under another name (see the destination folder)" }
+                s.refreshLive()
+            }
+        }
+        refreshLive()
+    }
+
+    /// The new combined files take the binder's name: the ones they replace go into z_Previous Versions first
+    /// (a free name there), then the new ones are renamed (they were made under a free name: "<name>_R").
+    /// Through PhotoLab; never over a file. A step that fails leaves the files as they are (logged, nothing lost).
+    fileprivate func swapLiveCombined(_ made: [String], name: String, folder: String, done: @escaping (Bool) -> Void) {
+        let wanted = made.filter { $0.lowercased().hasSuffix(".pdf") || $0.lowercased().hasSuffix(".indd") }
+        DispatchQueue.global(qos: .utility).async {
+            var ok = !wanted.isEmpty
+            for m in wanted {
+                let ext = (m as NSString).pathExtension
+                let target = (folder as NSString).appendingPathComponent(name + "." + ext)
+                if m == target { continue }
+                if FileManager.default.fileExists(atPath: target) {
+                    let r = PluginKit.shared.callAndWait("host.files.moveTo", ["path": target, "folder": (folder as NSString).appendingPathComponent(IBLive.previous),
+                                                                            "name": name + "." + ext], timeout: 600)
+                    if r.error != nil {
+                        PluginKit.shared.log("W-IB-7 InstaBinder: a replaced combined file could not go into z_Previous Versions; the new one keeps its own name", warn: true)
+                        ok = false
+                        continue
+                    }
+                }
+                let r = PluginKit.shared.callAndWait("host.files.rename", ["path": m, "name": name + "." + ext], timeout: 120)
+                if r.error != nil {
+                    PluginKit.shared.log("W-IB-8 InstaBinder: a new combined file could not take the binder's name; it keeps its own", warn: true)
+                    ok = false
+                }
+            }
+            DispatchQueue.main.async { done(ok) }
+        }
+    }
+
+    // MARK: Live Binder - Resume (alpha.142, user)
+
+    /// A Live Binder that was watching when it was closed: Resume? The pictures that arrived meanwhile are listed
+    /// (all ticked); the ticked ones become pages (and PDFs), the others are left out.
+    fileprivate func offerLiveResume(_ d: IBDoc) {
+        guard let c = d.live, docs.contains(where: { $0 === d }), d.liveWatcher == nil else { return }
+        let known = d.liveKnown, inBinder = d.state.allImages
+        statusLabel.stringValue = "Live Binder: looking for pictures that arrived while it was closed\u{2026}"
+        DispatchQueue.global(qos: .userInitiated).async { [weak self, weak d] in
+            var isDir: ObjCBool = false
+            let there = FileManager.default.fileExists(atPath: c.source, isDirectory: &isDir) && isDir.boolValue
+            let found = there ? IBLive.scan(c) : [:]
+            let arrived = IBLiveResume.arrived(found: found, known: known, inBinder: inBinder)
+            DispatchQueue.main.async {
+                guard let s = self, let d = d, s.docs.contains(where: { $0 === d }), d.liveWatcher == nil else { return }
+                s.statusLabel.stringValue = ""
+                if let i = s.docs.firstIndex(where: { $0 === d }), i != s.current { s.switchTo(i) }
+                let a = PluginAlert()
+                a.messageText = "Resume the Live Binder \u{201C}\(d.title)\u{201D}?"
+                var boxes: [NSButton] = []
+                if !there {
+                    a.informativeText = "It was watching when it was closed, but its source folder isn't available now (is the drive connected?). Start it later from the Live bar."
+                    a.addButton(withTitle: "OK")
+                    a.runModal()
+                    return
+                }
+                if arrived.isEmpty {
+                    a.informativeText = "It was watching when it was closed. No new pictures arrived in its source folder since."
+                } else {
+                    a.informativeText = "It was watching when it was closed. \(arrived.count) picture\(arrived.count == 1 ? "" : "s") arrived in its source folder since. The ticked ones become pages and get their PDFs; the others are left out."
+                    let rowH: CGFloat = 22
+                    let list = NSView(frame: NSRect(x: 0, y: 0, width: 420, height: CGFloat(arrived.count) * rowH + 4))
+                    for (i, p) in arrived.enumerated() {
+                        let b = NSButton(checkboxWithTitle: (p as NSString).lastPathComponent, target: nil, action: nil)
+                        b.state = .on
+                        b.toolTip = p
+                        b.frame = NSRect(x: 4, y: list.bounds.height - CGFloat(i + 1) * rowH, width: 412, height: 20)
+                        list.addSubview(b)
+                        boxes.append(b)
+                    }
+                    let sv = NSScrollView(frame: NSRect(x: 0, y: 0, width: 440, height: min(260, list.bounds.height + 4)))
+                    sv.hasVerticalScroller = true
+                    sv.borderType = .bezelBorder
+                    sv.documentView = list
+                    list.scroll(NSPoint(x: 0, y: list.bounds.height))
+                    a.accessoryView = sv
+                }
+                a.addButton(withTitle: arrived.isEmpty ? "Resume" : "Add and Resume")
+                a.addButton(withTitle: "Not Now")
+                let r = a.runModal()
+                if r != .alertFirstButtonReturn { s.refreshLive(); return }
+                guard s.needInDesign() else { return }
+                let chosen = zip(arrived, boxes).filter { $0.1.state == .on }.map { $0.0 }
+                // the watcher starts with everything there now as its starting point; the ticked ones are added here
+                s.startWatcher(d, known: d.state.allImages)
+                for p in chosen { s.livePicture(d, p) }
+                PluginKit.shared.log("IB-LIVE-3 InstaBinder: Live Binder resumed, \(chosen.count) of \(arrived.count) arrived pictures added")
+            }
+        }
     }
 
     /// Closing a Live Binder (alpha.136, user): tick the combined files of the whole binder to make - Combined PDF,

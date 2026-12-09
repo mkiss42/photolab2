@@ -93,6 +93,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         reportRecovery()
         startMaintenance()
         CopyQueueManager.shared.start()
+        // alpha.142 (user): after an update, what is new (once)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { WhatsNewWindow.showIfUpdated() }
     }
 
     // MARK: Saved servers: connect at start
@@ -786,6 +788,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// Edit > Undo History... (alpha.142, user): this session's file changes; undo or redo any one.
+    @objc func showUndoHistory(_ sender: Any?) { UndoHistory.shared.showWindow() }
+
+    /// Help > What's New... (alpha.142): the latest release notes.
+    @objc func showWhatsNew(_ sender: Any?) { WhatsNewWindow.showLatest() }
+
     /// Help > Network Report (0.14): what macOS reports about mounted shares and how Find matches them
     /// to saved servers. Reads nothing from any server (the volume list Find already has).
     /// PhotoLab: a few path-free lines short enough to retype from an air-gapped Mac.
@@ -1067,6 +1075,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let edit = NSMenu(title: "Edit")
         edit.addItem(item("Undo", Selector(("undo:")), "z"))
         edit.addItem(item("Redo", Selector(("redo:")), "z", [.command, .shift]))
+        edit.addItem(item("Undo History\u{2026}", #selector(showUndoHistory(_:)), "z", [.command, .option], target: self))
         edit.addItem(NSMenuItem.separator())
         edit.addItem(item("Copy Info as Text", #selector(BrowserPane.copyInfoAsText(_:)), "c", [.command, .control]))
         edit.addItem(NSMenuItem.separator())
@@ -1237,6 +1246,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         // Help
         let help = NSMenu(title: "Help")
+        help.addItem(item("What's New\u{2026}", #selector(showWhatsNew(_:)), "", [], target: self))
+        help.addItem(NSMenuItem.separator())
         help.addItem(item("Run Safety Self-Check", #selector(runSelfCheck(_:)), "", [], target: self))
         help.addItem(item("Run Search Self-Test", #selector(runSearchTest(_:)), "", [], target: self))
         help.addItem(item("Run Index Self-Test", #selector(runIndexTest(_:)), "", [], target: self))

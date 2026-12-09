@@ -520,4 +520,8 @@ database, no server.
   pictures get their own; pages gone: PDF retired); closing a Live Binder offers the combined PDF / View PDF / InDesign
   / IDML into its destination; the engine makes InDesign's pasteboard large before placing pictures (a fill into a
   wide frame reached past the 1-inch default) and falls back to fill-and-centre; layout names are decoded (File.decode).
+- alpha.142 (user): Live Binder rebuilds the combined "<File Name>.indd" + ".pdf" 20 s after the last new picture and
+  right after Apply (the replaced pair into z_Previous Versions, the new pair renamed to the stable name); Resume on
+  reopening a binder that was watching (lists the pictures that arrived meanwhile; "known" and "running" in its live
+  block); Live exports show no dialogs; folders checked off the main thread.
 

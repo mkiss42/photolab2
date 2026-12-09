@@ -615,6 +615,17 @@ enum IBSelfTest {
                   "p0 \(p0) p1 \(p1) p2 \(p2) p3 \(p3) p4 \(p4) names \(names)")
         }
 
+        // T-IB-37 (alpha.142): Resume lists the pictures that arrived while the binder was closed (not seen before, not
+        // in the binder), oldest first; the combined files wait 20 seconds after the last new picture.
+        do {
+            let found: [String: [Double]] = ["/S/a.jpg": [10, 1000, 1], "/S/b.jpg": [10, 3000, 2], "/S/c.jpg": [10, 2000, 3],
+                                             "/S/d.jpg": [10, 500, 4], "/S/e.jpg": [10, 2000, 5]]
+            let arrived = IBLiveResume.arrived(found: found, known: ["/S/a.jpg", "/S/d.jpg"], inBinder: ["/S/e.jpg"])
+            let none = IBLiveResume.arrived(found: found, known: Set(found.keys), inBinder: [])
+            check("T-IB-37", "Live Binder Resume: pictures that arrived while closed, oldest first; combined files 20 s after the last picture",
+                  arrived == ["/S/c.jpg", "/S/b.jpg"] && none.isEmpty && IBLive.combinedQuiet == 20, "\(arrived)")
+        }
+
         // T-IB-32..34 (alpha.135): the progress bar, the top bar's buttons and the tabs' X, drawn off screen
         for r in IBUICheck.run() { check(r.code, r.what, r.ok, r.detail) }
 

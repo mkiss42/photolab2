@@ -50,6 +50,16 @@ struct IBLiveRecord: Equatable {
     }
 }
 
+/// alpha.142 (user, Resume): the pictures in the source now that Live Binder never saw and that aren't in the binder,
+/// oldest first (the order they arrived in). `found`: scan() of the source (picture -> [size, mtime ms, inode]).
+enum IBLiveResume {
+    static func arrived(found: [String: [Double]], known: Set<String>, inBinder: Set<String>) -> [String] {
+        return found.filter { !known.contains($0.key) && !inBinder.contains($0.key) }
+            .sorted { ($0.value.count > 1 ? $0.value[1] : 0, $0.key) < ($1.value.count > 1 ? $1.value[1] : 0, $1.key) }
+            .map { $0.key }
+    }
+}
+
 /// What Apply does (alpha.136): the pages to export (`fresh`: under a new name, revision 0 - the page now shows other
 /// pictures than its PDF) and the records whose PDF only goes into z_Previous Versions (their page is gone: its
 /// picture was put on another page, or the page was deleted or left out).
@@ -62,6 +72,8 @@ struct IBLivePlan: Equatable {
 
 enum IBLive {
     static let previous = "z_Previous Versions"
+    /// alpha.142 (user): the combined files are rebuilt this long after the last new picture (and at once on Apply).
+    static let combinedQuiet: TimeInterval = 20
 
     /// The pictures a record's PDF shows: its own list, or (records made before alpha.136) the page's pictures when the
     /// PDF's name still ends with the page's shot names.
@@ -238,6 +250,13 @@ final class IBLiveWatcher {
             s.lock.unlock()
             s.loop(gen)
         }
+    }
+
+    /// alpha.142: every picture it has seen in the source (there at Start, or handed over) - kept in the binder so
+    /// Resume can tell the ones that arrived while it was closed.
+    var known: Set<String> {
+        lock.lock(); defer { lock.unlock() }
+        return Set(baseline.keys).union(handled.keys)
     }
 
     func pause() { lock.lock(); if _state == .watching { _state = .paused }; lock.unlock() }

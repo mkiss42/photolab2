@@ -72,13 +72,16 @@ final class DLQueueItem {
         }
     }
     /// User: done files green, those not yet done white.
+    /// alpha.142: on PhotoLab's background - a dark theme as before; a light theme in darker shades (and the
+    /// theme's text colour where it was white), so they stay readable.
     var color: NSColor {
+        let dark = PluginKit.shared.theme["background"] == nil || PluginKit.shared.isDark
         switch state {
-        case .waiting: return NSColor(white: 0.96, alpha: 1)
-        case .working: return NSColor(srgbRed: 1.0, green: 0.82, blue: 0.35, alpha: 1)
-        case .done: return NSColor(srgbRed: 0.36, green: 0.86, blue: 0.47, alpha: 1)
-        case .failed: return NSColor(srgbRed: 1.0, green: 0.45, blue: 0.42, alpha: 1)
-        case .skipped, .stopped: return NSColor(white: 0.6, alpha: 1)
+        case .waiting: return dark ? NSColor(white: 0.96, alpha: 1) : PluginStyler.text
+        case .working: return dark ? NSColor(srgbRed: 1.0, green: 0.82, blue: 0.35, alpha: 1) : NSColor(srgbRed: 0.72, green: 0.48, blue: 0.0, alpha: 1)
+        case .done: return dark ? NSColor(srgbRed: 0.36, green: 0.86, blue: 0.47, alpha: 1) : NSColor(srgbRed: 0.12, green: 0.55, blue: 0.24, alpha: 1)
+        case .failed: return dark ? NSColor(srgbRed: 1.0, green: 0.45, blue: 0.42, alpha: 1) : NSColor(srgbRed: 0.80, green: 0.18, blue: 0.16, alpha: 1)
+        case .skipped, .stopped: return dark ? NSColor(white: 0.6, alpha: 1) : PluginStyler.secondaryText
         }
     }
 }
@@ -94,8 +97,9 @@ final class DLWindow: NSWindowController, NSWindowDelegate, NSTableViewDataSourc
     }
 
     /// alpha.64 (user: the log was light grey on white): the queue and the log are light text on black.
-    static let logBackground = NSColor(white: 0.06, alpha: 1)
-    static let logText = NSColor(white: 0.9, alpha: 1)
+    // alpha.142 (user): PhotoLab's colours instead of the old black log look
+    static var logBackground: NSColor { return PluginKit.shared.theme["background"] == nil ? NSColor(white: 0.06, alpha: 1) : PluginStyler.background }
+    static var logText: NSColor { return PluginKit.shared.theme["background"] == nil ? NSColor(white: 0.9, alpha: 1) : PluginStyler.text }
 
     let env = DLMacEnv()
     var settings = DLSettings.load()
@@ -285,7 +289,7 @@ final class DLWindow: NSWindowController, NSWindowDelegate, NSTableViewDataSourc
         let id = tableColumn?.identifier.rawValue ?? "name"
         let t = NSTextField(labelWithString: id == "name" ? q.name : (id == "format" ? q.format : q.stateText))
         t.font = NSFont.systemFont(ofSize: 12)
-        t.textColor = id == "format" ? NSColor(white: 0.62, alpha: 1) : q.color
+        t.textColor = id == "format" ? PluginStyler.secondaryText : q.color
         t.lineBreakMode = id == "name" ? .byTruncatingMiddle : .byTruncatingTail
         t.drawsBackground = false
         t.toolTip = id == "state" ? q.stateText : q.source

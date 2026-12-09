@@ -77,37 +77,7 @@ final class APWindow: NSObject, NSWindowDelegate, WKScriptMessageHandler, WKUIDe
 
     /// PhotoLab's theme as the page's colour variables (the page keeps its layout).
     static func themeCSS() -> String {
-        let k = PluginKit.shared, dark = k.isDark
-        if k.theme["background"] == nil { return "" }
-        func hex(_ c: NSColor) -> String {
-            guard let s = c.usingColorSpace(.sRGB) else { return "#000000" }
-            return String(format: "#%02x%02x%02x", Int(round(s.redComponent * 255)), Int(round(s.greenComponent * 255)), Int(round(s.blueComponent * 255)))
-        }
-        func mix(_ a: NSColor, _ b: NSColor, _ f: CGFloat) -> String {
-            guard let x = a.usingColorSpace(.sRGB), let y = b.usingColorSpace(.sRGB) else { return hex(a) }
-            return hex(NSColor(srgbRed: x.redComponent + (y.redComponent - x.redComponent) * f, green: x.greenComponent + (y.greenComponent - x.greenComponent) * f,
-                               blue: x.blueComponent + (y.blueComponent - x.blueComponent) * f, alpha: 1))
-        }
-        let bg = k.color("sidebar", dark ? NSColor(white: 0.12, alpha: 1) : NSColor(white: 0.95, alpha: 1))
-        let surface = k.color("background", dark ? NSColor(white: 0.16, alpha: 1) : .white)
-        let alt = k.color("alternateRow", surface)
-        let text = k.color("text", dark ? .white : .black)
-        let muted = k.color("secondaryText", .gray)
-        let line = k.color("separator", .gray)
-        let accent = k.color("accent", NSColor(srgbRed: 0.18, green: 0.77, blue: 0.71, alpha: 1))
-        let ok = NSColor(srgbRed: 0.31, green: 0.60, blue: 0.47, alpha: 1)
-        let warn = k.color("warning", NSColor(srgbRed: 0.71, green: 0.54, blue: 0.24, alpha: 1))
-        let bad = k.color("error", NSColor(srgbRed: 0.75, green: 0.38, blue: 0.36, alpha: 1))
-        let info = NSColor(srgbRed: 0.45, green: 0.62, blue: 0.9, alpha: 1)
-        let ink = dark ? mix(accent, .white, 0.35) : mix(accent, .black, 0.3)
-        var css = "html:root{color-scheme:\(dark ? "dark" : "light");--bg:\(hex(bg));--bg2:\(mix(bg, surface, 0.5));--surface:\(hex(surface));--surface-2:\(hex(alt));"
-        css += "--line:\(mix(line, surface, 0.35));--line-strong:\(hex(line));--text:\(hex(text));--text-2:\(mix(text, muted, 0.5));--muted:\(hex(muted));"
-        css += "--accent:\(hex(accent));--accent-soft:\(mix(surface, accent, 0.22));--accent-ink:\(ink);--accent-deep:\(mix(accent, .black, 0.2));"
-        css += "--ok:\(hex(ok));--ok-soft:\(mix(surface, ok, 0.18));--warn:\(hex(warn));--warn-soft:\(mix(surface, warn, 0.18));"
-        css += "--bad:\(hex(bad));--bad-soft:\(mix(surface, bad, 0.18));--info:\(hex(info));--info-soft:\(mix(surface, info, 0.18));}"
-        css += "::-webkit-scrollbar{width:12px;height:12px;background:transparent}::-webkit-scrollbar-thumb{background:var(--muted);border-radius:6px;border:3px solid transparent;background-clip:padding-box}"
-        css += "::-webkit-scrollbar-corner{background:transparent}"
-        return css
+        return PluginKit.pageThemeCSS()      // alpha.142: one theme for the plugins' pages (PluginKit)
     }
 
     static func themeScript() -> String {

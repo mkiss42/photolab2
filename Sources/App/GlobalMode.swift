@@ -552,14 +552,21 @@ final class GlobalMode: NSObject {
 
     func registerUndo(_ record: UndoRecord) {
         let name = record.actionName
-        undo.registerUndo(withTarget: self) { t in t.performUndo(record, name: name) }
+        let h = UndoHistory.shared.add(record)       // alpha.142: also in Edit > Undo History
+        undo.registerUndo(withTarget: self) { t in t.performUndo(record, name: name, history: h.id, generation: h.generation) }
         undo.setActionName(name)
     }
 
-    private func performUndo(_ record: UndoRecord, name: String) {
+    private func performUndo(_ record: UndoRecord, name: String, history: Int, generation: Int) {
+        if !UndoHistory.shared.isCurrent(history, generation: generation) {
+            GlobalMode.message("\(name) was already undone or redone", "It was done from Edit > Undo History. Nothing was changed.")
+            return
+        }
         do {
-            if let redo = try App.ops.undo(record) {
-                undo.registerUndo(withTarget: self) { t in t.performUndo(redo, name: name) }
+            let redo = try App.ops.undo(record)
+            let g = UndoHistory.shared.flipped(history, next: redo)
+            if let r = redo {
+                undo.registerUndo(withTarget: self) { t in t.performUndo(r, name: name, history: history, generation: g) }
                 undo.setActionName(name)
             }
         } catch {

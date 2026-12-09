@@ -124,4 +124,4 @@ final class TQCDropView: NSView {
 }
 
 let version = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1"
-PluginApp.run(name: "Turnover QC", version: version, onRun: { _ in TQCStartWindow.show() }, selfTest: { TQCSelfTest.run() })
+PluginApp.run(name: "Turnover QC", version: version, onRun: { _ in TQCStartWindow.show() }, selfTest: { TQCSelfTest.run() }, photoLabLook: true)

@@ -934,6 +934,24 @@ final class SafetySelfCheck {
                     && MetaPlan.targets(["/Volumes/Share/Job/a.pdf"]).first.map({ t -> Bool in if case .embedded(let iptc) = t.kind { return !iptc }; return false }) == true)
         }
 
+        // 113 alpha.142 (Undo History): a change can't be undone on its own while a later change still in effect touched
+        // the same items (same path, or one inside the other); unrelated later changes don't stop it.
+        do {
+            let r1 = UndoRecord.renamed(from: "/Volumes/Share/Job/a.jpg", to: "/Volumes/Share/Job/b.jpg")
+            let r2 = UndoRecord.moved([(from: "/Volumes/Share/Job/b.jpg", to: "/Volumes/Share/Done/b.jpg")])
+            let r3 = UndoRecord.createdFolder(path: "/Volumes/Share/Other")
+            let r4 = UndoRecord.trashed([(original: "/Volumes/Share/Job", trashed: "/Users/x/.Trash/Job")])
+            let list: [(paths: [String], inEffect: Bool)] = [r1, r2, r3, r4].map { (paths: UndoTouch.paths($0), inEffect: true) }
+            var undone = list
+            undone[1].inEffect = false
+            let inside = UndoTouch.overlaps(["/Volumes/Share/Job"], ["/Volumes/Share/Job/x/y.jpg"])
+            let apart = !UndoTouch.overlaps(["/Volumes/Share/Job"], ["/Volumes/Share/Jobs/y.jpg"])
+            check("T-SAFE-113", "Undo History: a change is not undone on its own while a later change touched the same items; unrelated ones don't stop it",
+                  UndoTouch.blocker(0, list) == 1 && UndoTouch.blocker(1, list) == 3 && UndoTouch.blocker(2, list) == nil
+                    && UndoTouch.blocker(3, list) == nil && UndoTouch.blocker(0, undone) == 3 && inside && apart,
+                  "\(UndoTouch.blocker(0, list) as Any) \(UndoTouch.blocker(1, list) as Any) \(UndoTouch.blocker(0, undone) as Any)")
+        }
+
         // 25-26 Cleanup guard refuses paths outside Find's folders
         let outside = Paths.join(Paths.parent(files.cachesDir), "find-guard-test-should-not-exist")
         check("T-SAFE-25", "cleanup refuses a path outside PhotoLab's folders", files.removeOwned(outside) == false && files.isOwned(outside) == false)

@@ -221,6 +221,11 @@ enum DLSelfTest {
               after == [".hidden.jpg", "A.JPG", "A.NEF", "B.CR2", "C.dng", "notes.txt"]
                 && ((try? fm.contentsOfDirectory(atPath: outDir))?.sorted() ?? []) == ["A_Inet.jpg"], after.joined(separator: ","))
 
+        // 20 alpha.142: PhotoLab's look in plugin windows (PluginStyler)
+        let look = DLLookCheck.run()
+        check("T-DL-20", "PhotoLab's look: labels in the theme's text colours (coloured ones kept), fields on its field background, button titles in its text colour (not the default button)",
+              look.0, look.1)
+
         print(failed == 0 ? "PASSED \(passed) Deliver checks" : "FAILED \(failed) of \(passed + failed) Deliver checks")
         return failed == 0 ? 0 : 1
     }

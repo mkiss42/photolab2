@@ -25,19 +25,26 @@ extension BrowserPane {
 
     func registerUndo(_ record: UndoRecord) {
         let name = record.actionName
+        let h = UndoHistory.shared.add(record)       // alpha.142: also in Edit > Undo History
         undoStack.registerUndo(withTarget: self) { target in
-            target.performUndo(record, name: name)
+            target.performUndo(record, name: name, history: h.id, generation: h.generation)
         }
         undoStack.setActionName(name)
     }
 
-    private func performUndo(_ record: UndoRecord, name: String) {
+    private func performUndo(_ record: UndoRecord, name: String, history: Int, generation: Int) {
+        // alpha.142: undone (or redone) from the Undo History meanwhile - not again here
+        if !UndoHistory.shared.isCurrent(history, generation: generation) {
+            showMessage("\(name) was already undone or redone", "It was done from Edit > Undo History. Nothing was changed.")
+            return
+        }
         if case .metadata(let items) = record { PhotoFactsStore.shared.forget(items.map { $0.image }) }
         do {
             let redo = try App.ops.undo(record)
+            let g = UndoHistory.shared.flipped(history, next: redo)
             if let r = redo {
                 undoStack.registerUndo(withTarget: self) { target in
-                    target.performUndo(r, name: name)
+                    target.performUndo(r, name: name, history: history, generation: g)
                 }
                 undoStack.setActionName(name)
             }

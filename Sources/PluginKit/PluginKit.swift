@@ -252,8 +252,10 @@ enum PluginApp {
     private static let delegate = Delegate()
 
     /// `selfTest`: run by `--selftest` (CI), returns the exit code.
+    /// `photoLabLook` (alpha.142, user): the plugin's windows and dialogs in PhotoLab's own look (PluginStyler).
     static func run(name: String, version: String, onRun: @escaping ([String: Any]) -> Void, selfTest: (() -> Int32)? = nil,
-                    keepRunningWithoutWindows: Bool = false) -> Never {
+                    keepRunningWithoutWindows: Bool = false, photoLabLook: Bool = false) -> Never {
+        PluginKit.photoLabLook = photoLabLook
         if CommandLine.arguments.contains("--selftest") { exit(selfTest?() ?? 0) }
         if CommandLine.arguments.contains("--version") { print("\(name) \(version)"); exit(0) }
         let app = NSApplication.shared
@@ -331,7 +333,53 @@ extension PluginKit {
         if let a = PluginKit.shared.nsAppearance ?? (PluginKit.shared.appearance == "system" ? nil : window.appearance) {
             if window.appearance?.name != a.name { window.appearance = a }
         }
+        if photoLabLook && PluginStyler.shouldStyle(window) { PluginStyler.style(window: window) }
         if let v = window.contentView { styleScrollers(in: v) }
+    }
+
+    /// alpha.142 (user: "consistency across plugins"): set by PluginApp.run for the plugins in PhotoLab's own look.
+    static var photoLabLook = false
+
+    /// alpha.142: PhotoLab's theme for a plugin's web page (Approved, File Router): one set of colour variables for
+    /// both pages (they had their own copies), the buttons' accent and the theme's scroll bars. "" without a theme
+    /// (an older PhotoLab).
+    static func pageThemeCSS() -> String {
+        let k = PluginKit.shared, dark = k.isDark
+        if k.theme["background"] == nil { return "" }
+        func hex(_ c: NSColor) -> String {
+            guard let s = c.usingColorSpace(.sRGB) else { return "#000000" }
+            return String(format: "#%02x%02x%02x", Int(round(s.redComponent * 255)), Int(round(s.greenComponent * 255)), Int(round(s.blueComponent * 255)))
+        }
+        func mix(_ a: NSColor, _ b: NSColor, _ f: CGFloat) -> String {
+            guard let x = a.usingColorSpace(.sRGB), let y = b.usingColorSpace(.sRGB) else { return hex(a) }
+            return hex(NSColor(srgbRed: x.redComponent + (y.redComponent - x.redComponent) * f, green: x.greenComponent + (y.greenComponent - x.greenComponent) * f,
+                               blue: x.blueComponent + (y.blueComponent - x.blueComponent) * f, alpha: 1))
+        }
+        let bg = k.color("sidebar", dark ? NSColor(white: 0.12, alpha: 1) : NSColor(white: 0.95, alpha: 1))
+        let surface = k.color("background", dark ? NSColor(white: 0.16, alpha: 1) : .white)
+        let alt = k.color("alternateRow", surface)
+        let text = k.color("text", dark ? .white : .black)
+        let muted = k.color("secondaryText", .gray)
+        let line = k.color("separator", .gray)
+        let accent = k.color("accent", NSColor(srgbRed: 0.44, green: 0.58, blue: 0.74, alpha: 1))
+        let ok = NSColor(srgbRed: 0.31, green: 0.60, blue: 0.47, alpha: 1)
+        let warn = k.color("warning", NSColor(srgbRed: 0.71, green: 0.54, blue: 0.24, alpha: 1))
+        let bad = k.color("error", NSColor(srgbRed: 0.75, green: 0.38, blue: 0.36, alpha: 1))
+        let info = NSColor(srgbRed: 0.45, green: 0.62, blue: 0.9, alpha: 1)
+        let ink = dark ? mix(accent, .white, 0.35) : mix(accent, .black, 0.3)
+        let field = mix(surface, text, dark ? 0.08 : 0.03)      // PhotoLab's field background (ThemeStyler), for pages that want it
+        var css = "html:root{color-scheme:\(dark ? "dark" : "light");--bg:\(hex(bg));--bg2:\(mix(bg, surface, 0.5));--surface:\(hex(surface));--surface-2:\(hex(alt));"
+        css += "--line:\(mix(line, surface, 0.35));--line-strong:\(hex(line));--text:\(hex(text));--text-2:\(mix(text, muted, 0.5));--muted:\(hex(muted));"
+        css += "--accent:\(hex(accent));--accent-soft:\(mix(surface, accent, 0.22));--accent-softer:\(mix(surface, accent, 0.1));--accent-ink:\(ink);--accent-deep:\(mix(accent, .black, 0.2));"
+        css += "--ok:\(hex(ok));--ok-soft:\(mix(surface, ok, 0.18));--warn:\(hex(warn));--warn-soft:\(mix(surface, warn, 0.18));"
+        css += "--bad:\(hex(bad));--bad-soft:\(mix(surface, bad, 0.18));--info:\(hex(info));--info-soft:\(mix(surface, info, 0.18));--pl-field:\(field);}"
+        // the same controls in both pages: buttons light up in the accent under the pointer (each page styles its
+        // own fields with these variables already)
+        css += "button:hover:not(:disabled){border-color:var(--accent)}"
+        css += ".toggle{background:var(--line-strong)}"
+        css += "::-webkit-scrollbar{width:12px;height:12px;background:transparent}::-webkit-scrollbar-thumb{background:var(--muted);border-radius:6px;border:3px solid transparent;background-clip:padding-box}"
+        css += "::-webkit-scrollbar-corner{background:transparent}"
+        return css
     }
 
     /// The standard scroll bars draw as thick white lines in a dark window on High Sierra; these draw
@@ -553,5 +601,92 @@ final class PluginAlert: NSObject {
         let r = NSApp.runModal(for: window)
         window.orderOut(nil)
         return r
+    }
+}
+
+
+// MARK: alpha.142 (user) - plugins in PhotoLab's own look
+
+/// PhotoLab's ThemeStyler for plugin windows: the theme's background, labels in its text / secondary colours,
+/// editable fields and text views on its field background, button titles in its text colour (the default button
+/// keeps macOS's blue), custom boxes in its colours; tables on the theme's background. Labels that carry a colour
+/// of their own (red, green, orange: a meaning) and views with an identifier keep theirs. Web views are left to
+/// their page (pageThemeCSS). Run again when PhotoLab's theme changes and each time a window comes to the front.
+enum PluginStyler {
+    private static let rolePrefix = "pl.role."
+    private static let textColorNames: Set<String> = ["labelColor", "secondaryLabelColor", "tertiaryLabelColor", "quaternaryLabelColor",
+                                                      "controlTextColor", "textColor", "disabledControlTextColor", "headerTextColor"]
+
+    static var background: NSColor { let k = PluginKit.shared; return k.color("background", k.isDark ? NSColor(white: 0.14, alpha: 1) : NSColor(white: 0.97, alpha: 1)) }
+    static var text: NSColor { let k = PluginKit.shared; return k.color("text", k.isDark ? NSColor(white: 0.95, alpha: 1) : .black) }
+    static var secondaryText: NSColor { let k = PluginKit.shared; return k.color("secondaryText", k.isDark ? NSColor(white: 0.7, alpha: 1) : NSColor(white: 0.35, alpha: 1)) }
+    static var separator: NSColor { return PluginKit.shared.color("separator", NSColor(white: 0.5, alpha: 1)) }
+    static var fieldBackground: NSColor {
+        return background.blended(withFraction: PluginKit.shared.isDark ? 0.08 : 0.03, of: text) ?? background
+    }
+
+    /// Plugin windows only: not macOS's own panels (Open/Save, colours, fonts) or PluginAlert (styled already).
+    static func shouldStyle(_ w: NSWindow) -> Bool {
+        if w is NSSavePanel || w is NSColorPanel || w is NSFontPanel { return false }
+        if PluginKit.shared.theme["background"] == nil { return false }      // an older PhotoLab: as before
+        return true
+    }
+
+    static func style(window w: NSWindow) {
+        w.backgroundColor = background
+        if let v = w.contentView { style(v) }
+    }
+
+    private static func isSystemColor(_ c: NSColor?) -> Bool {
+        guard let c = c else { return true }
+        return c.type == .catalog && textColorNames.contains(c.colorNameComponent)
+    }
+
+    /// A label's role, decided the first time it is seen and kept (its identifier), so a theme change recolours it right.
+    static func role(_ v: NSView, _ c: NSColor?) -> String {
+        if let id = v.identifier?.rawValue {
+            return id.hasPrefix(rolePrefix) ? String(id.dropFirst(rolePrefix.count)) : "keep"
+        }
+        var r = "keep"
+        if isSystemColor(c) {
+            r = (c == NSColor.secondaryLabelColor || c == NSColor.tertiaryLabelColor || c == NSColor.disabledControlTextColor) ? "secondary" : "text"
+        }
+        v.identifier = NSUserInterfaceItemIdentifier(rolePrefix + r)
+        return r
+    }
+
+    static func style(_ v: NSView) {
+        if v.className.hasPrefix("WK") || v.className.hasPrefix("WebView") { return }     // the page has its own CSS
+        if let tf = v as? NSTextField {
+            let r = role(tf, tf.textColor)
+            if r != "keep" { tf.textColor = r == "secondary" ? secondaryText : text }
+            if tf.isEditable {              // as PhotoLab's own dialogs (ThemeStyler)
+                tf.backgroundColor = fieldBackground
+                tf.drawsBackground = true
+            }
+        } else if let tv = v as? NSTextView {
+            if tv.identifier == nil || tv.identifier?.rawValue.hasPrefix(rolePrefix) == true {
+                tv.identifier = NSUserInterfaceItemIdentifier(rolePrefix + "text")
+                if tv.drawsBackground { tv.backgroundColor = fieldBackground }
+                tv.insertionPointColor = text
+            }
+        } else if let b = v as? NSButton, !(b is NSPopUpButton) {
+            if !b.title.isEmpty && b.keyEquivalent != "\r" && b.identifier == nil || b.identifier?.rawValue == rolePrefix + "button" {
+                b.identifier = NSUserInterfaceItemIdentifier(rolePrefix + "button")
+                let para = NSMutableParagraphStyle()
+                para.alignment = b.alignment
+                b.attributedTitle = NSAttributedString(string: b.title, attributes: [
+                    .foregroundColor: b.isEnabled ? text : secondaryText, .font: b.font ?? NSFont.systemFont(ofSize: 13), .paragraphStyle: para])
+            }
+        } else if let box = v as? NSBox, box.boxType == .custom {
+            box.fillColor = fieldBackground
+            box.borderColor = separator
+        } else if let t = v as? NSTableView {
+            t.backgroundColor = background
+            t.gridColor = separator.withAlphaComponent(0.5)
+            if let sv = t.enclosingScrollView { sv.backgroundColor = background }
+            return              // rows are made as they show: macOS's label colours follow the window's appearance
+        }
+        for s in v.subviews { style(s) }
     }
 }

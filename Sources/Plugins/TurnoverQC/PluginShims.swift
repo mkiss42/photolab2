@@ -23,15 +23,11 @@ func itemID(_ s: String) -> NSUserInterfaceItemIdentifier { return NSUserInterfa
 /// PhotoLab's theme, as far as the plugin's window needs it (light / dark from PhotoLab).
 final class ThemeManager {
     static let shared = ThemeManager()
-    var text: NSColor { return NSColor.labelColor }
-    var secondaryText: NSColor { return NSColor.secondaryLabelColor }
-    var appearance: NSAppearance? {
-        switch PluginKit.shared.appearance {
-        case "dark"?: return NSAppearance(named: .vibrantDark)
-        case "light"?: return NSAppearance(named: .aqua)
-        default: return nil
-        }
-    }
+    // alpha.142 (user: plugins in PhotoLab's look): PhotoLab's theme colours and appearance
+    var text: NSColor { return PluginStyler.text }
+    var secondaryText: NSColor { return PluginStyler.secondaryText }
+    var background: NSColor { return PluginStyler.background }
+    var appearance: NSAppearance? { return PluginKit.shared.nsAppearance }
 }
 
 /// Logging goes to PhotoLab's log (ASCII, no file or folder names).

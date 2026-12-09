@@ -8,4 +8,4 @@ import AppKit
 
 let version = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1"
 PluginApp.run(name: "Deliver", version: version, onRun: { _ in DLWindow.show() },
-              selfTest: { DLSelfTest.run(CommandLine.arguments.last ?? "") })
+              selfTest: { DLSelfTest.run(CommandLine.arguments.last ?? "") }, photoLabLook: true)

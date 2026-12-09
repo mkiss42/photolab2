@@ -10,4 +10,4 @@ PluginApp.run(name: "File Router",
                   let a = CommandLine.arguments
                   guard let i = a.firstIndex(of: "--selftest"), i + 1 < a.count else { print("usage: --selftest <fixture>"); return 2 }
                   return FRSelfTest.run(a[i + 1])
-              })
+              }, photoLabLook: true)

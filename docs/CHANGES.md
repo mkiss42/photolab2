@@ -1,5 +1,41 @@
 # Changes
 
+## 1.0.0-alpha.142 — Live Binder builds the combined files as it goes and resumes; Undo History; What's New; plugins in PhotoLab's look
+
+- **Live Binder: the combined InDesign and PDF follow along.** Besides each page's PDF, the whole binder is made as
+  "<File Name>.indd" and "<File Name>.pdf" in the destination folder: 20 seconds after the last new picture, and
+  right after every Apply. The pair it replaces moves into z_Previous Versions, so the current one always has the
+  same name. A rebuild still waiting in the queue gives way to the newer one. The Live bar says when the combined
+  files were last made ("combined 14:32"), or that they are updating.
+- **Live Binder: Resume.** A Live Binder that was watching when it was closed (or when PhotoLab quit) asks, when it
+  is opened again, whether to resume - and lists the pictures that arrived in its source folder meanwhile, all
+  ticked: the ticked ones become pages with their PDFs, the others are left out.
+- Live Binder's exports never stop for a dialog any more (notes go into the status line), and the source and
+  destination folders are checked off the main thread.
+- **Edit > Undo History...** (Cmd-Option-Z): this session's file changes - renames, moves, Trash, copies, new
+  folders, labels, metadata, capture times - newest first. Select one and Undo it on its own (or Redo it). If a
+  later change touched the same items, it says which one to undo first and does nothing. Cmd-Z in a window still
+  works; a change already undone from the list is not undone twice.
+- **What's New:** after an update, PhotoLab shows once what changed since the version it last ran (these notes,
+  without the test checklists). Help > What's New... shows the latest ones any time.
+- **Plugins in PhotoLab's look:** Approved, Deliver, File Router and Turnover QC use PhotoLab's theme throughout -
+  window backgrounds, text, fields, buttons and tables, and the dark/light appearance as PhotoLab sets it (text fields
+  dark in a dark theme on High Sierra too). Deliver's queue and log are no longer black: they follow the theme
+  (in a light theme, done = dark green, waiting = the theme's text colour). Approved and File Router share one set of
+  theme colours. (InstaBinder keeps its own look; BinderDrop is being replaced.)
+
+Test checklist (5 minutes):
+[ ] 1  After installing: the What's New window opens once with these notes. Help > What's New... opens it again.
+[ ] 2  Rename a file, move another, rename a third. Edit > Undo History: three rows. Undo the middle one: only
+       that move goes back. Rename a file twice, then try to Undo the first rename in the list: it names the
+       second one to undo first.
+[ ] 3  Live Binder (InDesign Mac): two pictures arrive; ~20 s later "<name>.indd" and "<name>.pdf" appear in the
+       destination. Edit a page, Apply: the combined pair is made again; the older pair is in z_Previous Versions.
+[ ] 4  Quit PhotoLab while the Live Binder watches; copy a picture into the source; start PhotoLab and open the
+       binder: it asks to resume and lists that picture. Add and Resume: it becomes a page.
+[ ] 5  Open Deliver, Turnover QC, File Router and Approved in a dark and a light PhotoLab theme: same colours as
+       PhotoLab's windows, readable text in both.
+
 ## 1.0.0-alpha.141 — Elvis: download, upload, new folders and collections; Relations fixed
 
 - **Download from Elvis.** Drag Elvis assets (list or Contact Sheet) onto a folder in a pane, or use
