@@ -244,7 +244,7 @@ function placeCustom(doc, page, pg) {
         if (!it2) { L("A slot of the layout was not found (page " + (page.documentOffset + 1) + ")"); continue; }
         if (fr.placeholder) { placeholderFill(doc, page, it2.itemLayer, it2, fr, pg.family); continue; }
         var f = File(fr.image);
-        if (fr.missing || !f.exists) { L("Missing, left empty: " + File(fr.image).name + " (page " + (page.documentOffset + 1) + ")"); highlightOver(doc, page, it2.itemLayer, fr, pg.family); continue; }
+        if (fr.missing || !f.exists) { L("Missing, left empty: " + File.decode(File(fr.image).name) + " (page " + (page.documentOffset + 1) + ")"); highlightOver(doc, page, it2.itemLayer, fr, pg.family); continue; }
         var placed = it2.place(f)[0];
         var q = ((fr.quarters || 0) % 4 + 4) % 4;
         for (var r = 0; r < q; r++) rotateCW90(placed);
@@ -284,19 +284,32 @@ function placePage(doc, page, layer, pg) {
             em.itemLayer = layer;
             plainFrame(doc, em, false);
             em.label = fr.image;
-            L("Missing, left empty: " + File(fr.image).name + " (page " + (page.documentOffset + 1) + ")");
+            L("Missing, left empty: " + File.decode(File(fr.image).name) + " (page " + (page.documentOffset + 1) + ")");
             highlightOver(doc, page, layer, fr, pg.family);
             continue;
         }
-        var rect = page.rectangles.add({ geometricBounds: fr.imageBounds });
+        // alpha.136 (user: an error about items leaving the canvas with a 2-up): a picture filled into a wide, short
+        // frame reaches far above and below the page, past InDesign's pasteboard. The pasteboard is made large when
+        // the document opens (roomyPasteboard); if InDesign still refuses, the picture fills its frame instead.
+        var rect = null, wide = true;
+        try { rect = page.rectangles.add({ geometricBounds: fr.imageBounds }); } catch (eB) { wide = false; }
+        if (!wide) rect = page.rectangles.add({ geometricBounds: fr.bounds });
         rect.itemLayer = layer;
         plainFrame(doc, rect, false);
         var placed = rect.place(f)[0];
         var q = ((fr.quarters || 0) % 4 + 4) % 4;
         for (var k = 0; k < q; k++) rotateCW90(placed);
-        rect.fit(FitOptions.PROPORTIONALLY);
-        rect.fit(FitOptions.CENTER_CONTENT);
-        rect.geometricBounds = fr.bounds;
+        if (wide) {
+            rect.fit(FitOptions.PROPORTIONALLY);
+            rect.fit(FitOptions.CENTER_CONTENT);
+            try { rect.geometricBounds = fr.bounds; } catch (eC) { wide = false; }
+        }
+        if (!wide) {
+            try { rect.geometricBounds = fr.bounds; } catch (eD) {}
+            rect.fit(FitOptions.FILL_PROPORTIONALLY);
+            rect.fit(FitOptions.CENTER_CONTENT);
+            L("A picture reached past InDesign's pasteboard; it fills its frame, centred, instead of its crop (page " + (page.documentOffset + 1) + ")");
+        }
         rect.label = fr.image;
         highlightOver(doc, page, layer, fr, pg.family);
     }
@@ -312,6 +325,15 @@ function checkFree(paths) {
     }
 }
 
+// alpha.136: room around the page for pictures that reach past it (a fill into a wide frame): InDesign's
+// pasteboard is only an inch above and below by default. The largest margins InDesign accepts are tried first.
+function roomyPasteboard(doc) {
+    var tries = [["100in", "100in"], ["50in", "50in"], ["20in", "20in"], ["10in", "10in"]];
+    for (var i = 0; i < tries.length; i++) {
+        try { doc.pasteboardPreferences.pasteboardMargins = tries[i]; return; } catch (e) {}
+    }
+}
+
 // job: template, pages [...], indd, idml, pdf, pdfPreset, view, viewPreset, binder (InstaBinder's own JSON text)
 function exportBinder(job) {
     checkFree([job.indd, job.idml, job.pdf, job.view]);
@@ -324,6 +346,7 @@ function exportBinder(job) {
         vp.rulerOrigin = RulerOrigin.PAGE_ORIGIN;
         doc.zeroPoint = [0, 0];
         try { doc.documentPreferences.facingPages = false; } catch (eF) {}
+        roomyPasteboard(doc);
         var layer = doc.layers.itemByName("Layer 1");
         if (!layer.isValid) layer = doc.layers[0];
         if (layer.locked) layer.locked = false;
@@ -409,7 +432,7 @@ function readBinder(job) {
 function importLayouts(job) {
     var src = File(job.path);
     if (!src.exists) throw new Error("The file is not there: " + job.path);
-    var base = String(src.name).replace(/\.(indd|idml)$/i, "");
+    var base = File.decode(String(src.name)).replace(/\.(indd|idml)$/i, "");
     var probe = app.open(src, false), count = 0;
     try { count = probe.pages.length; } finally { try { probe.close(SaveOptions.NO); } catch (e0) {} }
     R.layouts = []; R.skipped = 0;

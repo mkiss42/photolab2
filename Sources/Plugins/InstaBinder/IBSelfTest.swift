@@ -572,6 +572,49 @@ enum IBSelfTest {
                 && pr0 == 0 && abs(prHalf - 0.5) < 0.001 && abs(prLong - 0.95) < 0.001 && abs(prTwo - 0.25) < 0.001 && prDone == 1,
               "\(flat.sorted()) \(deep.sorted()) \(pr0) \(prHalf) \(prLong) \(prTwo)")
 
+        // T-IB-35 (alpha.136): Live Binder's Apply when pictures were combined onto one page - the single pages' PDFs go
+        // into z_Previous Versions, the combined page gets a fresh PDF under its new shot names; plain edits stay
+        // revisions; a 4-up's spilled picture gets its own PDF; records of alpha.133-135 (no picture list) still work.
+        do {
+            let shots: (IBPage) -> String = { $0.images.map { IBNames.base($0) }.joined(separator: "-") }
+            let pa = IBPage(image: "/L/a.jpg"), pb = IBPage(image: "/L/b.jpg"), pc = IBPage(image: "/L/c.jpg")
+            func rec(_ p: IBPage, _ fp: String, images: [String]? = nil) -> IBLiveRecord {
+                return IBLiveRecord(base: "B_" + shots(p), rev: 0, pdf: "/D/B_" + shots(p) + ".pdf", fingerprint: fp, source: p.images[0],
+                                    images: images ?? p.images)
+            }
+            let recs = [pa.id: rec(pa, "fa"), pb.id: rec(pb, "fb"), pc.id: rec(pc, "fc")]
+            // nothing changed
+            let p0 = IBLive.plan(pages: [pa, pb, pc], fingerprints: [pa.id: "fa", pb.id: "fb", pc.id: "fc"], records: recs, forced: [],
+                                 inFlight: [], shots: shots)
+            // b dropped onto a: a shows a+b, b's page is gone; c edited
+            var ab = pa
+            ab.images = ["/L/a.jpg", "/L/b.jpg"]
+            let p1 = IBLive.plan(pages: [ab, pc], fingerprints: [ab.id: "fab", pc.id: "fc2"], records: recs, forced: [], inFlight: [], shots: shots)
+            let combinedOK = p1.exports == [ab.id, pc.id] && p1.fresh == [ab.id] && p1.retire == [pb.id] && p1.count == 3
+            // a 4-up's picture replaced: the spilled picture's new page (no record) gets a PDF of its own
+            var q = IBPage(image: "/L/a.jpg")
+            q.images = ["/L/a.jpg", "/L/b.jpg", "/L/c.jpg", "/L/d.jpg"]
+            let spill = IBPage(image: "/L/d.jpg")
+            var qNew = q
+            qNew.images = ["/L/a.jpg", "/L/b.jpg", "/L/c.jpg", "/L/e.jpg"]
+            let p2 = IBLive.plan(pages: [qNew, spill], fingerprints: [qNew.id: "x"], records: [q.id: rec(q, "q")], forced: [], inFlight: [], shots: shots)
+            let spillOK = p2.exports == [qNew.id, spill.id] && p2.fresh == [qNew.id, spill.id] && p2.retire.isEmpty
+            // an old record (no picture list) whose name still matches: a plain revision; a deleted page: retired
+            let old = IBLiveRecord(base: "B_" + shots(pa), rev: 1, pdf: "/D/B_a_R.pdf", fingerprint: "fa", source: "", images: [])
+            let p3 = IBLive.plan(pages: [pa], fingerprints: [pa.id: "fa-edited"], records: [pa.id: old, pb.id: rec(pb, "fb")], forced: [],
+                                 inFlight: [], shots: shots)
+            let oldOK = p3.exports == [pa.id] && p3.fresh.isEmpty && p3.retire == [pb.id]
+            // in flight: left alone; the picture list survives the working file
+            let p4 = IBLive.plan(pages: [ab, pc], fingerprints: [ab.id: "z", pc.id: "fc"], records: recs, forced: [], inFlight: [pa.id, pb.id], shots: shots)
+            let rt = IBLiveRecord(json: rec(ab, "f").json)
+            let names = IBCustomRef.readable("My%20Layout%202") == "My Layout 2" && IBCustomRef.readable("50% Grid") == "50% Grid"
+                && IBCustomRef.readable("Plain") == "Plain"
+            check("T-IB-35", "Live Binder Apply: combined pictures retire their single PDFs and get a fresh PDF; a spilled picture its own; edits stay revisions; old records work; layout names decoded",
+                  p0.count == 0 && combinedOK && spillOK && oldOK && p4.exports.isEmpty && p4.retire.isEmpty
+                    && rt?.images == ["/L/a.jpg", "/L/b.jpg"] && names,
+                  "p0 \(p0) p1 \(p1) p2 \(p2) p3 \(p3) p4 \(p4) names \(names)")
+        }
+
         // T-IB-32..34 (alpha.135): the progress bar, the top bar's buttons and the tabs' X, drawn off screen
         for r in IBUICheck.run() { check(r.code, r.what, r.ok, r.detail) }
 

@@ -106,13 +106,35 @@ enum IBUICheck {
         var xDetail = "no bitmap"
         if let r = render(bar) {
             let a = strip.closeRect(2), b = strip.closeRect(0)
-            let onA = rgb(r, bar, a.midX, a.midY), offA = rgb(r, bar, a.minX - 30, a.midY + 6)
-            let onB = rgb(r, bar, b.midX, b.midY), offB = rgb(r, bar, b.minX - 30, b.midY + 6)
+            // off the X: the chip's own padding left of its name (inside its outline, before the text)
+            let ca = strip.chipRects()[2], cb = strip.chipRects()[0]
+            let onA = rgb(r, bar, a.midX, a.midY), offA = rgb(r, bar, ca.minX + 5, ca.midY)
+            let onB = rgb(r, bar, b.midX, b.midY), offB = rgb(r, bar, cb.minX + 5, cb.midY)
             xDrawn = differ(onA, offA) && differ(onB, offB)
             xDetail = "chosen \(onA) vs \(offA), other \(onB) vs \(offB)"
         }
         check("T-IB-34", "binder tabs: an X on each, clicking it asks to close that tab; clicking the tab chooses it",
               closedOK && chosenOK && xDrawn && x1.width > 8, "closed \(t.closed) chosen \(t.chosen) selected \(strip.selectedSegment) x drawn \(xDrawn) (\(xDetail)) x \(x1)")
+
+        // alpha.136 (user): each tab as wide as its whole name; the widest shrink (equally) only when they don't fit
+        let fitOK = IBTabStrip.fit([100, 100, 100], into: 600, minimum: 70) == [100, 100, 100]
+            && IBTabStrip.fit([100, 300, 200], into: 400, minimum: 70) == [100, 150, 150]
+            && IBTabStrip.fit([300, 300, 300, 300], into: 200, minimum: 70) == [70, 70, 70, 70]
+        let wide = IBTabStrip(frame: NSRect(x: 0, y: 0, width: 1000, height: 24))
+        wide.segmentCount = 3
+        wide.setLabel("A", forSegment: 0)
+        wide.setLabel("A rather long binder name for the event", forSegment: 1)
+        wide.setLabel("Second binder", forSegment: 2)
+        let wr = wide.chipRects()
+        let wideOK = wr.count == 3 && wr[1].width > wr[2].width && wr[2].width > wr[0].width && (wr.last?.maxX ?? 9999) <= 1000
+            && wr[1].width > 260
+        let narrow = IBTabStrip(frame: NSRect(x: 0, y: 0, width: 330, height: 24))
+        narrow.segmentCount = 3
+        for i in 0..<3 { narrow.setLabel("A rather long binder name number \(i + 1)", forSegment: i) }
+        let nr = narrow.chipRects()
+        let narrowOK = nr.count == 3 && abs(nr[0].width - nr[2].width) < 0.5 && (nr.last?.maxX ?? 9999) <= 330.5
+        check("T-IB-36", "binder tabs as wide as their names; when they don't fit, the widest shrink equally",
+              fitOK && wideOK && narrowOK, "fit \(fitOK) wide \(wr.map { $0.width }) narrow \(nr.map { $0.width })")
         return out
     }
 }

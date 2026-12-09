@@ -73,6 +73,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     private let networkSettings = NetworkSettingsController()
     private let updateSettings = UpdateSettingsController()   // alpha.108
     private let elvisSettings = ElvisSettingsController()     // alpha.134
+    private let openWithSettings = OpenWithSettingsController()   // alpha.136
     private let keysSettings = KeysSettingsController()
     let advancedSettings = AdvancedSettingsController()
     private var prefsObserver: NSObjectProtocol?
@@ -110,6 +111,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         photoTab.label = "Contact Sheet"
         photoTab.view = scrollWrap(buildPhotography())
         tabs.addTabViewItem(photoTab)
+        let openWithTab = NSTabViewItem(identifier: "openwith")
+        openWithTab.label = "Open With"
+        openWithTab.view = scrollWrap(openWithSettings.view)
+        tabs.addTabViewItem(openWithTab)
         let keysTab = NSTabViewItem(identifier: "keys")
         keysTab.label = "Keys"
         keysTab.view = scrollWrap(keysSettings.view)
@@ -357,6 +362,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         if id == "index" { indexSettings.refresh() }
         if id == "keys" { keysSettings.refresh() }
         if id == "elvis" { elvisSettings.refresh() }
+        if id == "openwith" { openWithSettings.refresh() }
         if let item = tabViewItem { sections.select(tabView.indexOfTabViewItem(item)) }
         restyle()
         help.apply()   // PhotoLab: a section rebuilt its rows - explanations as the "?" says

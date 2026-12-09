@@ -171,6 +171,13 @@ struct IBCustomRef: Equatable {
         return j
     }
 
+    /// alpha.136 (user: "spaces replaced with %"): InDesign gave the file name URI-encoded ("My%20Layout"); layouts
+    /// imported before are shown decoded. A name with a % that is not an encoding ("50% Grid") stays as it is.
+    static func readable(_ s: String) -> String {
+        guard s.contains("%"), let d = s.removingPercentEncoding, !d.isEmpty else { return s }
+        return d
+    }
+
     init(id: String, name: String, width: CGFloat, height: CGFloat, slots: [CGRect], caption: CGRect?, customCaption: CGRect?) {
         self.id = id; self.name = name; self.width = width; self.height = height; self.slots = slots
         self.caption = caption; self.customCaption = customCaption
@@ -180,7 +187,7 @@ struct IBCustomRef: Equatable {
         guard let i = j["id"] as? String, !i.isEmpty, let w = ibNumber(j["width"]), let h = ibNumber(j["height"]) else { return nil }
         let sl = (j["slots"] as? [Any] ?? []).compactMap { ibRect($0) }
         guard !sl.isEmpty else { return nil }
-        id = i; name = j["name"] as? String ?? i; width = w; height = h; slots = sl
+        id = i; name = IBCustomRef.readable(j["name"] as? String ?? i); width = w; height = h; slots = sl
         caption = ibRect(j["caption"]); customCaption = ibRect(j["customCaption"])
         shapes = (j["shapes"] as? [String]) ?? []
         numbered = (j["numbered"] as? [Any] ?? []).map { ibRect($0) ?? .zero }

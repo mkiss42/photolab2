@@ -515,4 +515,9 @@ database, no server.
   Open; Live Binder's folders are chosen with the dialog's own buttons (a chooser opened from inside a modal dialog
   never came up); the progress bar is InstaBinder's own view (IBProgressView) in the status bar and in the Export
   section, held at 100 % for 4 seconds after an export. T-IB-32..34 draw them off screen.
+- alpha.136 (user): tabs as wide as their names, shrinking equally only when they don't fit (IBTabStrip.fit); Apply
+  plans with IBLive.plan (combined pictures: fresh PDF, single PDFs into z_Previous Versions after it is made; spilled
+  pictures get their own; pages gone: PDF retired); closing a Live Binder offers the combined PDF / View PDF / InDesign
+  / IDML into its destination; the engine makes InDesign's pasteboard large before placing pictures (a fill into a
+  wide frame reached past the 1-inch default) and falls back to fill-and-centre; layout names are decoded (File.decode).
 

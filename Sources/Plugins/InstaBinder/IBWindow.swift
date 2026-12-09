@@ -1347,6 +1347,8 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
 
     @objc private func closeBinder(_ sender: Any?) {
         let d = doc
+        // alpha.136 (user): a Live Binder that made PDFs offers the combined files of the whole binder first
+        if d.live != nil && !d.liveRecords.isEmpty && !askLiveCombined(d) { return }
         d.liveWatcher?.stop()                // alpha.133: its Live Binder ends with it
         d.liveWatcher = nil
         if d.share != nil { stopShare(d) } else if d.dirty { save(d) }
@@ -3524,19 +3526,17 @@ extension IBWindowController {
 
     // MARK: Live Binder
 
-    /// Pages whose PDF Live Binder exported and that changed since (or whose picture changed on disk): Apply exports them.
-    fileprivate func liveDirty(_ d: IBDoc) -> [String] {
-        guard d.live != nil, !d.liveRecords.isEmpty else { return [] }
+    /// What Apply would do now (IBLive.plan): pages to export, PDFs to retire.
+    fileprivate func livePlan(_ d: IBDoc) -> IBLivePlan {
+        guard d.live != nil, !d.liveRecords.isEmpty else { return IBLivePlan() }
         let total = d.state.pageCount
-        var out: [String] = []
-        for p in d.state.pages where !p.isMarker {
-            guard let r = d.liveRecords[p.id], !d.liveInFlight.contains(p.id) else { continue }
-            if d.liveForced.contains(p.id) { out.append(p.id); continue }
-            let fp = IBLive.fingerprint(p, settings: d.settings, turns: d.state.turns, highlights: d.state.highlights,
-                                        number: d.state.pageNumber(p.id), total: total)
-            if fp != r.fingerprint { out.append(p.id) }
+        var fps: [String: String] = [:]
+        for p in d.state.pages where !p.isMarker && d.liveRecords[p.id] != nil {
+            fps[p.id] = IBLive.fingerprint(p, settings: d.settings, turns: d.state.turns, highlights: d.state.highlights,
+                                           number: d.state.pageNumber(p.id), total: total)
         }
-        return out
+        return IBLive.plan(pages: d.state.pages, fingerprints: fps, records: d.liveRecords, forced: d.liveForced,
+                           inFlight: d.liveInFlight, shots: { IBExport.shotsName($0) })
     }
 
     fileprivate func refreshLive() {
@@ -3563,10 +3563,10 @@ extension IBWindowController {
             liveLabel.stringValue = t
             liveLabel.toolTip = "Source: \(c.source)\nDestination: \(c.dest)\nA picture is used once it has not changed for \(Int(c.settle)) seconds and is complete."
         }
-        let dirty = liveDirty(d)
-        let applyTitle = "Apply (\(dirty.count))"
-        if applyButton.isHidden != dirty.isEmpty || applyButton.title != applyTitle {
-            applyButton.isHidden = dirty.isEmpty
+        let plan = livePlan(d)
+        let applyTitle = "Apply (\(plan.count))"
+        if applyButton.isHidden != (plan.count == 0) || applyButton.title != applyTitle {
+            applyButton.isHidden = plan.count == 0
             applyButton.title = applyTitle
             IBTheme.style(applyButton)
         }
@@ -3752,16 +3752,29 @@ extension IBWindowController {
     @objc fileprivate func liveApply(_ sender: Any?) {
         window.makeFirstResponder(nil)
         let d = doc
-        let ids = liveDirty(d)
-        if ids.isEmpty { refreshLive(); return }
-        guard needInDesign() else { return }
-        liveExport(d, ids)
+        let plan = livePlan(d)
+        if plan.count == 0 { refreshLive(); return }
+        if !plan.exports.isEmpty { guard needInDesign() else { return } }
+        // alpha.136 (user): PDFs of pages that are gone (their picture went onto another page) go into
+        // z_Previous Versions once this Apply's PDFs are made; if one is not made they stay, and Apply stays offered.
+        let retire = plan.retire
+        liveExport(d, plan.exports, fresh: plan.fresh) { [weak self, weak d] ok in
+            guard let s = self, let d = d, ok else { return }
+            for id in retire {
+                guard let r = d.liveRecords[id], !d.state.pages.contains(where: { $0.id == id }) else { continue }
+                d.liveRecords.removeValue(forKey: id)
+                if !r.pdf.isEmpty { s.retireLivePDF(r.pdf) }
+            }
+            if !retire.isEmpty { d.dirty = true; s.scheduleSave(d) }
+            s.refreshLive()
+        }
     }
 
     /// A PDF for each page (PDF only, into the destination folder): the first under "<File Name>_<shots>", each
     /// later one with the next revision ending; once it is made, the PDF it replaces goes into z_Previous Versions.
-    fileprivate func liveExport(_ d: IBDoc, _ ids: [String], source: String? = nil) {
-        guard let c = d.live else { return }
+    fileprivate func liveExport(_ d: IBDoc, _ ids: [String], fresh: Set<String> = [], source: String? = nil, then: ((Bool) -> Void)? = nil) {
+        guard let c = d.live else { then?(false); return }
+        var pending = 0, allOK = true
         let total = d.state.pageCount
         let name = d.exportName.isEmpty ? d.defaultName : d.exportName
         var o = IBOutputs()
@@ -3771,8 +3784,11 @@ extension IBWindowController {
             let fp = IBLive.fingerprint(page, settings: d.settings, turns: d.state.turns, highlights: d.state.highlights,
                                         number: d.state.pageNumber(id), total: total)
             let old = d.liveRecords[id]
-            let base = old?.base ?? (name + "_" + IBExport.shotsName(page))
-            let rev = old.map { $0.rev + 1 } ?? 0
+            let isFresh = old == nil || fresh.contains(id)          // other pictures than its PDF: a new name
+            let base = isFresh ? name + "_" + IBExport.shotsName(page) : (old?.base ?? "")
+            let rev = isFresh ? 0 : (old?.rev ?? -1) + 1
+            let shown = page.images
+            pending += 1
             let src = source ?? old?.source ?? ""
             d.liveInFlight.insert(id)
             d.liveForced.remove(id)
@@ -3782,7 +3798,7 @@ extension IBWindowController {
                 guard let s = self, let d = d else { return }
                 d.liveInFlight.remove(id)
                 if let pdf = rep.made.first(where: { $0.lowercased().hasSuffix(".pdf") }) {
-                    d.liveRecords[id] = IBLiveRecord(base: base, rev: rev, pdf: pdf, fingerprint: fp, source: src)
+                    d.liveRecords[id] = IBLiveRecord(base: base, rev: rev, pdf: pdf, fingerprint: fp, source: src, images: shown)
                     d.liveExported += 1
                     if let prev = old?.pdf, !prev.isEmpty, prev != pdf { s.retireLivePDF(prev) }
                     d.dirty = true
@@ -3790,11 +3806,55 @@ extension IBWindowController {
                 } else {
                     if old != nil { d.liveForced.insert(id) }          // Apply stays offered
                     d.liveNote = "the PDF of \(what) was not made" + (rep.failed.first.map { ": " + $0.why } ?? "")
+                    allOK = false
                 }
+                pending -= 1
+                if pending == 0 { then?(allOK) }
                 s.refreshLive()
             }
         }
+        if pending == 0 { then?(true) }
         refreshLive()
+    }
+
+    /// Closing a Live Binder (alpha.136, user): tick the combined files of the whole binder to make - Combined PDF,
+    /// Combined View PDF, Combined InDesign, Combined IDML - into its destination folder. Returns false for Cancel.
+    /// The export goes through the queue and carries on after the binder is closed (it took its pages with it).
+    fileprivate func askLiveCombined(_ d: IBDoc) -> Bool {
+        guard let c = d.live else { return true }
+        let a = PluginAlert()
+        a.messageText = "Close the Live Binder \u{201C}\(d.title)\u{201D}"
+        a.informativeText = "Make the whole binder as combined files in its destination folder before closing? Tick what you want; the files are made in the export queue and the bar at the bottom shows them."
+        let titles = ["Combined PDF", "Combined View PDF", "Combined InDesign", "Combined IDML"]
+        let v = NSView(frame: NSRect(x: 0, y: 0, width: 300, height: 96))
+        var boxes: [NSButton] = []
+        for (i, t) in titles.enumerated() {
+            let b = NSButton(checkboxWithTitle: t, target: nil, action: nil)
+            b.frame = NSRect(x: 0, y: CGFloat(72 - i * 24), width: 300, height: 20)
+            b.state = IBStore.shared.liveCloseOutputs[i] ? .on : .off
+            v.addSubview(b)
+            boxes.append(b)
+        }
+        a.accessoryView = v
+        a.addButton(withTitle: "Export and Close")
+        a.addButton(withTitle: "Cancel")
+        a.addButton(withTitle: "Close Without Exporting")
+        let r = a.runModal().rawValue
+        if r == 1001 { return false }
+        let ticks = boxes.map { $0.state == .on }
+        IBStore.shared.liveCloseOutputs = ticks
+        IBStore.shared.saveSettings()
+        if r == 1002 || !ticks.contains(true) { return true }
+        if !needInDesign() { return false }
+        let pages = d.state.pages
+        guard pages.contains(where: { !$0.isMarker }) else { return true }
+        var o = IBOutputs()
+        o.pdf = ticks[0]; o.view = ticks[1]; o.indd = ticks[2]; o.idml = ticks[3]
+        let name = d.exportName.isEmpty ? d.defaultName : d.exportName
+        let total = d.state.pageCount
+        enqueueExport(d, pages: pages, sets: [IBExportSet(base: name, pages: pages)], folder: c.dest, name: name, outputs: o,
+                      title: "Live Binder combined, \(total) page\(total == 1 ? "" : "s") \u{2192} " + name)
+        return true
     }
 
     /// The PDF a new version replaces goes into z_Previous Versions beside it (through PhotoLab; never over a file).

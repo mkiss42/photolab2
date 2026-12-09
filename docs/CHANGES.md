@@ -1,5 +1,39 @@
 # Changes
 
+## 1.0.0-alpha.136 — Open With in Settings and Get Info; InstaBinder: tabs, combined Live pages, closing a Live Binder, 2-up export fix, layout names
+
+- **Open With** (Settings > Open With, and Get Info): which app opens each kind of document - the same setting as
+  Finder's Get Info > Open with > Change All. Settings lists the usual photo, RAW, layout, video and office types
+  (Add Type for any other extension); Get Info of a file has an "Open with" choice for its kind (asks first). It is
+  macOS's own preference: Finder, the Dock and PhotoLab follow it. No file is changed.
+- **InstaBinder tabs** are as wide as the binder's whole name; only when they no longer fit (narrower window, more
+  tabs) do the widest shrink - all to the same width - and their names get cut short.
+- **Live Binder: pictures combined onto one page.** When single pages that have their PDFs are combined into a 2-, 3-
+  or 4-up, Apply now makes the combined page's PDF under its new shot names and moves the single pages' PDFs into
+  z_Previous Versions (once the new PDF is made; if it isn't, they stay and Apply stays offered). A picture pushed
+  out of a 4-up gets its own PDF. A page deleted or moved to Outs: Apply moves its PDF into z_Previous Versions.
+- **Closing a Live Binder** (Close Binder, or a tab's X > Close Binder) asks which combined files of the whole binder
+  to make in its destination folder: Combined PDF, Combined View PDF, Combined InDesign, Combined IDML (the last
+  choice is remembered). Export and Close / Close Without Exporting / Cancel.
+- **2-up export error fixed** (InDesign: items would leave the pasteboard). A picture filled into a wide, short frame
+  reaches far above and below the page, past InDesign's pasteboard (an inch by default). The pasteboard is now made
+  large for the export, and if InDesign still refuses, the picture fills its frame centred (noted in the report).
+- **Custom layout names** no longer show "%20" for spaces (InDesign handed the file name over URL-encoded); layouts
+  imported before are shown with their spaces too.
+
+Test checklist (5 minutes):
+[ ] 1  Settings > Open With: the list shows an app for JPEG, PDF, NEF... Change PDF to another app, double-click a PDF in
+       PhotoLab: it opens there. Change it back. Add Type "cr3": a row appears; Remove takes it off.
+[ ] 2  Get Info (Cmd-I) on a JPEG: "Open with" at the bottom; choosing another app asks (Change All) first.
+[ ] 3  InstaBinder: two binders with short and long names - each tab shows the whole name; make the window narrow: the
+       long one shrinks first.
+[ ] 4  Live Binder: two pictures arrive (two PDFs). Drag one onto the other (2-up), Apply: one new PDF named after both
+       shots appears; the two single PDFs are in z_Previous Versions.
+[ ] 5  Close Binder on that Live Binder: tick Combined PDF and Combined IDML, Export and Close: both appear in the
+       destination folder (watch the progress bar).
+[ ] 6  A 2-up with two side-by-side (wide, short) frames and portrait pictures: export as PDF - no error.
+[ ] 7  Custom layout imported from "My Test Layout.indd": the shelf shows "My Test Layout".
+
 ## 1.0.0-alpha.135 — InstaBinder: top bar buttons, tab X, Live Binder folders, progress bar you can see
 
 From the user's first test of alpha.133:

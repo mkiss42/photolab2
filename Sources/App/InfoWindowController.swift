@@ -1,6 +1,8 @@
 // InfoWindowController.swift
 // Get Info (Cmd-I): the same contents as the inspector, in its own window, with a larger preview,
-// photo metadata, Copy Info and (for folders) the folder size counted in the background. Read-only.
+// photo metadata, Copy Info and (for folders) the folder size counted in the background. Read-only, except
+// alpha.136 (user): for a file, "Open with" at the bottom - the app for all documents of its kind (Finder's Change
+// All; OpenWithSettings.swift), a macOS preference, no file is changed.
 
 import AppKit
 
@@ -11,6 +13,7 @@ final class InfoWindowController: NSWindowController, NSWindowDelegate {
     private var slot = -1
     static let size = NSSize(width: 360, height: 600)
     private let inspector = InspectorController(previewHeight: 260)
+    private var openWith: OpenWithPopup?
 
     static func show(_ e: FileEntry) {
         let c = InfoWindowController(entry: e)
@@ -34,9 +37,44 @@ final class InfoWindowController: NSWindowController, NSWindowDelegate {
         w.appearance = tm.appearance
         w.backgroundColor = tm.sidebar
         inspector.countsFolderSizes = true
+        // alpha.136: a file's kind (from its name, nothing read from the disk) gets the Open with bar
+        let ext = (entry.name as NSString).pathExtension.lowercased()
+        let utis = entry.kind == .file && !ext.isEmpty ? OpenWithTypes.utis([ext]) : []
         if let content = w.contentView {
             content.addSubview(inspector.view)
-            inspector.view.pinEdges(to: content)
+            if utis.isEmpty {
+                inspector.view.pinEdges(to: content)
+            } else {
+                let ow = OpenWithPopup(utis: utis, label: "." + ext)
+                ow.confirm = true
+                openWith = ow
+                let l = NSTextField(labelWithString: "Open with:")
+                l.textColor = tm.text
+                let note = NSTextField(labelWithString: "for all .\(ext) documents (Change All)")
+                note.font = NSFont.systemFont(ofSize: 11)
+                note.textColor = tm.secondaryText
+                let bar = NSStackView(views: [l, ow.popup])
+                bar.orientation = .horizontal
+                bar.spacing = 6
+                let box = NSStackView(views: [bar, note])
+                box.orientation = .vertical
+                box.alignment = .leading
+                box.spacing = 2
+                box.edgeInsets = NSEdgeInsets(top: 6, left: 10, bottom: 8, right: 10)
+                box.translatesAutoresizingMaskIntoConstraints = false
+                inspector.view.translatesAutoresizingMaskIntoConstraints = false
+                content.addSubview(box)
+                ow.popup.widthAnchor.constraint(lessThanOrEqualToConstant: 240).isActive = true
+                NSLayoutConstraint.activate([
+                    inspector.view.topAnchor.constraint(equalTo: content.topAnchor),
+                    inspector.view.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+                    inspector.view.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+                    inspector.view.bottomAnchor.constraint(equalTo: box.topAnchor),
+                    box.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+                    box.trailingAnchor.constraint(lessThanOrEqualTo: content.trailingAnchor),
+                    box.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+                ])
+            }
         }
         inspector.view.leftLine = nil
         inspector.show(entries: [entry], folder: Paths.parent(entry.path))

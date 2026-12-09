@@ -33,10 +33,11 @@ struct IBLiveRecord: Equatable {
     var pdf = ""
     var fingerprint = ""
     var source = ""                // the watched picture it came from ("" for a page added by hand)
+    var images: [String] = []      // alpha.136: the pictures its PDF shows ([] in records made by alpha.133-135)
 
-    var json: [String: Any] { return ["base": base, "rev": rev, "pdf": pdf, "fp": fingerprint, "source": source] }
-    init(base: String, rev: Int, pdf: String, fingerprint: String, source: String) {
-        self.base = base; self.rev = rev; self.pdf = pdf; self.fingerprint = fingerprint; self.source = source
+    var json: [String: Any] { return ["base": base, "rev": rev, "pdf": pdf, "fp": fingerprint, "source": source, "images": images] }
+    init(base: String, rev: Int, pdf: String, fingerprint: String, source: String, images: [String] = []) {
+        self.base = base; self.rev = rev; self.pdf = pdf; self.fingerprint = fingerprint; self.source = source; self.images = images
     }
     init?(json j: Any?) {
         guard let j = j as? [String: Any], let b = j["base"] as? String else { return nil }
@@ -45,11 +46,63 @@ struct IBLiveRecord: Equatable {
         pdf = j["pdf"] as? String ?? ""
         fingerprint = j["fp"] as? String ?? ""
         source = j["source"] as? String ?? ""
+        images = j["images"] as? [String] ?? []
     }
+}
+
+/// What Apply does (alpha.136): the pages to export (`fresh`: under a new name, revision 0 - the page now shows other
+/// pictures than its PDF) and the records whose PDF only goes into z_Previous Versions (their page is gone: its
+/// picture was put on another page, or the page was deleted or left out).
+struct IBLivePlan: Equatable {
+    var exports: [String] = []
+    var fresh: Set<String> = []
+    var retire: [String] = []
+    var count: Int { return exports.count + retire.count }
 }
 
 enum IBLive {
     static let previous = "z_Previous Versions"
+
+    /// The pictures a record's PDF shows: its own list, or (records made before alpha.136) the page's pictures when the
+    /// PDF's name still ends with the page's shot names.
+    static func shownImages(_ r: IBLiveRecord, page: IBPage?, shots: (IBPage) -> String) -> [String] {
+        if !r.images.isEmpty { return r.images }
+        guard let p = page else { return [] }
+        return r.base.hasSuffix("_" + shots(p)) || r.base == shots(p) ? p.images : []
+    }
+
+    /// Apply's work. `pages`: the binder's pages (not Outs); `fingerprints`: each page's fingerprint now.
+    /// - a page with a PDF whose pictures are the same: exported again (next revision) when it changed or is forced;
+    /// - a page with a PDF that now shows other pictures (pictures combined onto it): a fresh PDF, the old one retired;
+    /// - a page without a PDF holding a picture whose PDF is retired (a 4-up's spilled picture): a fresh PDF;
+    /// - a PDF whose page is gone: retired (once this Apply's exports are made).
+    static func plan(pages: [IBPage], fingerprints: [String: String], records: [String: IBLiveRecord], forced: Set<String>,
+                     inFlight: Set<String>, shots: (IBPage) -> String) -> IBLivePlan {
+        var out = IBLivePlan()
+        let byID = Dictionary(pages.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        var freed = Set<String>()
+        for (id, r) in records.sorted(by: { $0.key < $1.key }) where !inFlight.contains(id) {
+            if let p = byID[id] {
+                let shown = shownImages(r, page: p, shots: shots)
+                if Set(shown) != Set(p.images) {
+                    out.fresh.insert(id)
+                    freed.formUnion(shown)
+                }
+            } else {
+                if !r.pdf.isEmpty { out.retire.append(id) }
+                freed.formUnion(shownImages(r, page: nil, shots: shots))
+            }
+        }
+        for p in pages where !p.isMarker && !inFlight.contains(p.id) {
+            if let r = records[p.id] {
+                if out.fresh.contains(p.id) || forced.contains(p.id) || fingerprints[p.id] != r.fingerprint { out.exports.append(p.id) }
+            } else if !freed.isDisjoint(with: p.images) {
+                out.exports.append(p.id)
+                out.fresh.insert(p.id)
+            }
+        }
+        return out
+    }
 
     /// The name of revision `rev` of a page's PDF: base, base_R, base_RA ...
     static func name(_ base: String, rev: Int) -> String { return base + IBNames.revSuffix(rev) }

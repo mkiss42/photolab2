@@ -193,8 +193,6 @@ final class IBTabStrip: NSView {
     func setLabel(_ s: String, forSegment i: Int) { if i >= 0 && i < labels.count { labels[i] = s; needsDisplay = true } }
     func setWidth(_ w: CGFloat, forSegment i: Int) {}
 
-    private static let maxChip: CGFloat = 220
-
     /// The X of chip `i` (in the strip's coordinates), at the chip's right end.
     func closeRect(_ i: Int) -> NSRect {
         let rs = chipRects()
@@ -204,10 +202,36 @@ final class IBTabStrip: NSView {
         return NSRect(x: r.maxX - side - 4, y: r.midY - side / 2, width: side, height: side)
     }
 
+    /// alpha.136 (user): each tab as wide as its whole name; only when they don't all fit (a narrower window, more
+    /// tabs) do the widest shrink - all down to the same width - and their names are cut short.
     func chipRects() -> [NSRect] {
         guard !labels.isEmpty else { return [] }
-        let w = min(IBTabStrip.maxChip, bounds.width / CGFloat(labels.count))
-        return labels.indices.map { NSRect(x: CGFloat($0) * w, y: 0, width: w, height: bounds.height) }
+        let f = IBTheme.font(IBTheme.fontSize, bold: true)
+        let natural = labels.map { ceil(($0 as NSString).size(withAttributes: [.font: f]).width) + 8 + 30 + 4 }
+        let ws = IBTabStrip.fit(natural, into: bounds.width, minimum: 70)
+        var x: CGFloat = 0
+        return ws.map { w in
+            defer { x += w }
+            return NSRect(x: x, y: 0, width: w, height: bounds.height)
+        }
+    }
+
+    /// Widths that fit `room`: the natural ones when they fit; else the widest are cut down to one common width
+    /// (never under `minimum`, and never past the room when the minimum allows it).
+    static func fit(_ natural: [CGFloat], into room: CGFloat, minimum: CGFloat) -> [CGFloat] {
+        let total = natural.reduce(0, +)
+        if total <= room || natural.isEmpty { return natural }
+        // the cap c with sum(min(w, c)) == room
+        let sorted = natural.sorted()
+        var left = room, n = CGFloat(sorted.count)
+        var cap = room / n
+        for w in sorted {
+            if w <= left / n { left -= w; n -= 1; continue }
+            cap = left / n
+            break
+        }
+        cap = max(minimum, floor(cap))
+        return natural.map { min($0, cap) }
     }
 
     override func draw(_ dirtyRect: NSRect) {

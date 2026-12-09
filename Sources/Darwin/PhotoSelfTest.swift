@@ -443,6 +443,20 @@ final class PhotoSelfTest {
                   "\(bn.sorted()) | \(fn.sorted())")
         }
 
+        // 117 alpha.136: Open With - types from extensions (no disk read), typed extensions cleaned, every listed type
+        // known to macOS, and the apps for JPEG and PDF found. Read only: nothing is changed in Launch Services here.
+        do {
+            let jpg = OpenWithTypes.utis(["jpg", "jpeg"])
+            let clean = [OpenWithTypes.cleanExtension(" .CR3 "), OpenWithTypes.cleanExtension("*.nef"), OpenWithTypes.cleanExtension("a/b"),
+                         OpenWithTypes.cleanExtension("")]
+            let unknown = OpenWithTypes.builtIn.filter { OpenWithTypes.utis($0.exts).isEmpty }.map { $0.name }
+            let jpegApps = OpenWithTypes.handlers("public.jpeg"), pdfApps = OpenWithTypes.handlers("com.adobe.pdf")
+            check("T-PHOTO-117", "Open With: a type from its extension (jpg and jpeg are one), extensions typed cleanly, every listed type known, apps for JPEG and PDF found",
+                  jpg == ["public.jpeg"] && clean[0] == "cr3" && clean[1] == "nef" && clean[2] == nil && clean[3] == nil
+                    && unknown.isEmpty && !jpegApps.isEmpty && !pdfApps.isEmpty,
+                  "jpg \(jpg) clean \(clean) unknown \(unknown) jpeg apps \(jpegApps.count) pdf apps \(pdfApps.count)")
+        }
+
         // 112-114 alpha.127: Find and Replace in steps (recipes).
         do {
             var pathSteps = [FindReplaceStep(find: "/Volumes/Share/Clients/", replaceWith: "")]

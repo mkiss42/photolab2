@@ -26,6 +26,8 @@ final class IBStore {
     var secondsPerPage: Double = 2.5
     /// alpha.133: the last Live Binder folders and wait (offered for a binder without its own).
     var liveDefaults: [String: Any] = [:]
+    /// alpha.136: what was ticked last when a Live Binder closed: Combined PDF, View PDF, InDesign, IDML.
+    var liveCloseOutputs: [Bool] = [true, false, false, false]
     var openSections: [String: Bool] = [:]
     var learnedWords: [String] = []
     /// alpha.117: the last highlight (text, colour) and the Placeholders and Markers box (text, colour, vertical).
@@ -75,6 +77,7 @@ final class IBStore {
             markVertical = ibBool(j["markVertical"], false)
             if let v = (j["secondsPerPage"] as? NSNumber)?.doubleValue, v > 0.1, v < 600 { secondsPerPage = v }
             liveDefaults = j["live"] as? [String: Any] ?? [:]
+            if let a = j["liveClose"] as? [Bool], a.count == 4 { liveCloseOutputs = a }
         }
         if let d = FileManager.default.contents(atPath: IBStore.presetsPath),
             let j = (try? JSONSerialization.jsonObject(with: d, options: [])) as? [String: Any] {
@@ -95,7 +98,7 @@ final class IBStore {
         write(["thumb": Double(thumb), "outsThumb": Double(outsThumb), "defaults": defaults.json, "pdfPresets": pdfPresets,
                "indesign": indesignPath, "stayOnTop": stayOnTop, "sections": openSections, "learnedWords": learnedWords,
                "highlightText": highlightText, "highlightColor": highlightColor, "markText": markText, "markColor": markColor,
-               "markVertical": markVertical, "secondsPerPage": secondsPerPage, "live": liveDefaults], to: IBStore.settingsPath)
+               "markVertical": markVertical, "secondsPerPage": secondsPerPage, "live": liveDefaults, "liveClose": liveCloseOutputs], to: IBStore.settingsPath)
     }
 
     /// One InDesign document of `pages` pages took `seconds`: the estimate moves a third of the way towards it.
