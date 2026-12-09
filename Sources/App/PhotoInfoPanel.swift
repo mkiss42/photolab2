@@ -115,6 +115,11 @@ final class PhotoInfoStore {
 
     /// What is remembered for `e`, if it is all that `needs` asks for (main thread; no reads).
     func cached(_ e: FileEntry, needs: (fields: Bool, camera: Bool), tags: [String]) -> [String: Any]? {
+        // alpha.136 Elvis: the asset's Elvis record, as the file's own tags (fields Elvis keeps in files).
+        if ElvisCatalog.isElvis(e.path) {
+            if e.kind == .directory || (!needs.fields && !needs.camera) { return [:] }
+            return ElvisCatalog.shared.cachedRecord(e.path).map { ElvisCatalog.templateRecord($0, fields: ElvisCatalog.shared.fields) }
+        }
         guard PhotoInfoStore.readable(e) else { return [:] }
         var rec: [String: Any] = [:]
         if needs.camera {
@@ -132,6 +137,16 @@ final class PhotoInfoStore {
     /// once `wanted` says no.
     func load(_ e: FileEntry, needs: (fields: Bool, camera: Bool), tags: [String], wanted: @escaping () -> Bool,
               done: @escaping ([String: Any]) -> Void) {
+        if ElvisCatalog.isElvis(e.path) {
+            let path = e.path
+            Elvis.queue.async {
+                guard wanted() else { return }
+                let md = ElvisCatalog.shared.record(path).metadata ?? [:]
+                let rec = ElvisCatalog.templateRecord(md, fields: ElvisCatalog.shared.fields)
+                DispatchQueue.main.async { if wanted() { done(rec) } }
+            }
+            return
+        }
         guard PhotoInfoStore.readable(e) else { DispatchQueue.main.async { done([:]) }; return }
         let path = e.path, size = e.size, mod = e.modified
         queue.async { [weak self] in
@@ -319,7 +334,9 @@ final class PhotoInfoView: FillView {
 
     private func render(_ e: FileEntry, rec: [String: Any], text: String) {
         textView.alphaValue = 1
-        setText(InfoTemplate.render(text, rec: rec, path: e.path, colorNames: Prefs.colorClassNames))
+        // alpha.136: Elvis assets by their Elvis path ({folder}, {folderpath} as in Elvis)
+        let path = ElvisCatalog.isElvis(e.path) ? ElvisCatalog.elvisPath(e.path) : e.path
+        setText(InfoTemplate.render(text, rec: rec, path: path, colorNames: Prefs.colorClassNames))
     }
 
     private func setText(_ s: String) {

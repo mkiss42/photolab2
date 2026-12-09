@@ -139,6 +139,19 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
     private(set) var virtualFolder = false
     /// Status line of the virtual folder shown.
     private(set) var virtualStatus = ""
+    /// alpha.136: a virtual source that loads in pages (Elvis) keeps its "what comes next" here; cleared by
+    /// every new listing or search. The source hands it over in `virtualHandOver` just before its completion.
+    var virtualPaging: AnyObject?
+    static var virtualHandOver: AnyObject?
+    /// alpha.136: the list's sort (column rawValue, ascending) while a virtual source is asked for a listing,
+    /// so a paged source can ask its server for the same order.
+    static var virtualRequestSort: (column: String, ascending: Bool) = ("name", true)
+
+    /// alpha.136: this list's sort, for a server that returns pages in order (Elvis).
+    var sortForServer: (column: String, ascending: Bool) { return (currentSort.column.rawValue, currentSort.ascending) }
+
+    /// alpha.136: a paged virtual source's status line, as more pages arrive.
+    func setVirtualStatus(_ s: String) { virtualStatus = s }
 
     var onLoaded: (() -> Void)?
     /// 0.17: a remembered network listing is being checked in the background (spinner bottom right).
@@ -581,6 +594,7 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
     /// (Cmd-R does it). alpha.82: the folder-date check is gone - SMB clients don't see a share folder's
     /// date change (user).
     func load(_ newPath: String, selectPaths: [String], showHidden: Bool, kept: KeptListing? = nil, check: KeptCheck = .full) {
+        virtualPaging = nil
         if newPath != path { wantSelected = []; pendingSelect = [] }
         if newPath != path && Prefs.rememberSort { applyFolderSort(newPath) }
         // alpha.80 (P13): the combo window's empty contact sheet - nothing to read or watch.
@@ -1427,8 +1441,13 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
             table.reloadData()
             table.scrollToTop()
         }
+        virtualPaging = nil
+        FileListController.virtualRequestSort = (currentSort.column.rawValue, currentSort.ascending)
         source.list(newPath) { [weak self] entries, status in
+            let handed = FileListController.virtualHandOver
+            FileListController.virtualHandOver = nil
             guard let me = self, me.token == myToken else { return }
+            me.virtualPaging = handed
             me.virtualStatus = status
             me.retire(me.roots)
             // alpha.134: Elvis's "N more items" note stays last, whatever the sort.
@@ -1447,6 +1466,7 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
     // MARK: Search results
 
     func beginResults() {
+        virtualPaging = nil
         token += 1
         stopWatching()
         resultsMode = true
@@ -1466,8 +1486,10 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
         let s = currentSort
         retire(roots)
         if roots.count + entries.count <= 20_000 {
-            let all = roots.map { $0.entry } + entries
-            roots = Listing.sorted(all, by: s, kindOf: KindCache.shared.kind).map { FileNode($0, parent: nil) }
+            let all = Listing.sorted(roots.map { $0.entry } + entries, by: s, kindOf: KindCache.shared.kind)
+            // alpha.136: Elvis's "N more items" note stays last
+            let more = all.filter { ElvisCatalog.isMoreEntry($0.path) }
+            roots = (more.isEmpty ? all : all.filter { !ElvisCatalog.isMoreEntry($0.path) } + more).map { FileNode($0, parent: nil) }
         } else {
             roots.append(contentsOf: entries.map { FileNode($0, parent: nil) })
         }
@@ -1783,6 +1805,12 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
         spec.ascending = d.ascending
         Prefs.sortSpec = spec
         if Prefs.rememberSort && !path.isEmpty && !applyingFolderSort { Prefs.setFolderSort(path, thumbnails: false, col.rawValue, d.ascending) }
+        // alpha.136: an Elvis folder loading in pages is asked again in the new order (the pages not yet
+        // loaded would otherwise come in the old one).
+        if virtualFolder && virtualPaging != nil && ElvisCatalog.isElvis(path) {
+            reload(showHidden: Prefs.showHidden)
+            return
+        }
         resort()
     }
 

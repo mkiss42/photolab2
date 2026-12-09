@@ -18,6 +18,9 @@ struct ElvisField: Codable, Equatable {
     /// Elvis embeds this field into the original file (and reads it from there).
     var fileFields: Bool
     var predefined: [String]
+    /// alpha.136: the file tags Elvis maps the field to (ExifTool names, "XMP-dc:Description"...): File Info
+    /// fills its {variables} from them. nil in definitions imported before alpha.136 (import them again).
+    var tags: [String]?
 }
 
 enum ElvisFields {
@@ -61,6 +64,7 @@ enum ElvisFields {
     private static func field(_ name: String, _ e: [String: Any]) -> ElvisField {
         let ff = e["fileFields"]
         let hasFF = (ff as? [Any]).map { !$0.isEmpty } ?? (ff as? String).map { !$0.isEmpty } ?? false
+        let tags: [String] = (ff as? [Any])?.map { "\($0)" } ?? (ff as? String).map { [$0] } ?? []
         return ElvisField(name: name,
                           category: e["fieldCategory"] as? String ?? "",
                           description: (e["Description"] as? String) ?? (e["description"] as? String) ?? "",
@@ -68,7 +72,8 @@ enum ElvisFields {
                           multivalue: flag(e["multivalue"]),
                           datatype: e["datatype"] as? String ?? "",
                           fileFields: hasFF,
-                          predefined: (e["predefinedValues"] as? [Any])?.map { "\($0)" } ?? [])
+                          predefined: (e["predefinedValues"] as? [Any])?.map { "\($0)" } ?? [],
+                          tags: tags)
     }
 
     // MARK: HTML (the admin page: one table; section rows <td colspan="4"><h2>; field rows of four cells)

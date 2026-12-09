@@ -63,6 +63,13 @@ final class SearchBarController: NSResponder, NSSearchFieldDelegate {
     private var flowHeight: NSLayoutConstraint!
     private var labels: [NSTextField] = []
 
+    /// alpha.136 (user): in Elvis the bar only shows what was searched for and a way back - the drive
+    /// search's options (scope, kind, size, dates ...) don't apply there.
+    private var normalRows: [[NSView]] = []
+    private let elvisLabel = NSTextField(labelWithString: "")
+    private var elvisBack: ThemedButton!
+    private(set) var elvisMode = false
+
     var onSearch: (() -> Void)?
     var onStop: (() -> Void)?
     var onClear: (() -> Void)?
@@ -153,6 +160,10 @@ final class SearchBarController: NSResponder, NSSearchFieldDelegate {
             [g([insideL, insideMetaCheck, insideDocsCheck]), g([excludeL, excludeField])],
         ]
         flow.hiddenRows = [1, 2, 3]
+        normalRows = flow.rows
+        elvisBack = makeButton("\u{2715} Back to the folder", self, #selector(elvisBackClicked(_:)), tip: "Leave the search results")
+        elvisLabel.lineBreakMode = .byTruncatingTail
+        elvisLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         flow.onHeight = { [weak self] _ in self?.fitHeight() }
         bar.addSubview(flow)
         flow.translatesAutoresizingMaskIntoConstraints = false
@@ -180,6 +191,8 @@ final class SearchBarController: NSResponder, NSSearchFieldDelegate {
             l.textColor = tm.secondaryText
             l.font = tm.smallFont
         }
+        elvisLabel.textColor = tm.text
+        elvisLabel.font = tm.smallFont
         moreButton.applyTheme(expanded ? "Fewer \u{25B4}" : "More \u{25BE}")
         updateGoButton()
     }
@@ -188,8 +201,28 @@ final class SearchBarController: NSResponder, NSSearchFieldDelegate {
         goButton.applyTheme(running ? "Stop" : (searchedOnce ? "Search Again" : "Search"))
     }
 
+    /// Elvis: the bar with the search term only.
+    func showElvis(_ term: String) {
+        elvisLabel.stringValue = "Elvis search: \u{201C}\(term)\u{201D}"
+        elvisLabel.sizeToFit()
+        if !elvisMode {
+            elvisMode = true
+            flow.rows = [[elvisLabel, elvisBack]]
+            flow.hiddenRows = []
+            elvisBack.applyTheme("\u{2715} Back to the folder")
+        }
+        show(true)
+    }
+
+    @objc private func elvisBackClicked(_ sender: Any?) { onClear?() }
+
     func show(_ yes: Bool) {
         if !yes { searchedOnce = false }
+        if !yes && elvisMode {
+            elvisMode = false
+            flow.rows = normalRows
+            flow.hiddenRows = expanded ? [] : [1, 2, 3]
+        }
         isShown = yes
         bar.isHidden = !yes
         fitHeight()

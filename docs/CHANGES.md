@@ -1,5 +1,29 @@
 # Changes
 
+## 1.0.0-alpha.137 — Elvis: its own search bar, 200 at a time, File Info
+
+- **Search in Elvis** has its own bar: just what was searched for and **✕ Back to the folder**. The drive search's
+  options (scope, kind, size, dates ...) don't appear there. **Cmd-F searches** in an Elvis pane (no filter bar).
+- **Elvis lists load 200 at a time**: folders, collections, searches and Include subfolders show the first 200 at once
+  with the total ("200 of 3,412 items loaded"), and the next 200 as the list or the Contact Sheet scrolls near the end.
+  The pages come in the list's order (name, date, size, kind); changing the order asks Elvis again.
+- **Include subfolders in Elvis** (Contact Sheet): everything below the folder in one Elvis query, 200 at a time - no
+  walk through the folders. Elvis stops at 10,000 for one search: past that, the last item says how many more there are
+  (narrow the search).
+- **File Info in the preview** (and the combo window) keeps your preset and fills its {variables} from the Elvis asset:
+  every Elvis field that Elvis keeps in files fills the variables for those file tags (caption, keywords, camera,
+  rating, date ...); what Elvis doesn't have stays empty. **Import the field definitions again** (Settings > Elvis)
+  once: this needs the file tags they list, which alpha.134 didn't keep.
+
+Test checklist (5 minutes):
+[ ] 1  Settings > Elvis > Import Field Definitions again (the same file).
+[ ] 2  In an Elvis folder press Cmd-F: the cursor goes to the search field, no filter bar. Search for something: the
+       bar shows only the term and Back to the folder; Back returns to the folder.
+[ ] 3  Open a folder with more than 200 items: the status says "200 of N items loaded"; scroll down (list and Contact
+       Sheet): more arrive before the end, the count goes up. Sort by date: it starts again, newest first if you chose so.
+[ ] 4  Contact Sheet > Include subfolders on a big folder: the first 200 at once, more as you scroll. Off: the folder again.
+[ ] 5  Space on an Elvis picture with File Info shown: your preset, filled with the asset's caption, keywords, camera,
+       date; lines with nothing in Elvis left out. Step through pictures: it follows.
 ## 1.0.0-alpha.136 — Open With in Settings and Get Info; InstaBinder: tabs, combined Live pages, closing a Live Binder, 2-up export fix, layout names
 
 - **Open With** (Settings > Open With, and Get Info): which app opens each kind of document - the same setting as

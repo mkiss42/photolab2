@@ -7,7 +7,8 @@ extension BrowserPane {
 
     /// Cmd-F: show the search bar and put the cursor in the search field.
     @objc func focusSearch(_ sender: Any?) {
-        search.show(true)
+        // alpha.136: in Elvis only the field (Elvis's own bar appears with the results).
+        if !ElvisCatalog.isElvis(currentPath) { search.show(true) }
         window?.makeFirstResponder(search.field)
     }
 

@@ -250,6 +250,7 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
 
     @objc func showFilter(_ sender: Any?) {
         if ftpBrowser != nil { NSSound.beep(); return }
+        if ElvisCatalog.isElvis(currentPath) { focusSearch(sender); return }     // alpha.136: Cmd-F searches Elvis
         filterBarHeight.constant = 32
         filterBar.isHidden = false
         window?.makeFirstResponder(filterField)
@@ -670,12 +671,13 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
         search.onTextChanged = { [weak self] text in
             guard let s = self else { return }
             if !text.isEmpty {
-                if !s.search.isShown { s.search.show(true) }
+                if !s.search.isShown && !ElvisCatalog.isElvis(s.currentPath) { s.search.show(true) }
             } else if !s.list.resultsMode && !s.search.running && s.search.isShown {
                 s.search.show(false)
             }
         }
         setUpGrid()
+        Elvis.watchScrolling(self)          // alpha.136: Elvis lists load more as they scroll
 
     }
 

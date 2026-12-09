@@ -1069,6 +1069,7 @@ extension BrowserPane {
 
     func startRecursive() {
         guard viewMode == "photo" else { return }
+        if ElvisCatalog.isElvis(currentPath) { startElvisSubfolders(); return }    // alpha.136: one Elvis query, paged
         let root = currentPath
         endSearchUI(reload: false)
         recursiveToken += 1

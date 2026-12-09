@@ -9,8 +9,8 @@
 //   /.photolab-elvis/<asset path>             an asset
 // PhotoLab's own browsing does the rest (list, Contact Sheet, tabs, Back/Up, path bar, tree), as for Archives.
 // Thumbnails and the Space preview are Elvis's own renditions (ImageMeta asks ElvisPictures); originals are
-// never requested in this release. Elvis returns at most 10,000 hits for one query: past that, a last item
-// says how many more there are.
+// never requested in this release. Lists load 200 at a time as they scroll (alpha.136); Elvis returns at
+// most 10,000 hits for one query: past that, a last item says how many more there are.
 
 import Foundation
 
@@ -27,6 +27,8 @@ struct ElvisRef {
     let checkedOutBy: String
     /// Collections: up to four members' thumbnails (Elvis's thumbnailHits).
     let memberThumbs: [String]
+    /// Elvis's assetModified (seconds): a remembered full record is used only while this is unchanged.
+    let modified: Double
 }
 
 final class ElvisCatalog {
@@ -128,7 +130,45 @@ final class ElvisCatalog {
         return b
     }
 
-    // MARK: Listings (call off the main thread)
+    // MARK: Listings, 200 at a time (call off the main thread)
+
+    /// alpha.136: one page of a listing or search (more as the list or the Contact Sheet scrolls near its end).
+    static let pageSize = 200
+
+    /// What to ask Elvis for next: the same query and order, from `start`. nil: everything is loaded (or
+    /// Elvis's 10,000 are, and the last item says how many more there are).
+    struct Next {
+        let query: String
+        let sort: String
+        let start: Int
+        let total: Int
+        /// Where the "N more items" item goes (the folder, collection or search scope).
+        let scope: String
+    }
+
+    struct Listing {
+        var entries: [FileEntry]
+        var status: String
+        var error: ElvisError?
+        var next: Next?
+        var total: Int
+        init(entries: [FileEntry], status: String, error: ElvisError?, next: Next? = nil, total: Int = 0) {
+            self.entries = entries; self.status = status; self.error = error; self.next = next; self.total = total
+        }
+    }
+
+    /// Elvis's order for PhotoLab's sort column (rawValue of SortColumn), so pages arrive in the order shown.
+    static func sortParam(_ column: String, ascending: Bool) -> String {
+        let f: String
+        switch column {
+        case "modified": f = "assetModified"
+        case "created", "added": f = "assetCreated"
+        case "size": f = "fileSize"
+        case "kind": f = "extension"
+        default: f = "filename"
+        }
+        return ascending ? f : f + "-desc"
+    }
 
     /// The fields a list asks for (never all of them; never textContent: it makes text-heavy PDFs slow).
     var listFields: [String] {
@@ -164,74 +204,90 @@ final class ElvisCatalog {
         let path = ElvisCatalog.virtualPath(ap)
         let a = archivedField
         let thumbs = (h["thumbnailHits"] as? [[String: Any]] ?? []).map { ElvisClient.str($0["thumbnailUrl"]) }.filter { !$0.isEmpty }
+        let mod = ElvisCatalog.seconds(md["assetModified"])
         register(path, ElvisRef(kind: isCollection ? .collection : .asset, id: id, elvisPath: ap,
                                 thumbnailURL: ElvisClient.str(h["thumbnailUrl"]), previewURL: ElvisClient.str(h["previewUrl"]),
                                 hasThumbnail: ElvisClient.str(md["thumbnailState"]).lowercased() == "yes",
                                 archived: !a.isEmpty && ElvisCatalog.isArchivedValue(md[a]),
                                 checkedOutBy: ElvisClient.str(md["checkedOutBy"]),
-                                memberThumbs: Array(thumbs.prefix(4))))
+                                memberThumbs: Array(thumbs.prefix(4)), modified: mod))
         let size = Int64(ElvisClient.double(md["fileSize"]) ?? 0)
-        let mod = ElvisCatalog.seconds(md["assetModified"])
-        return entry(name, path, folder: isCollection, size: size, modified: mod, created: ElvisCatalog.seconds(md["assetCreated"]) )
+        return entry(name, path, folder: isCollection, size: size, modified: mod, created: ElvisCatalog.seconds(md["assetCreated"]))
     }
 
     /// The last item when Elvis can't give everything ("N more items can't be shown by Elvis").
     func moreEntry(in folder: String, count: Int) -> FileEntry {
         let path = ElvisCatalog.virtualPath(ElvisCatalog.elvisPath(folder)) + "/.photolab-more"
         register(path, ElvisRef(kind: .more, id: "", elvisPath: "", thumbnailURL: "", previewURL: "", hasThumbnail: false,
-                                archived: false, checkedOutBy: "", memberThumbs: []))
-        let f = NumberFormatter()
-        f.numberStyle = .decimal
-        let n = f.string(from: NSNumber(value: count)) ?? "\(count)"
-        return FileEntry(name: "\(n) more item\(count == 1 ? "" : "s") can't be shown by Elvis", path: path, kind: .other, size: -1,
-                         modified: 0, created: 0, isHidden: false, linkToDirectory: false, device: 0, inode: 0, permissions: 0o444)
+                                archived: false, checkedOutBy: "", memberThumbs: [], modified: 0))
+        return FileEntry(name: "\(ElvisCatalog.number(count)) more item\(count == 1 ? "" : "s") can't be shown by Elvis", path: path, kind: .other,
+                         size: -1, modified: 0, created: 0, isHidden: false, linkToDirectory: false, device: 0, inode: 0, permissions: 0o444)
     }
 
     static func isMoreEntry(_ path: String) -> Bool { return isElvis(path) && path.hasSuffix("/.photolab-more") }
 
-    /// Every hit of one query, page by page, up to Elvis's 10,000. Returns the hits and Elvis's total.
-    func allHits(_ c: ElvisClient, _ q: String, cancelled: () -> Bool = { false }) throws -> (hits: [[String: Any]], total: Int) {
-        var hits: [[String: Any]] = []
-        var total = 0
-        var start = 0
-        let fields = listFields
-        while start < ElvisCatalog.window {
-            if cancelled() { break }
-            let num = min(ElvisCatalog.page, ElvisCatalog.window - start)
-            let d = try c.search(q, start: start, num: num, fields: fields, sort: "assetCreated-asc")
-            total = ElvisClient.int(d["totalHits"]) ?? total
-            let part = d["hits"] as? [[String: Any]] ?? []
-            hits += part
-            start += part.count
-            if part.isEmpty || part.count < num || start >= total { break }
+    static func number(_ n: Int) -> String {
+        let f = NumberFormatter()
+        f.numberStyle = .decimal
+        return f.string(from: NSNumber(value: n)) ?? "\(n)"
+    }
+
+    /// One page from `start`: its entries and what comes next (nil at the end, or at Elvis's 10,000 - then
+    /// with the "N more items" item last).
+    private func page(_ c: ElvisClient, query: String, sort: String, start: Int, scope: String) throws -> (entries: [FileEntry], next: Next?, total: Int) {
+        let num = min(ElvisCatalog.pageSize, ElvisCatalog.window - start)
+        if num <= 0 { return ([], nil, 0) }
+        let d = try c.search(query, start: start, num: num, fields: listFields, sort: sort)
+        let hits = d["hits"] as? [[String: Any]] ?? []
+        let total = max(ElvisClient.int(d["totalHits"]) ?? 0, start + hits.count)
+        var out = hits.compactMap { entry(hit: $0) }
+        let reached = start + hits.count
+        let end = min(total, ElvisCatalog.window)
+        if hits.isEmpty || reached >= end {
+            if total > reached { out.append(moreEntry(in: scope, count: total - reached)) }
+            return (out, nil, total)
         }
-        return (hits, max(total, hits.count))
+        return (out, Next(query: query, sort: sort, start: reached, total: total, scope: scope), total)
     }
 
-    struct Listing {
-        var entries: [FileEntry]
-        var status: String
-        var error: ElvisError?
+    /// The next page of a listing or search (the app asks when its list nears the end of what is loaded).
+    func nextPage(_ n: Next) -> Listing {
+        guard let c = client else { return Listing(entries: [], status: "Not logged in to Elvis", error: ElvisError(.notLoggedIn, "Not logged in to Elvis.")) }
+        do {
+            let p = try page(c, query: n.query, sort: n.sort, start: n.start, scope: n.scope)
+            return Listing(entries: p.entries, status: "", error: nil, next: p.next, total: p.total)
+        } catch let e as ElvisError {
+            Log.shared?.warn("W-ELVIS-1 next page failed: \(e.message)")
+            return Listing(entries: [], status: e.message, error: e, next: n, total: n.total)
+        } catch {
+            return Listing(entries: [], status: "\(error)", error: ElvisError(.server, "\(error)"), next: n, total: n.total)
+        }
     }
 
-    func listing(_ path: String) -> Listing {
+    /// "200 of 3,412 items" while pages are still to come.
+    static func loadedStatus(_ loaded: Int, _ total: Int, _ next: Next?, what: String) -> String {
+        if next == nil {
+            if total > window { return "\(number(window)) of \(number(total)) \(what) (Elvis shows at most \(number(window)); narrow the search)" }
+            return "\(number(total)) \(what)"
+        }
+        return "\(number(loaded)) of \(number(total)) \(what) loaded (more as you scroll)"
+    }
+
+    /// A folder (sub-folders, then its items 200 at a time) or a collection (its members, 200 at a time).
+    func listing(_ path: String, sort: String = "filename") -> Listing {
         guard let c = client else { return Listing(entries: [], status: "Not logged in to Elvis", error: ElvisError(.notLoggedIn, "Not logged in to Elvis.")) }
         let ep = ElvisCatalog.elvisPath(path)
         do {
-            // A collection: its members (wherever they live).
-            if let r = ref(path), r.kind == .collection {
-                return try members(c, r.id, path)
-            }
+            if let r = ref(path), r.kind == .collection { return try members(c, r.id, path, sort) }
             if ep.lowercased().hasSuffix(".collection") {
                 let d = try c.search("assetPath:" + ElvisClient.quoted(ep), num: 1, fields: listFields)
                 if let h = (d["hits"] as? [[String: Any]])?.first, entry(hit: h) != nil, let r = ref(path), r.kind == .collection {
-                    return try members(c, r.id, path)
+                    return try members(c, r.id, path, sort)
                 }
                 return Listing(entries: [], status: "Elvis has no collection at \(ep)", error: nil)
             }
-            // A folder: sub-folders (browse) and the items directly in it (search).
             var out: [FileEntry] = []
-            var seen = Set<String>()
+            var seen: [String: Int] = [:]
             var folders = 0
             for d in try c.browse(ep) {
                 let ap = ElvisClient.str(d["assetPath"])
@@ -246,37 +302,27 @@ final class ElvisCatalog {
                     if name.lowercased().hasSuffix(".collection") { name = String(name.dropLast(".collection".count)) }
                     if ref(vp) == nil && !id.isEmpty {
                         register(vp, ElvisRef(kind: .collection, id: id, elvisPath: ap, thumbnailURL: "", previewURL: "", hasThumbnail: false,
-                                              archived: false, checkedOutBy: "", memberThumbs: []))
+                                              archived: false, checkedOutBy: "", memberThumbs: [], modified: 0))
                     }
                 } else {
                     folders += 1
                     register(vp, ElvisRef(kind: .folder, id: "", elvisPath: ap, thumbnailURL: "", previewURL: "", hasThumbnail: false,
-                                          archived: false, checkedOutBy: "", memberThumbs: []))
+                                          archived: false, checkedOutBy: "", memberThumbs: [], modified: 0))
                 }
-                seen.insert(vp)
+                seen[vp] = out.count
                 out.append(entry(name, vp, folder: true, size: -1, modified: ElvisCatalog.seconds(d["assetModified"]), created: 0))
             }
-            var items = 0
-            var total = 0
-            if ep != "/" {
-                let r = try allHits(c, "folderPath:" + ElvisClient.quoted(ep))
-                total = r.total
-                for h in r.hits {
-                    guard let e = entry(hit: h) else { continue }
-                    if seen.contains(e.path) {
-                        // browse listed this collection already: keep the search's richer record for it
-                        if let i = out.firstIndex(where: { $0.path == e.path }) { out[i] = e }
-                        continue
-                    }
-                    seen.insert(e.path)
-                    out.append(e)
-                    items += 1
-                }
-                if total > r.hits.count { out.append(moreEntry(in: path, count: total - r.hits.count)) }
+            if ep == "/" {
+                return Listing(entries: out, status: "\(folders) folder\(folders == 1 ? "" : "s") in Elvis", error: nil)
             }
-            var status = "\(folders) folder\(folders == 1 ? "" : "s"), \(items) item\(items == 1 ? "" : "s") in Elvis"
-            if total > ElvisCatalog.window { status += " (Elvis shows the first \(ElvisCatalog.window); \(total) in all)" }
-            return Listing(entries: out, status: status, error: nil)
+            let p = try page(c, query: "folderPath:" + ElvisClient.quoted(ep), sort: sort, start: 0, scope: path)
+            for e in p.entries {
+                // browse listed this collection already: keep the search's richer record for it
+                if let i = seen[e.path] { out[i] = e; continue }
+                out.append(e)
+            }
+            let items = ElvisCatalog.loadedStatus(min(p.total, p.next?.start ?? p.total), p.total, p.next, what: "item\(p.total == 1 ? "" : "s")")
+            return Listing(entries: out, status: "\(folders) folder\(folders == 1 ? "" : "s"), " + items, error: nil, next: p.next, total: p.total)
         } catch let e as ElvisError {
             Log.shared?.warn("W-ELVIS-1 listing failed: \(e.message)")
             return Listing(entries: [], status: e.message, error: e)
@@ -285,25 +331,23 @@ final class ElvisCatalog {
         }
     }
 
-    private func members(_ c: ElvisClient, _ id: String, _ path: String) throws -> Listing {
-        let r = try allHits(c, "parentContainerIds:" + ElvisClient.quoted(id))
-        var out = r.hits.compactMap { entry(hit: $0) }
-        if r.total > r.hits.count { out.append(moreEntry(in: path, count: r.total - r.hits.count)) }
-        return Listing(entries: out, status: "\(r.hits.count) item\(r.hits.count == 1 ? "" : "s") in this collection", error: nil)
+    private func members(_ c: ElvisClient, _ id: String, _ path: String, _ sort: String) throws -> Listing {
+        let p = try page(c, query: "parentContainerIds:" + ElvisClient.quoted(id), sort: sort, start: 0, scope: path)
+        return Listing(entries: p.entries, status: ElvisCatalog.loadedStatus(min(p.total, p.next?.start ?? p.total), p.total, p.next, what: "item\(p.total == 1 ? "" : "s") in this collection"),
+                       error: nil, next: p.next, total: p.total)
     }
 
-    // MARK: Search (the pane's search field in Elvis)
+    // MARK: Search and Include subfolders (the first page; more as the view scrolls)
 
     /// `text` is Elvis's own query language; inside a folder it is limited to everything below it, inside a
-    /// collection to its members.
-    func search(_ text: String, extensions: [String], scope: String, cancelled: () -> Bool = { false }) -> Listing {
+    /// collection to its members. Empty text: everything below (Include subfolders).
+    func search(_ text: String, extensions: [String], scope: String, sort: String = "filename") -> Listing {
         guard let c = client else { return Listing(entries: [], status: "Not logged in to Elvis", error: ElvisError(.notLoggedIn, "Not logged in to Elvis.")) }
         let q = ElvisCatalog.query(text: text, extensions: extensions, scope: scope, collectionID: ref(scope).flatMap { $0.kind == .collection ? $0.id : nil })
         do {
-            let r = try allHits(c, q, cancelled: cancelled)
-            var out = r.hits.compactMap { entry(hit: $0) }
-            if r.total > r.hits.count { out.append(moreEntry(in: scope, count: r.total - r.hits.count)) }
-            return Listing(entries: out, status: "\(r.total) found in Elvis", error: nil)
+            let p = try page(c, query: q, sort: sort, start: 0, scope: scope)
+            return Listing(entries: p.entries, status: ElvisCatalog.loadedStatus(min(p.total, p.next?.start ?? p.total), p.total, p.next, what: "found in Elvis"),
+                           error: nil, next: p.next, total: p.total)
         } catch let e as ElvisError {
             return Listing(entries: [], status: e.message, error: e)
         } catch {
@@ -327,7 +371,70 @@ final class ElvisCatalog {
         return parts.isEmpty ? "*:*" : parts.joined(separator: " AND ")
     }
 
-    // MARK: One asset's metadata (the inspector; call off the main thread)
+    // MARK: One asset's full record (inspector, File Info; call off the main thread)
+
+    private var records: [String: [String: Any]] = [:]
+    private var recordOrder: [String] = []
+
+    private func recordKey(_ r: ElvisRef) -> String { return r.id + "|" + String(Int(r.modified)) }
+
+    /// Remembered already (no request): the main thread may ask.
+    func cachedRecord(_ path: String) -> [String: Any]? {
+        guard let r = ref(path), !r.id.isEmpty else { return nil }
+        lock.lock(); defer { lock.unlock() }
+        return records[recordKey(r)]
+    }
+
+    /// Every field Elvis has for this asset (one request; the last 400 remembered, by ID and date).
+    func record(_ path: String) -> (metadata: [String: Any]?, error: String?) {
+        guard let r = ref(path), r.kind == .asset || r.kind == .collection else { return (nil, nil) }
+        if let m = cachedRecord(path) { return (m, nil) }
+        guard let c = client else { return (nil, "Not logged in to Elvis") }
+        do {
+            let d = try c.search("id:" + ElvisClient.escapeTerm(r.id), num: 1, fields: nil)
+            guard let h = (d["hits"] as? [[String: Any]])?.first else { return (nil, "Elvis has no asset with this ID any more") }
+            let md = h["metadata"] as? [String: Any] ?? [:]
+            let k = recordKey(r)
+            lock.lock()
+            if records[k] == nil { recordOrder.append(k) }
+            records[k] = md
+            while recordOrder.count > 400 { records[recordOrder.removeFirst()] = nil }
+            lock.unlock()
+            return (md, nil)
+        } catch {
+            return (nil, "\(error)")
+        }
+    }
+
+    /// alpha.136 File Info: the Elvis record as the file's own tags (each field under the ExifTool names Elvis
+    /// maps it to, "XMP-dc:Description" ...), so a File Info preset's {variables} fill in as for a file on a
+    /// drive. Fields Elvis doesn't keep in files, or doesn't have, leave their variables empty.
+    static func templateRecord(_ md: [String: Any], fields: [ElvisField]) -> [String: Any] {
+        var rec: [String: Any] = [:]
+        let stamp = DateFormatter()
+        stamp.locale = Locale(identifier: "en_US_POSIX")
+        stamp.dateFormat = "yyyy:MM:dd HH:mm:ss"
+        for f in fields {
+            guard let tags = f.tags, !tags.isEmpty, let raw = md[f.name] else { continue }
+            let value: Any
+            if let list = raw as? [Any] {
+                let items = list.map { ElvisClient.display($0) }.filter { !$0.isEmpty }
+                if items.isEmpty { continue }
+                value = items
+            } else if f.datatype.lowercased().hasPrefix("date") {
+                guard let ms = ElvisClient.double(raw), ms > 0 else { continue }
+                value = stamp.string(from: Date(timeIntervalSince1970: ms > 100_000_000_000 ? ms / 1000 : ms))
+            } else {
+                let v = ElvisClient.str(raw)
+                if v.isEmpty { continue }
+                value = v
+            }
+            for t in tags where !t.contains("/") && !t.lowercased().hasPrefix("xmlpath:") && !t.lowercased().hasPrefix("xmpmeta:") {
+                if rec[t] == nil { rec[t] = value }
+            }
+        }
+        return rec
+    }
 
     func details(_ path: String) -> [MetaSection] {
         guard let r = ref(path), r.kind == .asset || r.kind == .collection else { return [] }
@@ -337,16 +444,8 @@ final class ElvisCatalog {
         let a = archivedField
         if !a.isEmpty { top.add("Archived (on tape)", r.archived ? "Yes - only thumbnails and previews can be shown" : "No") }
         top.add("Checked out by", r.checkedOutBy)
-        guard let c = client else { top.add("Metadata", "Not logged in to Elvis"); return [top] }
-        let md: [String: Any]
-        do {
-            let d = try c.search("id:" + ElvisClient.escapeTerm(r.id), num: 1, fields: nil)
-            guard let h = (d["hits"] as? [[String: Any]])?.first else { top.add("Metadata", "Elvis has no asset with this ID any more"); return [top] }
-            md = h["metadata"] as? [String: Any] ?? [:]
-        } catch {
-            top.add("Metadata", "\(error)")
-            return [top]
-        }
+        let got = record(path)
+        guard let md = got.metadata else { top.add("Metadata", got.error ?? "Not available"); return [top] }
         top.add("Fields marked *", "Elvis also writes them into the file itself")
         var sections: [MetaSection] = [top]
         var used = Set<String>(["textContent"])

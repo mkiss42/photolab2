@@ -207,18 +207,29 @@ enum Elvis {
     }
 }
 
-/// The list's source for Elvis folders: read on Elvis's queue, answered on the main thread.
+/// The list's source for Elvis folders: read on Elvis's queue, answered on the main thread. alpha.136: the
+/// first 200 items, in the list's order; the rest as the list or Contact Sheet scrolls (ElvisPager).
 final class ElvisFolders: VirtualFolderSource {
     func handles(_ path: String) -> Bool { return ElvisCatalog.isElvis(path) }
 
     func list(_ path: String, completion: @escaping ([FileEntry], String) -> Void) {
+        let s = FileListController.virtualRequestSort
+        let sort = ElvisCatalog.sortParam(s.column, ascending: s.ascending)
         Elvis.whenLoggedIn { ok in
             guard ok else { completion([], "Not logged in to Elvis (click Elvis in the sidebar to log in)"); return }
             Elvis.queue.async {
-                let r = ElvisCatalog.shared.listing(path)
+                let r = ElvisCatalog.shared.listing(path, sort: sort)
                 DispatchQueue.main.async {
                     if r.error?.kind == .notLoggedIn { Elvis.sessionLost() }
+                    let folders = r.entries.filter { $0.kind == .directory && ElvisCatalog.shared.ref($0.path)?.kind == .folder }.count
+                    let collection = ElvisCatalog.shared.ref(path)?.kind == .collection
+                    FileListController.virtualHandOver = r.next.map {
+                        ElvisPager(next: $0, total: r.total, what: collection ? "items in this collection" : "items",
+                                   prefix: collection ? "" : "\(folders) folder\(folders == 1 ? "" : "s"), ")
+                    }
                     completion(r.entries, r.status)
+                    FileListController.virtualHandOver = nil
+                    DispatchQueue.main.async { Elvis.checkAllPanes() }
                 }
             }
         }
@@ -226,6 +237,96 @@ final class ElvisFolders: VirtualFolderSource {
 
     func displayPath(_ path: String) -> String {
         return ElvisCatalog.isElvis(path) ? ElvisCatalog.shared.displayPath(path) : path
+    }
+}
+
+/// alpha.136: what an Elvis list (folder, collection, search, Include subfolders) loads next, 200 at a time.
+final class ElvisPager {
+    var next: ElvisCatalog.Next?
+    var total: Int
+    var busy = false
+    let what: String
+    let prefix: String
+    /// Search and Include subfolders: the pane's search ticket they belong to (nil: a folder listing).
+    var ticket: String?
+
+    init(next: ElvisCatalog.Next, total: Int, what: String, prefix: String = "") {
+        self.next = next
+        self.total = total
+        self.what = what
+        self.prefix = prefix
+    }
+
+    var status: String {
+        return prefix + ElvisCatalog.loadedStatus(next?.start ?? total, total, next, what: what)
+    }
+}
+
+extension Elvis {
+    /// Panes watched for scrolling (once each).
+    private static var watched = Set<ObjectIdentifier>()
+
+    /// Load more when the list or the Contact Sheet of `pane` scrolls near the end of what is loaded.
+    static func watchScrolling(_ pane: BrowserPane) {
+        let id = ObjectIdentifier(pane)
+        if watched.contains(id) { return }
+        watched.insert(id)
+        for sv in [pane.list.scroll, pane.gridScroll] as [NSScrollView] {
+            let clip = sv.contentView
+            clip.postsBoundsChangedNotifications = true
+            clip.postsFrameChangedNotifications = true
+            for name in [NSView.boundsDidChangeNotification, NSView.frameDidChangeNotification] {
+                NotificationCenter.default.addObserver(forName: name, object: clip, queue: .main) { [weak pane] _ in
+                    if let p = pane { checkMore(p) }
+                }
+            }
+        }
+    }
+
+    static func checkAllPanes() {
+        for w in NSApp.windows {
+            guard let c = w.windowController as? BrowserWindowController else { continue }
+            for p in c.panes where p.list.virtualPaging is ElvisPager { checkMore(p) }
+        }
+    }
+
+    /// Near the end (within one and a half screens) of a shown, paged Elvis list: ask for the next page.
+    static func checkMore(_ pane: BrowserPane) {
+        guard let pg = pane.list.virtualPaging as? ElvisPager, !pg.busy, pg.next != nil else { return }
+        for sv in [pane.list.scroll, pane.gridScroll] as [NSScrollView] where !sv.isHidden && sv.window != nil {
+            guard let doc = sv.documentView else { continue }
+            let clip = sv.contentView.bounds
+            let remaining = doc.isFlipped ? doc.frame.height - clip.maxY : clip.minY
+            if remaining < clip.height * 1.5 { loadMore(pane, pg); return }
+        }
+    }
+
+    private static func loadMore(_ pane: BrowserPane, _ pg: ElvisPager) {
+        guard let n = pg.next else { return }
+        pg.busy = true
+        queue.async {
+            let r = ElvisCatalog.shared.nextPage(n)
+            DispatchQueue.main.async { [weak pane] in
+                pg.busy = false
+                guard let p = pane, p.list.virtualPaging === pg else { return }    // the view moved on
+                if let e = r.error {
+                    if e.kind == .notLoggedIn { sessionLost() }
+                    show(p, pg, "Elvis didn't send more: \(e.message)")
+                    return
+                }
+                pg.next = r.next
+                pg.total = r.total
+                p.list.appendResults(r.entries)
+                p.refreshGrid()
+                show(p, pg, pg.status)
+                DispatchQueue.main.async { checkMore(p) }
+            }
+        }
+    }
+
+    private static func show(_ p: BrowserPane, _ pg: ElvisPager, _ text: String) {
+        if pg.ticket == nil { p.list.setVirtualStatus(text) } else { p.searchStatus = text }
+        p.updateStatus()
     }
 }
 
@@ -266,7 +367,7 @@ extension BrowserPane {
     @objc func goElvis(_ sender: Any?) { navigate(to: ElvisCatalog.root) }
 
     /// The search field in Elvis: Elvis's own query language; inside a folder everything below it, inside a
-    /// collection its members.
+    /// collection its members. alpha.136: Elvis's own search bar (the term and a way back), 200 at a time.
     func startElvisSearch(_ q: SearchQuery) {
         let text = q.text.trimmingCharacters(in: .whitespaces)
         if text.isEmpty && q.extensions.isEmpty {
@@ -275,23 +376,37 @@ extension BrowserPane {
         }
         stopSearch()
         saveTabState()
+        search.showElvis(text)
+        runElvisQuery(text, extensions: q.extensions, scope: currentPath, what: "found in Elvis", title: "Search: \(text)")
+    }
+
+    /// alpha.136 Include subfolders in Elvis: one query for everything below the folder (Elvis's
+    /// ancestorPaths), 200 at a time - never a walk through the folders.
+    func startElvisSubfolders() {
+        let root = currentPath
+        endSearchUI(reload: false)
+        recursiveToken += 1
+        recursiveRoot = root
+        runElvisQuery("", extensions: [], scope: root, what: "items in this folder and its subfolders", title: nil)
+    }
+
+    private func runElvisQuery(_ text: String, extensions exts: [String], scope: String, what: String, title: String?) {
         lastSummary = nil
         recursiveToken += 1
-        recursiveRoot = nil
+        if title != nil { recursiveRoot = nil }
         list.showMatchColumn = false
         list.beginResults()
-        search.show(true)
         search.running = true
-        let scope = currentPath
-        window?.title = "Search: \(text)"
-        searchStatus = "Searching Elvis\u{2026}"
+        if let t = title { window?.title = t }
+        searchStatus = "Asking Elvis\u{2026}"
         overlay.isHidden = true
         updateStatus()
-        App.log.info("Elvis search started (\(text.count) characters, scope \(scope == ElvisCatalog.root ? "all" : "a folder or collection"))")
+        refreshGrid()
+        App.log.info("Elvis query started (\(text.isEmpty ? "subfolders" : "\(text.count) characters"), scope \(scope == ElvisCatalog.root ? "all" : "a folder or collection"))")
         let ticket = UUID().uuidString
         archiveSearchTicket = ticket
-        let exts = q.extensions
-        let isCurrent: () -> Bool = { [weak self] in self?.archiveSearchTicket == ticket }
+        let order = list.sortForServer
+        let sort = ElvisCatalog.sortParam(order.column, ascending: order.ascending)
         Elvis.whenLoggedIn { [weak self] ok in
             guard ok else {
                 guard let s = self, s.archiveSearchTicket == ticket else { return }
@@ -302,20 +417,25 @@ extension BrowserPane {
                 return
             }
             Elvis.queue.async {
-                let r = ElvisCatalog.shared.search(text, extensions: exts, scope: scope, cancelled: {
-                    var gone = true
-                    DispatchQueue.main.sync { gone = !isCurrent() }
-                    return gone
-                })
+                let r = ElvisCatalog.shared.search(text, extensions: exts, scope: scope, sort: sort)
                 DispatchQueue.main.async {
                     if r.error?.kind == .notLoggedIn { Elvis.sessionLost() }
                     guard let s = self, s.archiveSearchTicket == ticket, s.list.resultsMode else { return }
                     s.list.appendResults(r.entries)
                     s.list.endResults()
                     s.search.running = false
-                    s.searchStatus = r.status
+                    if let n = r.next {
+                        let pg = ElvisPager(next: n, total: r.total, what: what)
+                        pg.ticket = ticket
+                        s.list.virtualPaging = pg
+                        s.searchStatus = pg.status
+                    } else {
+                        s.searchStatus = r.error == nil ? ElvisCatalog.loadedStatus(r.total, r.total, nil, what: what) : r.status
+                    }
+                    s.refreshGrid()
                     s.updateStatus()
-                    App.log.info("Elvis search: \(r.entries.count) shown")
+                    App.log.info("Elvis query: \(r.entries.count) shown of \(r.total)")
+                    DispatchQueue.main.async { Elvis.checkMore(s) }
                 }
             }
         }

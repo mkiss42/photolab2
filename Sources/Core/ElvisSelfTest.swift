@@ -120,6 +120,7 @@ final class ElvisSelfTest {
         logins()
         listings()
         queries()
+        templates()
         fieldDefinitions()
         ElvisCatalog.shared.client = nil
         ElvisCatalog.shared.archivedField = ""
@@ -337,18 +338,66 @@ final class ElvisSelfTest {
               "\(m.entries.map { $0.path })")
         check("T-ELVIS-35", "a collection's picture is made of its members' thumbnails", cat.ref(col)?.memberThumbs.count == 2)
         srv.fake.reset()
-        let big = cat.listing(ElvisCatalog.virtualPath("/Zone/Big"))
-        let last = big.entries.last
+        let first = cat.listing(ElvisCatalog.virtualPath("/Zone/Big"), sort: "assetModified-desc")
+        let firstAsk = srv.fake.sent.filter { $0.service == "search" }
+        check("T-ELVIS-39", "a big folder: the first 200 only, in the list's order, with the total and what comes next",
+              first.entries.count == 200 && first.total == 10_050 && first.next?.start == 200 && firstAsk.count == 1
+                && firstAsk.first?.query["num"] == "200" && firstAsk.first?.query["sort"] == "assetModified-desc" && first.status.contains("200 of 10,050"),
+              "\(first.entries.count) entries, next \(first.next?.start ?? -1), \(first.status)")
+        var all = first.entries
+        var next = first.next
+        var pages = 1
+        while let n = next, pages < 100 {
+            let p = cat.nextPage(n)
+            all += p.entries
+            next = p.next
+            pages += 1
+        }
+        let last = all.last
         let biggest = srv.fake.sent.filter { $0.service == "search" }.map { (Int($0.query["start"] ?? "0") ?? 0) + (Int($0.query["num"] ?? "0") ?? 0) }.max() ?? 0
-        check("T-ELVIS-36", "past Elvis's 10,000: the first 10,000 and a last item \u{201C}50 more items can't be shown by Elvis\u{201D}",
-              big.entries.count == 10_001 && last.map { ElvisCatalog.isMoreEntry($0.path) && $0.name.hasPrefix("50 more") } == true && biggest <= 10_000,
-              "\(big.entries.count) entries, last \(last?.name ?? "-"), asked up to \(biggest)")
+        let unique = Set(all.map { $0.path }).count
+        check("T-ELVIS-36", "page by page up to Elvis's 10,000, then a last item \u{201C}50 more items can't be shown by Elvis\u{201D}",
+              all.count == 10_001 && unique == 10_001 && pages == 50 && last.map { ElvisCatalog.isMoreEntry($0.path) && $0.name.hasPrefix("50 more") } == true
+                && biggest <= 10_000,
+              "\(all.count) entries in \(pages) pages, last \(last?.name ?? "-"), asked up to \(biggest)")
         cat.archivedField = ""
         _ = cat.listing(job)
         check("T-ELVIS-37", "no archived field set: no archived badges", cat.badges(job + "/DSC_0001.NEF").isEmpty)
         cat.client = nil
         let out = cat.listing(job)
         check("T-ELVIS-38", "not logged in: nothing listed, the reason given", out.entries.isEmpty && out.error?.kind == .notLoggedIn)
+    }
+
+    private func templates() {
+        let fields = [
+            ElvisField(name: "description", category: "General", description: "", editable: true, multivalue: false, datatype: "text",
+                       fileFields: true, predefined: [], tags: ["XMP-dc:Description", "IPTC:Caption-Abstract"]),
+            ElvisField(name: "tags", category: "General", description: "", editable: true, multivalue: true, datatype: "text",
+                       fileFields: true, predefined: [], tags: ["XMP-dc:Subject", "IPTC:Keywords"]),
+            ElvisField(name: "created", category: "General", description: "", editable: false, multivalue: false, datatype: "datetime",
+                       fileFields: true, predefined: [], tags: ["ExifIFD:DateTimeOriginal", "xmlPath:substring(.//x, 0, 24)"]),
+            ElvisField(name: "cameraModel", category: "EXIF", description: "", editable: false, multivalue: false, datatype: "text",
+                       fileFields: true, predefined: [], tags: ["IFD0:Model"]),
+            ElvisField(name: "rating", category: "General", description: "", editable: true, multivalue: false, datatype: "number",
+                       fileFields: true, predefined: [], tags: ["XMP-xmp:Rating"]),
+            ElvisField(name: "status", category: "General", description: "", editable: true, multivalue: false, datatype: "text",
+                       fileFields: false, predefined: [], tags: nil),
+        ]
+        let md: [String: Any] = ["description": "A caption", "tags": ["one", "two"], "created": ["value": 0.0, "formatted": "x"] as [String: Any],
+                                 "cameraModel": "Camera X", "rating": ["value": 4, "formatted": "4"] as [String: Any], "status": "Final"]
+        let rec = ElvisCatalog.templateRecord(md, fields: fields)
+        let text = "{caption}\n{keywords}\n{modl}\n{rating}\n{headline}\n{filename}"
+        let out = InfoTemplate.render(text, rec: rec, path: "/Zone/Job/DSC_0001.NEF")
+        check("T-ELVIS-60", "File Info filled from Elvis: fields under their file tags; missing ones left out",
+              out == "A caption\none, two\nCamera X\n4\nDSC_0001.NEF" && rec["XMP-dc:Description"] != nil && rec["IPTC:Caption-Abstract"] != nil
+                && rec.keys.allSatisfy { !$0.lowercased().hasPrefix("xmlpath") } && rec["ExifIFD:DateTimeOriginal"] == nil,
+              "\(out.replacingOccurrences(of: "\n", with: " | ")) / \(rec.keys.sorted())")
+        let dated = ElvisCatalog.templateRecord(["created": ["value": 1_765_000_000_000.0, "formatted": "x"] as [String: Any]], fields: fields)
+        let d = dated["ExifIFD:DateTimeOriginal"] as? String ?? ""
+        check("T-ELVIS-61", "Elvis dates become file-style dates (YYYY:MM:DD HH:MM:SS)", d.count == 19 && d.hasPrefix("2025:12:"), d)
+        check("T-ELVIS-62", "Elvis's order follows the list's sort",
+              ElvisCatalog.sortParam("name", ascending: true) == "filename" && ElvisCatalog.sortParam("modified", ascending: false) == "assetModified-desc"
+                && ElvisCatalog.sortParam("size", ascending: true) == "fileSize" && ElvisCatalog.sortParam("match", ascending: true) == "filename")
     }
 
     private func queries() {
@@ -406,5 +455,7 @@ final class ElvisSelfTest {
               ElvisFields.parse(Data("{\"a\": {\"editable\": true}}".utf8)) == nil && ElvisFields.parse(Data("<html><body>hello</body></html>".utf8)) == nil)
         let kept = ElvisFields.decode(ElvisFields.encode(j))
         check("T-ELVIS-54", "field definitions kept and read back unchanged", kept == j)
+        check("T-ELVIS-55", "each field's file tags are kept (File Info reads them)",
+              d?.tags == ["XMP-dc:Description", "IPTC:Caption-Abstract"] && s?.tags == [] && hd?.tags == ["XMP-dc:Description", "IPTC:Caption-Abstract"])
     }
 }
