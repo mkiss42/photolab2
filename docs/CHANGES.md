@@ -1,16 +1,5 @@
 # Changes
 
-## 1.0.0-alpha.143 — A new PhotoLab icon
-
-- **New icon:** a modern silver camera on a deep blue, softly rippled background, with a large golden lightning bolt
-  across its lens and calm blue energy around it. The bolt is big enough to read at Dock and Finder-list sizes. Its
-  drawing is kept in Resources/PhotoLab-icon.svg for later changes.
-
-Test checklist (1 minute):
-[ ] 1  After the update, the Dock shows the new camera icon (if it still shows the old one, quit PhotoLab and open it
-       again - macOS caches icons).
-[ ] 2  Finder > Applications in list view: the small icon shows the camera with the yellow bolt.
-
 ## 1.0.0-alpha.142 — Live Binder builds the combined files as it goes and resumes; Undo History; What's New; plugins in PhotoLab's look
 
 - **Live Binder: the combined InDesign and PDF follow along.** Besides each page's PDF, the whole binder is made as
