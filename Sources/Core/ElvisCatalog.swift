@@ -157,6 +157,30 @@ final class ElvisCatalog {
         }
     }
 
+    /// alpha.138 (user): the orders offered in Elvis (the Contact Sheet's Sort menu and Elvis's search bar),
+    /// as Elvis's own sort= fields. Imported is assetCreated (when the asset came into Elvis).
+    static let sortChoices: [(title: String, field: String)] = [
+        ("Imported", "assetCreated"), ("Capture Time", "created"), ("File Created", "fileCreated"), ("Shot Date", "shotDate"),
+        ("File Name", "filename"), ("Rating", "rating"), ("Changed in Elvis", "assetModified"), ("File Size", "fileSize"),
+    ]
+    /// The default everywhere but browsing a folder in the list (alphabetical there): newest import first.
+    static let defaultSort = "assetCreated-desc"
+
+    /// "assetCreated-desc" -> ("assetCreated", true); "relevance" -> ("relevance", false).
+    static func splitSort(_ s: String) -> (field: String, descending: Bool) {
+        if s.hasSuffix("-desc") { return (String(s.dropLast(5)), true) }
+        if s.hasSuffix("-asc") { return (String(s.dropLast(4)), false) }
+        return (s, false)
+    }
+
+    /// The menu title of an order: "Imported \u{2193}".
+    static func sortTitle(_ s: String) -> String {
+        let p = splitSort(s)
+        if p.field == "relevance" { return "Relevance" }
+        let t = sortChoices.first { $0.field == p.field }?.title ?? p.field
+        return t + (p.descending ? " \u{2193}" : " \u{2191}")
+    }
+
     /// Elvis's order for PhotoLab's sort column (rawValue of SortColumn), so pages arrive in the order shown.
     static func sortParam(_ column: String, ascending: Bool) -> String {
         let f: String
@@ -394,16 +418,49 @@ final class ElvisCatalog {
             let d = try c.search("id:" + ElvisClient.escapeTerm(r.id), num: 1, fields: nil)
             guard let h = (d["hits"] as? [[String: Any]])?.first else { return (nil, "Elvis has no asset with this ID any more") }
             let md = h["metadata"] as? [String: Any] ?? [:]
-            let k = recordKey(r)
-            lock.lock()
-            if records[k] == nil { recordOrder.append(k) }
-            records[k] = md
-            while recordOrder.count > 400 { records[recordOrder.removeFirst()] = nil }
-            lock.unlock()
+            remember(r, md)
             return (md, nil)
         } catch {
             return (nil, "\(error)")
         }
+    }
+
+    private func remember(_ r: ElvisRef, _ md: [String: Any]) {
+        let k = recordKey(r)
+        lock.lock()
+        if records[k] == nil { recordOrder.append(k) }
+        records[k] = md
+        while recordOrder.count > 2000 { records[recordOrder.removeFirst()] = nil }
+        lock.unlock()
+    }
+
+    /// alpha.138 (print): the full records of many assets, 50 per request (id:(a OR b ...)); those already
+    /// remembered are not asked again. nil when all came, else what went wrong.
+    func fetchRecords(_ paths: [String], cancelled: () -> Bool = { false }) -> String? {
+        var byID: [String: ElvisRef] = [:]
+        for p in paths {
+            guard let r = ref(p), r.kind == .asset || r.kind == .collection, !r.id.isEmpty, cachedRecord(p) == nil else { continue }
+            byID[r.id] = r
+        }
+        if byID.isEmpty { return nil }
+        guard let c = client else { return "Not logged in to Elvis" }
+        let ids = Array(byID.keys).sorted()
+        var i = 0
+        while i < ids.count {
+            if cancelled() { return "Stopped" }
+            let part = Array(ids[i..<min(i + 50, ids.count)])
+            i += part.count
+            do {
+                let d = try c.search("id:(" + part.map { ElvisClient.escapeTerm($0) }.joined(separator: " OR ") + ")", num: part.count, fields: nil)
+                for h in d["hits"] as? [[String: Any]] ?? [] {
+                    let id = ElvisClient.str(h["id"])
+                    if let r = byID[id] { remember(r, h["metadata"] as? [String: Any] ?? [:]) }
+                }
+            } catch {
+                return "\(error)"
+            }
+        }
+        return nil
     }
 
     /// alpha.136 File Info: the Elvis record as the file's own tags (each field under the ExifTool names Elvis
@@ -475,5 +532,50 @@ final class ElvisCatalog {
             if !t.isEmpty { add("Other", k, t) }
         }
         return sections
+    }
+
+    // MARK: The Elvis Metadata window's rows (alpha.138)
+
+    struct MetaRow: Equatable {
+        let category: String
+        let name: String
+        let value: String
+        let fileFields: Bool
+        let editable: Bool
+    }
+
+    /// The rows shown: fields in the definitions' order (grouped by category), then fields Elvis sent that the
+    /// definitions don't list. textContent is left out (a document's whole text).
+    static func metaRows(_ md: [String: Any], fields: [ElvisField], showEmpty: Bool, find: String) -> [MetaRow] {
+        var out: [MetaRow] = []
+        var used = Set<String>(["textContent"])
+        let q = find.trimmingCharacters(in: .whitespaces).lowercased()
+        func text(_ v: Any?) -> String {
+            let t = ElvisClient.display(v)
+            return t.count > 2000 ? String(t.prefix(2000)) + "\u{2026}" : t
+        }
+        func keep(_ r: MetaRow) -> Bool {
+            if r.value.isEmpty && !showEmpty { return false }
+            return q.isEmpty || r.name.lowercased().contains(q) || r.value.lowercased().contains(q)
+        }
+        // categories in the order they first appear
+        var order: [String] = []
+        var byCat: [String: [ElvisField]] = [:]
+        for f in fields {
+            if byCat[f.category] == nil { order.append(f.category) }
+            byCat[f.category, default: []].append(f)
+        }
+        for c in order {
+            for f in byCat[c] ?? [] {
+                used.insert(f.name)
+                let r = MetaRow(category: c, name: f.name, value: text(md[f.name]), fileFields: f.fileFields, editable: f.editable)
+                if keep(r) { out.append(r) }
+            }
+        }
+        for k in md.keys.sorted() where !used.contains(k) {
+            let r = MetaRow(category: "", name: k, value: text(md[k]), fileFields: false, editable: false)
+            if keep(r) { out.append(r) }
+        }
+        return out
     }
 }

@@ -150,6 +150,7 @@ extension BrowserPane {
         photoOutline.needsDisplay = true
         if focus { window?.makeFirstResponder(gridOn ? grid as NSView : list.table as NSView) }
         applySetsSetting()
+        elvisViewModeChanged()                // alpha.138: Elvis is asked again if this view's order differs
         if viewMode != "photo" {
             PhotoFactsStore.shared.cancel()
             photoFacts = [:]
@@ -207,7 +208,9 @@ extension BrowserPane {
 
     func refreshGrid() {
         guard viewMode != "list" else { return }
-        if photoBar.folder != currentPath { photoBar.applyFolderSort(currentPath) }   // alpha.102: per-folder order
+        let elvis = ElvisCatalog.isElvis(currentPath)
+        photoBar.setElvisSort(elvis ? elvisSort : nil)        // alpha.138: Elvis's orders in Elvis
+        if !elvis && photoBar.folder != currentPath { photoBar.applyFolderSort(currentPath) }   // alpha.102: per-folder order
         let all = list.shownRootEntries   // PhotoLab: the filter (Cmd-F) applies to the thumbnails too
         // Sidecars pair with pictures in their own folder (search results and Include subfolders mix folders).
         let withSidecar: Set<String>
@@ -238,7 +241,7 @@ extension BrowserPane {
         }
         grid.twinBadges = twinBadges
         if viewMode == "photo" {
-            loadFactsIfNeeded(all)
+            if !elvis { loadFactsIfNeeded(all) }     // alpha.138: Elvis items are not files to read
             photoBar.updateFormats(all.filter { !$0.isFolderLike }.map { $0.name })
             rebuildIncludeMenu(all)
             for e in all {
@@ -267,7 +270,8 @@ extension BrowserPane {
             grid.facts = photoFacts
             // alpha.35 (user): Photography mode's own order (Sort on the bar), not the list view's.
             // P25: description search results keep their order (best match first).
-            if !list.scoreResults {
+            // alpha.138: Elvis's lists stay in Elvis's order (asked for with the Sort menu)
+            if !list.scoreResults && !elvis {
                 shown = PhotoSort.sorted(shown, by: photoBar.sortKey, descending: photoBar.sortDescending, facts: photoFacts)
             }
         } else {
@@ -767,6 +771,8 @@ extension BrowserPane {
     }
 
     @objc func editMetadata(_ sender: Any?) {
+        // alpha.138: in Elvis, the Elvis Metadata window (Elvis's fields, not the file's)
+        if ElvisCatalog.isElvis(currentPath) { ElvisMetaWindow.show(for: self); return }
         let pics = selectedPictures
         if pics.isEmpty {
             NSSound.beep()

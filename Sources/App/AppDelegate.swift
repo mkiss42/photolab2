@@ -1030,6 +1030,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         file.addItem(item("Quick Look (macOS)", #selector(BrowserPane.quickLook(_:)), "y"))
         file.addItem(item("Compare Selected Pictures", #selector(BrowserPane.compareSelected(_:)), ""))
         file.addItem(item("Make Contact Sheet PDF", #selector(BrowserPane.makeContactSheet(_:)), ""))
+        file.addItem(item("Print\u{2026}", #selector(BrowserPane.printPictures(_:)), "p"))   // alpha.138: contact sheets, layout prints, boards
         file.addItem(item("Ingest", #selector(showIngest(_:)), "g", [.command], target: self))
         file.addItem(item("Export PhotoLab Data", #selector(PhotoLabData.export(_:)), "", target: PhotoLabData.shared))
         file.addItem(item("Import PhotoLab Data", #selector(PhotoLabData.importData(_:)), "", target: PhotoLabData.shared))
@@ -1154,6 +1155,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Metadata (alpha.97, user): everything about the pictures' metadata in one menu.
         let meta = NSMenu(title: "Metadata")
         meta.addItem(item("Edit Metadata (key: I)", #selector(BrowserPane.editMetadata(_:)), ""))
+        meta.addItem(item("Elvis Metadata", #selector(BrowserPane.showElvisMetadata(_:)), ""))   // alpha.138
         meta.addItem(item("Metadata Template", #selector(BrowserPane.metadataTemplate(_:)), "i", [.command, .shift]))
         meta.addItem(NSMenuItem.separator())
         meta.addItem(item("Adjust Camera Dates and Times\u{2026}", #selector(BrowserPane.adjustCaptureTimes(_:)), ""))

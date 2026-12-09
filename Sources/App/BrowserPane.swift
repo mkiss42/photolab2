@@ -658,6 +658,7 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
             s.updateInspector()
             if !s.syncingSelection && s.viewMode != "list" { s.grid.setSelection(paths: s.list.selectedPaths()) }
             MetaEditWindow.selectionChanged(in: s)
+            ElvisMetaWindow.selectionChanged(in: s)      // alpha.138
         }
         list.onRootsChanged = { [weak self] in self?.refreshGrid() }
         list.onOpen = { [weak self] e in self?.openClicked(e) }
@@ -677,7 +678,7 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
             }
         }
         setUpGrid()
-        Elvis.watchScrolling(self)          // alpha.136: Elvis lists load more as they scroll
+        Elvis.setUpPane(self)               // alpha.136/138: Elvis lists load more as they scroll, in Elvis's order
 
     }
 

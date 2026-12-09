@@ -69,6 +69,21 @@ final class SearchBarController: NSResponder, NSSearchFieldDelegate {
     private let elvisLabel = NSTextField(labelWithString: "")
     private var elvisBack: ThemedButton!
     private(set) var elvisMode = false
+    /// alpha.138 (user): Elvis results in Elvis's order, Imported (newest first) unless another is picked.
+    private let elvisSortMenu = NSPopUpButton(frame: .zero, pullsDown: true)
+    private var elvisSort = ElvisCatalog.defaultSort
+    var onElvisSort: ((String) -> Void)?
+
+    func setElvisSort(_ s: String) {
+        elvisSort = s
+        ElvisSortMenu.fill(elvisSortMenu, current: s, relevance: true, target: self, pick: #selector(elvisSortPicked(_:)))
+    }
+
+    @objc private func elvisSortPicked(_ sender: NSMenuItem) {
+        guard let v = ElvisSortMenu.picked(sender, current: elvisSort) else { return }
+        setElvisSort(v)
+        onElvisSort?(v)
+    }
 
     var onSearch: (() -> Void)?
     var onStop: (() -> Void)?
@@ -162,6 +177,10 @@ final class SearchBarController: NSResponder, NSSearchFieldDelegate {
         flow.hiddenRows = [1, 2, 3]
         normalRows = flow.rows
         elvisBack = makeButton("\u{2715} Back to the folder", self, #selector(elvisBackClicked(_:)), tip: "Leave the search results")
+        elvisSortMenu.bezelStyle = .texturedRounded
+        elvisSortMenu.controlSize = .small
+        elvisSortMenu.font = NSFont.systemFont(ofSize: 11)
+        setElvisSort(elvisSort)
         elvisLabel.lineBreakMode = .byTruncatingTail
         elvisLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         flow.onHeight = { [weak self] _ in self?.fitHeight() }
@@ -207,7 +226,7 @@ final class SearchBarController: NSResponder, NSSearchFieldDelegate {
         elvisLabel.sizeToFit()
         if !elvisMode {
             elvisMode = true
-            flow.rows = [[elvisLabel, elvisBack]]
+            flow.rows = [[elvisLabel, elvisSortMenu, elvisBack]]
             flow.hiddenRows = []
             elvisBack.applyTheme("\u{2715} Back to the folder")
         }

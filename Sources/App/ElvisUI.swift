@@ -213,8 +213,7 @@ final class ElvisFolders: VirtualFolderSource {
     func handles(_ path: String) -> Bool { return ElvisCatalog.isElvis(path) }
 
     func list(_ path: String, completion: @escaping ([FileEntry], String) -> Void) {
-        let s = FileListController.virtualRequestSort
-        let sort = ElvisCatalog.sortParam(s.column, ascending: s.ascending)
+        let sort = FileListController.virtualRequestSort
         Elvis.whenLoggedIn { ok in
             guard ok else { completion([], "Not logged in to Elvis (click Elvis in the sidebar to log in)"); return }
             Elvis.queue.async {
@@ -266,6 +265,19 @@ extension Elvis {
     /// Panes watched for scrolling (once each).
     private static var watched = Set<ObjectIdentifier>()
 
+    /// alpha.138: a pane's Elvis hooks - its order (Elvis sorts, PhotoLab never does), the two Sort menus,
+    /// and loading more as it scrolls.
+    static func setUpPane(_ pane: BrowserPane) {
+        pane.list.serverSortProvider = { [weak pane] in pane?.elvisServerSort ?? "filename" }
+        pane.list.onServerSortChanged = { [weak pane] in
+            guard let p = pane else { return }
+            p.setElvisSort(p.list.sortForServer)
+        }
+        pane.photoBar.onElvisSort = { [weak pane] s in pane?.setElvisSort(s) }
+        pane.search.onElvisSort = { [weak pane] s in pane?.setElvisSort(s) }
+        watchScrolling(pane)
+    }
+
     /// Load more when the list or the Contact Sheet of `pane` scrolls near the end of what is loaded.
     static func watchScrolling(_ pane: BrowserPane) {
         let id = ObjectIdentifier(pane)
@@ -290,14 +302,18 @@ extension Elvis {
         }
     }
 
-    /// Near the end (within one and a half screens) of a shown, paged Elvis list: ask for the next page.
+    /// alpha.138 (user: the scroll bar must never reach the bottom while there is more): the next page is
+    /// asked for three screens before the end, and pages follow one another while that is still so.
+    static let prefetchScreens: CGFloat = 3
+
+    /// Near the end of a shown, paged Elvis list: ask for the next page.
     static func checkMore(_ pane: BrowserPane) {
         guard let pg = pane.list.virtualPaging as? ElvisPager, !pg.busy, pg.next != nil else { return }
         for sv in [pane.list.scroll, pane.gridScroll] as [NSScrollView] where !sv.isHidden && sv.window != nil {
             guard let doc = sv.documentView else { continue }
             let clip = sv.contentView.bounds
             let remaining = doc.isFlipped ? doc.frame.height - clip.maxY : clip.minY
-            if remaining < clip.height * 1.5 { loadMore(pane, pg); return }
+            if remaining < clip.height * prefetchScreens { loadMore(pane, pg); return }
         }
     }
 
@@ -366,6 +382,9 @@ enum ElvisLoginPanel {
 extension BrowserPane {
     @objc func goElvis(_ sender: Any?) { navigate(to: ElvisCatalog.root) }
 
+    /// alpha.138: the Elvis Metadata window (follows the selection of the pane in front).
+    @objc func showElvisMetadata(_ sender: Any?) { ElvisMetaWindow.show(for: self) }
+
     /// The search field in Elvis: Elvis's own query language; inside a folder everything below it, inside a
     /// collection its members. alpha.136: Elvis's own search bar (the term and a way back), 200 at a time.
     func startElvisSearch(_ q: SearchQuery) {
@@ -376,8 +395,55 @@ extension BrowserPane {
         }
         stopSearch()
         saveTabState()
+        search.setElvisSort(elvisSort)
         search.showElvis(text)
+        elvisLastSearch = q
         runElvisQuery(text, extensions: q.extensions, scope: currentPath, what: "found in Elvis", title: "Search: \(text)")
+    }
+
+    // MARK: Elvis's order (alpha.138)
+
+    private static var sorts = [ObjectIdentifier: String]()
+    private static var lastSearches = [ObjectIdentifier: SearchQuery]()
+
+    /// This pane's Elvis order for the Contact Sheet, searches and Include subfolders: Imported, newest
+    /// first, until another is picked.
+    var elvisSort: String {
+        get { return BrowserPane.sorts[ObjectIdentifier(self)] ?? ElvisCatalog.defaultSort }
+        set { BrowserPane.sorts[ObjectIdentifier(self)] = newValue }
+    }
+
+    var elvisLastSearch: SearchQuery? {
+        get { return BrowserPane.lastSearches[ObjectIdentifier(self)] }
+        set { BrowserPane.lastSearches[ObjectIdentifier(self)] = newValue }
+    }
+
+    /// The order to ask Elvis for a folder or collection: the Contact Sheet's; in the list, the list's
+    /// column (by name: alphabetical).
+    var elvisServerSort: String {
+        return viewMode == "photo" ? elvisSort : list.sortForServer
+    }
+
+    /// A Sort menu (Contact Sheet, Elvis search bar, a list header in results) picked another order: Elvis
+    /// is asked again from the start.
+    func setElvisSort(_ s: String) {
+        elvisSort = s
+        photoBar.setElvisSort(s)
+        search.setElvisSort(s)
+        guard ElvisCatalog.isElvis(currentPath) else { return }
+        if recursiveRoot != nil {
+            startElvisSubfolders()
+        } else if list.resultsMode && !list.virtualFolder, let q = elvisLastSearch {
+            startElvisSearch(q)
+        } else {
+            list.reload(showHidden: Prefs.showHidden)
+        }
+    }
+
+    /// Between List and Contact Sheet: a folder is asked again when the two orders differ.
+    func elvisViewModeChanged() {
+        guard ElvisCatalog.isElvis(currentPath), list.virtualFolder, !list.loading else { return }
+        if list.virtualServerSort != elvisServerSort { list.reload(showHidden: Prefs.showHidden) }
     }
 
     /// alpha.136 Include subfolders in Elvis: one query for everything below the folder (Elvis's
@@ -405,8 +471,9 @@ extension BrowserPane {
         App.log.info("Elvis query started (\(text.isEmpty ? "subfolders" : "\(text.count) characters"), scope \(scope == ElvisCatalog.root ? "all" : "a folder or collection"))")
         let ticket = UUID().uuidString
         archiveSearchTicket = ticket
-        let order = list.sortForServer
-        let sort = ElvisCatalog.sortParam(order.column, ascending: order.ascending)
+        // alpha.138: Imported (newest first) unless another order was picked; relevance only for a search
+        var sort = elvisSort
+        if text.isEmpty && sort == "relevance" { sort = ElvisCatalog.defaultSort }
         Elvis.whenLoggedIn { [weak self] ok in
             guard ok else {
                 guard let s = self, s.archiveSearchTicket == ticket else { return }
@@ -439,6 +506,47 @@ extension BrowserPane {
                 }
             }
         }
+    }
+}
+
+// MARK: - Elvis's Sort menu (Contact Sheet bar and Elvis search bar)
+
+enum ElvisSortMenu {
+    /// A pull-down: its title says the order; then the orders, then the direction.
+    static func fill(_ menu: NSPopUpButton, current: String, relevance: Bool, target: AnyObject, pick: Selector) {
+        let cur = ElvisCatalog.splitSort(current)
+        menu.removeAllItems()
+        menu.addItem(withTitle: "Sort: " + ElvisCatalog.sortTitle(current))
+        func add(_ title: String, _ tag: String, _ on: Bool) {
+            menu.addItem(withTitle: title)
+            menu.lastItem?.representedObject = tag
+            menu.lastItem?.state = on ? .on : .off
+            menu.lastItem?.target = target
+            menu.lastItem?.action = pick
+        }
+        if relevance { add("Relevance (searches)", "relevance", cur.field == "relevance") }
+        for c in ElvisCatalog.sortChoices { add(c.title, "f:" + c.field, c.field == cur.field) }
+        menu.menu?.addItem(NSMenuItem.separator())
+        add("Newest / largest / Z first (descending)", "d:1", cur.field != "relevance" && cur.descending)
+        add("Oldest / smallest / A first (ascending)", "d:0", cur.field != "relevance" && !cur.descending)
+        menu.sizeToFit()
+    }
+
+    /// The order an item stands for, from the `current` one (nil: no change).
+    static func picked(_ item: NSMenuItem, current: String) -> String? {
+        guard let r = item.representedObject as? String else { return nil }
+        let cur = ElvisCatalog.splitSort(current)
+        if r == "relevance" { return "relevance" }
+        if r.hasPrefix("f:") {
+            let f = String(r.dropFirst(2))
+            let desc = cur.field == "relevance" ? (f != "filename") : cur.descending
+            return f + (desc ? "-desc" : "-asc")
+        }
+        if r.hasPrefix("d:") {
+            let f = cur.field == "relevance" ? "assetCreated" : cur.field
+            return f + (r == "d:1" ? "-desc" : "-asc")
+        }
+        return nil
     }
 }
 

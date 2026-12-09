@@ -145,10 +145,19 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
     static var virtualHandOver: AnyObject?
     /// alpha.136: the list's sort (column rawValue, ascending) while a virtual source is asked for a listing,
     /// so a paged source can ask its server for the same order.
-    static var virtualRequestSort: (column: String, ascending: Bool) = ("name", true)
+    /// alpha.138: the server order (Elvis's sort= value) asked for by the listing being made; set from
+    /// `serverSortProvider` (the pane) or this list's column, read by the paged source when it is called.
+    static var virtualRequestSort = "filename"
+    var serverSortProvider: (() -> String)?
+    /// The server order the shown virtual listing was asked in.
+    private(set) var virtualServerSort = ""
+    /// alpha.138: a paged virtual place (Elvis) is shown in the server's order - never sorted here.
+    var keepsServerOrder: Bool { return ElvisCatalog.isElvis(path) && (virtualFolder || virtualPaging != nil || resultsMode) }
+    /// alpha.138: the column header was clicked where the server orders (Elvis search results): ask again.
+    var onServerSortChanged: (() -> Void)?
 
     /// alpha.136: this list's sort, for a server that returns pages in order (Elvis).
-    var sortForServer: (column: String, ascending: Bool) { return (currentSort.column.rawValue, currentSort.ascending) }
+    var sortForServer: String { return ElvisCatalog.sortParam(currentSort.column.rawValue, ascending: currentSort.ascending) }
 
     /// alpha.136: a paged virtual source's status line, as more pages arrive.
     func setVirtualStatus(_ s: String) { virtualStatus = s }
@@ -547,6 +556,7 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
 
     /// Re-sort everything loaded (all levels), keeping selection and expansion.
     func resort() {
+        if keepsServerOrder { return }          // alpha.138: Elvis orders its own lists
         let keep = selectedPaths()
         spec.foldersFirst = Prefs.foldersFirst
         let s = spec
@@ -1442,7 +1452,8 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
             table.scrollToTop()
         }
         virtualPaging = nil
-        FileListController.virtualRequestSort = (currentSort.column.rawValue, currentSort.ascending)
+        FileListController.virtualRequestSort = serverSortProvider?() ?? sortForServer
+        virtualServerSort = FileListController.virtualRequestSort
         source.list(newPath) { [weak self] entries, status in
             let handed = FileListController.virtualHandOver
             FileListController.virtualHandOver = nil
@@ -1450,8 +1461,9 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
             me.virtualPaging = handed
             me.virtualStatus = status
             me.retire(me.roots)
-            // alpha.134: Elvis's "N more items" note stays last, whatever the sort.
-            let sorted = Listing.sorted(entries, by: me.currentSort, kindOf: KindCache.shared.kind)
+            // alpha.134: Elvis's "N more items" note stays last, whatever the sort. alpha.138: Elvis's own
+            // order (its sort= value), never sorted here.
+            let sorted = ElvisCatalog.isElvis(newPath) ? entries : Listing.sorted(entries, by: me.currentSort, kindOf: KindCache.shared.kind)
             let more = sorted.filter { ElvisCatalog.isMoreEntry($0.path) }
             me.roots = (sorted.filter { !ElvisCatalog.isMoreEntry($0.path) } + more).map { FileNode($0, parent: nil) }
             me.loading = false
@@ -1485,7 +1497,13 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
         let keep = selectedPaths()
         let s = currentSort
         retire(roots)
-        if roots.count + entries.count <= 20_000 {
+        if keepsServerOrder {
+            // alpha.138: Elvis's pages arrive in Elvis's order: added at the end ("N more items" stays last).
+            let old = roots.filter { !ElvisCatalog.isMoreEntry($0.path) }
+            let oldMore = roots.filter { ElvisCatalog.isMoreEntry($0.path) }
+            roots = old + entries.filter { !ElvisCatalog.isMoreEntry($0.path) }.map { FileNode($0, parent: nil) }
+                + (oldMore + entries.filter { ElvisCatalog.isMoreEntry($0.path) }.map { FileNode($0, parent: nil) }).suffix(1)
+        } else if roots.count + entries.count <= 20_000 {
             let all = Listing.sorted(roots.map { $0.entry } + entries, by: s, kindOf: KindCache.shared.kind)
             // alpha.136: Elvis's "N more items" note stays last
             let more = all.filter { ElvisCatalog.isMoreEntry($0.path) }
@@ -1805,10 +1823,14 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
         spec.ascending = d.ascending
         Prefs.sortSpec = spec
         if Prefs.rememberSort && !path.isEmpty && !applyingFolderSort { Prefs.setFolderSort(path, thumbnails: false, col.rawValue, d.ascending) }
-        // alpha.136: an Elvis folder loading in pages is asked again in the new order (the pages not yet
-        // loaded would otherwise come in the old one).
-        if virtualFolder && virtualPaging != nil && ElvisCatalog.isElvis(path) {
+        // alpha.136: an Elvis folder is asked again in the new order (alpha.138: always - Elvis orders, PhotoLab
+        // never sorts an Elvis list itself); Elvis search results ask their pane to search again.
+        if ElvisCatalog.isElvis(path) && virtualFolder {
             reload(showHidden: Prefs.showHidden)
+            return
+        }
+        if keepsServerOrder {
+            onServerSortChanged?()
             return
         }
         resort()

@@ -1,5 +1,36 @@
 # Changes
 
+## 1.0.0-alpha.138 — Elvis in Elvis's order, the Elvis Metadata window, Print
+
+- **Elvis lists are in Elvis's order, never re-sorted on the Mac.** The order is part of the question to Elvis
+  (sort=), so the next 200 always go at the end. **Imported, newest first** is the default in the Contact Sheet, in
+  searches and in Include subfolders; browsing a folder in the list stays alphabetical. The Contact Sheet's **Sort** menu
+  (and a Sort menu in Elvis's search bar) offers Elvis's orders: Imported, Capture Time, File Created, Shot Date, File
+  Name, Rating, Changed in Elvis, File Size, each newest/largest/Z first or the other way; Relevance for searches.
+  Picking one asks Elvis again from the start.
+- **The next 200 are asked for three screens before the end** (and keep coming while you are that close), so the scroll
+  bar shouldn't reach the bottom while there is more.
+- **Elvis Metadata window** (Metadata > Elvis Metadata, or I in an Elvis pane): every field Elvis has for the selected
+  asset, by Elvis's categories; * = Elvis writes it into the file, 🔒 = not editable in Elvis; archived and
+  checked-out shown at the top; Find a field or value; Show empty fields. It follows the selection of the pane in front.
+  Read-only in this version.
+- **File > Print… (Cmd-P)** - contact sheets, layout prints, boards (not proofs or deliverables): the selected pictures,
+  or all shown, on a drive or in Elvis. Layouts 1 per page (picture and its text), 2, 6, 12 per page, and Board (one
+  picture as large as the page, turned to the picture). The text under each picture is a **File Info preset** (chosen per
+  layout). **Enhance**: one checkbox that spreads each picture's tones so a flat HDR or a dark DNG is readable on a
+  black-and-white copier. Paper: US Letter, A4, US Legal, Tabloid. Pictures: the embedded preview, or Elvis's 1600 px
+  preview (never an original). A picture that can't be had is marked "Picture not available" in red, and Print says so
+  first. The Print dialog's PDF menu saves a PDF.
+
+Test checklist (5 minutes):
+[ ] 1  Elvis folder, Contact Sheet: newest imports first; scroll fast to the bottom - more keeps arriving before the end.
+       Sort > Capture Time: it starts again in that order. List view: alphabetical.
+[ ] 2  Search in Elvis: the bar has a Sort menu (Imported ↓); change it, the search runs again.
+[ ] 3  I on an Elvis picture: the Elvis Metadata window; click other pictures, it follows; type in Find.
+[ ] 4  Select 7 pictures (a drive folder), Cmd-P: 1 per page shows 7 pages with your File Info text; 6 per page: 2 pages;
+       Board: a wide picture gets a landscape page. Tick Enhance on a dark picture: it lightens. Print to a printer or PDF.
+[ ] 5  The same in an Elvis folder (Elvis previews, Elvis metadata in the text).
+
 ## 1.0.0-alpha.137 — Elvis: its own search bar, 200 at a time, File Info
 
 - **Search in Elvis** has its own bar: just what was searched for and **✕ Back to the folder**. The drive search's

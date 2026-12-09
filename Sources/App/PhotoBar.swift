@@ -48,6 +48,16 @@ final class PhotoBar: FillView, NSTextFieldDelegate {
     /// order belongs to this pane, starting at File name.
     var sortKey: PhotoSortKey = .filename
     var sortDescending = false
+    /// alpha.138 (user): in Elvis the Sort menu offers Elvis's orders (Elvis sorts, PhotoLab doesn't); nil
+    /// elsewhere. The pane asks Elvis again when one is picked.
+    private(set) var elvisSort: String? = nil
+    var onElvisSort: ((String) -> Void)?
+
+    func setElvisSort(_ s: String?) {
+        if s == elvisSort { return }
+        elvisSort = s
+        refreshSortMenu()
+    }
 
 
     override init(frame frameRect: NSRect) {
@@ -250,6 +260,11 @@ final class PhotoBar: FillView, NSTextFieldDelegate {
 
     /// The Sort pull-down: its title says the order; ticks on the key and the direction.
     func refreshSortMenu() {
+        if let es = elvisSort {
+            ElvisSortMenu.fill(sortMenu, current: es, relevance: false, target: self, pick: #selector(elvisSortPicked(_:)))
+            needsLayout = true
+            return
+        }
         let key = sortKey, desc = sortDescending
         sortMenu.removeAllItems()
         sortMenu.addItem(withTitle: "Sort: \(key.title) \(desc ? "\u{2193}" : "\u{2191}")")
@@ -270,6 +285,14 @@ final class PhotoBar: FillView, NSTextFieldDelegate {
         }
         sortMenu.sizeToFit()
         needsLayout = true
+    }
+
+    @objc private func elvisSortPicked(_ sender: NSMenuItem) {
+        guard let cur = elvisSort, let v = ElvisSortMenu.picked(sender, current: cur) else { return }
+        elvisSort = v
+        refreshSortMenu()
+        App.log.info("Elvis Contact Sheet sort: \(v)")
+        onElvisSort?(v)
     }
 
     @objc private func sortKeyPicked(_ sender: NSMenuItem) {

@@ -457,6 +457,71 @@ final class PhotoSelfTest {
                   "jpg \(jpg) clean \(clean) unknown \(unknown) jpeg apps \(jpegApps.count) pdf apps \(pdfApps.count)")
         }
 
+        // 118-120 alpha.138: Print - Enhance spreads a flat picture's tones; the layouts fit the page; the pages
+        // (count, Board turned to the picture) - drawn in memory, nothing written or printed.
+        do {
+            var hist = [Int](repeating: 0, count: 256)
+            for v in 60...90 { hist[v] = 100 }
+            let lut = PrintEnhance.lookup(hist, count: 31 * 100) ?? []
+            let flat = PrintEnhance.lookup([Int](repeating: 0, count: 120) + [500] + [Int](repeating: 0, count: 135), count: 500)
+            var img: CGImage? = nil
+            if let ctx = CGContext(data: nil, width: 64, height: 64, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                   bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) {
+                for x in 0..<64 {
+                    let g = CGFloat(60 + x / 2) / 255
+                    ctx.setFillColor(CGColor(red: g, green: g, blue: g, alpha: 1))
+                    ctx.fill(CGRect(x: x, y: 0, width: 1, height: 64))
+                }
+                img = ctx.makeImage()
+            }
+            var spread = 0
+            if let i = img, let e = PrintEnhance.apply(i), let ctx = CGContext(data: nil, width: 64, height: 1, bitsPerComponent: 8, bytesPerRow: 256,
+                                                                                 space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) {
+                ctx.draw(e, in: CGRect(x: 0, y: 0, width: 64, height: 1))
+                if let raw = ctx.data {
+                    let px = raw.bindMemory(to: UInt8.self, capacity: 256)
+                    spread = Int(px[63 * 4]) - Int(px[0])
+                }
+            }
+            check("T-PHOTO-118", "Print Enhance: a flat picture's tones spread over the whole range (a one-tone picture left alone)",
+                  lut.count == 256 && lut[60] < 10 && lut[90] > 245 && (100...160).contains(Int(lut[75])) && flat == nil && spread > 200,
+                  "lut 60/75/90 \(lut.count == 256 ? "\(lut[60])/\(lut[75])/\(lut[90])" : "-") flat \(flat == nil) spread \(spread)")
+            let letter = CGSize(width: 612, height: 792)
+            var inside = true
+            for k in PrintKind.all {
+                let pg = PrintLayout.page(k, paper: letter, pictureIsWide: false)
+                let page = CGRect(origin: .zero, size: pg)
+                let sl = PrintLayout.slots(k, page: pg)
+                if sl.count != k.perPage { inside = false }
+                for s in sl where !page.contains(s.picture) || !page.contains(s.text) || s.picture.intersects(s.text) || s.picture.height < 60 { inside = false }
+            }
+            let fitted = PrintLayout.fit(CGSize(width: 300, height: 200), in: CGRect(x: 0, y: 0, width: 100, height: 100), centreVertically: false)
+            check("T-PHOTO-119", "Print layouts: every slot on the page, pictures and text apart, the right number per page; a picture fitted at the top",
+                  inside && fitted.width == 100 && abs(fitted.height - 200.0 / 3.0) < 0.01 && fitted.minY == 0
+                    && PrintLayout.page(.board, paper: letter, pictureIsWide: true).width == 792 && PrintLayout.pages(.six, count: 7) == 2)
+            var pageInfo = "no test JPEG"
+            if let jd = makeTestJPEG() {
+                let items: [PrintItem] = (0..<7).map { i in
+                    let it = PrintItem(FileEntry(name: "P_\(i).JPG", path: "/Volumes/Share/Job/P_\(i).JPG", kind: .file, size: 1, modified: 0, created: 0,
+                                                 isHidden: false, linkToDirectory: false, device: 0, inode: 0, permissions: 0o644))
+                    it.jpeg = i == 6 ? nil : jd
+                    it.text = "P_\(i).JPG\nCaption"
+                    return it
+                }
+                func pages(_ k: PrintKind) -> (Int, CGRect) {
+                    guard let d = PrintRenderer.pdf(items, kind: k, paper: letter, enhance: false), let prov = CGDataProvider(data: d as CFData),
+                          let doc = CGPDFDocument(prov) else { return (0, .zero) }
+                    return (doc.numberOfPages, doc.page(at: 1)?.getBoxRect(.mediaBox) ?? .zero)
+                }
+                let one = pages(.one), six = pages(.six), board = pages(.board)
+                pageInfo = "1-up \(one.0) six \(six.0) board \(board.0) \(board.1.size)"
+                check("T-PHOTO-120", "Print pages: 7 pictures make 7 pages 1-up and 2 pages 6-up; Board turns the page to a wide picture; a missing picture still makes its page",
+                      one.0 == 7 && six.0 == 2 && board.0 == 7 && board.1.width > board.1.height && one.1.height > one.1.width, pageInfo)
+            } else {
+                check("T-PHOTO-120", "Print pages", false, pageInfo)
+            }
+        }
+
         // 112-114 alpha.127: Find and Replace in steps (recipes).
         do {
             var pathSteps = [FindReplaceStep(find: "/Volumes/Share/Clients/", replaceWith: "")]

@@ -311,6 +311,10 @@ final class ElvisSelfTest {
             if q == "parentContainerIds:\"COL1\"" {
                 return ElvisSelfTest.json(["totalHits": 2, "hits": [self.hit("A1", "/Zone/Job/DSC_0001.NEF"), self.hit("B9", "/Zone/Other/IMG_9.JPG")]])
             }
+            if q.hasPrefix("id:(") {
+                let ids = q.dropFirst(4).dropLast().components(separatedBy: " OR ")
+                return ElvisSelfTest.json(["totalHits": ids.count, "hits": ids.map { ["id": $0, "metadata": ["assetPath": "/Zone/Big/x", "description": "d"]] as [String: Any] }])
+            }
             if q == "folderPath:\"/Zone/Big\"" {
                 let start = Int(s.query["start"] ?? "0") ?? 0, num = Int(s.query["num"] ?? "0") ?? 0
                 let hits = (start..<min(start + num, 10_050)).map { self.hit("H\($0)", "/Zone/Big/F_\($0).JPG") }
@@ -360,6 +364,15 @@ final class ElvisSelfTest {
               all.count == 10_001 && unique == 10_001 && pages == 50 && last.map { ElvisCatalog.isMoreEntry($0.path) && $0.name.hasPrefix("50 more") } == true
                 && biggest <= 10_000,
               "\(all.count) entries in \(pages) pages, last \(last?.name ?? "-"), asked up to \(biggest)")
+        srv.fake.reset()
+        let many = all.prefix(120).map { $0.path }
+        let err = cat.fetchRecords(Array(many))
+        let asked = srv.fake.sent.filter { $0.service == "search" }
+        let again = cat.fetchRecords(Array(many))
+        check("T-ELVIS-65", "many assets' records: 50 per request (id:(a OR b ...)), every field; asked once",
+              err == nil && asked.count == 3 && asked.allSatisfy { ($0.query["q"] ?? "").hasPrefix("id:(") && $0.query["metadataToReturn"] == nil }
+                && again == nil && srv.fake.sent.filter { $0.service == "search" }.count == 3,
+              "\(asked.count) requests, \(err ?? "ok")")
         cat.archivedField = ""
         _ = cat.listing(job)
         check("T-ELVIS-37", "no archived field set: no archived badges", cat.badges(job + "/DSC_0001.NEF").isEmpty)
@@ -395,6 +408,19 @@ final class ElvisSelfTest {
         let dated = ElvisCatalog.templateRecord(["created": ["value": 1_765_000_000_000.0, "formatted": "x"] as [String: Any]], fields: fields)
         let d = dated["ExifIFD:DateTimeOriginal"] as? String ?? ""
         check("T-ELVIS-61", "Elvis dates become file-style dates (YYYY:MM:DD HH:MM:SS)", d.count == 19 && d.hasPrefix("2025:12:"), d)
+        check("T-ELVIS-63", "Elvis's orders: Imported newest first by default; titles and directions read back",
+              ElvisCatalog.defaultSort == "assetCreated-desc" && ElvisCatalog.sortTitle("assetCreated-desc") == "Imported \u{2193}"
+                && ElvisCatalog.sortTitle("filename-asc") == "File Name \u{2191}" && ElvisCatalog.sortTitle("relevance") == "Relevance"
+                && ElvisCatalog.splitSort("created-asc").field == "created" && ElvisCatalog.splitSort("created-asc").descending == false)
+        let mrFields = [fields[0], fields[5], ElvisField(name: "cameraModel", category: "EXIF", description: "", editable: false, multivalue: false,
+                                                          datatype: "text", fileFields: true, predefined: [], tags: ["IFD0:Model"])]
+        let shown = ElvisCatalog.metaRows(["description": "A caption", "status": "", "textContent": "long", "extraField": "x"], fields: mrFields,
+                                          showEmpty: false, find: "")
+        let found = ElvisCatalog.metaRows(["description": "A caption", "cameraModel": "Camera X"], fields: mrFields, showEmpty: true, find: "camera")
+        check("T-ELVIS-64", "Elvis Metadata rows: by category in the definitions' order, empty fields hidden, unlisted fields last, a field found by name or value",
+              shown.map { $0.name } == ["description", "extraField"] && shown[0].fileFields && shown[0].editable && shown[1].category.isEmpty
+                && found.map { $0.name } == ["cameraModel"] && !found[0].editable,
+              "\(shown.map { $0.name }) / \(found.map { $0.name })")
         check("T-ELVIS-62", "Elvis's order follows the list's sort",
               ElvisCatalog.sortParam("name", ascending: true) == "filename" && ElvisCatalog.sortParam("modified", ascending: false) == "assetModified-desc"
                 && ElvisCatalog.sortParam("size", ascending: true) == "fileSize" && ElvisCatalog.sortParam("match", ascending: true) == "filename")
