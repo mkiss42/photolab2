@@ -1008,6 +1008,26 @@ final class FileOperations {
         return gb >= 1 ? String(format: "%.1f GB", gb) : String(format: "%.0f MB", Double(b) / 1_048_576)
     }
 
+    /// alpha.141 (Elvis downloads): a file Elvis sent - in macOS's own temporary file, which macOS removes
+    /// afterwards - goes into `dir` as `name` through copyVerified (a hidden partial name, compared, renamed into
+    /// place, journaled). Never over another file: a name taken meanwhile gets a number ("name 2.jpg"). Refused
+    /// unless the received file is exactly `expectedSize` bytes.
+    func receiveDownload(_ received: String, into dir: String, name: String, expectedSize: Int64) throws -> String {
+        Activity.shared.begin(.fileOperation)
+        defer { Activity.shared.end(.fileOperation) }
+        if let why = FileOperations.nameProblem(name) { throw FileOpError.invalidName(name, why) }
+        var e: Int32 = 0
+        guard let info = Sys.lstatInfo(received, &e), info.isRegular, info.size == expectedSize else {
+            throw FileOpError.verifyFailed(name, "the download is not the size Elvis gives for it")
+        }
+        var de: Int32 = 0
+        guard let dinfo = Sys.statInfo(dir, &de), dinfo.isDirectory else { throw FileOpError.notFound(dir) }
+        let target = Paths.join(dir, FileOperations.uniqueName(for: name, in: dir))
+        let placed = try copyVerified(received, to: target)
+        log("ELVIS DOWNLOAD \(placed) (\(expectedSize) bytes, size checked, copy verified)")
+        return placed
+    }
+
     func copyVerified(_ src: String, to target: String, progress: TransferProgress? = nil) throws -> String {
         // 0.18: every copy goes into the network / disk I/O logs (size, time, rate, error code).
         let t0 = Date()

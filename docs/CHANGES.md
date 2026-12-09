@@ -1,5 +1,42 @@
 # Changes
 
+## 1.0.0-alpha.141 — Elvis: download, upload, new folders and collections; Relations fixed
+
+- **Download from Elvis.** Drag Elvis assets (list or Contact Sheet) onto a folder in a pane, or use
+  File > Download from Elvis... to choose any folder. A dialog says first what will happen: how many originals
+  and how big, archived ones left out ("restore them first"), names already in the folder (skipped, or with a
+  number if ticked), no room. Cancel is the default button: Return cancels, Download needs a click.
+  Just before each file, Elvis is asked again whether it is archived: if it is, it is not asked for (Elvis would
+  fetch it from tape). A file is kept only when it is exactly the size Elvis gives for it (an error page in its
+  place is never saved), copied into place the checked way, never over another file.
+- **Upload to Elvis.** Drag files or folders (from a pane or from Finder) onto an Elvis folder - the pane, or a
+  folder in it. The dialog lists: the Elvis folders that will be made, files already in Elvis under the same name
+  (skipped - nothing is replaced), XMP sidecars that stay behind (an XMP goes up only when dragged on its own),
+  RAWs whose newer sidecar holds other metadata (it is embedded into the RAW on the drive first, checked, so the
+  drive and Elvis hold the same file), files that came from Elvis (they carry an Elvis ID; uploaded only if
+  ticked, as new assets), hidden files and links (left out). Each file is streamed (never held in memory).
+- **New Folder** (Cmd-Shift-N) in an Elvis pane makes an Elvis folder; **File > New Elvis Collection...** makes
+  an empty collection; drag Elvis assets onto a collection to add them (nothing is copied or moved).
+- **Transfers** tool in Elvis Tools: each download and upload with its progress, Stop, and its problems.
+- **Relations fixed:** Elvis wants the bare id at the start of a relation query (`relatedTo:<id>`); PhotoLab
+  quoted it, so Elvis found nothing.
+- Elvis services (your decision, Decision Log): read ones as before, plus only create, createFolder and
+  createRelation; nothing that updates, moves, renames, copies or removes. `tools/check_elvis.sh` pins the lists.
+- Self-tests: T-ELVIS-5..9 (safety: never over an asset, no replace policy, only "contains" from a collection,
+  never an archived original, never a wrong-sized file), T-ELVIS-69..77 (upload, plans, sidecars, body, re-login).
+- Not yet: dragging Elvis assets straight into Finder (use Download from Elvis...), copying inside Elvis,
+  downloading a whole folder or collection.
+
+**Test (5 minutes):**
+1. Elvis Tools > Relations on an asset with a layout or retouch: the related assets now show.
+2. Select two small Elvis assets and drag them onto a folder in another pane: the dialog lists them; press
+   Return (nothing happens); drag again and click Download: they arrive, Transfers shows the progress.
+3. Drag one archived asset with one normal one onto a folder: the dialog says the archived one is left out.
+4. In an Elvis test folder: New Folder (Cmd-Shift-N), name it; drag a folder from the drive with a RAW + its
+   XMP and a JPEG onto it: the dialog shows the XMP staying behind; Upload: the folder and files appear in Elvis.
+5. Drag the same files again: "already in Elvis - skipped". File > New Elvis Collection..., then drag two
+   assets onto it: they are added, and still in their folder.
+6. Intel Mac (10.13) and macOS 26 Mac: step 2.
 ## 1.0.0-alpha.140 — Docking stays on this desktop; no stuck tab title; panes dropped outside pop out
 
 - **Dragging a window, pane or tab only lights and docks into windows on the desktop (Space) you are on.** Windows on

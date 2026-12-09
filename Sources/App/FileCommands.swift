@@ -495,6 +495,7 @@ extension BrowserPane {
 
     @objc func newFolder(_ sender: Any?) {
         if let b = ftpBrowser { b.newFolder(); return }
+        if ElvisCatalog.isElvis(currentPath) { ElvisTransfer.newFolder(in: self); return }     // alpha.141: in Elvis, asked first
         if isEmptySheet { NSSound.beep(); return }      // alpha.80: the empty combo contact sheet is no folder
         let dir = targetFolder
         do {

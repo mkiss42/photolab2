@@ -1031,6 +1031,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         file.addItem(item("Compare Selected Pictures", #selector(BrowserPane.compareSelected(_:)), ""))
         file.addItem(item("Make Contact Sheet PDF", #selector(BrowserPane.makeContactSheet(_:)), ""))
         file.addItem(item("Print\u{2026}", #selector(BrowserPane.printPictures(_:)), "p"))   // alpha.138: contact sheets, layout prints, boards
+        file.addItem(item("Download from Elvis\u{2026}", #selector(BrowserPane.downloadFromElvis(_:)), ""))      // alpha.141
+        file.addItem(item("New Elvis Collection\u{2026}", #selector(BrowserPane.newElvisCollection(_:)), ""))   // alpha.141
         file.addItem(item("Ingest", #selector(showIngest(_:)), "g", [.command], target: self))
         file.addItem(item("Export PhotoLab Data", #selector(PhotoLabData.export(_:)), "", target: PhotoLabData.shared))
         file.addItem(item("Import PhotoLab Data", #selector(PhotoLabData.importData(_:)), "", target: PhotoLabData.shared))

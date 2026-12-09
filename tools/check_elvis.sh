@@ -5,6 +5,9 @@
 #     own clients until they are moved onto PhotoLab's - they are separate programs, not checked here.)
 #   - the client's list of services is exactly the read-only one. Widening it is the user's decision: change
 #     this script in the same commit, with a Decision Log entry.
+#   - alpha.141 (user, Decision Log 2026-12-08 "Elvis transfers"): plus exactly three services that add to Elvis -
+#     create, createFolder, createRelation - each sent only by its own function, never by `call`. Nothing that
+#     updates, moves, renames, copies, removes, checks out, versions or restores.
 # Never weaken this script to make a build pass.
 cd "$(dirname "$0")/.."
 PATTERN='/services/|apilogin|/api/asset|/api/archive|services/remove|services/update|services/move|services/copy|services/create'
@@ -30,11 +33,24 @@ if ! grep -qF 'static let postServices: Set<String> = ["apilogin", "logout"]' "$
   echo "E-GUARD-6 ElvisClient may POST only to apilogin and logout"
   BAD=1
 fi
-# No request may be built anywhere but `call` and `picture` (each checks the list or the picture address first).
-N=$(grep -cE 'URLRequest\(url:' "$C")
-if [ "$N" != 2 ]; then
-  echo "E-GUARD-7 ElvisClient builds requests in $N places (expected 2: call and picture)"
+if ! grep -qF 'static let writeServices: Set<String> = ["create", "createFolder", "createRelation"]' "$C"; then
+  echo "E-GUARD-6 ElvisClient's write services are not exactly create, createFolder, createRelation"
   BAD=1
 fi
-if [ $BAD = 0 ]; then echo "GUARD OK only ElvisClient talks to Elvis, read-only services only"; fi
+if ! grep -qF 'static let refusedWriteParams: Set<String> = ["filereplacepolicy", "folderreplacepolicy", "overwrite", "async", "id", "autorename"]' "$C"; then
+  echo "E-GUARD-6 ElvisClient no longer refuses replace policies, overwrite, async, id and autoRename in writes"
+  BAD=1
+fi
+# Requests are built only in call, picture, write, createAsset and downloadOriginal (each checks first).
+N=$(grep -cE 'URLRequest\(url:' "$C")
+if [ "$N" != 5 ]; then
+  echo "E-GUARD-7 ElvisClient builds requests in $N places (expected 5: call, picture, write, createAsset, downloadOriginal)"
+  BAD=1
+fi
+# No other Elvis address than /services/... and the originals' /file/ (renditions come from search hits).
+if grep -nE '"/api/|/api/asset|services/(remove|update|move|copy|checkout|checkin|undocheckout|removeRelation|promote|zip)' "$C" | grep -vE '^[0-9]+:\s*//' | grep -q .; then
+  echo "E-GUARD-7 ElvisClient names an Elvis address that changes or removes assets"
+  BAD=1
+fi
+if [ $BAD = 0 ]; then echo "GUARD OK only ElvisClient talks to Elvis; read services, and only create / createFolder / createRelation to add"; fi
 exit $BAD

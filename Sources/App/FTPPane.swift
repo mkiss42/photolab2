@@ -1142,8 +1142,12 @@ extension BrowserPane {
     func paneAllows(_ item: NSMenuItem) -> Bool {
         // 1.0.0-alpha.22 Archives: read-only - nothing that changes, copies, moves or reads the files.
         if !isFTP, VirtualPlaces.isVirtual(currentPath), let a = item.action {
-            return !BrowserPane.archiveBlocked.contains(NSStringFromSelector(a))
+            let s = NSStringFromSelector(a)
+            // alpha.141: an Elvis pane makes folders and collections and downloads (each asked first)
+            if ElvisCatalog.isElvis(currentPath) && BrowserPane.elvisAllowed.contains(s) { return ElvisDrag.canUploadInto(currentPath) || s == "downloadFromElvis:" }
+            return !BrowserPane.archiveBlocked.contains(s) && !BrowserPane.elvisOnlyCommands.contains(s)
         }
+        if let a = item.action, BrowserPane.elvisOnlyCommands.contains(NSStringFromSelector(a)) { return false }
         guard isFTP, let a = item.action else { return true }
         return BrowserPane.ftpCommands.contains(NSStringFromSelector(a))
     }

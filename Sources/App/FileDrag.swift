@@ -108,7 +108,7 @@ enum FileDrag {
     }
 
     /// alpha.84: CommDrag.type too - a path dragged out of Comm turns a pane to it (no file is copied or moved).
-    static var types: [NSPasteboard.PasteboardType] { return [.fileURL, FTPDragPayload.type, CommDrag.type] }
+    static var types: [NSPasteboard.PasteboardType] { return [.fileURL, FTPDragPayload.type, CommDrag.type, ElvisDrag.type] }
 
     // NSDraggingInfo members are methods in the 10.13 SDK (Swift 4.1) and properties from Swift 4.2.
     static func pasteboard(_ info: NSDraggingInfo) -> NSPasteboard {
@@ -189,6 +189,8 @@ enum FileDrag {
 
     /// FTP items being dragged (set while hovering; used when they are dropped).
     static var ftpDropPayload: FTPDragPayload?
+    /// alpha.141: Elvis assets being dragged (their PhotoLab paths), seen by `operation`, used by the drop.
+    static var elvisDropPayload: [String]?
 
     /// The files of a drag started in Photography mode (their XMP sidecars go along when dropped).
     static var photoDrag: Set<String>?
@@ -225,6 +227,21 @@ enum FileDrag {
         if stamp != cacheStamp {
             cacheStamp = stamp
             devices.removeAll()
+        }
+        // alpha.141: Elvis. Elvis assets onto a folder = download (asked first); onto a collection = add to it.
+        // Files onto an Elvis folder = upload (asked first). Nothing else lands in Elvis.
+        if sources.isEmpty, let el = ElvisDrag.read(pasteboard(info)) {
+            elvisDropPayload = el
+            ftpDropPayload = nil
+            if ElvisCatalog.isElvis(dest) { return ElvisDrag.isCollection(dest) ? .copy : [] }
+            if VirtualPlaces.isVirtual(dest) { return [] }
+            var isDir: ObjCBool = false
+            return FileManager.default.fileExists(atPath: dest, isDirectory: &isDir) && isDir.boolValue ? .copy : []
+        }
+        elvisDropPayload = nil
+        if ElvisCatalog.isElvis(dest) {
+            guard !sources.isEmpty, !sources.contains(where: { VirtualPlaces.isVirtual($0) }), ElvisDrag.canUploadInto(dest) else { return [] }
+            return .copy
         }
         if sources.isEmpty {
             // 0.16: files dragged out of an FTP pane: downloaded into a local folder (copy only).
@@ -285,6 +302,24 @@ extension BrowserPane {
 
     /// Perform a drop. Runs after the drag has finished (questions about name clashes may follow).
     func dropFiles(_ paths: [String], into dest: String, move: Bool) {
+        // alpha.141: Elvis - every one asks first (ElvisTransfer); run after the drag has finished.
+        if paths.isEmpty, let el = FileDrag.elvisDropPayload {
+            FileDrag.elvisDropPayload = nil
+            App.log.info("DROP \(el.count) Elvis asset(s) on \(ElvisCatalog.isElvis(dest) ? "a collection" : "a folder")")
+            DispatchQueue.main.async { [weak self] in
+                guard let s = self else { return }
+                if ElvisCatalog.isElvis(dest) { ElvisTransfer.addToCollection(el, collection: dest, from: s) } else { ElvisTransfer.download(el, into: dest, from: s) }
+            }
+            return
+        }
+        if ElvisCatalog.isElvis(dest) {
+            App.log.info("DROP \(paths.count) item(s) on Elvis: upload")
+            DispatchQueue.main.async { [weak self] in
+                guard let s = self else { return }
+                ElvisTransfer.upload(paths, into: dest, from: s)
+            }
+            return
+        }
         if paths.isEmpty, let ftp = FileDrag.ftpDropPayload {
             FileDrag.ftpDropPayload = nil
             App.log.info("DROP \(ftp.items.count) FTP item(s) into \(dest): download")

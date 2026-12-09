@@ -1934,7 +1934,9 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
 
     func outlineView(_ outlineView: NSOutlineView, pasteboardWriterForItem item: Any) -> NSPasteboardWriting? {
         guard let n = item as? FileNode else { return nil }
-        if VirtualPlaces.isVirtual(n.path) { return nil }   // 1.0.0-alpha.22: Archives (alpha.134: and Elvis) entries are not files
+        // 1.0.0-alpha.22: Archives (alpha.134: and Elvis) entries are not files. alpha.141: an Elvis asset drags as
+        // itself - dropped on a folder it is downloaded, after asking (ElvisTransfer).
+        if VirtualPlaces.isVirtual(n.path) { return ElvisDrag.writer(n.path) }
         return NSURL(fileURLWithPath: n.path)
     }
 

@@ -43,7 +43,32 @@ final class ElvisSelfTest {
         private(set) var sent: [Sent] = []
         var answer: (Sent) -> ElvisResponse = { _ in ElvisResponse(status: 200, data: Data("{}".utf8), error: nil) }
 
+        /// alpha.141: what a download answers (status, and a readable file standing for the one Elvis sends).
+        var downloadFile: (Sent) -> (status: Int, file: String?) = { _ in (404, nil) }
+        private(set) var uploads: [(sent: Sent, length: Int64, head: String)] = []
+
+        func upload(_ r: URLRequest, body: ElvisUploadBody, progress: ((Int64) -> Void)?, isCancelled: @escaping () -> Bool) -> ElvisResponse {
+            let s = record(r)
+            lock.lock(); uploads.append((s, body.length, String(decoding: body.head, as: UTF8.self))); lock.unlock()
+            progress?(body.length)
+            return answer(s)
+        }
+
+        func download(_ r: URLRequest, progress: ((Int64) -> Void)?, isCancelled: @escaping () -> Bool,
+                      receive: @escaping (String, Int, Data) throws -> String) -> (placed: String?, error: Error?) {
+            let s = record(r)
+            let a = downloadFile(s)
+            guard let f = a.file else { return (nil, ElvisError(.network, "no answer")) }
+            var head = Data()
+            if let h = FileHandle(forReadingAtPath: f) { head = h.readData(ofLength: 4096); h.closeFile() }
+            do { return (try receive(f, a.status, head), nil) } catch { return (nil, error) }
+        }
+
         func send(_ r: URLRequest) -> ElvisResponse {
+            return answer(record(r))
+        }
+
+        private func record(_ r: URLRequest) -> Sent {
             let c = r.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) }
             var q: [String: String] = [:]
             for i in c?.queryItems ?? [] { q[i.name] = i.value ?? "" }
@@ -57,12 +82,12 @@ final class ElvisSelfTest {
             let s = Sent(method: r.httpMethod ?? "GET", path: c?.path ?? "", query: q, form: f,
                          auth: r.value(forHTTPHeaderField: "Authorization") ?? "")
             lock.lock(); sent.append(s); lock.unlock()
-            return answer(s)
+            return s
         }
 
         func count(_ service: String) -> Int { lock.lock(); defer { lock.unlock() }; return sent.filter { $0.service == service }.count }
         var total: Int { lock.lock(); defer { lock.unlock() }; return sent.count }
-        func reset() { lock.lock(); sent = []; lock.unlock() }
+        func reset() { lock.lock(); sent = []; uploads = []; lock.unlock() }
     }
 
     private static func json(_ o: [String: Any], _ status: Int = 200) -> ElvisResponse {
@@ -74,6 +99,11 @@ final class ElvisSelfTest {
         return ElvisResponse(status: 200, data: d, error: nil)
     }
     private static let jpeg = Data([0xFF, 0xD8, 0xFF, 0xE0, 0, 0x10])
+    /// A file that is there to read, standing for one Elvis sends (this program itself); and its size.
+    static let anyFile: String = Bundle.main.executablePath ?? CommandLine.arguments[0]
+    /// The download stand-in answers the next download "not logged in" once (T-ELVIS-76).
+    static var relogTest = false
+    static var anySize: Int64 { var e: Int32 = 0; return Sys.lstatInfo(anyFile, &e)?.size ?? -1 }
 
     /// A stand-in that accepts user "u" / password "p" and issues tokens T1, T2, ...; `valid` says which
     /// token it still accepts (the test "ends the session" by changing it).
@@ -85,6 +115,9 @@ final class ElvisSelfTest {
         var expiry: (Sent) -> ElvisResponse = { _ in ElvisSelfTest.json(["errorcode": 401, "message": "Not logged in"]) }
         var search: (Sent) -> ElvisResponse = { _ in ElvisSelfTest.json(["totalHits": 0, "hits": [Any]()]) }
         var browse: (Sent) -> ElvisResponse = { _ in ElvisSelfTest.jsonList([]) }
+        var create: (Sent) -> ElvisResponse = { s in ElvisSelfTest.json(["id": "NEW1", "metadata": ["assetPath": s.query["assetPath"] ?? "", "fileSize": ["value": 10] as [String: Any]] as [String: Any]]) }
+        var write: (Sent) -> ElvisResponse = { s in ElvisSelfTest.json([s.query["path"] ?? "x": "created"]) }
+        var download: (Sent) -> (status: Int, file: String?) = { _ in (404, nil) }
         var acceptPassword = "p"
 
         init() {
@@ -102,8 +135,15 @@ final class ElvisSelfTest {
                 switch s.service {
                 case "search": return self.search(s)
                 case "browse": return self.browse(s)
+                case "create": return self.create(s)
+                case "createFolder", "createRelation": return self.write(s)
                 default: return ElvisSelfTest.json([String: Any]())
                 }
+            }
+            fake.downloadFile = { [unowned self] s in
+                self.lock.lock(); let ok = s.auth == "Bearer " + self.valid; self.lock.unlock()
+                if !ok { return (status: 401, file: ElvisSelfTest.anyFile as String?) }
+                return self.download(s)
             }
         }
 
@@ -119,6 +159,9 @@ final class ElvisSelfTest {
         pictures()
         logins()
         listings()
+        writes()
+        downloads()
+        plans()
         queries()
         toolsState()
         templates()
@@ -139,9 +182,12 @@ final class ElvisSelfTest {
     }
 
     private func services() {
-        check("T-ELVIS-1", "PhotoLab's Elvis services are exactly apilogin, logout, profile, search, browse",
+        check("T-ELVIS-1", "PhotoLab's Elvis services: apilogin, logout, profile, search, browse; to add only create, createFolder, createRelation (alpha.141)",
               ElvisClient.allowedServices == ["apilogin", "logout", "profile", "search", "browse"]
-                && ElvisClient.postServices == ["apilogin", "logout"], safety: true)
+                && ElvisClient.postServices == ["apilogin", "logout"]
+                && ElvisClient.writeServices == ["create", "createFolder", "createRelation"]
+                && ["filereplacepolicy", "folderreplacepolicy", "overwrite", "async", "id", "autorename"].allSatisfy { ElvisClient.refusedWriteParams.contains($0) },
+              safety: true)
         let srv = Server()
         guard let c = loggedIn(srv) else { check("T-ELVIS-2", "stand-in login", false); return }
         srv.fake.reset()
@@ -312,7 +358,7 @@ final class ElvisSelfTest {
             if q == "parentContainerIds:\"COL1\"" {
                 return ElvisSelfTest.json(["totalHits": 2, "hits": [self.hit("A1", "/Zone/Job/DSC_0001.NEF"), self.hit("B9", "/Zone/Other/IMG_9.JPG")]])
             }
-            if q == "relatedTo:\"A1\"" {
+            if q == "relatedTo:A1" {
                 return ElvisSelfTest.json(["totalHits": 2, "hits": [self.hit("R1", "/Zone/Job/Layout/DSC_0001.psd"), self.hit("R2", "/Zone/Out/DSC_0001.jpg")]])
             }
             if q.hasPrefix("id:(") {
@@ -381,9 +427,10 @@ final class ElvisSelfTest {
         let rel = cat.related(job + "/DSC_0001.NEF")
         let relAsked = srv.fake.sent.filter { $0.service == "search" }
         let notAsset = cat.related(job + "/Selects")
-        check("T-ELVIS-66", "Relations: one search relatedTo:\"id\" by name, read-only; a folder has none (Elvis not asked)",
+        check("T-ELVIS-66", "Relations: one search relatedTo:<bare id> by name (Elvis's relation syntax), read-only; a folder has none (Elvis not asked)",
               rel.entries.map { $0.name } == ["DSC_0001.psd", "DSC_0001.jpg"] && rel.status == "2 related assets" && relAsked.count == 1
-                && relAsked[0].query["sort"] == "filename" && ElvisCatalog.relationsQuery("a\"b") == "relatedTo:\"a\\\"b\""
+                && relAsked[0].query["sort"] == "filename" && ElvisCatalog.relationsQuery("a\"b") == nil
+                && ElvisCatalog.relationsQuery("x OR *:*") == nil && ElvisCatalog.relationsQuery("Ab-9_z") == "relatedTo:Ab-9_z"
                 && notAsset.entries.isEmpty && srv.fake.sent.filter { $0.service == "search" }.count == 1,
               "\(rel.entries.map { $0.name }) \(rel.status) / \(relAsked.count) asked")
         cat.archivedField = ""
@@ -437,6 +484,181 @@ final class ElvisSelfTest {
         check("T-ELVIS-62", "Elvis's order follows the list's sort",
               ElvisCatalog.sortParam("name", ascending: true) == "filename" && ElvisCatalog.sortParam("modified", ascending: false) == "assetModified-desc"
                 && ElvisCatalog.sortParam("size", ascending: true) == "fileSize" && ElvisCatalog.sortParam("match", ascending: true) == "filename")
+    }
+
+    // MARK: Adding to Elvis (alpha.141)
+
+    private func writes() {
+        let srv = Server()
+        guard let c = loggedIn(srv) else { check("T-ELVIS-5", "stand-in login", false); return }
+        var taken: Set<String> = ["/Zone/Job/DSC_0001.NEF", "/Zone/Job/Best.collection"]
+        srv.search = { s in
+            let q = s.query["q"] ?? ""
+            if q.hasPrefix("assetPath:\"") {
+                let p = String(q.dropFirst("assetPath:\"".count).dropLast())
+                return ElvisSelfTest.json(["totalHits": taken.contains(p) ? 1 : 0,
+                                           "hits": taken.contains(p) ? [["id": "X", "metadata": ["assetPath": p]] as [String: Any]] : [Any]()])
+            }
+            if q == "id:COL" { return ElvisSelfTest.json(["totalHits": 1, "hits": [["id": "COL", "metadata": ["assetDomain": "container", "assetPath": "/Z/Best.collection"]] as [String: Any]]]) }
+            if q == "id:A9" { return ElvisSelfTest.json(["totalHits": 1, "hits": [["id": "A9", "metadata": ["assetDomain": "image", "assetPath": "/Z/a.jpg"]] as [String: Any]]]) }
+            if q.hasPrefix("parentContainerIds:\"COL\" AND id:(") { return ElvisSelfTest.json(["totalHits": 1, "hits": [["id": "A1", "metadata": ["assetPath": "/Z/a1.jpg"]] as [String: Any]]]) }
+            return ElvisSelfTest.json(["totalHits": 0, "hits": [Any]()])
+        }
+        srv.fake.reset()
+        var refused = 0
+        do { _ = try c.createAsset(file: ElvisSelfTest.anyFile, size: ElvisSelfTest.anySize, at: "/Zone/Job/DSC_0001.NEF") } catch let e as ElvisError where e.kind == .blocked && e.code == 409 { refused += 1 } catch {}
+        do { _ = try c.createCollection("/Zone/Job/Best.collection") } catch let e as ElvisError where e.kind == .blocked { refused += 1 } catch {}
+        check("T-ELVIS-5", "adding to Elvis never goes over an asset that is there: the path is asked first and nothing is sent",
+              refused == 2 && srv.fake.count("create") == 0 && srv.fake.uploads.isEmpty, safety: true, "refused \(refused), creates \(srv.fake.count("create"))")
+
+        srv.fake.reset()
+        var blocked = 0
+        for p in ["/", "/Zone/../Etc", "/Zone//Job", "Zone/Job", "/Zone/Job/", "/Zone/./Job"] {
+            do { try c.createFolder(p) } catch let e as ElvisError where e.kind == .blocked { blocked += 1 } catch {}
+        }
+        do { _ = try c.createAsset(file: ElvisSelfTest.anyFile, size: 1, at: "/Zone/Job/x.collection") } catch let e as ElvisError where e.kind == .blocked { blocked += 1 } catch {}
+        let none = srv.fake.total == 0
+        try? c.createFolder("/Zone/Job/New")
+        let made = try? c.createAsset(file: ElvisSelfTest.anyFile, size: ElvisSelfTest.anySize, at: "/Zone/Job/New/DSC_0009.NEF")
+        let col = try? c.createCollection("/Zone/Job/Picks.collection")
+        let writes = srv.fake.sent.filter { ElvisClient.writeServices.contains($0.service) }
+        let keysOK = writes.allSatisfy { w in w.method == "POST" && w.query.keys.allSatisfy { !ElvisClient.refusedWriteParams.contains($0.lowercased()) } }
+        let up = srv.fake.uploads.first
+        check("T-ELVIS-6", "writes: bad paths refused before sending; only POSTs with no replace policy, overwrite, async or id; a collection only at .collection",
+              blocked == 7 && none && keysOK && writes.map { $0.service } == ["createFolder", "create", "create"]
+                && writes[1].query["assetPath"] == "/Zone/Job/New/DSC_0009.NEF" && writes[2].query["assetType"] == "collection",
+              safety: true, "blocked \(blocked), writes \(writes.map { $0.service })")
+        check("T-ELVIS-69", "upload: one streamed multipart create (the file part only; the size Elvis holds read back), after a quick check of the session",
+              made?.id == "NEW1" && made?.size == 10 && up.map { $0.length > ElvisSelfTest.anySize && $0.length < ElvisSelfTest.anySize + 1000 } == true
+                && (up?.head.contains("name=\"Filedata\"; filename=\"DSC_0009.NEF\"") ?? false) && srv.fake.count("profile") >= 1 && col == "NEW1",
+              "\(made.map { "\($0)" } ?? "nil"), \(up?.length ?? -1)")
+
+        srv.fake.reset()
+        let added = try? c.addToCollection("COL", assets: ["A1", "A2", "A2"])
+        let rel = srv.fake.sent.filter { $0.service == "createRelation" }
+        var notCol = false
+        do { _ = try c.addToCollection("A9", assets: ["A2"]) } catch let e as ElvisError where e.kind == .blocked { notCol = true } catch {}
+        var badID = false
+        do { _ = try c.addToCollection("COL", assets: ["A2 OR *:*"]) } catch let e as ElvisError where e.kind == .blocked { badID = true } catch {}
+        check("T-ELVIS-7", "add to collection: only a \u{201C}contains\u{201D} relation from a collection Elvis confirms; members already in it left alone; nothing else sent",
+              added == 1 && rel.count == 1 && rel[0].query["relationType"] == "contains" && rel[0].query["target1Id"] == "COL" && rel[0].query["target2Id"] == "A2"
+                && notCol && badID && srv.fake.sent.filter { $0.service == "createRelation" }.count == 1,
+              safety: true, "added \(added ?? -1), relations \(rel.count)")
+        taken.removeAll()
+        srv.endSession()
+        srv.fake.reset()
+        let again = try? c.createAsset(file: ElvisSelfTest.anyFile, size: ElvisSelfTest.anySize, at: "/Zone/Job/New/DSC_0010.NEF")
+        check("T-ELVIS-75", "a write into an ended session: one login, then the request once more",
+              again?.id == "NEW1" && srv.fake.count("apilogin") == 1, "\(srv.fake.sent.map { $0.service })")
+    }
+
+    private func downloads() {
+        let srv = Server()
+        guard let c = loggedIn(srv) else { check("T-ELVIS-8", "stand-in login", false); return }
+        let size = ElvisSelfTest.anySize
+        func hit(_ id: String, archived: String, url: String, size: Int64) -> [String: Any] {
+            return ["id": id, "originalUrl": url, "metadata": ["assetPath": "/Z/\(id).jpg", "filename": "\(id).jpg", "fileSize": ["value": size] as [String: Any],
+                                                                "cf_Archived": archived, "assetDomain": "image"] as [String: Any]]
+        }
+        srv.search = { s in
+            switch s.query["q"] ?? "" {
+            case "id:Z1": return ElvisSelfTest.json(["totalHits": 1, "hits": [hit("Z1", archived: "true", url: "/file/Z1/*/Z1.jpg", size: size)]])
+            case "id:Z2": return ElvisSelfTest.json(["totalHits": 1, "hits": [hit("Z2", archived: "", url: "http://elvis.example.org/file/Z2/*/Z2.jpg?_=1", size: size)]])
+            case "id:Z3": return ElvisSelfTest.json(["totalHits": 1, "hits": [hit("Z3", archived: "", url: "http://other.example.org/file/Z3/*/Z3.jpg", size: size)]])
+            case "id:Z4": return ElvisSelfTest.json(["totalHits": 1, "hits": [hit("Z4", archived: "", url: "/preview/Z4/*/Z4.jpg", size: size)]])
+            case "id:Z5": return ElvisSelfTest.json(["totalHits": 1, "hits": [hit("Z5", archived: "", url: "/file/Z5/*/Z5.jpg", size: 7)]])
+            case "id:Z6": return ElvisSelfTest.json(["totalHits": 1, "hits": [hit("Z6", archived: "", url: "/file/OTHER/*/Z6.jpg", size: size)]])
+            default: return ElvisSelfTest.json(["totalHits": 0, "hits": [Any]()])
+            }
+        }
+        var firstAsk = true
+        srv.download = { _ in
+            if firstAsk && ElvisSelfTest.relogTest { firstAsk = false; return (status: 401, file: ElvisSelfTest.anyFile as String?) }
+            return (status: 200, file: ElvisSelfTest.anyFile as String?)
+        }
+        var delivered: [String] = []
+        let deliver: (String, String, Int64) throws -> String = { _, name, _ in delivered.append(name); return "/Volumes/Share/Job/" + name }
+        srv.fake.reset()
+        var archivedRefused = false
+        do { _ = try c.downloadOriginal(id: "Z1", archivedField: "cf_Archived", deliver: deliver) } catch let e as ElvisError {
+            archivedRefused = e.kind == .blocked && e.message == "This asset is archived. You need to restore it first."
+        } catch {}
+        var noField = false
+        do { _ = try c.downloadOriginal(id: "Z2", archivedField: "", deliver: deliver) } catch let e as ElvisError where e.kind == .setup { noField = true } catch {}
+        var wrongPlace = 0
+        for id in ["Z3", "Z4", "Z6"] {
+            do { _ = try c.downloadOriginal(id: id, archivedField: "cf_Archived", deliver: deliver) } catch let e as ElvisError where e.kind == .blocked { wrongPlace += 1 } catch {}
+        }
+        let fileAsks = srv.fake.sent.filter { $0.path.hasPrefix("/file/") }.count
+        check("T-ELVIS-8", "downloads: an asset Elvis says is archived is never asked for (\u{201C}restore it first\u{201D}); none without the archived field; never another address than this server's /file/<id>/",
+              archivedRefused && noField && wrongPlace == 3 && fileAsks == 0 && delivered.isEmpty
+                && !srv.fake.sent.contains { $0.service == "search" && ($0.query["q"] ?? "").isEmpty },
+              safety: true, "archived \(archivedRefused), no field \(noField), wrong place \(wrongPlace), asked \(fileAsks)")
+        var badSize = false
+        do { _ = try c.downloadOriginal(id: "Z5", archivedField: "cf_Archived", deliver: deliver) } catch let e as ElvisError where e.kind == .server { badSize = true } catch {}
+        check("T-ELVIS-9", "downloads: a file that is not exactly the size Elvis gives is never saved (an error page in its place included)",
+              badSize && delivered.isEmpty, safety: true)
+        srv.fake.reset()
+        ElvisSelfTest.relogTest = true
+        let placed = try? c.downloadOriginal(id: "Z2", archivedField: "cf_Archived", deliver: deliver)
+        ElvisSelfTest.relogTest = false
+        let asked = srv.fake.sent.filter { $0.path.hasPrefix("/file/") }
+        check("T-ELVIS-76", "download: the state asked fresh, the size checked, handed to the file layer once; an ended session logs in once and asks again",
+              placed == "/Volumes/Share/Job/Z2.jpg" && delivered == ["Z2.jpg"] && asked.count == 2 && asked.allSatisfy { $0.method == "GET" }
+                && srv.fake.count("apilogin") >= 1,
+              "\(placed ?? "nil"), delivered \(delivered), file asks \(asked.count)")
+    }
+
+    private func plans() {
+        typealias N = ElvisUploadPlan.Node
+        let tree: [String: [N]] = [
+            "/Vol/Job/Shoot": [N(name: "A.NEF", isDir: false, size: 100), N(name: "A.xmp", isDir: false, size: 2), N(name: ".DS_Store", isDir: false),
+                               N(name: "Sub", isDir: true), N(name: "link.jpg", isDir: false, isLink: true), N(name: ".hidden", isDir: true)],
+            "/Vol/Job/Shoot/Sub": [N(name: "B.jpg", isDir: false, size: 50)],
+        ]
+        let p1 = ElvisUploadPlan.make(dragged: [("/Vol/Job/Shoot", N(name: "Shoot", isDir: true)), ("/Vol/Job/C.jpg", N(name: "C.jpg", isDir: false, size: 5)),
+                                                ("/Vol/Job/C.xmp", N(name: "C.xmp", isDir: false, size: 1)), ("/Vol/Other/C.jpg", N(name: "C.jpg", isDir: false, size: 5))],
+                                      into: "/Zone/In", children: { tree[$0] }, sidecarFor: { $0.hasSuffix("A.NEF") ? "/Vol/Job/Shoot/A.xmp" : nil })
+        let p2 = ElvisUploadPlan.make(dragged: [("/Vol/Job/A.xmp", N(name: "A.xmp", isDir: false, size: 2))], into: "/Zone/In",
+                                      children: { _ in nil }, sidecarFor: { _ in nil })
+        check("T-ELVIS-70", "upload plan: folders made parents first; XMPs only when dragged on their own; hidden files and links stay; a RAW knows its sidecar; one name once",
+              p1.folders == ["/Zone/In/Shoot", "/Zone/In/Shoot/Sub"]
+                && p1.items.map { $0.assetPath } == ["/Zone/In/Shoot/A.NEF", "/Zone/In/Shoot/Sub/B.jpg", "/Zone/In/C.jpg"]
+                && p1.items[0].sidecar == "/Vol/Job/Shoot/A.xmp" && p1.items[2].sidecar == nil
+                && p1.sidecarsLeftOut.sorted() == ["/Vol/Job/C.xmp", "/Vol/Job/Shoot/A.xmp"] && p1.hiddenLeftOut == 2
+                && p1.linksLeftOut == ["/Vol/Job/Shoot/link.jpg"] && p1.sameNameLeftOut == ["/Vol/Other/C.jpg"] && p1.totalBytes == 155
+                && p2.items.map { $0.assetPath } == ["/Zone/In/A.xmp"],
+              "\(p1.items.map { $0.assetPath }) / \(p1.folders) / \(p1.sidecarsLeftOut)")
+        var p3 = p1
+        let skipped = p3.takeOut(existing: ["/zone/in/c.jpg"])
+        check("T-ELVIS-71", "upload plan: what Elvis has already is taken out (case aside), never sent",
+              skipped.map { $0.local } == ["/Vol/Job/C.jpg"] && p3.items.count == 2)
+        let raw: [String: Any] = ["XMP-dc:Subject": ["a"], "XMP-xmp:Rating": 3, "XMP-x:XMPToolkit": "old"]
+        check("T-ELVIS-72", "a newer sidecar with other values is embedded into its RAW first; an older one or one with the same values is not",
+              ElvisUploadPlan.sidecarNeedsEmbedding(raw: raw, sidecar: ["XMP-xmp:Rating": 5, "XMP-x:XMPToolkit": "new"], sidecarNewer: true)
+                && !ElvisUploadPlan.sidecarNeedsEmbedding(raw: raw, sidecar: ["XMP-xmp:Rating": 5], sidecarNewer: false)
+                && !ElvisUploadPlan.sidecarNeedsEmbedding(raw: raw, sidecar: ["XMP-xmp:Rating": 3, "XMP-dc:Subject": ["a"], "XMP-x:XMPToolkit": "new",
+                                                                             "XMP-xmp:MetadataDate": "x"], sidecarNewer: true)
+                && ElvisUploadPlan.sidecarNeedsEmbedding(raw: [:], sidecar: ["XMP-dc:Description": "d"], sidecarNewer: true))
+        let f = [ElvisField(name: "id", category: "", description: "", editable: false, multivalue: false, datatype: "text", fileFields: true, predefined: [],
+                            tags: ["IFD0:ElvisID", "XMP-elvis:ElvisID", "xmpMeta:elvis:ElvisID"])]
+        check("T-ELVIS-73", "a file that came from Elvis is known by the Elvis ID tag of the field definitions",
+              ElvisUploadPlan.elvisIDTag(f) == "XMP-elvis:ElvisID" && ElvisUploadPlan.elvisIDTag([]) == "XMP-elvis:ElvisID")
+        typealias S = ElvisDownloadPlan.Source
+        let d = ElvisDownloadPlan.make([S(path: "a", id: "1", name: "A.jpg", size: 10, archived: false, isAsset: true),
+                                        S(path: "b", id: "2", name: "B.jpg", size: 10, archived: true, isAsset: true),
+                                        S(path: "c", id: "3", name: "taken.JPG", size: 10, archived: false, isAsset: true),
+                                        S(path: "d", id: "4", name: "a.jpg", size: 10, archived: false, isAsset: true),
+                                        S(path: "e", id: "5", name: "Folder", size: 0, archived: false, isAsset: false)],
+                                       existingNames: ["taken.jpg"])
+        check("T-ELVIS-74", "download plan: archived ones never asked for; names taken in the folder (or twice in the selection) set apart; folders not files",
+              d.items.map { $0.id } == ["1"] && d.archived.map { $0.id } == ["2"] && d.taken.map { $0.id } == ["3", "4"] && d.notAssets == 1 && d.totalBytes == 10)
+        let body = ElvisUploadBody(file: "/x", name: "a\"b.jpg", size: 1000, boundary: "BND")
+        let head = String(decoding: body.head, as: UTF8.self)
+        check("T-ELVIS-77", "upload body: one Filedata part, a safe file name, the length known before sending",
+              head == "--BND\r\nContent-Disposition: form-data; name=\"Filedata\"; filename=\"a_b.jpg\"\r\nContent-Type: application/octet-stream\r\n\r\n"
+                && String(decoding: body.tail, as: UTF8.self) == "\r\n--BND--\r\n" && body.length == Int64(body.head.count) + 1000 + Int64(body.tail.count),
+              head)
     }
 
     private func toolsState() {

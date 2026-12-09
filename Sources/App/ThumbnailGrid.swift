@@ -1318,7 +1318,26 @@ final class ThumbnailGrid: NSView {
     private func beginFileDrag(event: NSEvent, at start: NSPoint) {
         let idx = Array(selection).filter { $0 < entries.count }
         if idx.isEmpty { return }
-        if idx.contains(where: { VirtualPlaces.isVirtual(entries[$0].path) }) { return }   // alpha.22 Archives: not files
+        if idx.contains(where: { VirtualPlaces.isVirtual(entries[$0].path) }) {   // alpha.22 Archives: not files
+            // alpha.141: Elvis assets drag as themselves (downloaded on a folder, added on a collection - asked first)
+            let writers = idx.compactMap { ElvisDrag.writer(entries[$0].path) }
+            guard writers.count == idx.count else { return }
+            let visible = visibleRect
+            let els: [NSDraggingItem] = zip(idx, writers).enumerated().map { (n, pair) in
+                let item = NSDraggingItem(pasteboardWriter: pair.1)
+                let r = rect(of: pair.0)
+                if n < 20 && visible.intersects(r), let img = ThumbnailGrid.cache.object(forKey: NSString(string: key(entries[pair.0]))) {
+                    item.setDraggingFrame(fit(img.size, in: NSRect(x: r.minX + 8, y: r.minY + 6, width: thumbSize, height: thumbSize)), contents: img)
+                } else {
+                    item.setDraggingFrame(NSRect(x: start.x - 16, y: start.y - 16, width: 32, height: 32), contents: nil)
+                }
+                return item
+            }
+            FileDrag.photoDrag = nil
+            App.log.info("DRAG \(els.count) Elvis asset(s) from the contact sheet")
+            _ = beginDraggingSession(with: els, event: event, source: self)
+            return
+        }
         var items: [NSDraggingItem] = []
         let visible = visibleRect
         let big = idx.count >= FileDrag.bigDragFrom       // alpha.97b: one stack picture with the count
@@ -1714,6 +1733,7 @@ extension ThumbnailGrid: NSDraggingSource {
     /// Inside PhotoLab: copy or move. To other apps (Finder, Photoshop...): copy or move, and the Dock's
     /// Trash (alpha.90) - as Settings > Lockdown allows.
     func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
+        if ElvisDrag.read(session.draggingPasteboard) != nil { return context == .withinApplication ? [.copy] : [] }   // alpha.141: Elvis assets stay in PhotoLab
         return context == .withinApplication ? [.copy, .move, .generic] : Lockdown.dragMask(trash: true)
     }
 

@@ -382,16 +382,21 @@ final class ElvisCatalog {
     // MARK: Relations (alpha.139, Elvis Tools; read-only)
 
     /// Elvis's query for the assets related to `id` (as Elvis Browser's Relations panel asks it).
-    static func relationsQuery(_ id: String) -> String {
-        return "relatedTo:" + ElvisClient.quoted(id)
+    /// alpha.141: Elvis reads a relation query with its own parser - the bare id, first in the query (Elvis 6 query
+    /// syntax); a quoted id finds nothing. So the id is never quoted, and an id that is not Elvis's own letters,
+    /// digits, - and _ is refused rather than sent.
+    static func relationsQuery(_ id: String) -> String? {
+        let ok = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_")
+        guard !id.isEmpty, id.unicodeScalars.allSatisfy({ ok.contains($0) }) else { return nil }
+        return "relatedTo:" + id
     }
 
     /// The assets related to the asset at `path` (the first 200, by name).
     func related(_ path: String) -> Listing {
         guard let c = client else { return Listing(entries: [], status: "Not logged in to Elvis", error: ElvisError(.notLoggedIn, "Not logged in to Elvis.")) }
-        guard let r = ref(path), r.kind == .asset, !r.id.isEmpty else { return Listing(entries: [], status: "Not an Elvis asset", error: nil) }
+        guard let r = ref(path), r.kind == .asset, let q = ElvisCatalog.relationsQuery(r.id) else { return Listing(entries: [], status: "Not an Elvis asset", error: nil) }
         do {
-            let p = try page(c, query: ElvisCatalog.relationsQuery(r.id), sort: "filename", start: 0, scope: ElvisCatalog.root)
+            let p = try page(c, query: q, sort: "filename", start: 0, scope: ElvisCatalog.root)
             let n = p.total
             return Listing(entries: p.entries, status: n == 0 ? "No relations" : "\(ElvisCatalog.number(n)) related asset\(n == 1 ? "" : "s")" + (p.next == nil ? "" : " (showing the first \(p.entries.count))"),
                            error: nil, next: nil, total: n)

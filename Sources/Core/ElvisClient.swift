@@ -10,6 +10,15 @@
 // renditions (pictureURL refuses any other address). A service outside the list is refused before a
 // request is made (--elvistest T-ELVIS-1..4, safety).
 //
+// alpha.141 (user, Decision Log 2026-12-08 "Elvis transfers"): three more services, each reachable only
+// through its own function, never through `call`: create (a new asset from a file, or a new collection -
+// never over an asset that is there: the path is asked for first, and Elvis refuses a taken path itself),
+// createFolder, createRelation (only "contains", only from a collection: adding to a collection). And one
+// kind of download: an original, only after Elvis said, a moment before, that the asset is not archived
+// (downloadOriginal; Elvis would otherwise ask the tape library for it), and only kept when its size is
+// exactly the size Elvis gives (an error page in place of the file is never saved). Still no update, move,
+// rename, copy, remove, checkout, version or restore service of any kind (T-ELVIS-1..8, safety).
+//
 // Login: /services/apilogin (an API licence, so the web client keeps the normal ones). User name and
 // password are kept in memory only, never on disk or in the Keychain. Elvis logs a session out whenever it
 // likes, and says so in several ways (HTTP 401, HTTP 200 with errorcode 401, an HTML "401 Not logged in"
@@ -38,6 +47,37 @@ struct ElvisResponse {
 /// How a request leaves the Mac. --elvistest uses a stand-in that answers from memory (nothing is sent).
 protocol ElvisTransport: AnyObject {
     func send(_ request: URLRequest) -> ElvisResponse
+    /// alpha.141: a POST whose multipart body is streamed from a file (never read into memory).
+    func upload(_ request: URLRequest, body: ElvisUploadBody, progress: ((Int64) -> Void)?, isCancelled: @escaping () -> Bool) -> ElvisResponse
+    /// alpha.141: a GET whose answer is written by macOS to a temporary file. `receive` is called with that
+    /// file, the HTTP status and the file's first bytes while the file is still there (macOS removes it after);
+    /// what it returns or throws is the result.
+    func download(_ request: URLRequest, progress: ((Int64) -> Void)?, isCancelled: @escaping () -> Bool,
+                  receive: @escaping (_ file: String, _ status: Int, _ head: Data) throws -> String) -> (placed: String?, error: Error?)
+}
+
+/// alpha.141: a multipart/form-data body - one file part - streamed from disk. The other fields go in the
+/// address, as the Elvis Browser sends them.
+struct ElvisUploadBody {
+    let boundary: String
+    let head: Data
+    let tail: Data
+    let file: String
+    let fileSize: Int64
+    var length: Int64 { return Int64(head.count) + fileSize + Int64(tail.count) }
+    var contentType: String { return "multipart/form-data; boundary=" + boundary }
+
+    init(file: String, name: String, size: Int64, boundary: String = "PhotoLab-" + UUID().uuidString) {
+        self.boundary = boundary
+        self.file = file
+        fileSize = size
+        let clean = name.replacingOccurrences(of: "\"", with: "_").replacingOccurrences(of: "\r", with: "_").replacingOccurrences(of: "\n", with: "_")
+        var h = "--" + boundary + "\r\n"
+        h += "Content-Disposition: form-data; name=\"Filedata\"; filename=\"" + clean + "\"\r\n"
+        h += "Content-Type: application/octet-stream\r\n\r\n"
+        head = Data(h.utf8)
+        tail = Data(("\r\n--" + boundary + "--\r\n").utf8)
+    }
 }
 
 final class ElvisURLTransport: ElvisTransport {
@@ -65,6 +105,145 @@ final class ElvisURLTransport: ElvisTransport {
         sem.wait()
         return out
     }
+
+    /// A session of its own for one transfer (progress comes through its delegate); long answers allowed.
+    private static func transferSession(_ delegate: URLSessionDelegate) -> URLSession {
+        let c = URLSessionConfiguration.ephemeral
+        c.timeoutIntervalForRequest = 600             // no byte for 10 minutes: given up
+        c.timeoutIntervalForResource = 7 * 24 * 3600
+        c.urlCache = nil
+        c.requestCachePolicy = .reloadIgnoringLocalCacheData
+        c.httpAdditionalHeaders = ["User-Agent": "PhotoLab/" + ElvisClient.appVersion]
+        return URLSession(configuration: c, delegate: delegate, delegateQueue: nil)
+    }
+
+    func upload(_ request: URLRequest, body: ElvisUploadBody, progress: ((Int64) -> Void)?, isCancelled: @escaping () -> Bool) -> ElvisResponse {
+        var inS: InputStream?
+        var outS: OutputStream?
+        Stream.getBoundStreams(withBufferSize: 256 * 1024, inputStream: &inS, outputStream: &outS)
+        guard let input = inS, let output = outS, let reader = FileHandle(forReadingAtPath: body.file) else {
+            return ElvisResponse(status: 0, data: Data(), error: "the file can't be read")
+        }
+        var req = request
+        req.httpBodyStream = input
+        req.setValue(body.contentType, forHTTPHeaderField: "Content-Type")
+        req.setValue(String(body.length), forHTTPHeaderField: "Content-Length")
+        let d = UploadDelegate(progress: progress, isCancelled: isCancelled)
+        let session = ElvisURLTransport.transferSession(d)
+        let task = session.dataTask(with: req)
+        // The body is fed from another thread; it never waits on a full pipe for ever (the task's end stops it).
+        let feeder = Thread {
+            output.open()
+            func put(_ data: Data) -> Bool {
+                var off = 0
+                while off < data.count {
+                    if d.finished.value != 0 || isCancelled() { return false }
+                    if !output.hasSpaceAvailable { usleep(2000); continue }
+                    let n = data.withUnsafeBytes { (raw: UnsafeRawBufferPointer) -> Int in
+                        guard let b = raw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return -1 }
+                        return output.write(b.advanced(by: off), maxLength: data.count - off)
+                    }
+                    if n <= 0 { return false }
+                    off += n
+                }
+                return true
+            }
+            var ok = put(body.head)
+            var sent: Int64 = 0
+            while ok && sent < body.fileSize {
+                let chunk = autoreleasepool { reader.readData(ofLength: 1 << 20) }
+                if chunk.isEmpty { ok = false; break }          // the file got shorter: the size won't match
+                ok = put(chunk)
+                sent += Int64(chunk.count)
+            }
+            if ok { _ = put(body.tail) }
+            reader.closeFile()
+            output.close()
+        }
+        feeder.start()
+        task.resume()
+        d.done.wait()
+        d.finished.value = 1
+        session.finishTasksAndInvalidate()
+        if let e = d.error { return ElvisResponse(status: d.status, data: d.data, error: isCancelled() ? "stopped" : e.localizedDescription) }
+        return ElvisResponse(status: d.status, data: d.data, error: nil)
+    }
+
+    func download(_ request: URLRequest, progress: ((Int64) -> Void)?, isCancelled: @escaping () -> Bool,
+                  receive: @escaping (String, Int, Data) throws -> String) -> (placed: String?, error: Error?) {
+        let d = DownloadDelegate(progress: progress, isCancelled: isCancelled, receive: receive)
+        let session = ElvisURLTransport.transferSession(d)
+        session.downloadTask(with: request).resume()
+        d.done.wait()
+        session.finishTasksAndInvalidate()
+        if let e = d.receiveError { return (nil, e) }
+        if let p = d.placed { return (p, nil) }
+        if let e = d.error { return (nil, ElvisError(.network, isCancelled() ? "Stopped." : "The download broke off (\(e.localizedDescription)). Nothing was saved.")) }
+        return (nil, ElvisError(.network, "The download broke off. Nothing was saved."))
+    }
+}
+
+private final class UploadDelegate: NSObject, URLSessionDataDelegate {
+    let progress: ((Int64) -> Void)?
+    let isCancelled: () -> Bool
+    let done = DispatchSemaphore(value: 0)
+    let finished = AtomicFlag()
+    var data = Data()
+    var status = 0
+    var error: Error?
+    init(progress: ((Int64) -> Void)?, isCancelled: @escaping () -> Bool) { self.progress = progress; self.isCancelled = isCancelled }
+    func urlSession(_ session: URLSession, task: URLSessionTask, didSendBodyData bytesSent: Int64, totalBytesSent: Int64, totalBytesExpectedToSend: Int64) {
+        if isCancelled() { task.cancel(); return }
+        progress?(totalBytesSent)
+    }
+    func urlSession(_ session: URLSession, task: URLSessionTask, needNewBodyStream completionHandler: @escaping (InputStream?) -> Void) {
+        completionHandler(nil)              // never sent twice from here: the client sends again, with a new body
+    }
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        if self.data.count < 4 << 20 { self.data.append(data) }
+    }
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        status = (task.response as? HTTPURLResponse)?.statusCode ?? 0
+        self.error = error
+        done.signal()
+    }
+}
+
+private final class DownloadDelegate: NSObject, URLSessionDownloadDelegate {
+    let progress: ((Int64) -> Void)?
+    let isCancelled: () -> Bool
+    let receive: (String, Int, Data) throws -> String
+    let done = DispatchSemaphore(value: 0)
+    var placed: String?
+    var receiveError: Error?
+    var error: Error?
+    init(progress: ((Int64) -> Void)?, isCancelled: @escaping () -> Bool, receive: @escaping (String, Int, Data) throws -> String) {
+        self.progress = progress; self.isCancelled = isCancelled; self.receive = receive
+    }
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64, totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
+        if isCancelled() { downloadTask.cancel(); return }
+        progress?(totalBytesWritten)
+    }
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
+        let status = (downloadTask.response as? HTTPURLResponse)?.statusCode ?? 0
+        var head = Data()
+        if let h = FileHandle(forReadingAtPath: location.path) { head = h.readData(ofLength: 4096); h.closeFile() }
+        do { placed = try receive(location.path, status, head) } catch { receiveError = error }
+    }
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        self.error = error
+        done.signal()
+    }
+}
+
+/// A flag one thread sets and another reads.
+final class AtomicFlag {
+    private let lock = NSLock()
+    private var v = 0
+    var value: Int {
+        get { lock.lock(); defer { lock.unlock() }; return v }
+        set { lock.lock(); v = newValue; lock.unlock() }
+    }
 }
 
 final class ElvisClient {
@@ -73,6 +252,11 @@ final class ElvisClient {
     /// Stage 1: the only Elvis services PhotoLab may call. POST only for logging in and out.
     static let allowedServices: Set<String> = ["apilogin", "logout", "profile", "search", "browse"]
     static let postServices: Set<String> = ["apilogin", "logout"]
+    /// alpha.141: the services that add to Elvis - each called only by its own function below (createFolder,
+    /// createAsset, createCollection, addToCollection), never by `call`. All POST.
+    static let writeServices: Set<String> = ["create", "createFolder", "createRelation"]
+    /// Never sent with a write: replace policies, overwrite, asynchronous runs, another asset's id.
+    static let refusedWriteParams: Set<String> = ["filereplacepolicy", "folderreplacepolicy", "overwrite", "async", "id", "autorename"]
     /// Belt and braces: a service whose name holds one of these is refused even if it were listed above.
     static let forbiddenWords = ["remove", "delete", "trash", "purge", "move", "copy", "rename", "update", "create", "upload",
                                  "checkin", "checkout", "undo", "revert", "promote", "version", "restore", "archive", "zip",
@@ -316,6 +500,240 @@ final class ElvisClient {
                 throw ElvisError(.server, "Elvis didn't send a picture (HTTP \(r.status)).", code: r.status)
             }
             return r.data
+        }
+    }
+
+    // MARK: Adding to Elvis (alpha.141) - never replacing, moving or removing
+
+    /// The words a write's service may not contain (a check after the list, as for `call`).
+    static let writeForbiddenWords = ["remove", "delete", "trash", "purge", "move", "copy", "rename", "update", "upload",
+                                      "checkin", "checkout", "undo", "revert", "promote", "version", "restore", "archive", "zip", "original"]
+
+    /// An Elvis path PhotoLab may create something at: absolute, no empty, "." or ".." part, not the top.
+    static func isCreatablePath(_ p: String) -> Bool {
+        guard p.hasPrefix("/"), !p.hasSuffix("/"), p.count > 1 else { return false }
+        for part in p.dropFirst().split(separator: "/", omittingEmptySubsequences: false) {
+            if part.isEmpty || part == "." || part == ".." { return false }
+            if part.unicodeScalars.contains(where: { $0.value < 0x20 || $0.value == 0x7F }) { return false }
+        }
+        return true
+    }
+
+    /// An Elvis asset id as Elvis makes them (letters, digits, - and _). Anything else is refused, not sent.
+    static func isAssetID(_ id: String) -> Bool {
+        let ok = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_")
+        return !id.isEmpty && id.count <= 64 && id.unicodeScalars.allSatisfy { ok.contains($0) }
+    }
+
+    private static func checkWrite(_ service: String, _ params: [(String, String)]) throws {
+        let low = service.lowercased()
+        guard writeServices.contains(service), !writeForbiddenWords.contains(where: { low.contains($0) }) else {
+            throw ElvisError(.blocked, "PhotoLab never calls the Elvis service \u{201C}\(service)\u{201D}.")
+        }
+        for (k, _) in params where refusedWriteParams.contains(k.lowercased()) {
+            throw ElvisError(.blocked, "PhotoLab never sends \u{201C}\(k)\u{201D} to Elvis.")
+        }
+    }
+
+    /// One write: checked, POSTed with its fields in the address (as the Elvis Browser does), "not logged in"
+    /// answered by one login and one retry (Elvis did nothing with a request it refused as not logged in).
+    private func write(_ service: String, _ params: [(String, String)]) throws -> Any {
+        try ElvisClient.checkWrite(service, params)
+        var attempt = 0
+        while true {
+            attempt += 1
+            guard let used = currentToken else { throw ElvisError(.notLoggedIn, "Not logged in to Elvis.") }
+            guard let url = URL(string: "\(server)/services/\(service)?" + ElvisClient.encode(params)) else { throw ElvisError(.setup, "Bad Elvis address.") }
+            var req = URLRequest(url: url)
+            req.httpMethod = "POST"
+            req.setValue("application/json", forHTTPHeaderField: "Accept")
+            req.setValue("Bearer \(used)", forHTTPHeaderField: "Authorization")
+            let r = transport.send(req)
+            if let e = r.error { throw ElvisError(.network, "Can't reach Elvis at \(host) (\(e)). It may or may not have been done - look in Elvis.") }
+            if ElvisClient.isNotLoggedIn(status: r.status, body: r.data) {
+                if attempt == 1 { try relogin(after: used); continue }
+                throw ElvisError(.notLoggedIn, "Elvis still says \u{201C}not logged in\u{201D} after logging in again.")
+            }
+            return try ElvisClient.parse(status: r.status, body: r.data)
+        }
+    }
+
+    /// Whether an asset (or collection) is at exactly this Elvis path (asked fresh).
+    func assetExists(_ assetPath: String) throws -> Bool {
+        let d = try search("assetPath:" + ElvisClient.quoted(assetPath), start: 0, num: 5, fields: ["assetPath"])
+        let low = assetPath.lowercased()
+        return (d["hits"] as? [[String: Any]] ?? []).contains { h in
+            ElvisClient.str((h["metadata"] as? [String: Any])?["assetPath"]).lowercased() == low
+        }
+    }
+
+    /// A new, empty folder. A folder that is already there is fine (Elvis says so; nothing changes).
+    func createFolder(_ path: String) throws {
+        guard ElvisClient.isCreatablePath(path) else { throw ElvisError(.blocked, "\u{201C}\(path)\u{201D} is not a folder PhotoLab can make in Elvis.") }
+        let any = try write("createFolder", [("path", path)])
+        if let d = any as? [String: Any] {
+            for (_, v) in d {
+                let t = ElvisClient.str(v).lowercased()
+                if t.isEmpty || t.contains("created") || t.contains("exist") { continue }
+                throw ElvisError(.server, "Elvis didn't make the folder \(path): \(ElvisClient.str(v))")
+            }
+        }
+        log("Elvis: folder \(path) made (or was there)")
+    }
+
+    /// A new asset at `assetPath` from a local file, streamed. Never over another asset: the path is asked for
+    /// first, and Elvis itself refuses a taken path when it is given explicitly. Returns the new asset's id and
+    /// the size Elvis holds.
+    func createAsset(file: String, size: Int64, at assetPath: String, progress: ((Int64) -> Void)? = nil,
+                     isCancelled: @escaping () -> Bool = { false }) throws -> (id: String, size: Int64?) {
+        guard ElvisClient.isCreatablePath(assetPath), !assetPath.lowercased().hasSuffix(".collection") else {
+            throw ElvisError(.blocked, "\u{201C}\(assetPath)\u{201D} is not a place PhotoLab can upload to.")
+        }
+        let params: [(String, String)] = [("assetPath", assetPath), ("metadataToReturn", "assetPath,fileSize,filename")]
+        try ElvisClient.checkWrite("create", params)
+        if try assetExists(assetPath) { throw ElvisError(.blocked, "Already in Elvis: \(assetPath). Nothing was replaced.", code: 409) }
+        _ = try profile()       // a quick request first: a big upload is not sent into a session Elvis has ended
+        var attempt = 0
+        while true {
+            attempt += 1
+            if isCancelled() { throw ElvisError(.network, "Stopped.") }
+            guard let used = currentToken else { throw ElvisError(.notLoggedIn, "Not logged in to Elvis.") }
+            guard let url = URL(string: "\(server)/services/create?" + ElvisClient.encode(params)) else { throw ElvisError(.setup, "Bad Elvis address.") }
+            var req = URLRequest(url: url)
+            req.httpMethod = "POST"
+            req.setValue("application/json", forHTTPHeaderField: "Accept")
+            req.setValue("Bearer \(used)", forHTTPHeaderField: "Authorization")
+            let body = ElvisUploadBody(file: file, name: Paths.lastComponent(assetPath), size: size)
+            let r = transport.upload(req, body: body, progress: progress, isCancelled: isCancelled)
+            if let e = r.error {
+                if isCancelled() { throw ElvisError(.network, "Stopped. Elvis keeps nothing of an upload that did not finish.") }
+                throw ElvisError(.network, "The upload broke off (\(e)). Look in Elvis before trying again.")
+            }
+            if ElvisClient.isNotLoggedIn(status: r.status, body: r.data) {
+                if attempt == 1 { try relogin(after: used); continue }
+                throw ElvisError(.notLoggedIn, "Elvis still says \u{201C}not logged in\u{201D} after logging in again.")
+            }
+            let any: Any
+            do { any = try ElvisClient.parse(status: r.status, body: r.data) } catch let e as ElvisError {
+                if e.message.lowercased().contains("exist") { throw ElvisError(.blocked, "Already in Elvis: \(assetPath). Nothing was replaced.", code: 409) }
+                throw e
+            }
+            guard let d = any as? [String: Any] else { throw ElvisError(.server, "Elvis didn't say what it made of \(assetPath).") }
+            let id = ElvisClient.str(d["id"])
+            guard !id.isEmpty else { throw ElvisError(.server, "Elvis didn't give the new asset's id for \(assetPath).") }
+            let held = (d["metadata"] as? [String: Any]).flatMap { ElvisClient.int($0["fileSize"]) }.map { Int64($0) }
+            log("Elvis: uploaded \(assetPath) as \(id)")
+            return (id, held)
+        }
+    }
+
+    /// A new, empty collection at `assetPath` (which must end in .collection). Never over another one.
+    func createCollection(_ assetPath: String) throws -> String {
+        guard ElvisClient.isCreatablePath(assetPath), assetPath.lowercased().hasSuffix(".collection"), assetPath.count > 12 else {
+            throw ElvisError(.blocked, "\u{201C}\(assetPath)\u{201D} is not a collection PhotoLab can make.")
+        }
+        if try assetExists(assetPath) { throw ElvisError(.blocked, "A collection of that name is already there.", code: 409) }
+        let any = try write("create", [("assetPath", assetPath), ("assetType", "collection")])
+        let id = ElvisClient.str((any as? [String: Any])?["id"])
+        log("Elvis: collection \(assetPath) made (\(id.isEmpty ? "id not given" : id))")
+        return id
+    }
+
+    /// Put assets in a collection (a "contains" relation). Elvis is asked first that `collectionID` is a
+    /// collection; members already in it are left alone. Nothing is copied or moved. Returns how many were added.
+    func addToCollection(_ collectionID: String, assets: [String]) throws -> Int {
+        guard ElvisClient.isAssetID(collectionID), assets.allSatisfy({ ElvisClient.isAssetID($0) }) else {
+            throw ElvisError(.blocked, "Refused: not Elvis asset ids.")
+        }
+        let c = try search("id:" + collectionID, start: 0, num: 1, fields: ["assetDomain", "assetPath"])
+        let hit = (c["hits"] as? [[String: Any]] ?? []).first { ElvisClient.str($0["id"]) == collectionID }
+        let md = hit?["metadata"] as? [String: Any] ?? [:]
+        guard hit != nil, ElvisClient.str(md["assetDomain"]).lowercased() == "container"
+                || ElvisClient.str(md["assetPath"]).lowercased().hasSuffix(".collection") else {
+            throw ElvisError(.blocked, "That is not an Elvis collection: nothing was added.")
+        }
+        var have = Set<String>()
+        var i = 0
+        let unique = Array(Set(assets)).sorted()
+        while i < unique.count {
+            let chunk = Array(unique[i..<min(unique.count, i + 50)])
+            i += 50
+            let q = "parentContainerIds:" + ElvisClient.quoted(collectionID) + " AND id:(" + chunk.joined(separator: " OR ") + ")"
+            let d = try search(q, start: 0, num: chunk.count, fields: ["assetPath"])
+            for h in d["hits"] as? [[String: Any]] ?? [] { have.insert(ElvisClient.str(h["id"])) }
+        }
+        var added = 0
+        for a in unique where !have.contains(a) && a != collectionID {
+            _ = try write("createRelation", [("relationType", "contains"), ("target1Id", collectionID), ("target2Id", a)])
+            added += 1
+        }
+        log("Elvis: \(added) asset(s) added to collection \(collectionID)")
+        return added
+    }
+
+    // MARK: Originals (alpha.141) - only of assets Elvis says are not archived, a moment before
+
+    /// The address of an original Elvis gave for asset `id`: only on this server, only /file/<id>/...
+    func originalURL(_ given: String, id: String) -> URL? {
+        guard ElvisClient.isAssetID(id), !given.isEmpty, let base = URL(string: server + "/"),
+              let u = URL(string: given, relativeTo: base)?.absoluteURL,
+              let c = URLComponents(url: u, resolvingAgainstBaseURL: false) else { return nil }
+        guard let sc = c.scheme?.lowercased(), sc == scheme, let h = c.host?.lowercased(), h == host, c.port == port else { return nil }
+        let parts = c.percentEncodedPath.split(separator: "/").map { String($0) }
+        guard parts.count >= 3, parts[0] == "file", parts[1] == id else { return nil }
+        return u
+    }
+
+    /// Download asset `id`'s original. First Elvis is asked about the asset itself: when `archivedField` says it
+    /// is archived (or no archived field is set up), nothing is downloaded - asking for it would make Elvis read
+    /// the tape. The file Elvis sends is handed to `deliver` (FileOperations.receiveDownload: a checked copy
+    /// into place) only when it is exactly the size Elvis gives for the asset. Returns where it was put.
+    func downloadOriginal(id: String, archivedField: String, progress: ((Int64) -> Void)? = nil, isCancelled: @escaping () -> Bool = { false },
+                          deliver: @escaping (_ file: String, _ name: String, _ size: Int64) throws -> String) throws -> String {
+        guard !archivedField.isEmpty else {
+            throw ElvisError(.setup, "Downloads need the archived flag field (Settings > Elvis), so that PhotoLab never asks Elvis for a file on tape.")
+        }
+        guard ElvisClient.isAssetID(id) else { throw ElvisError(.blocked, "Refused: not an Elvis asset id.") }
+        let d = try search("id:" + id, start: 0, num: 1, fields: ["assetPath", "filename", "fileSize", "assetDomain", archivedField])
+        guard let hit = (d["hits"] as? [[String: Any]] ?? []).first(where: { ElvisClient.str($0["id"]) == id }) else {
+            throw ElvisError(.server, "Elvis doesn't have this asset any more.")
+        }
+        let md = hit["metadata"] as? [String: Any] ?? [:]
+        if ElvisCatalog.isArchivedValue(md[archivedField]) {
+            throw ElvisError(.blocked, "This asset is archived. You need to restore it first.")
+        }
+        if ElvisClient.str(md["assetDomain"]).lowercased() == "container" { throw ElvisError(.blocked, "A collection has no file to download.") }
+        guard let sizeInt = ElvisClient.int(md["fileSize"]), sizeInt >= 0 else { throw ElvisError(.server, "Elvis didn't give the file's size, so the download could not be checked. Nothing was downloaded.") }
+        let size = Int64(sizeInt)
+        var name = ElvisClient.str(md["filename"])
+        if name.isEmpty { name = Paths.lastComponent(ElvisClient.str(md["assetPath"])) }
+        guard let url = originalURL(ElvisClient.str(hit["originalUrl"]), id: id) else {
+            throw ElvisError(.blocked, "Elvis didn't offer this asset's original to this login.")
+        }
+        var attempt = 0
+        while true {
+            attempt += 1
+            guard let used = currentToken else { throw ElvisError(.notLoggedIn, "Not logged in to Elvis.") }
+            var req = URLRequest(url: url)
+            req.httpMethod = "GET"
+            req.setValue("*/*", forHTTPHeaderField: "Accept")
+            req.setValue("Bearer \(used)", forHTTPHeaderField: "Authorization")
+            var relog = false
+            let r = transport.download(req, progress: progress, isCancelled: isCancelled) { file, status, head in
+                if ElvisClient.isNotLoggedIn(status: status, body: head) && attempt == 1 { relog = true; throw ElvisError(.notLoggedIn, "relogin") }
+                guard status == 200 else { throw ElvisError(.server, "Elvis answered HTTP \(status) for \(name). Nothing was saved.", code: status) }
+                var e: Int32 = 0
+                let got = Sys.lstatInfo(file, &e)?.size ?? -1
+                guard got == size else {
+                    throw ElvisError(.server, "Elvis sent \(got) bytes for \(name), but the file has \(size). Nothing was saved.")
+                }
+                return try deliver(file, name, size)
+            }
+            if relog { try relogin(after: used); continue }
+            if let e = r.error { throw e }
+            guard let placed = r.placed else { throw ElvisError(.network, "The download of \(name) did not finish. Nothing was saved.") }
+            log("Elvis: downloaded \(id) (\(size) bytes, size checked)")
+            return placed
         }
     }
 

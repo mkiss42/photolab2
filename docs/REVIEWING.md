@@ -57,6 +57,11 @@ second worst.
    `Sources/Core/ElvisPictures.swift`. PhotoLab must never delete or move anything in Elvis and never request an original
    (archived ones are on tape). Look for: a way to send a service other than the listed ones, a picture address that
    reaches an original or another server, a login loop, the login details written anywhere.
+   Since alpha.141 (`Sources/Core/ElvisTransferPlan.swift`, `Sources/App/ElvisTransfer.swift`): uploads (create),
+   new folders, new collections and adding to a collection (createRelation "contains"), and downloads of originals.
+   Look for: a create that could land over an existing asset, a write that could carry a replace policy or reach
+   another service, a download that could ask Elvis for an archived original (the state must be asked fresh, just
+   before) or save a file of the wrong size, a downloaded file written anywhere but through FileOperations.
 7. **Plugins**: `Sources/App/PluginHost.swift`, `Sources/Core/PluginProtocol.swift`. Plugins are separate
    programs; every change they want is a request PhotoLab checks. Can a plugin's request get past those checks?
 8. **Freezes**: anything that touches a network volume on the main thread, or waits on another queue from it.

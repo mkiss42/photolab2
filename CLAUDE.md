@@ -39,6 +39,8 @@ verdicts, the phases and the Decision Log. `docs/PROTOCOL.md` holds the peer (Ph
 3b. **Elvis (WoodWing DAM, PLAN.md Decision Log 2026-12-08):** only `Sources/Core/ElvisClient.swift` talks to Elvis
    (`tools/check_elvis.sh`). PhotoLab never deletes or moves anything in Elvis, and never makes Elvis read an archived
    (tape) original. Its list of services is the user's decision - never widen it, or weaken the guard, to make a build pass.
+   Since alpha.141 (user): read services, plus only create / createFolder / createRelation ("contains") to add, and
+   originals only after Elvis says the asset is not archived; never update, move, rename, copy, remove, checkout, versions.
    No Elvis server name, field name or login in the repo.
 4. **Main thread:** never touches a network volume. Long work → background queue, with
    cancellation.

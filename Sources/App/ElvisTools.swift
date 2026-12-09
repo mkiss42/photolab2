@@ -26,6 +26,7 @@ final class ElvisTools: NSObject, NSWindowDelegate {
         Kind(id: "metadata", title: "Metadata", symbol: "info.circle", glyph: "\u{24D8}", tip: "Metadata: every Elvis field of the selected asset"),
         Kind(id: "relations", title: "Relations", symbol: "link", glyph: "\u{21C4}", tip: "Relations: the assets Elvis relates to the selected one"),
         Kind(id: "print", title: "Print", symbol: "printer", glyph: "\u{2399}", tip: "Print: contact sheets, layout prints and boards of the selection"),
+        Kind(id: "transfers", title: "Transfers", symbol: "arrow.up.arrow.down", glyph: "\u{21C5}", tip: "Transfers: downloads from and uploads to Elvis, with their progress"),
     ]
     static var known: [String] { return kinds.map { $0.id } }
 
@@ -164,6 +165,7 @@ final class ElvisTools: NSObject, NSWindowDelegate {
         case "metadata": t = ElvisMetaTool()
         case "relations": t = ElvisRelationsTool()
         case "print": t = ElvisPrintTool()
+        case "transfers": t = ElvisTransfersTool()
         default: return nil
         }
         tools[id] = t
