@@ -18,16 +18,17 @@ enum IBUICheck {
         return rep
     }
 
-    /// The colour at (x, y) in view points (y from the bottom), as RGB 0...1.
-    static func rgb(_ rep: NSBitmapImageRep, _ v: NSView, _ x: CGFloat, _ y: CGFloat) -> (Double, Double, Double) {
+    /// The colour at (x, y) in view points (y from the bottom), as RGB + alpha 0...1.
+    static func rgb(_ rep: NSBitmapImageRep, _ v: NSView, _ x: CGFloat, _ y: CGFloat) -> (Double, Double, Double, Double) {
         let sx = CGFloat(rep.pixelsWide) / max(1, v.bounds.width), sy = CGFloat(rep.pixelsHigh) / max(1, v.bounds.height)
         let px = min(rep.pixelsWide - 1, max(0, Int(x * sx))), py = min(rep.pixelsHigh - 1, max(0, Int((v.bounds.height - y) * sy)))
-        guard let c = rep.colorAt(x: px, y: py)?.usingColorSpace(.deviceRGB) else { return (0, 0, 0) }
-        return (Double(c.redComponent), Double(c.greenComponent), Double(c.blueComponent))
+        guard let c = rep.colorAt(x: px, y: py)?.usingColorSpace(.deviceRGB) else { return (0, 0, 0, 0) }
+        return (Double(c.redComponent), Double(c.greenComponent), Double(c.blueComponent), Double(c.alphaComponent))
     }
 
-    static func differ(_ a: (Double, Double, Double), _ b: (Double, Double, Double)) -> Bool {
-        return abs(a.0 - b.0) + abs(a.1 - b.1) + abs(a.2 - b.2) > 0.12
+    /// Two colours apart (a transparent pixel and a drawn black one differ by their alpha).
+    static func differ(_ a: (Double, Double, Double, Double), _ b: (Double, Double, Double, Double)) -> Bool {
+        return abs(a.0 - b.0) + abs(a.1 - b.1) + abs(a.2 - b.2) + abs(a.3 - b.3) > 0.12
     }
 
     /// Runs the checks: (code, what, passed, detail) each, for the self-test to count.
@@ -44,7 +45,7 @@ enum IBUICheck {
         if let r = render(pv) {
             let left = rgb(r, pv, 40, 4), right = rgb(r, pv, 260, 4)
             pv.fraction = 1
-            let full = render(pv).map { rgb($0, pv, 260, 4) } ?? (0, 0, 0)
+            let full = render(pv).map { rgb($0, pv, 260, 4) } ?? (0, 0, 0, 0)
             progressOK = differ(left, right) && !differ(left, full)
             pDetail = "left \(left) right \(right) full \(full)"
         }
@@ -98,13 +99,20 @@ enum IBUICheck {
         let c2 = strip.chipRects()[2]
         strip.click(at: NSPoint(x: c2.minX + 12, y: c2.midY))
         let chosenOK = t.chosen == 2 && t.closed == 1
+        // drawn on its bar, as in the window: the X differs from the chip around it, on the chosen tab and another
+        let bar = IBBar(frame: NSRect(x: 0, y: 0, width: 600, height: 24), line: .none)
+        bar.addSubview(strip)
         var xDrawn = false
-        if let r = render(strip) {
-            let x0 = strip.closeRect(0)
-            xDrawn = differ(rgb(r, strip, x0.midX, x0.midY), rgb(r, strip, x0.minX - 30, x0.midY + 6))
+        var xDetail = "no bitmap"
+        if let r = render(bar) {
+            let a = strip.closeRect(2), b = strip.closeRect(0)
+            let onA = rgb(r, bar, a.midX, a.midY), offA = rgb(r, bar, a.minX - 30, a.midY + 6)
+            let onB = rgb(r, bar, b.midX, b.midY), offB = rgb(r, bar, b.minX - 30, b.midY + 6)
+            xDrawn = differ(onA, offA) && differ(onB, offB)
+            xDetail = "chosen \(onA) vs \(offA), other \(onB) vs \(offB)"
         }
         check("T-IB-34", "binder tabs: an X on each, clicking it asks to close that tab; clicking the tab chooses it",
-              closedOK && chosenOK && xDrawn && x1.width > 8, "closed \(t.closed) chosen \(t.chosen) selected \(strip.selectedSegment) x drawn \(xDrawn) x \(x1)")
+              closedOK && chosenOK && xDrawn && x1.width > 8, "closed \(t.closed) chosen \(t.chosen) selected \(strip.selectedSegment) x drawn \(xDrawn) (\(xDetail)) x \(x1)")
         return out
     }
 }
