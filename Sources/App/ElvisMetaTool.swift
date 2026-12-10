@@ -126,17 +126,18 @@ final class ElvisMetaTool: NSObject, ElvisTool, NSOutlineViewDataSource, NSOutli
             sub.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 1),
             sub.leadingAnchor.constraint(equalTo: header.leadingAnchor),
             sub.trailingAnchor.constraint(equalTo: header.trailingAnchor),
+            // alpha.145 (user): Find on a row of its own, the options under it - the tools can be narrow
             find.topAnchor.constraint(equalTo: sub.bottomAnchor, constant: 6),
             find.leadingAnchor.constraint(equalTo: header.leadingAnchor),
-            emptyBox.leadingAnchor.constraint(equalTo: find.trailingAnchor, constant: 6),
-            emptyBox.centerYAnchor.constraint(equalTo: find.centerYAnchor),
-            longBox.leadingAnchor.constraint(equalTo: emptyBox.trailingAnchor, constant: 4),
-            longBox.centerYAnchor.constraint(equalTo: find.centerYAnchor),
-            foldButton.leadingAnchor.constraint(equalTo: longBox.trailingAnchor, constant: 4),
+            find.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -8),
+            emptyBox.topAnchor.constraint(equalTo: find.bottomAnchor, constant: 5),
+            emptyBox.leadingAnchor.constraint(equalTo: header.leadingAnchor),
+            longBox.leadingAnchor.constraint(equalTo: emptyBox.trailingAnchor, constant: 8),
+            longBox.centerYAnchor.constraint(equalTo: emptyBox.centerYAnchor),
+            foldButton.leadingAnchor.constraint(greaterThanOrEqualTo: longBox.trailingAnchor, constant: 6),
             foldButton.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -6),
-            foldButton.centerYAnchor.constraint(equalTo: find.centerYAnchor),
-            find.widthAnchor.constraint(greaterThanOrEqualToConstant: 70),
-            scroll.topAnchor.constraint(equalTo: find.bottomAnchor, constant: 6),
+            foldButton.centerYAnchor.constraint(equalTo: emptyBox.centerYAnchor),
+            scroll.topAnchor.constraint(equalTo: emptyBox.bottomAnchor, constant: 6),
             scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             scroll.bottomAnchor.constraint(equalTo: view.bottomAnchor),
@@ -302,7 +303,6 @@ final class ElvisMetaTool: NSObject, ElvisTool, NSOutlineViewDataSource, NSOutli
 
     func outlineView(_ outlineView: NSOutlineView, shouldShowOutlineCellForItem item: Any) -> Bool { return false }
 
-    private var nameWidth: CGFloat { return max(80, min(170, (outline.bounds.width - 20) * 0.38)) }
 
     private func shownValue(_ n: Node) -> String {
         if n.value.isEmpty { return "\u{2014}" }
@@ -311,15 +311,16 @@ final class ElvisMetaTool: NSObject, ElvisTool, NSOutlineViewDataSource, NSOutli
     }
 
     private static let valueFont = NSFont.systemFont(ofSize: 11)
-    private static let nameFont = NSFont.systemFont(ofSize: 11)
+    private static let nameFont = NSFont.systemFont(ofSize: 10)
 
     func outlineView(_ outlineView: NSOutlineView, heightOfRowByItem item: Any) -> CGFloat {
         guard let n = item as? Node else { return 18 }
         if n.kind != .field && n.kind != .id { return 22 }
-        let w = max(40, outline.bounds.width - nameWidth - 22)
+        // alpha.145 (user): the name above its value, as in the Elvis Browser
+        let w = max(40, outline.bounds.width - ElvisMetaFieldCell.inset * 2)
         let r = (shownValue(n) as NSString).boundingRect(with: NSSize(width: w, height: 10000), options: [.usesLineFragmentOrigin, .usesFontLeading],
                                                          attributes: [.font: ElvisMetaTool.valueFont])
-        return max(18, ceil(r.height) + 4)
+        return ElvisMetaFieldCell.nameHeight + max(14, ceil(r.height)) + 6
     }
 
     func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
@@ -341,11 +342,10 @@ final class ElvisMetaTool: NSObject, ElvisTool, NSOutlineViewDataSource, NSOutli
         let mark = (n.fileFields ? "* " : "") + (n.editable ? "" : "\u{1F512} ")
         cell.name.stringValue = mark + n.title
         cell.name.textColor = n.kind == .id ? tm.text : tm.secondaryText
-        cell.name.font = n.kind == .id ? NSFont.boldSystemFont(ofSize: 11) : ElvisMetaTool.nameFont
+        cell.name.font = n.kind == .id ? NSFont.boldSystemFont(ofSize: 10) : ElvisMetaTool.nameFont
         cell.value.stringValue = shownValue(n)
         cell.value.textColor = n.value.isEmpty ? tm.secondaryText.withAlphaComponent(0.6) : (n.value == ElvisMetaPins.multiple ? tm.secondaryText : tm.text)
         cell.value.font = ElvisMetaTool.valueFont
-        cell.setNameWidth(nameWidth)
         cell.toolTip = n.value.count > ElvisMetaTool.longLimit ? nil : (n.title + (n.value.isEmpty ? "" : ": " + n.value))
         return cell
     }
@@ -449,26 +449,27 @@ final class ElvisMetaHeaderCell: NSTableCellView {
     required init?(coder: NSCoder) { fatalError("not used") }
 }
 
+/// alpha.145 (user): a field's name on top (small), its value under it, both the tool's full width.
 final class ElvisMetaFieldCell: NSTableCellView {
+    static let inset: CGFloat = 10
+    static let nameHeight: CGFloat = 14
     let name = NSTextField(labelWithString: "")
     let value = NSTextField(wrappingLabelWithString: "")
-    private var nameWidthC: NSLayoutConstraint!
     init() {
-        super.init(frame: NSRect(x: 0, y: 0, width: 300, height: 18))
+        super.init(frame: NSRect(x: 0, y: 0, width: 300, height: 34))
         name.lineBreakMode = .byTruncatingTail
-        name.alignment = .right
         value.isSelectable = false
         for v in [name, value] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
-        nameWidthC = name.widthAnchor.constraint(equalToConstant: 120)
+        for v in [name, value] { v.setContentCompressionResistancePriority(.defaultLow, for: .horizontal) }
         NSLayoutConstraint.activate([
-            name.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6),
-            name.topAnchor.constraint(equalTo: topAnchor, constant: 2),
-            nameWidthC,
-            value.leadingAnchor.constraint(equalTo: name.trailingAnchor, constant: 8),
-            value.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
-            value.topAnchor.constraint(equalTo: topAnchor, constant: 2),
+            name.leadingAnchor.constraint(equalTo: leadingAnchor, constant: ElvisMetaFieldCell.inset),
+            name.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -ElvisMetaFieldCell.inset),
+            name.topAnchor.constraint(equalTo: topAnchor, constant: 3),
+            name.heightAnchor.constraint(equalToConstant: ElvisMetaFieldCell.nameHeight),
+            value.leadingAnchor.constraint(equalTo: leadingAnchor, constant: ElvisMetaFieldCell.inset),
+            value.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -ElvisMetaFieldCell.inset),
+            value.topAnchor.constraint(equalTo: name.bottomAnchor, constant: 1),
         ])
     }
     required init?(coder: NSCoder) { fatalError("not used") }
-    func setNameWidth(_ w: CGFloat) { if nameWidthC.constant != w { nameWidthC.constant = w } }
 }

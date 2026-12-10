@@ -1,5 +1,23 @@
 # Changes
 
+## 1.0.0-alpha.145 — Elvis uploads of long paths fixed; narrower Elvis Tools; Metadata names above values
+
+Carries alpha.144 (the new icons), which was not handed over on its own.
+
+- **Uploads stopped after the first 50 files** with "Elvis answered HTTP 431 ... Request Header Fields Too
+  Large": the check "is this name in Elvis already?" goes out in the request's address, and 50 long Elvis paths
+  made it longer than Elvis's web server takes. The question is now split by length (about 1,500 characters)
+  as well as by count. (T-ELVIS-80)
+- **Elvis Tools can be narrower** (190 points, was 260); in Metadata, Find has a row of its own with Empty, Long
+  and +/- under it.
+- **Metadata: each field's name above its value** (as in the Elvis Browser), both the tool's full width.
+
+**Test (3 minutes):**
+1. Drag the big folder (9,000+ files, long paths) onto an Elvis test folder again: it goes past the first 50
+   and keeps going; Transfers > Details at the end.
+2. Make the Elvis Tools as narrow as they go: Metadata still reads well, name above value.
+3. Look at the new icons in the Dock (PhotoLab and the Contact Sheet window).
+
 ## 1.0.0-alpha.144 — New icons: PhotoLab and the Contact Sheet Dock icon
 
 - **PhotoLab's icon:** a silver camera on a dark grey tile with a red outline; the lens shows nine dark aperture

@@ -23,7 +23,7 @@ enum ElvisToolsState {
     }
 
     /// Width of the docked panel, kept between these limits.
-    static let minWidth: Double = 260
+    static let minWidth: Double = 190      // alpha.145: narrower (user)
     static let maxWidth: Double = 720
     static func clampWidth(_ w: Double) -> Double {
         if !w.isFinite || w <= 0 { return 340 }

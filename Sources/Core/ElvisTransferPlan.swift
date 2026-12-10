@@ -160,14 +160,27 @@ struct ElvisDownloadPlan {
 
 extension ElvisCatalog {
     /// Which of these Elvis asset paths are taken (asked 50 at a time; lower-cased).
+    /// alpha.145: a search goes out in the request's address, and Elvis's web server refuses a long one (HTTP 431,
+    /// "Request Header Fields Too Large" - 50 long paths did it). So a question holds at most `maxCount` items and
+    /// about `maxChars` characters of them (an item longer than that goes alone).
+    static func queryChunks(_ items: [String], maxChars: Int = 1500, maxCount: Int = 50) -> [[String]] {
+        var out: [[String]] = []
+        var cur: [String] = []
+        var len = 0
+        for it in items {
+            let n = it.utf8.count + 6
+            if !cur.isEmpty && (cur.count >= maxCount || len + n > maxChars) { out.append(cur); cur = []; len = 0 }
+            cur.append(it)
+            len += n
+        }
+        if !cur.isEmpty { out.append(cur) }
+        return out
+    }
+
     func existingAssetPaths(_ paths: [String]) throws -> Set<String> {
         guard let c = client else { throw ElvisError(.notLoggedIn, "Not logged in to Elvis.") }
         var out = Set<String>()
-        var i = 0
-        let all = Array(Set(paths))
-        while i < all.count {
-            let chunk = Array(all[i..<min(all.count, i + 50)])
-            i += 50
+        for chunk in ElvisCatalog.queryChunks(Array(Set(paths)).sorted()) {
             let q = "assetPath:(" + chunk.map { ElvisClient.quoted($0) }.joined(separator: " OR ") + ")"
             let d = try c.search(q, start: 0, num: chunk.count * 2, fields: ["assetPath"])
             for h in d["hits"] as? [[String: Any]] ?? [] {

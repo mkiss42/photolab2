@@ -678,6 +678,13 @@ final class ElvisSelfTest {
                 && ElvisToolsState.toggled(["metadata", "print"], "metadata", known: known) == ["print"]
                 && ElvisToolsState.encode(["print", "metadata"], known: known) == "metadata,print" && ElvisToolsState.parse("", known: known).isEmpty)
         let pins = ["description", "keywords", "cameraModel"]
+        let long = (0..<60).map { "/Zone/Job/A long folder name for a shoot/Selects/IMG_\($0)_with_a_long_retouch_name.tif" }
+        let chunks = ElvisCatalog.queryChunks(long)
+        let short = ElvisCatalog.queryChunks((0..<120).map { "id\($0)" })
+        check("T-ELVIS-80", "a search question stays short enough for Elvis's web server (HTTP 431 otherwise): split by length as well as by count",
+              chunks.count > 2 && chunks.allSatisfy { c in c.reduce(0) { $0 + $1.utf8.count + 6 } <= 1500 } && chunks.flatMap { $0 } == long
+                && short.map { $0.count } == [50, 50, 20] && ElvisCatalog.queryChunks([String(repeating: "x", count: 3000)]).count == 1
+                && ElvisCatalog.queryChunks([]).isEmpty, "\(chunks.map { $0.count })")
         check("T-ELVIS-78", "Metadata pins: pin and unpin; dragged pins land where dropped, only among the pins",
               ElvisMetaPins.toggled(pins, "keywords") == ["description", "cameraModel"] && ElvisMetaPins.toggled(pins, "rating") == pins + ["rating"]
                 && ElvisMetaPins.moved(pins, ["cameraModel"], to: 0) == ["cameraModel", "description", "keywords"]
