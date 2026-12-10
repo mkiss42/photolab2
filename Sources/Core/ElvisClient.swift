@@ -500,7 +500,7 @@ final class ElvisClient {
     }
 
     /// A thumbnail or preview picture (JPEG, PNG or GIF bytes). Same login handling as `call`.
-    func picture(_ given: String) throws -> Data {
+    func picture(_ given: String, timeout: TimeInterval? = nil) throws -> Data {
         guard let url = pictureURL(given) else {
             throw ElvisError(.blocked, "PhotoLab only shows Elvis's thumbnails and previews (refused another address).")
         }
@@ -511,6 +511,7 @@ final class ElvisClient {
             var req = URLRequest(url: url)
             req.httpMethod = "GET"
             req.setValue("image/*", forHTTPHeaderField: "Accept")
+            if let t = timeout { req.timeoutInterval = t }      // alpha.149: Elvis makes a big preview on demand - it may take a while
             req.setValue("Bearer \(used)", forHTTPHeaderField: "Authorization")
             let r = transport.send(req)
             if let e = r.error { throw ElvisError(.network, "Can't reach Elvis at \(host) (\(e)).") }
@@ -525,6 +526,40 @@ final class ElvisClient {
         }
     }
 
+    // MARK: Big previews (alpha.149, user) - only of assets Elvis says, a moment before, are not archived
+
+    /// Elvis's preview address made for another size - as the Elvis Browser does it (maxWidth_1600 / maxHeight_1600
+    /// changed; Elvis makes that size on demand). nil when the address has no 1600 size to change.
+    static func sizedPreviewAddress(_ previewUrl: String, px: Int) -> String? {
+        guard px > 0, previewUrl.contains("maxWidth_1600"), previewUrl.contains("maxHeight_1600") else { return nil }
+        let n = min(7680, max(1600, px))
+        return previewUrl.replacingOccurrences(of: "maxWidth_1600", with: "maxWidth_\(n)")
+            .replacingOccurrences(of: "maxHeight_1600", with: "maxHeight_\(n)_quality_100")
+    }
+
+    /// The preview of asset `id` at about `px` pixels (the zoom in the preview). First Elvis is asked about the asset
+    /// itself: archived (or no archived field set up) - nothing is asked for, because Elvis would fetch the original
+    /// from tape to make it, past the restore queue (user: "every restore needs to be deliberate").
+    func bigPreview(id: String, archivedField: String, px: Int) throws -> Data {
+        guard !archivedField.isEmpty else {
+            throw ElvisError(.setup, "High-res previews need the archived flag field (Settings > Elvis).")
+        }
+        guard ElvisClient.isAssetID(id) else { throw ElvisError(.blocked, "Refused: not an Elvis asset id.") }
+        let d = try search("id:" + id, start: 0, num: 1, fields: ["assetPath", archivedField])
+        guard let hit = (d["hits"] as? [[String: Any]] ?? []).first(where: { ElvisClient.str($0["id"]) == id }) else {
+            throw ElvisError(.server, "Elvis doesn't have this asset any more.")
+        }
+        let md = hit["metadata"] as? [String: Any] ?? [:]
+        if ElvisCatalog.isArchivedValue(md[archivedField]) {
+            throw ElvisError(.blocked, "High res preview not available. This asset is archived.", code: 423)
+        }
+        guard let addr = ElvisClient.sizedPreviewAddress(ElvisClient.str(hit["previewUrl"]), px: px) else {
+            throw ElvisError(.server, "Elvis has no bigger preview of this asset.")
+        }
+        log("Elvis: big preview of \(id) asked for (\(min(7680, max(1600, px))) px)")
+        return try picture(addr, timeout: 300)
+    }
+
     // MARK: Adding to Elvis (alpha.141) - never replacing, moving or removing
 
     /// The words a write's service may not contain (a check after the list, as for `call`).
@@ -532,13 +567,30 @@ final class ElvisClient {
                                       "checkin", "checkout", "undo", "revert", "promote", "version", "restore", "archive", "zip", "original"]
 
     /// An Elvis path PhotoLab may create something at: absolute, no empty, "." or ".." part, not the top.
-    static func isCreatablePath(_ p: String) -> Bool {
-        guard p.hasPrefix("/"), !p.hasSuffix("/"), p.count > 1 else { return false }
+    static func isCreatablePath(_ p: String) -> Bool { return pathProblem(p) == nil }
+
+    /// Why PhotoLab won't create something at `p` (nil: it will). alpha.149 (user): a name with an invisible control
+    /// character (a carriage return, a tab - macOS allows them, and Elvis takes them) is no longer refused; only
+    /// NUL, empty / "." / ".." parts and the top are. The answer names the part, so a refusal can be understood.
+    static func pathProblem(_ p: String) -> String? {
+        guard p.hasPrefix("/") else { return "it does not start at Elvis's top (/)" }
+        guard p.count > 1 else { return "it is Elvis's top folder itself" }
+        guard !p.hasSuffix("/") else { return "it ends with /" }
         for part in p.dropFirst().split(separator: "/", omittingEmptySubsequences: false) {
-            if part.isEmpty || part == "." || part == ".." { return false }
-            if part.unicodeScalars.contains(where: { $0.value < 0x20 || $0.value == 0x7F }) { return false }
+            if part.isEmpty { return "it has an empty part (//)" }
+            if part == "." || part == ".." { return "it has a \u{201C}\(part)\u{201D} part" }
+            if part.unicodeScalars.contains(where: { $0.value == 0 }) { return "\u{201C}\(part)\u{201D} holds a NUL character" }
         }
-        return true
+        return nil
+    }
+
+    /// A name with its invisible characters shown (U+000D), for messages and the log.
+    static func visible(_ s: String) -> String {
+        var out = ""
+        for u in s.unicodeScalars {
+            if u.value < 0x20 || u.value == 0x7F { out += String(format: "[U+%04X]", u.value) } else { out.unicodeScalars.append(u) }
+        }
+        return out
     }
 
     /// An Elvis asset id as Elvis makes them (letters, digits, - and _). Anything else is refused, not sent.
@@ -591,7 +643,7 @@ final class ElvisClient {
 
     /// A new, empty folder. A folder that is already there is fine (Elvis says so; nothing changes).
     func createFolder(_ path: String) throws {
-        guard ElvisClient.isCreatablePath(path) else { throw ElvisError(.blocked, "\u{201C}\(path)\u{201D} is not a folder PhotoLab can make in Elvis.") }
+        if let why = ElvisClient.pathProblem(path) { throw ElvisError(.blocked, "\u{201C}\(ElvisClient.visible(path))\u{201D} is not a folder PhotoLab can make in Elvis: \(why).") }
         let any = try write("createFolder", [("path", path)])
         if let d = any as? [String: Any] {
             for (_, v) in d {
@@ -608,8 +660,14 @@ final class ElvisClient {
     /// the size Elvis holds.
     func createAsset(file: String, size: Int64, at assetPath: String, progress: ((Int64) -> Void)? = nil,
                      isCancelled: @escaping () -> Bool = { false }, bytesPerSecond: (() -> Int)? = nil) throws -> (id: String, size: Int64?) {
-        guard ElvisClient.isCreatablePath(assetPath), !assetPath.lowercased().hasSuffix(".collection") else {
-            throw ElvisError(.blocked, "\u{201C}\(assetPath)\u{201D} is not a place PhotoLab can upload to.")
+        if let why = ElvisClient.pathProblem(assetPath) {
+            throw ElvisError(.blocked, "\u{201C}\(ElvisClient.visible(assetPath))\u{201D} is not a place PhotoLab can upload to: \(why).")
+        }
+        guard !assetPath.lowercased().hasSuffix(".collection") else {
+            throw ElvisError(.blocked, "\u{201C}\(assetPath)\u{201D} is not a place PhotoLab can upload to: a name ending in .collection is a collection.")
+        }
+        if assetPath.unicodeScalars.contains(where: { $0.value < 0x20 || $0.value == 0x7F }) {
+            log("Elvis: uploading a name with invisible characters: \(ElvisClient.visible(Paths.lastComponent(assetPath)))")
         }
         let params: [(String, String)] = [("assetPath", assetPath), ("metadataToReturn", "assetPath,fileSize,filename")]
         try ElvisClient.checkWrite("create", params)

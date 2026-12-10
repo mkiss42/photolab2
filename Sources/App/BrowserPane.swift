@@ -1478,7 +1478,10 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
     private func updateNavButtons() {
         guard active < tabs.count else { return }
         let inElvis = ElvisCatalog.isElvis(currentPath) && ftpBrowser == nil      // alpha.139: Elvis's look
-        if elvisMark.isHidden == inElvis { elvisMark.isHidden = !inElvis; elvisLine.isHidden = !inElvis }
+        if elvisMark.isHidden == inElvis {
+            elvisMark.isHidden = !inElvis; elvisLine.isHidden = !inElvis
+            applySetsSetting()           // alpha.149: Elvis never combines RAW + JPEG + XMP in the list
+        }
         // alpha.143: the pane's own Elvis Tools (made the first time it shows Elvis)
         if inElvis && elvisSide == nil { elvisSide = ElvisPaneTools(pane: self, host: elvisSideHost, width: elvisSideWidth) }
         elvisSide?.apply(inElvis: inElvis)

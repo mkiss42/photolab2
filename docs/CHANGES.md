@@ -1,5 +1,37 @@
 # Changes
 
+## 1.0.0-alpha.149 — Elvis: high-res zoom (never for archived assets), Sherlock, Reveal in New Tab, every file on its own
+
+- **Z in an Elvis preview:** the picture is blown up at once to its real size (from its record), and Elvis is
+  asked for a preview of that size, which Elvis makes on demand ("Waiting for Elvis to make the high res
+  version..."); it is swapped in when it comes. **An archived asset: nothing is asked for** - Elvis would fetch it
+  from tape past the restore queue; it is still blown up, with a red "High res preview not available. This asset
+  is archived." Just before asking, Elvis is asked again whether the asset is archived. No DNGs, no documents
+  (as the Elvis Browser). (T-ELVIS-82, safety)
+- **Sherlock** (right-click): every version of an asset - Elvis's assets that share one of its document ids
+  (original, derived, referenced: retouches, layouts that place it), its base name, its collections or its
+  capture time - the Elvis Browser's query, searched in all of Elvis; the question shows in the search bar.
+  (T-ELVIS-83)
+- **Reveal in New Tab** (right-click, or **Shift-F**) in Elvis: the selected asset in its folder, in a new tab,
+  selected - for search results and Subfolders views.
+- **Elvis's own right-click menu:** Reveal in New Tab, Sherlock, Download from Elvis..., Metadata, Print..., Copy
+  Name, Copy Elvis Path; on empty space New Folder, New Elvis Collection..., Refresh.
+- **In Elvis every file shows on its own** - RAW, JPEG and XMP are not combined (List and Contact Sheet), whatever
+  the setting for folders on the drive; the Contact Sheet's Include choices don't apply in Elvis.
+- **An upload refused with "is not a place PhotoLab can upload to"**: PhotoLab refused names holding an invisible
+  control character (a carriage return or tab, which macOS allows - the name looks normal). Elvis takes them, so
+  PhotoLab does now; a refusal (NUL, //, . or ..) names its reason, with invisible characters shown as [U+000D].
+  (T-ELVIS-84)
+
+**Test (5 minutes):**
+1. Elvis preview of a big picture (not archived): Z - blown up at once, "Waiting for Elvis...", then sharp.
+2. Z on an archived asset: blown up, the red note; the log shows no request for it.
+3. Right-click an asset > Sherlock: its versions; change the order (they stay all-of-Elvis).
+4. A search result: Shift-F - its folder in a new tab, the asset selected.
+5. An Elvis folder with RAW + JPEG + XMP: three separate tiles and rows.
+6. Upload that PDF again.
+7. Intel Mac (10.13): steps 1 and 4.
+
 ## 1.0.0-alpha.148 — Turnover's workflow takes the window over; File Router closes after its drop; Basics fill fixed
 
 - **After Job OK the workflow takes Turnover's window over** (user): a dialog in the middle of the window, the rest

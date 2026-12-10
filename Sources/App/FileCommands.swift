@@ -1361,6 +1361,7 @@ extension BrowserPane {
     }
 
     func buildContextMenu() -> NSMenu {
+        if ElvisCatalog.isElvis(currentPath) && ftpBrowser == nil { return elvisContextMenu() }   // alpha.149: Elvis's own
         let m = NSMenu()
         let sel = selection
         if sel.isEmpty {

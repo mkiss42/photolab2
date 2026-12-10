@@ -1655,12 +1655,15 @@ final class ThumbnailGrid: NSView {
 
     /// 0.18.15: the I key opens Edit Metadata for the selected pictures.
     var onKeyI: (() -> Bool)?
+    /// alpha.149: Shift-F (Elvis: reveal in a new tab).
+    var onShiftF: (() -> Bool)?
 
     override func keyDown(with event: NSEvent) {
         cancelClickRename()
         if FastPreview.shared.handleKey(event) { return }   // PhotoLab: Z / Cmd-0 zoom the preview
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         if event.keyCode == 34 && (flags.isEmpty || flags == .capsLock), onKeyI?() == true { return }
+        if event.keyCode == 3 && flags.intersection([.shift, .command, .option, .control]) == .shift, onShiftF?() == true { return }
         // alpha.93 (user): previewing a selected range - the arrows go through those pictures only
         if [123, 124, 125, 126].contains(event.keyCode) && !flags.contains(.shift) && !flags.contains(.command),
             onPreviewStep?(event.keyCode == 123 || event.keyCode == 126 ? -1 : 1) == true { return }

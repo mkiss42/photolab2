@@ -577,6 +577,14 @@ final class ElvisSelfTest {
             case "id:Z4": return ElvisSelfTest.json(["totalHits": 1, "hits": [hit("Z4", archived: "", url: "/preview/Z4/*/Z4.jpg", size: size)]])
             case "id:Z5": return ElvisSelfTest.json(["totalHits": 1, "hits": [hit("Z5", archived: "", url: "/file/Z5/*/Z5.jpg", size: 7)]])
             case "id:Z6": return ElvisSelfTest.json(["totalHits": 1, "hits": [hit("Z6", archived: "", url: "/file/OTHER/*/Z6.jpg", size: size)]])
+            case "id:P1":
+                var h = hit("P1", archived: "", url: "/file/P1/*/P1.jpg", size: size)
+                h["previewUrl"] = "http://elvis.example.org/preview/P1/previews/maxWidth_1600_maxHeight_1600.jpg/*/P1.jpg?_=3"
+                return ElvisSelfTest.json(["totalHits": 1, "hits": [h]])
+            case "id:P2":
+                var h = hit("P2", archived: "true", url: "/file/P2/*/P2.jpg", size: size)
+                h["previewUrl"] = "http://elvis.example.org/preview/P2/previews/maxWidth_1600_maxHeight_1600.jpg/*/P2.jpg?_=3"
+                return ElvisSelfTest.json(["totalHits": 1, "hits": [h]])
             default: return ElvisSelfTest.json(["totalHits": 0, "hits": [Any]()])
             }
         }
@@ -603,6 +611,21 @@ final class ElvisSelfTest {
               archivedRefused && noField && wrongPlace == 3 && fileAsks == 0 && delivered.isEmpty
                 && !srv.fake.sent.contains { $0.service == "search" && ($0.query["q"] ?? "").isEmpty },
               safety: true, "archived \(archivedRefused), no field \(noField), wrong place \(wrongPlace), asked \(fileAsks)")
+        // alpha.149: big previews (the preview's zoom)
+        srv.fake.reset()
+        var archivedBig = false
+        do { _ = try c.bigPreview(id: "P2", archivedField: "cf_Archived", px: 6000) } catch let e as ElvisError where e.kind == .blocked && e.code == 423 { archivedBig = true } catch {}
+        var noFieldBig = false
+        do { _ = try c.bigPreview(id: "P1", archivedField: "", px: 6000) } catch let e as ElvisError where e.kind == .setup { noFieldBig = true } catch {}
+        let previewAsks = srv.fake.sent.filter { $0.path.hasPrefix("/preview/") }.count
+        let big = try? c.bigPreview(id: "P1", archivedField: "cf_Archived", px: 6000)
+        let bigAsk = srv.fake.sent.filter { $0.path.hasPrefix("/preview/") }
+        check("T-ELVIS-82", "big previews: never asked for an archived asset (asked fresh: Elvis would read the tape); none without the archived field; otherwise Elvis's preview at the picture's size",
+              archivedBig && noFieldBig && previewAsks == 0 && big != nil && bigAsk.count == 1
+                && bigAsk[0].path.contains("maxWidth_6000_maxHeight_6000_quality_100")
+                && ElvisClient.sizedPreviewAddress("/preview/X/previews/maxWidth_1600_maxHeight_1600.jpg", px: 20000) == "/preview/X/previews/maxWidth_7680_maxHeight_7680_quality_100.jpg"
+                && ElvisClient.sizedPreviewAddress("/preview/X/x.jpg", px: 3000) == nil,
+              safety: true, "archived \(archivedBig), no field \(noFieldBig), asked \(previewAsks), then \(bigAsk.map { $0.path })")
         var badSize = false
         do { _ = try c.downloadOriginal(id: "Z5", archivedField: "cf_Archived", deliver: deliver) } catch let e as ElvisError where e.kind == .server { badSize = true } catch {}
         check("T-ELVIS-9", "downloads: a file that is not exactly the size Elvis gives is never saved (an error page in its place included)",
@@ -685,6 +708,15 @@ final class ElvisSelfTest {
               chunks.count > 2 && chunks.allSatisfy { c in c.reduce(0) { $0 + $1.utf8.count + 6 } <= 1500 } && chunks.flatMap { $0 } == long
                 && short.map { $0.count } == [50, 50, 20] && ElvisCatalog.queryChunks([String(repeating: "x", count: 3000)]).count == 1
                 && ElvisCatalog.queryChunks([]).isEmpty, "\(chunks.map { $0.count })")
+        let sq = ElvisCatalog.sherlockQuery(["originalDocumentId": "xmp.did:AB12", "documentId": "uuid:CD34", "referencedDocumentIds": ["xmp.did:AB12", "bad id OR *:*"],
+                                             "baseName": "DSC_0001", "parentContainerIds": [["value": "COL1"]] as [Any], "created": ["value": 1700000000000] as [String: Any]])
+        check("T-ELVIS-83", "Sherlock: the Elvis Browser's query - document ids (last part, wildcard), base name, collections, capture time; odd ids left out",
+              sq == "originalDocumentId:(*AB12 OR *CD34) OR documentId:(*AB12 OR *CD34) OR derivedFromOriginalDocumentId:(*AB12 OR *CD34) OR derivedFromDocumentId:(*AB12 OR *CD34) OR referencedDocumentIds:(*AB12 OR *CD34) OR baseName:\"DSC_0001\" OR id:(COL1) OR created:1700000000000"
+                && ElvisCatalog.sherlockQuery(["filename": "x.jpg"]) == nil, sq ?? "nil")
+        check("T-ELVIS-84", "upload paths: a name with an invisible control character is allowed (Elvis takes it); NUL, empty, . and .. parts are not, and the reason is named",
+              ElvisClient.isCreatablePath("/Zone/Job/Report\r.pdf") && ElvisClient.isCreatablePath("/Zone/Job/a\tb.pdf")
+                && ElvisClient.pathProblem("/Zone//x") != nil && ElvisClient.pathProblem("/Zone/../x") != nil && ElvisClient.pathProblem("/Zone/a\u{0}b") != nil
+                && ElvisClient.pathProblem("/") != nil && ElvisClient.visible("a\rb.pdf") == "a[U+000D]b.pdf", safety: true)
         check("T-ELVIS-81", "upload speed limit: no limit sends 1 MB pieces; a limit sends a quarter second's worth (16 KB to 1 MB)",
               ElvisUploadBody.pieceSize(rate: 0) == 1 << 20 && ElvisUploadBody.pieceSize(rate: 1_250_000) == 312_500
                 && ElvisUploadBody.pieceSize(rate: 10_000) == 16 << 10 && ElvisUploadBody.pieceSize(rate: 100_000_000) == 1 << 20)

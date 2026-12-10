@@ -54,7 +54,12 @@ final class FastPreview: NSObject, NSWindowDelegate {
 
     private weak var owner: FileListController?
     private var currentPath: String?
-    private var generation = 0
+    private var generation = 0 {
+        didSet { elvisNote.isHidden = true }         // alpha.149: a new picture: the Elvis note goes
+    }
+    /// alpha.149 (user): over the picture while zoomed in Elvis - "waiting for the high res version", or (red) that the
+    /// asset is archived and has no high-res preview.
+    private let elvisNote = NSTextField(labelWithString: "")
     private let latest = AtomicInt()
     /// Clear All Disposable Caches.
     func clearMemory() { cache.removeAllObjects() }
@@ -373,6 +378,19 @@ final class FastPreview: NSObject, NSWindowDelegate {
             note.centerXAnchor.constraint(equalTo: imageView.centerXAnchor),
             note.centerYAnchor.constraint(equalTo: imageView.centerYAnchor),
             note.widthAnchor.constraint(lessThanOrEqualTo: content.widthAnchor, constant: -40),
+        ])
+        elvisNote.isHidden = true
+        elvisNote.alignment = .center
+        elvisNote.font = NSFont.boldSystemFont(ofSize: 13)
+        elvisNote.drawsBackground = true
+        elvisNote.backgroundColor = NSColor.black.withAlphaComponent(0.6)
+        elvisNote.maximumNumberOfLines = 3
+        elvisNote.translatesAutoresizingMaskIntoConstraints = false
+        content.addSubview(elvisNote, positioned: .above, relativeTo: nil)
+        NSLayoutConstraint.activate([
+            elvisNote.topAnchor.constraint(equalTo: imageView.topAnchor, constant: 14),
+            elvisNote.centerXAnchor.constraint(equalTo: imageView.centerXAnchor),
+            elvisNote.widthAnchor.constraint(lessThanOrEqualTo: imageView.widthAnchor, constant: -20),
         ])
         imageView.setContentCompressionResistancePriority(NSLayoutConstraint.Priority(rawValue: 100), for: .horizontal)
         imageView.setContentCompressionResistancePriority(NSLayoutConstraint.Priority(rawValue: 100), for: .vertical)
@@ -872,6 +890,7 @@ final class FastPreview: NSObject, NSWindowDelegate {
     private var detailLoaded: String?
     private func loadDetail() {
         // Only when zoomed in: in Fit the screen-size version (on its way) is enough.
+        if canvas.intent != .fit, let e = currentEntry, detailLoaded != e.path, ElvisCatalog.isElvis(e.path) { loadElvisDetail(e); return }
         guard canvas.intent != .fit, let e = currentEntry, detailLoaded != e.path, e.kind == .file, PhotoFormats.isImage(e.name) else { return }
         detailLoaded = e.path
         let gen = generation
@@ -886,6 +905,56 @@ final class FastPreview: NSObject, NSWindowDelegate {
         }
     }
     static let fullPixels = 16384
+
+    private func showElvisNote(_ text: String, archived: Bool) {
+        elvisNote.stringValue = "  " + text + "  "
+        elvisNote.textColor = archived ? NSColor(calibratedRed: 0.98, green: 0.27, blue: 0.24, alpha: 1) : .white
+        elvisNote.isHidden = false
+    }
+
+    /// alpha.149 (user): Z on an Elvis picture - blown up at once to the picture's real size (from its record),
+    /// then Elvis's preview of that size, which Elvis makes on demand (it takes a while), swapped in when it comes.
+    /// An archived asset: nothing is asked for (Elvis would fetch it from tape, past the restore queue) - the
+    /// picture is still blown up, and a red note says so. The client asks Elvis about the asset fresh first, too.
+    private func loadElvisDetail(_ e: FileEntry) {
+        detailLoaded = e.path
+        let gen = generation
+        let cat = ElvisCatalog.shared
+        guard let r = cat.ref(e.path), r.kind == .asset else { return }
+        let ext = Paths.fileExtension(e.name).lowercased()
+        let wanted = PhotoFormats.isImage(e.name) && ext != "dng"        // as the Elvis Browser (no DNGs, no documents)
+        let archivedMsg = "High res preview not available.\nThis asset is archived."
+        if r.archived { showElvisNote(archivedMsg, archived: true) } else if wanted { showElvisNote("Waiting for Elvis to make the high res version\u{2026}", archived: false) }
+        Elvis.queue.async { [weak self] in
+            let md = cat.cachedRecord(e.path) ?? cat.record(e.path).metadata ?? [:]
+            let w = ElvisClient.int(md["width"]) ?? 0, h = ElvisClient.int(md["height"]) ?? 0
+            DispatchQueue.main.async {
+                guard let s = self, s.generation == gen, w > 0, h > 0 else { return }
+                s.canvas.setFinalSize(CGSize(width: w, height: h))      // blown up now
+            }
+            guard wanted, !r.archived, let c = cat.client else { return }
+            var img: CGImage? = nil
+            var why: ElvisError? = nil
+            do {
+                let data = try c.bigPreview(id: r.id, archivedField: cat.archivedField, px: max(w, h) > 0 ? max(w, h) : 7680)
+                if let src = CGImageSourceCreateWithData(data as CFData, nil) { img = CGImageSourceCreateImageAtIndex(src, 0, nil) }
+            } catch let x as ElvisError { why = x } catch {}
+            DispatchQueue.main.async {
+                guard let s = self, s.generation == gen else { return }
+                if let cg = img {
+                    s.canvas.setImage(cg, isFull: true)
+                    s.elvisNote.isHidden = true
+                    s.captionBase += "  \u{00B7}  Elvis preview \(cg.width)\u{00D7}\(cg.height)"
+                    s.caption.stringValue = s.captionBase
+                    s.updateZoomCaption()
+                } else if let x = why, x.code == 423 {
+                    s.showElvisNote(archivedMsg, archived: true)
+                } else {
+                    s.showElvisNote("High res preview not available: " + (why?.message ?? "Elvis sent no picture."), archived: false)
+                }
+            }
+        }
+    }
 
     private func place(_ v: NSView) {
         imageView.isHidden = true

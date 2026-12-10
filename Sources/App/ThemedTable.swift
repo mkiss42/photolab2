@@ -409,6 +409,8 @@ final class FileTableView: NSOutlineView {
     /// 0.18.15: the I key (no modifiers) opens Edit Metadata for the selected pictures; false = not
     /// handled (no pictures selected), and the key goes on to type-to-select as usual.
     var onKeyI: (() -> Bool)?
+    /// alpha.149: Shift-F (Elvis: reveal in a new tab) - unless a name is being typed to jump to it.
+    var onShiftF: (() -> Bool)?
     private var lastTyped = Date.distantPast
 
     override func keyDown(with event: NSEvent) {
@@ -419,6 +421,9 @@ final class FileTableView: NSOutlineView {
         // I: Edit Metadata - unless a name is being typed to jump to it (another letter less than a second ago).
         if event.keyCode == 34 && (flags.isEmpty || flags == .capsLock) && Date().timeIntervalSince(lastTyped) > 1.0 {
             if onKeyI?() == true { return }
+        }
+        if event.keyCode == 3 && flags.intersection([.shift, .command, .option, .control]) == .shift && Date().timeIntervalSince(lastTyped) > 1.0 {
+            if onShiftF?() == true { return }
         }
         if flags.subtracting([.shift, .capsLock]).isEmpty, let ch = event.characters, !ch.isEmpty,
             ch.unicodeScalars.allSatisfyCompat({ CharacterSet.alphanumerics.contains($0) }) {

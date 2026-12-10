@@ -55,6 +55,14 @@ extension BrowserPane {
         }
         grid.onKeyI = keyI
         list.table.onKeyI = keyI
+        // alpha.149 (user): Shift-F in Elvis - the selected assets revealed in a new tab
+        let shiftF: () -> Bool = { [weak self] in
+            guard let s = self, ElvisCatalog.isElvis(s.currentPath), s.ftpBrowser == nil else { return false }
+            s.revealInNewTab(nil)
+            return true
+        }
+        grid.onShiftF = shiftF
+        list.table.onShiftF = shiftF
         grid.onOptionSpace = { [weak self] in self?.list.table.onOptionSpace?() }
         grid.onEscape = { [weak self] in
             guard let s = self else { return false }
@@ -162,7 +170,7 @@ extension BrowserPane {
 
     /// PhotoLab: sets (RAW + JPEG + XMP) are one row in the list view; the thumbnail views show files.
     func applySetsSetting() {
-        let sets = viewMode == "list" && FileSets.enabled
+        let sets = viewMode == "list" && FileSets.enabled && !ElvisCatalog.isElvis(currentPath)   // alpha.149: not in Elvis
         if list.groupSets != sets { list.groupSets = sets; list.regroup(); updateStatus() }
     }
 
@@ -222,14 +230,14 @@ extension BrowserPane {
             let assoc = Sidecars.associate(all.filter { $0.kind != .directory }.map { $0.name })
             withSidecar = Set(assoc.pairs.keys.map { Paths.join(currentPath, $0) })
         }
-        grid.sidecarPaths = withSidecar
+        grid.sidecarPaths = elvis ? [] : withSidecar     // alpha.149: no sidecar marks in Elvis (each file shows)
         grid.folderRoot = recursiveRoot
         var shown: [FileEntry] = []
         var photosTotal = 0
         var waiting = 0
         var twinBadges: [String: String] = [:]
         var hiddenTwins = Set<String>()
-        if viewMode == "photo" && Prefs.hideJPEGTwins {
+        if viewMode == "photo" && Prefs.hideJPEGTwins && !elvis {     // alpha.149 (user): Elvis shows every file on its own
             // alpha.131: one tile per picture (PictureGroups, the List's rule too): the RAW (or DNG) is shown
             // with a badge ("NEF+JPG"), its JPG / HEIC and its sidecar are behind it.
             var byFolder: [String: [String]] = [:]
@@ -248,6 +256,9 @@ extension BrowserPane {
             rebuildIncludeMenu(all)
             for e in all {
                 if e.isFolderLike { if include.folders && recursiveRoot == nil { shown.append(e) }; continue }   // alpha.106: folders too
+                // alpha.149 (user): in Elvis every asset shows, each on its own (RAW, JPEG, XMP ...) - as in the Elvis
+                // Browser and Elvis's web client; Include and the picture filters are about files on the drive
+                if elvis { shown.append(e); if PhotoFormats.isImage(e.name) { photosTotal += 1 }; continue }
                 if hiddenTwins.contains(e.path) { continue }
                 let ext = Paths.fileExtension(e.name).lowercased()
                 // Contact sheets made by Find belong with the pictures (unless PDFs are switched off).

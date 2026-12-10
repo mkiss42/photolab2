@@ -389,7 +389,10 @@ extension BrowserPane {
 
     /// The search field in Elvis: Elvis's own query language; inside a folder everything below it, inside a
     /// collection its members. alpha.136: Elvis's own search bar (the term and a way back), 200 at a time.
-    func startElvisSearch(_ q: SearchQuery) {
+    func startElvisSearch(_ q: SearchQuery, everywhere: Bool = false) {
+        // alpha.149: Sherlock searches all of Elvis (and so does a new order on its results); the search bar this folder
+        let all = everywhere
+        BrowserPane.searchesEverywhere[ObjectIdentifier(self)] = all
         let text = q.text.trimmingCharacters(in: .whitespaces)
         if text.isEmpty && q.extensions.isEmpty {
             showMessage("Nothing to search for", "Type Elvis search words, for example: smith  or  filename:DSC_0001*  or  rating:5")
@@ -400,7 +403,93 @@ extension BrowserPane {
         search.setElvisSort(elvisSort)
         search.showElvis(text)
         elvisLastSearch = q
-        runElvisQuery(text, extensions: q.extensions, scope: currentPath, what: "found in Elvis", title: "Search: \(text)")
+        runElvisQuery(text, extensions: q.extensions, scope: all ? ElvisCatalog.root : currentPath, what: all ? "found by Sherlock" : "found in Elvis",
+                      title: all ? "Sherlock" : "Search: \(text)")
+    }
+
+    static var searchesEverywhere = [ObjectIdentifier: Bool]()
+
+    // MARK: Elvis's own right-click menu, Reveal in New Tab, Sherlock (alpha.149, user)
+
+    /// In Elvis the file-system commands don't apply: its own menu.
+    func elvisContextMenu() -> NSMenu {
+        let m = NSMenu()
+        func add(_ title: String, _ sel: Selector, _ key: String = "", _ mods: NSEvent.ModifierFlags = []) {
+            let i = m.addItem(withTitle: title, action: sel, keyEquivalent: key)
+            i.keyEquivalentModifierMask = mods
+            i.target = self
+        }
+        let assets = list.selectedRowEntries().filter { ElvisCatalog.shared.ref($0.path)?.kind == .asset }
+        if list.selectedRowEntries().isEmpty {
+            add("New Folder", #selector(newFolder(_:)))
+            add("New Elvis Collection\u{2026}", #selector(newElvisCollection(_:)))
+            m.addItem(NSMenuItem.separator())
+            add("Refresh", #selector(refresh(_:)))
+            return m
+        }
+        if !assets.isEmpty {
+            add("Reveal in New Tab", #selector(revealInNewTab(_:)), "F", [.shift])
+            add("Sherlock (every version of it)", #selector(sherlock(_:)))
+            m.addItem(NSMenuItem.separator())
+            add("Download from Elvis\u{2026}", #selector(downloadFromElvis(_:)))
+            add("Metadata", #selector(showElvisMetadata(_:)), "i", [])
+            add("Print\u{2026}", #selector(printPictures(_:)))
+            m.addItem(NSMenuItem.separator())
+        }
+        add("Copy Name", #selector(copyElvisNames(_:)))
+        add("Copy Elvis Path", #selector(copyElvisPaths(_:)))
+        return m
+    }
+
+    /// Shift-F: each selected asset shown in its folder, in a new tab, selected (a search result or a Subfolders
+    /// view seen where it lives). Up to 10 folders.
+    @objc func revealInNewTab(_ sender: Any?) {
+        let assets = list.selectedRowEntries().filter { ElvisCatalog.isElvis($0.path) && ElvisCatalog.shared.ref($0.path)?.kind == .asset }
+        guard !assets.isEmpty else { NSSound.beep(); return }
+        var byFolder: [(String, [String])] = []
+        for e in assets {
+            let dir = Paths.parent(e.path)
+            if let i = byFolder.firstIndex(where: { $0.0 == dir }) { byFolder[i].1.append(e.name) } else { byFolder.append((dir, [e.name])) }
+        }
+        for (dir, names) in byFolder.prefix(10) {
+            newTab(path: dir)
+            navigate(to: dir, select: names, addHistory: false)
+        }
+        App.log.info("Elvis: revealed \(assets.count) asset(s) in \(min(10, byFolder.count)) new tab(s)")
+    }
+
+    /// Sherlock (the Elvis Browser's): every asset that shares a document id with the selected one (its versions,
+    /// layouts that place it, retouches made from it), its base name, its collections or its capture time - a
+    /// search of all of Elvis, its question shown in the search bar.
+    @objc func sherlock(_ sender: Any?) {
+        guard let e = list.selectedRowEntries().first(where: { ElvisCatalog.shared.ref($0.path)?.kind == .asset }) else { NSSound.beep(); return }
+        let cat = ElvisCatalog.shared
+        Elvis.queue.async { [weak self] in
+            let r = cat.record(e.path)
+            DispatchQueue.main.async {
+                guard let s = self else { return }
+                guard let md = r.metadata, let q = ElvisCatalog.sherlockQuery(md) else {
+                    s.showMessage("Sherlock has nothing to look for", r.error ?? "Elvis gave \(e.name) no document ids, base name, collections or capture time.")
+                    return
+                }
+                App.log.info("Elvis: Sherlock for one asset (\(q.count) characters)")
+                var sq = SearchQuery()
+                sq.text = q
+                s.startElvisSearch(sq, everywhere: true)
+            }
+        }
+    }
+
+    @objc func copyElvisNames(_ sender: Any?) {
+        let names = list.selectedRowEntries().map { $0.name }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(names.joined(separator: "\n"), forType: .string)
+    }
+
+    @objc func copyElvisPaths(_ sender: Any?) {
+        let paths = list.selectedRowEntries().map { ElvisCatalog.elvisPath($0.path) }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(paths.joined(separator: "\n"), forType: .string)
     }
 
     // MARK: Elvis's order (alpha.138)
@@ -436,7 +525,7 @@ extension BrowserPane {
         if recursiveRoot != nil {
             startElvisSubfolders()
         } else if list.resultsMode && !list.virtualFolder, let q = elvisLastSearch {
-            startElvisSearch(q)
+            startElvisSearch(q, everywhere: BrowserPane.searchesEverywhere[ObjectIdentifier(self)] ?? false)
         } else {
             list.reload(showHidden: Prefs.showHidden)
         }

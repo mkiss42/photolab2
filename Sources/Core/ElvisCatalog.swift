@@ -404,6 +404,44 @@ final class ElvisCatalog {
         }
     }
 
+    // MARK: Sherlock (alpha.149, user) - "find every version of this", as the Elvis Browser asks it
+
+    /// Elvis's query for the assets that share a document id with this one (original, derived, referenced), its
+    /// base name, its collections or its capture time. nil when the record holds none of them.
+    static func sherlockQuery(_ md: [String: Any]) -> String? {
+        func list(_ v: Any?) -> [String] {
+            if let a = v as? [Any] { return a.map { ElvisClient.str(ElvisClient.value($0)) }.filter { !$0.isEmpty } }
+            let s = ElvisClient.str(v)
+            return s.isEmpty ? [] : [s]
+        }
+        let safe = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_")
+        var ids: [String] = []
+        var raw = list(md["originalDocumentId"]) + list(md["documentId"]) + list(md["derivedFromOriginalDocumentId"]) + list(md["derivedFromDocumentId"])
+        raw += list(md["referencedDocumentIds"]).prefix(20)        // a short question (Elvis's web server refuses long ones)
+        for v in raw {
+            let parts = v.split(separator: ":").map(String.init)
+            guard let last = parts.last, !last.isEmpty, last.unicodeScalars.allSatisfy({ safe.contains($0) }) else { continue }
+            let t = parts.count > 1 ? "*" + last : last
+            if !ids.contains(t) { ids.append(t) }
+        }
+        var out: [String] = []
+        if !ids.isEmpty {
+            let any = "(" + ids.joined(separator: " OR ") + ")"
+            for f in ["originalDocumentId", "documentId", "derivedFromOriginalDocumentId", "derivedFromDocumentId", "referencedDocumentIds"] {
+                out.append(f + ":" + any)
+            }
+        }
+        let base = ElvisClient.str(md["baseName"])
+        if !base.isEmpty { out.append("baseName:" + ElvisClient.quoted(base)) }
+        let cols = list(md["parentContainerIds"]).filter { ElvisClient.isAssetID($0) }
+        if !cols.isEmpty { out.append("id:(" + cols.joined(separator: " OR ") + ")") }
+        if let c = md["created"] {
+            let t = ElvisClient.str(ElvisClient.value(c)).trimmingCharacters(in: CharacterSet(charactersIn: "-"))
+            if !t.isEmpty && t.allSatisfy({ $0.isNumber }) { out.append("created:" + t) }
+        }
+        return out.isEmpty ? nil : out.joined(separator: " OR ")
+    }
+
     static func query(text: String, extensions: [String], scope: String, collectionID: String?) -> String {
         var parts: [String] = []
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)

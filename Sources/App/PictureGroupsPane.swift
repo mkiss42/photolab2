@@ -9,7 +9,7 @@ import AppKit
 extension BrowserPane {
     /// Does this pane's view combine a RAW, its JPG / HEIC and its sidecar into one picture?
     var combinesGroups: Bool {
-        if isFTP { return false }
+        if isFTP || ElvisCatalog.isElvis(currentPath) { return false }     // alpha.149 (user): Elvis separates
         return viewMode == "photo" ? Prefs.hideJPEGTwins : FileSets.enabled
     }
 
