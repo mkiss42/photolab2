@@ -746,12 +746,12 @@ final class ElvisSelfTest {
         let lower = Data("{\"queuelist\":[{\"requestid\":\"9\",\"requesttype\":\"Retrieve\",\"state\":\"READY\",\"positioninqueue\":4}],\"moverprogresslist\":[{\"requestid\":\"9\",\"totalfiles\":\"3\",\"filescopied\":\"1\",\"runtime\":\"00:00:03\"}]}".utf8)
         let q1 = (try? TapeQueue.parse(camel)) ?? []
         let q2 = (try? TapeQueue.parse(lower)) ?? []
-        var r1 = RestoreEntry(elvisID: "A1", user: "ann", status: 0, modified: 1); r1.jobRef = "177213"
-        var r2 = RestoreEntry(elvisID: "A2", user: "bob", status: 0, modified: 1); r2.mediaLocation = "000123"
-        var r3 = RestoreEntry(elvisID: "A3", user: "cy", status: 0, modified: 1); r3.jobRef = "5"
+        var e1 = RestoreEntry(elvisID: "A1", user: "ann", status: 0, modified: 1); e1.jobRef = "177213"
+        var e2 = RestoreEntry(elvisID: "A2", user: "bob", status: 0, modified: 1); e2.mediaLocation = "000123"
+        var e3 = RestoreEntry(elvisID: "A3", user: "cy", status: 0, modified: 1); e3.jobRef = "5"
         check("T-ELVIS-87", "tape queue: either StorNext layout read (one job per request id, fields in either spelling); who waits on it from the restore list; status words",
               q1.count == 1 && q1[0].state == "COPY" && q1[0].media == "000123" && q1[0].filesCopied == 12 && q1[0].totalFiles == 40 && q1[0].dataCopied == 300
-                && q1[0].users([r1, r2, r3]) == ["ann", "bob"] && q2.count == 1 && q2[0].state == "READY" && q2[0].position == "4" && q2[0].filesCopied == 1
+                && q1[0].users([e1, e2, e3]) == ["ann", "bob"] && q2.count == 1 && q2[0].state == "READY" && q2[0].position == "4" && q2[0].filesCopied == 1
                 && q2[0].totalFiles == 3 && q2[0].requestType == "Retrieve"
                 && RestoreEntry.label(nil) == "Submitted" && RestoreEntry.label(2) == "Missing Media" && RestoreEntry.label(3) == "No Media"
                 && TapeQueue.url("https://tapes.example.org/")?.absoluteString == "https://tapes.example.org/sws/v2/report/fsqueue/status?format=json"
