@@ -23,6 +23,20 @@ struct RestoreEntry {
     let user: String
     let status: Int?
     let modified: Double
+    /// alpha.151: the tape job it is part of (the tape queue's requestId) and its tape - who waits on which tape job.
+    var jobRef: String = ""
+    var mediaLocation: String = ""
+
+    /// The Elvis Browser's words for a status: 0 (or none) Submitted, 1 Retrieved, 2 Missing Media, 3 No Media.
+    static func label(_ status: Int?) -> String {
+        switch status ?? 0 {
+        case 0: return "Submitted"
+        case 1: return "Retrieved"
+        case 2: return "Missing Media"
+        case 3: return "No Media"
+        default: return "Status \(status ?? 0)"
+        }
+    }
 }
 
 final class ArchiveService {
@@ -112,7 +126,8 @@ final class ArchiveService {
             let id = ElvisClient.str(e["elvisID"])
             if id.isEmpty { continue }
             out.append(RestoreEntry(elvisID: id, user: ElvisClient.str(e["user"]), status: ElvisClient.int(e["status"]),
-                                    modified: ElvisClient.double(e["modified"]) ?? 0))
+                                    modified: ElvisClient.double(e["modified"]) ?? 0, jobRef: ElvisClient.str(e["jobRef"]),
+                                    mediaLocation: ElvisClient.str(e["mediaLocation"])))
         }
         return out.sorted { $0.modified > $1.modified }
     }
@@ -173,5 +188,130 @@ enum RestoreRules {
         if a.state == .backOnTape { return (.backOnTape, a.seenBack, false) }
         if case .some(.some(let s)) = status, s != 0, s != 1 { return (.tapeNotIn, a.seenBack, false) }
         return (.waiting, a.seenBack, false)
+    }
+}
+
+// MARK: - The tape library's queue (alpha.151, user)
+// What the tape library is doing now (StorNext's fsqueue report: the jobs copying, queued or waiting for a tape),
+// shown in the LTO tool, asked every 10 seconds while the tool shows (user: not more, it is a busy machine).
+// The server is on the lab's internal network with its own certificate: PhotoLab does not check that certificate
+// (user) - for this one address only, and only while LTO interaction is on. The answer's layout differs between
+// StorNext versions, so it is read loosely: every entry with a request id, anywhere in it, its fields in either
+// spelling (requestState / state, mediaId / mediaid ...).
+
+struct TapeJob {
+    let requestID: String
+    let state: String
+    let position: String
+    let media: String
+    let totalFiles: Int?
+    let filesCopied: Int?
+    let filesFailed: Int?
+    let totalData: Double?
+    let dataCopied: Double?
+    let runTime: String
+    let user: String
+    let startTime: Double?
+    let requestType: String
+
+    /// The users waiting on this tape job: the restore requests whose jobRef is its request id (or, without one,
+    /// whose tape is its tape) - as the Elvis Browser matched them.
+    func users(_ restores: [RestoreEntry]) -> [String] {
+        let mine = restores.filter { r in
+            !r.jobRef.isEmpty ? r.jobRef == requestID : (!media.isEmpty && r.mediaLocation == media)
+        }
+        var out: [String] = []
+        for r in mine where !r.user.isEmpty && !out.contains(r.user) { out.append(r.user) }
+        if out.isEmpty && !user.isEmpty { out = [user] }
+        return out
+    }
+}
+
+enum TapeQueue {
+    /// The jobs in a fsqueue answer (JSON), in the order found; one per request id (later entries fill in fields).
+    static func parse(_ d: Data) throws -> [TapeJob] {
+        guard let top = try? JSONSerialization.jsonObject(with: d) else { throw ArchiveError("The tape library sent something that is not its queue.") }
+        var order: [String] = []
+        var merged: [String: [String: Any]] = [:]
+        func walk(_ x: Any, depth: Int) {
+            guard depth < 12 else { return }
+            if let a = x as? [Any] { for e in a { walk(e, depth: depth + 1) }; return }
+            guard let o = x as? [String: Any] else { return }
+            var low: [String: Any] = [:]
+            for (k, v) in o { low[k.lowercased()] = v }
+            let id = ElvisClient.str(low["requestid"])
+            if !id.isEmpty {
+                if merged[id] == nil { order.append(id); merged[id] = [:] }
+                for (k, v) in low where !(v is [Any]) && !(v is [String: Any]) { merged[id]?[k] = v }
+            }
+            for (_, v) in o where v is [Any] || v is [String: Any] { walk(v, depth: depth + 1) }
+        }
+        walk(top, depth: 0)
+        return order.compactMap { id in
+            guard let m = merged[id] else { return nil }
+            func s(_ keys: String...) -> String {
+                for k in keys { let v = ElvisClient.str(m[k]); if !v.isEmpty { return v } }
+                return ""
+            }
+            func i(_ keys: String...) -> Int? {
+                for k in keys { if let v = ElvisClient.int(m[k]) { return v }; if let t = Int(ElvisClient.str(m[k])) { return t } }
+                return nil
+            }
+            func dbl(_ keys: String...) -> Double? {
+                for k in keys { if let v = ElvisClient.double(m[k]) { return v }; if let t = Double(ElvisClient.str(m[k])) { return t } }
+                return nil
+            }
+            return TapeJob(requestID: id, state: s("requeststate", "state").uppercased(), position: s("queuepos", "positioninqueue"),
+                           media: s("mediaid", "mediaid2"), totalFiles: i("totalfiles"), filesCopied: i("filescopied"), filesFailed: i("filesfailed"),
+                           totalData: dbl("totaldatasize"), dataCopied: dbl("datacopied"), runTime: s("runtime"), user: s("user"),
+                           startTime: dbl("starttime"), requestType: s("requesttype"))
+        }
+    }
+
+    /// The report's address under the tape library's address (https://server).
+    static func url(_ base: String) -> URL? {
+        var b = base.trimmingCharacters(in: .whitespacesAndNewlines)
+        while b.hasSuffix("/") { b.removeLast() }
+        guard let u = URL(string: b), let s = u.scheme?.lowercased(), s == "https" || s == "http", let h = u.host, !h.isEmpty, u.query == nil else { return nil }
+        return URL(string: b + "/sws/v2/report/fsqueue/status?format=json")
+    }
+
+    /// Accepts the certificate of exactly one host (the tape library's), for this session only.
+    private final class TrustOne: NSObject, URLSessionDelegate {
+        let host: String
+        init(_ h: String) { host = h.lowercased() }
+        func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
+                        completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+            if challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
+               challenge.protectionSpace.host.lowercased() == host, let t = challenge.protectionSpace.serverTrust {
+                completionHandler(.useCredential, URLCredential(trust: t))
+            } else {
+                completionHandler(.performDefaultHandling, nil)
+            }
+        }
+    }
+
+    /// The queue now (call off the main thread; 8 seconds at most).
+    static func fetch(_ base: String) throws -> [TapeJob] {
+        guard let url = url(base), let host = url.host else { throw ArchiveError("The tape library's address is not an https address (Settings > Elvis).") }
+        let c = URLSessionConfiguration.ephemeral
+        c.timeoutIntervalForRequest = 8
+        c.timeoutIntervalForResource = 15
+        c.urlCache = nil
+        let session = URLSession(configuration: c, delegate: TrustOne(host), delegateQueue: nil)
+        defer { session.finishTasksAndInvalidate() }
+        var r = URLRequest(url: url)
+        r.httpMethod = "GET"
+        r.setValue("application/json", forHTTPHeaderField: "Accept")
+        let sem = DispatchSemaphore(value: 0)
+        var out: (Int, Data, String?) = (0, Data(), "no answer")
+        session.dataTask(with: r) { d, resp, e in
+            out = ((resp as? HTTPURLResponse)?.statusCode ?? 0, d ?? Data(), e?.localizedDescription)
+            sem.signal()
+        }.resume()
+        if sem.wait(timeout: .now() + 20) == .timedOut { throw ArchiveError("Can't reach the tape library (no answer).") }
+        if let e = out.2 { throw ArchiveError("Can't reach the tape library (\(e)).") }
+        guard (200..<300).contains(out.0) else { throw ArchiveError("The tape library answered HTTP \(out.0).") }
+        return try parse(out.1)
     }
 }

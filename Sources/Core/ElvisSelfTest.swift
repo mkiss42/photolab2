@@ -741,6 +741,21 @@ final class ElvisSelfTest {
                 && badIDs && downMessage.hasPrefix("Can't reach the archive service")
                 && ArchiveService(base: "ftp://x") == nil && ArchiveService(base: "not an address") == nil,
               safety: true, "\(list?.map { $0.elvisID } ?? []) / \(downMessage)")
+        // alpha.151: the tape library's queue - read loosely (StorNext's layouts differ), users from the restore list
+        let camel = Data("{\"queue\":{\"requests\":[{\"requestId\":\"177213\",\"requestState\":\"copy\",\"queuePos\":1,\"mediaId\":\"000123\",\"totalFiles\":40,\"filesCopied\":12,\"filesFailed\":0,\"totalDataSize\":1000,\"dataCopied\":300,\"runTime\":\"00:12:03\",\"startTime\":1700000000}]}}".utf8)
+        let lower = Data("{\"queuelist\":[{\"requestid\":\"9\",\"requesttype\":\"Retrieve\",\"state\":\"READY\",\"positioninqueue\":4}],\"moverprogresslist\":[{\"requestid\":\"9\",\"totalfiles\":\"3\",\"filescopied\":\"1\",\"runtime\":\"00:00:03\"}]}".utf8)
+        let q1 = (try? TapeQueue.parse(camel)) ?? []
+        let q2 = (try? TapeQueue.parse(lower)) ?? []
+        var r1 = RestoreEntry(elvisID: "A1", user: "ann", status: 0, modified: 1); r1.jobRef = "177213"
+        var r2 = RestoreEntry(elvisID: "A2", user: "bob", status: 0, modified: 1); r2.mediaLocation = "000123"
+        var r3 = RestoreEntry(elvisID: "A3", user: "cy", status: 0, modified: 1); r3.jobRef = "5"
+        check("T-ELVIS-87", "tape queue: either StorNext layout read (one job per request id, fields in either spelling); who waits on it from the restore list; status words",
+              q1.count == 1 && q1[0].state == "COPY" && q1[0].media == "000123" && q1[0].filesCopied == 12 && q1[0].totalFiles == 40 && q1[0].dataCopied == 300
+                && q1[0].users([r1, r2, r3]) == ["ann", "bob"] && q2.count == 1 && q2[0].state == "READY" && q2[0].position == "4" && q2[0].filesCopied == 1
+                && q2[0].totalFiles == 3 && q2[0].requestType == "Retrieve"
+                && RestoreEntry.label(nil) == "Submitted" && RestoreEntry.label(2) == "Missing Media" && RestoreEntry.label(3) == "No Media"
+                && TapeQueue.url("https://tapes.example.org/")?.absoluteString == "https://tapes.example.org/sws/v2/report/fsqueue/status?format=json"
+                && TapeQueue.url("ftp://x") == nil, "\(q1.map { $0.requestID }) \(q2.map { $0.requestID })")
         typealias A = RestoreDownload.Asset
         let w = A(id: "A1", name: "a.jpg", path: "p", size: 1, state: .waiting, note: "", seenBack: false)
         let r1 = RestoreRules.next(w, status: .some(1), archived: true, destReachable: true)          // done, the flag lags: still waiting

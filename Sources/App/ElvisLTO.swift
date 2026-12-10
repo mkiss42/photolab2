@@ -29,6 +29,11 @@ extension Elvis {
         guard let s = ArchiveService(base: a) else { return (nil, "The archive service's address is not an http(s) address (Settings > Elvis).") }
         return (s, "")
     }
+    /// alpha.151: the tape library's address (https://server) - its queue is shown in the LTO tool.
+    static var tapeLibraryAddress: String {
+        get { return UserDefaults.standard.string(forKey: "elvis.lto.tapes") ?? "" }
+        set { UserDefaults.standard.set(newValue.trimmingCharacters(in: .whitespacesAndNewlines), forKey: "elvis.lto.tapes") }
+    }
     /// The Elvis user restores are asked for (the one logged in to Elvis).
     static var restoreUser: String { return ElvisCatalog.shared.client?.username ?? "" }
 }
@@ -270,7 +275,7 @@ final class RestoreJobRow: NSView {
         let m = j.count(.destinationMissing), b = j.count(.backOnTape), f = j.count(.failed)
         if d > 0 { parts.append("\(d) downloaded") }
         if w > 0 { parts.append("\(w) waiting for tape") }
-        if t > 0 { parts.append("\(t) waiting for the archive person (tape not in the machine)") }
+        if t > 0 { parts.append("\(t) missing media - waiting for the archive person to put the tape in") }
         if m > 0 { parts.append("\(m) back, but \(j.dest) can't be reached - choose another folder or drop one here (a share that comes back is used again by itself)") }
         if b > 0 { parts.append("\(b) went back to tape before they could be downloaded") }
         if f > 0 { parts.append("\(f) failed to download") }
@@ -350,6 +355,11 @@ final class ElvisLTOTool: NSObject, ElvisTool, NSTableViewDataSource, NSTableVie
     private var rows: [RestoreEntry] = []
     private var timer: Timer?
     private var asking = false
+    /// alpha.151 (user): the tape library's queue, every 10 seconds while the tool shows
+    private let tapeState = NSTextField(wrappingLabelWithString: "")
+    private let tapeText = NSTextField(wrappingLabelWithString: "")
+    private var tapeTimer: Timer?
+    private var askingTapes = false
 
     override init() {
         super.init()
@@ -376,14 +386,23 @@ final class ElvisLTOTool: NSObject, ElvisTool, NSTableViewDataSource, NSTableVie
         scroll.hasVerticalScroller = true
         scroll.drawsBackground = false
         scroll.documentView = table
-        for v in [selLabel, restoreButton, state, scroll] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; view.addSubview(v) }
+        for l in [tapeState, tapeText] { l.font = NSFont.systemFont(ofSize: 10); l.textColor = tm.secondaryText; l.setContentCompressionResistancePriority(.defaultLow, for: .horizontal) }
+        tapeState.font = NSFont.boldSystemFont(ofSize: 10)
+        tapeText.maximumNumberOfLines = 8
+        for v in [selLabel, restoreButton, tapeState, tapeText, state, scroll] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; view.addSubview(v) }
         NSLayoutConstraint.activate([
             selLabel.topAnchor.constraint(equalTo: view.topAnchor, constant: 6),
             selLabel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 10),
             selLabel.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -8),
             restoreButton.topAnchor.constraint(equalTo: selLabel.bottomAnchor, constant: 6),
             restoreButton.leadingAnchor.constraint(equalTo: selLabel.leadingAnchor),
-            state.topAnchor.constraint(equalTo: restoreButton.bottomAnchor, constant: 8),
+            tapeState.topAnchor.constraint(equalTo: restoreButton.bottomAnchor, constant: 8),
+            tapeState.leadingAnchor.constraint(equalTo: selLabel.leadingAnchor),
+            tapeState.trailingAnchor.constraint(equalTo: selLabel.trailingAnchor),
+            tapeText.topAnchor.constraint(equalTo: tapeState.bottomAnchor, constant: 2),
+            tapeText.leadingAnchor.constraint(equalTo: selLabel.leadingAnchor),
+            tapeText.trailingAnchor.constraint(equalTo: selLabel.trailingAnchor),
+            state.topAnchor.constraint(equalTo: tapeText.bottomAnchor, constant: 8),
             state.leadingAnchor.constraint(equalTo: selLabel.leadingAnchor),
             state.trailingAnchor.constraint(equalTo: selLabel.trailingAnchor),
             scroll.topAnchor.constraint(equalTo: state.bottomAnchor, constant: 4),
@@ -392,10 +411,66 @@ final class ElvisLTOTool: NSObject, ElvisTool, NSTableViewDataSource, NSTableVie
             scroll.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
         timer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in self?.poll() }
+        tapeTimer = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in self?.pollTapes() }
         poll()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.pollTapes() }
     }
 
-    deinit { timer?.invalidate() }
+    deinit { timer?.invalidate(); tapeTimer?.invalidate() }
+
+    /// Every 10 seconds while the tool shows (user: no more - a busy machine): what the tape library is doing.
+    private func pollTapes() {
+        guard view.window != nil, !askingTapes else { return }
+        let addr = Elvis.tapeLibraryAddress
+        guard Elvis.ltoEnabled, !addr.isEmpty else {
+            tapeState.stringValue = Elvis.ltoEnabled ? "Tape library: no address (Settings > Elvis)." : ""
+            tapeText.stringValue = ""
+            return
+        }
+        askingTapes = true
+        let restores = rows
+        Elvis.queue.async { [weak self] in
+            var jobs: [TapeJob] = []
+            var problem = ""
+            do { jobs = try TapeQueue.fetch(addr) } catch let e as ArchiveError { problem = e.message } catch { problem = "\(error)" }
+            DispatchQueue.main.async {
+                guard let me = self else { return }
+                me.askingTapes = false
+                if !problem.isEmpty {
+                    me.tapeState.stringValue = "Tape library: " + problem
+                    me.tapeState.textColor = .systemRed
+                    me.tapeText.stringValue = ""
+                    return
+                }
+                me.tapeState.textColor = ThemeManager.shared.secondaryText
+                me.tapeState.stringValue = jobs.isEmpty ? "Tape library: nothing in its queue." : "Tape library: \(jobs.count) job\(jobs.count == 1 ? "" : "s") in its queue"
+                me.tapeText.attributedStringValue = ElvisLTOTool.describe(jobs, restores)
+            }
+        }
+    }
+
+    /// One line a job: state, place in the queue, tape, files and data copied, time, who waits on it.
+    static func describe(_ jobs: [TapeJob], _ restores: [RestoreEntry]) -> NSAttributedString {
+        let tm = ThemeManager.shared
+        let out = NSMutableAttributedString()
+        func size(_ d: Double?) -> String { return d.map { ByteCountFormatter.string(fromByteCount: Int64($0), countStyle: .file) } ?? "?" }
+        for (n, j) in jobs.prefix(12).enumerated() {
+            var parts = [j.state.isEmpty ? "?" : j.state]
+            if !j.position.isEmpty { parts.append("#" + j.position) }
+            if !j.requestType.isEmpty { parts.append(j.requestType) }
+            if !j.media.isEmpty { parts.append("tape " + j.media) }
+            if let t = j.totalFiles { parts.append("\(j.filesCopied ?? 0)/\(t) files" + ((j.filesFailed ?? 0) > 0 ? " (\(j.filesFailed ?? 0) failed)" : "")) }
+            if j.totalData != nil || j.dataCopied != nil { parts.append(size(j.dataCopied) + " of " + size(j.totalData)) }
+            if !j.runTime.isEmpty { parts.append(j.runTime) }
+            let who = j.users(restores)
+            if !who.isEmpty { parts.append(who.joined(separator: ", ")) }
+            let color: NSColor = j.state == "COPY" ? .systemGreen : (j.state == "QUEUE" || j.state == "READY" ? tm.secondaryText : .systemOrange)
+            out.append(NSAttributedString(string: (n > 0 ? "\n" : "") + parts.joined(separator: "  \u{00B7}  "),
+                                          attributes: [.font: NSFont.systemFont(ofSize: 10), .foregroundColor: color]))
+        }
+        if jobs.count > 12 { out.append(NSAttributedString(string: "\n\u{2026} and \(jobs.count - 12) more", attributes: [.font: NSFont.systemFont(ofSize: 10), .foregroundColor: tm.secondaryText])) }
+        return out
+    }
 
     private var archivedSelected: [FileEntry] {
         return ElvisTools.selected(in: pane).entries.filter { ElvisCatalog.shared.ref($0.path)?.archived == true }
@@ -434,7 +509,7 @@ final class ElvisLTOTool: NSObject, ElvisTool, NSTableViewDataSource, NSTableVie
                 if !problem.isEmpty { me.state.stringValue = problem; me.state.textColor = .systemRed; return }
                 me.rows = Array(list.prefix(200))
                 let mine = list.filter { $0.user == Elvis.restoreUser && ($0.status ?? 0) != 1 }.count
-                me.state.stringValue = "Restore list (newest first): \(list.filter { ($0.status ?? 0) == 0 }.count) waiting, \(list.filter { ($0.status ?? 0) > 1 }.count) waiting for a tape to be put in\(mine > 0 ? " - \(mine) of yours" : ""). Double-click one to find it."
+                me.state.stringValue = "Restore list (newest first): \(list.filter { ($0.status ?? 0) == 0 }.count) submitted, \(list.filter { ($0.status ?? 0) > 1 }.count) missing media / no media (waiting for the archive person)\(mine > 0 ? " - \(mine) of yours" : ""). Double-click one to find it."
                 me.state.textColor = ThemeManager.shared.secondaryText
                 me.table.reloadData()
             }
@@ -456,7 +531,7 @@ final class ElvisLTOTool: NSObject, ElvisTool, NSTableViewDataSource, NSTableVie
             let s = e.status ?? 0
             t.stringValue = "\u{25CF}"
             t.textColor = s == 1 ? .systemGreen : (s == 0 ? tm.secondaryText : .systemRed)
-            t.toolTip = s == 1 ? "Done" : (s == 0 ? "Waiting" : "Tape not in the machine - the archive person has been told")
+            t.toolTip = RestoreEntry.label(e.status) + (s > 1 ? " - waiting for the archive person to put the tape in" : "")
         case "id": t.stringValue = e.elvisID
         case "user": t.stringValue = e.user
         default:

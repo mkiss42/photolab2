@@ -1,5 +1,21 @@
 # Changes
 
+## 1.0.0-alpha.151 — The tape library's queue in the LTO tool
+
+- **LTO tool: Tape library** - what the tape library is doing (StorNext's queue): each job's state (COPY green,
+  QUEUE / READY grey, anything else orange), place in the queue, tape, files and data copied, run time, and who
+  waits on it (matched from the restore list, as the Elvis Browser does). Asked **every 10 seconds** while the
+  tool shows (user: no more, it's a busy machine).
+- **Settings > Elvis:** the tape library's address (https://server) under the archive service's. Its own
+  certificate is accepted for that address only, and only while LTO interaction is on.
+- The restore list uses the Elvis Browser's words: Submitted, Retrieved, Missing Media, No Media.
+- Self-test: T-ELVIS-87 (the queue read in either StorNext layout; who waits on which job).
+
+**Test (3 minutes):**
+1. Settings > Elvis: type the tape library's address.
+2. LTO tool: "Tape library: N jobs in its queue" and a line per job; it changes as the robot works.
+3. A wrong address: the tool says it can't reach the tape library; the restore list still works.
+
 ## 1.0.0-alpha.150 — Restores from tape: the LTO tool, restore and download; Z in Elvis fixed
 
 - **Z in an Elvis preview** now blows the picture up to its real size and asks Elvis for the big preview (before,

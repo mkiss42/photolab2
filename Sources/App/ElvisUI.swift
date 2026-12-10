@@ -645,12 +645,13 @@ enum ElvisSortMenu {
 // MARK: - Settings > Elvis
 
 final class ElvisSettingsController: NSObject, NSTextFieldDelegate {
-    let view = NSView(frame: NSRect(x: 0, y: 0, width: 600, height: 560))
+    let view = NSView(frame: NSRect(x: 0, y: 0, width: 600, height: 610))
     private let serverField = NSTextField(string: "")
     private let archivedField = NSTextField(string: "")
     /// alpha.150: restores from tape (the lab's archive service)
     private let ltoCheck = NSButton(checkboxWithTitle: "LTO interaction: restores from tape, through the archive service at:", target: nil, action: nil)
     private let serviceField = NSTextField(string: "")
+    private let tapesField = NSTextField(string: "")       // alpha.151: the tape library (its queue)
     private let fieldsStatus = NSTextField(wrappingLabelWithString: "")
     private let sessionStatus = NSTextField(wrappingLabelWithString: "")
     private let logoutButton = NSButton(title: "Log Out", target: nil, action: nil)
@@ -698,7 +699,13 @@ final class ElvisSettingsController: NSObject, NSTextFieldDelegate {
         serviceField.delegate = self
         serviceField.cell?.sendsActionOnEndEditing = true
         serviceField.widthAnchor.constraint(equalToConstant: 320).isActive = true
-        let ltoNote = note("Off: no restores and no requests to the archive service (for a Mac away from the lab network). When the service can't be reached, PhotoLab says so and carries on.")
+        tapesField.placeholderString = "tape library: https://server"
+        tapesField.target = self
+        tapesField.action = #selector(ltoChanged(_:))
+        tapesField.delegate = self
+        tapesField.cell?.sendsActionOnEndEditing = true
+        tapesField.widthAnchor.constraint(equalToConstant: 320).isActive = true
+        let ltoNote = note("Off: no restores and no requests to the archive service or the tape library (for a Mac away from the lab network). The tape library's own certificate is accepted for its address only, and only while this is on. When either can't be reached, PhotoLab says so and carries on.")
         let sessionLabel = NSTextField(labelWithString: "Session:")
         sessionStatus.widthAnchor.constraint(equalToConstant: 540).isActive = true
         logoutButton.target = self
@@ -706,7 +713,7 @@ final class ElvisSettingsController: NSObject, NSTextFieldDelegate {
         let sessionNote = note("The login is kept in memory only. When Elvis ends the session, PhotoLab logs in again by itself and repeats what it was doing.")
 
         let stack = NSStackView(views: [intro, serverLabel, serverField, fieldsLabel, fieldsStatus, importButton, fieldsNote,
-                                        archLabel, archivedField, archNote, ltoCheck, serviceField, ltoNote, sessionLabel, sessionStatus, logoutButton, sessionNote])
+                                        archLabel, archivedField, archNote, ltoCheck, serviceField, tapesField, ltoNote, sessionLabel, sessionStatus, logoutButton, sessionNote])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 8
@@ -732,6 +739,8 @@ final class ElvisSettingsController: NSObject, NSTextFieldDelegate {
         ltoCheck.state = Elvis.ltoEnabled ? .on : .off
         serviceField.stringValue = Elvis.archiveServiceAddress
         serviceField.isEnabled = Elvis.ltoEnabled
+        tapesField.stringValue = Elvis.tapeLibraryAddress
+        tapesField.isEnabled = Elvis.ltoEnabled
         let info = Elvis.fieldsInfo
         fieldsStatus.stringValue = ElvisCatalog.shared.fields.isEmpty ? "Not imported - PhotoLab won't log in to Elvis without them."
             : (info.isEmpty ? "\(ElvisCatalog.shared.fields.count) fields" : info)
@@ -764,7 +773,7 @@ final class ElvisSettingsController: NSObject, NSTextFieldDelegate {
     func controlTextDidEndEditing(_ obj: Notification) {
         if (obj.object as? NSTextField) === serverField { serverChanged(nil) }
         if (obj.object as? NSTextField) === archivedField { archivedChanged(nil) }
-        if (obj.object as? NSTextField) === serviceField { ltoChanged(nil) }
+        if (obj.object as? NSTextField) === serviceField || (obj.object as? NSTextField) === tapesField { ltoChanged(nil) }
     }
 
     /// alpha.150: LTO interaction and the archive service's address.
@@ -777,7 +786,15 @@ final class ElvisSettingsController: NSObject, NSTextFieldDelegate {
         } else {
             Elvis.archiveServiceAddress = a
         }
+        let t = tapesField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !t.isEmpty && TapeQueue.url(t) == nil {
+            NSSound.beep()
+            fieldsStatus.stringValue = "The tape library address must be https://server."
+        } else {
+            Elvis.tapeLibraryAddress = t
+        }
         serviceField.isEnabled = Elvis.ltoEnabled
+        tapesField.isEnabled = Elvis.ltoEnabled
         App.log.info("LTO interaction \(Elvis.ltoEnabled ? "on" : "off")\(Elvis.archiveServiceAddress.isEmpty ? ", no archive service address" : "")")
     }
 
