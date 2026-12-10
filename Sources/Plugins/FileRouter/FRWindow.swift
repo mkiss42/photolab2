@@ -307,7 +307,7 @@ final class FRWindow: NSObject, WKScriptMessageHandler, WKUIDelegate, WKNavigati
     }
 
     /// Settings saved meanwhile by the File Router app: picked up, unless a drop is being routed.
-    private func reload() {
+    func reload() {
         if engine.busy { return }
         let st = FRWindow.settingsDate()
         if st != stamp { engine.settings = FRConfig.load(); stamp = st }

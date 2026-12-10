@@ -36,7 +36,7 @@ final class DLMacEnv: DLEnv {
         let (out, err, status, timedOut) = run("/usr/bin/osascript", ["-"], input: DLScripts.appleScript(script, photoshop: app, timeout: timeout), timeout: timeout + 30)
         if timedOut { return (nil, "Photoshop did not finish within \(timeout / 60) minutes") }
         if status != 0 {
-            if err.contains("-1743") { return (nil, "PhotoLab Deliver isn\u{2019}t allowed to control Photoshop (System Settings > Privacy & Security > Automation)") }
+            if err.contains("-1743") { return (nil, "Export isn\u{2019}t allowed to control Photoshop (System Settings > Privacy & Security > Automation)") }
             if err.contains("-1728") || err.contains("-10814") || err.contains("Can\u{2019}t get application") || err.contains("Can't get application") {
                 return (nil, "Photoshop could not be found on this Mac")
             }
@@ -79,7 +79,7 @@ final class DLMacEnv: DLEnv {
         // A volume without a Trash: PhotoLab asks the user before deleting for good.
         let noTrash = failed.filter { ($0["noTrash"] as? NSNumber)?.boolValue == true }.compactMap { $0["path"] as? String }
         if noTrash.count == failed.count {
-            let d = kit.callAndWait("host.files.deletePermanently", ["paths": noTrash, "reason": "Deliver is replacing them with new versions."], timeout: 600)
+            let d = kit.callAndWait("host.files.deletePermanently", ["paths": noTrash, "reason": "Export is replacing them with new versions."], timeout: 600)
             if let dr = d.result, (dr["failed"] as? [DJ] ?? []).isEmpty, !((dr["declined"] as? NSNumber)?.boolValue ?? false) { return nil }
             return "it was kept (no Trash on that volume)"
         }

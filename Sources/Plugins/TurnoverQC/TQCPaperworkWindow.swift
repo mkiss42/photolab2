@@ -41,7 +41,7 @@ final class TQCPaperworkWindow: NSWindowController {
     private init() {
         let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 760), styleMask: [.titled, .closable, .miniaturizable, .resizable],
                          backing: .buffered, defer: false)
-        w.title = "Turnover QC \u{2014} Paperwork"
+        w.title = "Turnover \u{2014} Paperwork"
         w.minSize = NSSize(width: 640, height: 600)
         w.isReleasedWhenClosed = false
         super.init(window: w)

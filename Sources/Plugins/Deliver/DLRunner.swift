@@ -155,7 +155,7 @@ final class DLRunner {
                 return step == .save && env.exists(it.target) ? nil : DLRunner.stoppedMark
             }
             if let e = err { closeDoc(); return e }
-            guard let a = answer, let j = DLScripts.parse(a) else { closeDoc(); return "Photoshop gave no answer that Deliver understands" }
+            guard let a = answer, let j = DLScripts.parse(a) else { closeDoc(); return "Photoshop gave no answer that Export understands" }
             if step == .open, let id = (j["id"] as? NSNumber)?.intValue { docID = id }
             if (j["ok"] as? NSNumber)?.boolValue != true {
                 if step != .save { closeDoc() }

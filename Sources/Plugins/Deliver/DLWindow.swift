@@ -125,7 +125,7 @@ final class DLWindow: NSWindowController, NSWindowDelegate, NSTableViewDataSourc
     private init() {
         let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 760), styleMask: [.titled, .closable, .miniaturizable, .resizable],
                          backing: .buffered, defer: false)
-        w.title = "Deliver \u{2014} \((Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1")"      // alpha.67: the running version (NSObject.version shadowed the global here)
+        w.title = "Export \u{2014} \((Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1")"      // alpha.67: the running version (NSObject.version shadowed the global here)
         w.minSize = NSSize(width: 520, height: 620)
         w.isReleasedWhenClosed = false
         super.init(window: w)
@@ -180,7 +180,7 @@ final class DLWindow: NSWindowController, NSWindowDelegate, NSTableViewDataSourc
         let choose = NSButton(title: "Choose\u{2026}", target: self, action: #selector(chooseFolder(_:)))
         let show = NSButton(title: "Show", target: self, action: #selector(showFolder(_:)))
         show.toolTip = "Open the output folder in a PhotoLab window"
-        selectionButton = NSButton(title: "Deliver PhotoLab\u{2019}s Selection", target: self, action: #selector(deliverSelection(_:)))
+        selectionButton = NSButton(title: "Export PhotoLab\u{2019}s Selection", target: self, action: #selector(deliverSelection(_:)))
         stopButton = NSButton(title: "Stop", target: self, action: #selector(stop(_:)))
         stopButton.isEnabled = false
         stopButton.toolTip = "Stop now: the picture being made is closed without saving, and nothing waiting is started"
@@ -367,7 +367,7 @@ final class DLWindow: NSWindowController, NSWindowDelegate, NSTableViewDataSourc
         let start = settings.outputFolder
         status.stringValue = "Choose the output folder in PhotoLab\u{2026}"
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let r = PluginKit.shared.callAndWait("host.chooseFolder", ["title": "Output Folder", "prompt": "Deliver Here", "start": start], timeout: 3600)
+            let r = PluginKit.shared.callAndWait("host.chooseFolder", ["title": "Output Folder", "prompt": "Export Here", "start": start], timeout: 3600)
             DispatchQueue.main.async {
                 guard let s = self else { return }
                 NSApp.activate(ignoringOtherApps: true)

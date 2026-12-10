@@ -142,7 +142,7 @@ enum TQCDashboard {
         let settings = "Tracking Board\u{2026} (in the Paperwork window)"
         switch codeName {
         case "jsoff":
-            return result("jsoff", "Chrome isn\u{2019}t letting Turnover QC fill in pages yet.\n\nIn Chrome\u{2019}s menu bar choose View > Developer > Allow JavaScript from Apple Events. The menu closes when you click it, so open View > Developer again to check: it should now have a check mark. Then click Add to Dashboard again.\n\nIf clicking it with the mouse doesn\u{2019}t take, Chrome may be ignoring the mouse (some mouse software causes this): open the menu, use the arrow keys to reach the item and press Return.")
+            return result("jsoff", "Chrome isn\u{2019}t letting Turnover fill in pages yet.\n\nIn Chrome\u{2019}s menu bar choose View > Developer > Allow JavaScript from Apple Events. The menu closes when you click it, so open View > Developer again to check: it should now have a check mark. Then click Add to Dashboard again.\n\nIf clicking it with the mouse doesn\u{2019}t take, Chrome may be ignoring the mouse (some mouse software causes this): open the menu, use the arrow keys to reach the item and press Return.")
         case "nochrome":
             return result(codeName, "Google Chrome isn\u{2019}t open, and the board\u{2019}s address isn\u{2019}t known yet. Put it in \(settings) (or open the board in Chrome once), then click Add to Dashboard again.")
         case "nodash":
@@ -151,11 +151,11 @@ enum TQCDashboard {
         case "notboard":
             return result(codeName, "Opened the board\u{2019}s address, but the page that came up isn\u{2019}t the board (no ADD NEW button). Check the address in \(settings), or open the board yourself, then try again.")
         case "needlogin":
-            return result(codeName, "The suite is asking you to log in. Save your login in \(settings) so Turnover QC can do it, or log in yourself in Chrome, then click Add to Dashboard again.")
+            return result(codeName, "The suite is asking you to log in. Save your login in \(settings) so Turnover can do it, or log in yourself in Chrome, then click Add to Dashboard again.")
         case "loginfail":
-            return result(codeName, "Turnover QC logged in with the saved login, but the login page came back. Check the username and password in \(settings) (or log in yourself in Chrome, in case the suite needs an extra step), then try again.")
+            return result(codeName, "Turnover logged in with the saved login, but the login page came back. Check the username and password in \(settings) (or log in yourself in Chrome, in case the suite needs an extra step), then try again.")
         case "loginform":
-            return result(codeName, "Turnover QC couldn\u{2019}t fill in this login page (\(detail == "nouser" ? "no username box found" : (detail.isEmpty ? "unexpected page" : detail))). Log in yourself in Chrome, then click Add to Dashboard again.")
+            return result(codeName, "Turnover couldn\u{2019}t fill in this login page (\(detail == "nouser" ? "no username box found" : (detail.isEmpty ? "unexpected page" : detail))). Log in yourself in Chrome, then click Add to Dashboard again.")
         case "nobutton":
             return result(codeName, "Found the tracking board, but not its ADD NEW button. Close any other dialog on the board (or click ADD NEW yourself), then click Add to Dashboard again.")
         case "noopen":

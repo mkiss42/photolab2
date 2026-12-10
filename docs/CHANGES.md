@@ -1,5 +1,40 @@
 # Changes
 
+## 1.0.0-alpha.147 — Turnover: a guided job workflow; File Router inside it; Deliver is now Export
+
+- **Deliver is now called Export** (same plugin, same settings).
+- **Turnover QC is now Turnover**, a step-by-step workflow in a bar above the issue list:
+  1. drop the job (as before); 2. it is scanned; 3. fix what's listed; 4. **Job OK**;
+  5. **Route to Elvis Collection** or **Manual Transfer** (choose a folder, or drop one on the bar);
+  6. **Turnover** copies / uploads; 7. **Add to Ingest Dashboard?** Yes fills the tracking board's new-job dialog
+  (as Paperwork's Add to Dashboard; check and Apply in Chrome, then Done) or No;
+  8. **Add to Basics Dashboard?** "Yes, shots and package" / "Yes, just shots" / No: the Basics Dashboard opens in
+  Chrome (or its open tab comes to the front) with the job name and its 3-star count in 02 Selects filled in
+  (Shots in the Can; Photo Packages too) - nothing is saved there by itself; then Done;
+  9. **Archive Job**: Prepare for Archive, then File Router's archive zone; then **Done** adds "_LTO" to the job
+  folder's name. **Cancel** is there at every step (it stops a running copy or routing; what's done stays done).
+- **What is turned over** (Settings... at the bottom): 02 Selects' files without its subfolders (default), 02
+  Selects with its subfolders, or the whole job. Manual Transfer never copies over a file (same names: both kept).
+- **File Router inside Turnover:** its zones are used by name - "Elvis Turnover" and "Archive" by default, changed
+  in Settings...; the File Router window opens in Turnover and runs the drop as usual (Elvis login, checks,
+  questions). A **File Router** button opens it there; File Router stays a plugin of its own too.
+- The Basics Dashboard fill needs the dashboard's updated page (index.html, delivered separately): it reads what
+  Turnover sends in the address. Its address is in Settings... (default http://127.0.0.1:8770).
+- Self-tests T-TQC-20..23 (what is turned over, _LTO, the dashboard link, zones by name).
+
+**Test (5 minutes):**
+1. Plugins: "Export" and "Turnover" are listed (no Deliver / Turnover QC); Export works as Deliver did.
+2. Drop a small test job on Turnover; fix the issues; Job OK. Manual Transfer > choose an empty test folder >
+   Turnover: only 02 Selects' files are copied there.
+3. Ingest Dashboard: No. Basics: "Yes, shots and package": Chrome shows the Basics Dashboard with the job name and
+   points filled in, and the green note; click Done (without saving, or delete the test entry).
+4. Archive Job on the test job, with File Router's Archive zone pointing at a test folder: Prepare, then the copy;
+   Done: the job folder is now "<name>_LTO".
+5. Start again on another copy; at step 6 click Cancel during the copy: it stops and the window closes.
+6. Settings...: the zone names on this Mac are listed; Route to Elvis Collection on a test job opens File Router's
+   window (dry run first if you like).
+7. Intel Mac (10.13): steps 2 and 3.
+
 ## 1.0.0-alpha.146 — Upload speed; the whole name on a click; collections' icon; Relations menu; Metadata fixes
 
 - **Upload speed** (Transfers): a cogwheel on a running upload sets a pause between files (milliseconds) and a

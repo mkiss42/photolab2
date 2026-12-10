@@ -61,6 +61,32 @@ enum TQCSelfTest {
               d1 != nil && d1 == d2 && TQCScanner.isNewer(d3, 0, than: d1, 100) && TQCScanner.isNewer(d1, 0, than: d2, 100)
                 && !TQCScanner.isNewer(d1, 0, than: d3, 0) && TQCScanner.isNewer(nil, 200, than: d3, 100) && TQCScanner.metaDate("") == nil,
               "\(String(describing: d1)) \(String(describing: d2))")
+        // alpha.147: the guided workflow's platform-independent parts (TurnoverFlow.swift, FRRoute.swift).
+        let fl: [String: [String]] = ["/J": ["01 Raw", "02 Selects", ".DS_Store"], "/J/02 Selects": ["a.NEF", "a.xmp", "sub", ".x"],
+                                      "/J/02 Selects/sub": ["b.jpg"], "/K": ["01 Raw"], "/E": ["02 Selects"], "/E/02 Selects": ["sub"]]
+        let fd: Set<String> = ["/J/01 Raw", "/J/02 Selects", "/J/02 Selects/sub", "/K/01 Raw", "/E/02 Selects", "/E/02 Selects/sub"]
+        func src(_ r: String, _ sc: TQCTransferScope) -> [String]? { return TQCFlow.sources(r, scope: sc, list: { fl[$0] ?? [] }, isDir: { fd.contains($0) }).0 }
+        check("T-TQC-20", "turnover sources: 02 Selects' files only (no subfolders, no hidden), with subfolders, the whole job; none without files",
+              src("/J", .selectsFiles) == ["/J/02 Selects/a.NEF", "/J/02 Selects/a.xmp"] && src("/J", .selectsAll) == ["/J/02 Selects"]
+                && src("/J", .wholeJob) == ["/J"] && src("/K", .selectsFiles) == nil && src("/E", .selectsFiles) == nil
+                && TQCTransferScope(rawValue: TQCTransferScope.selectsFiles.rawValue) == .selectsFiles,
+              "\(String(describing: src("/J", .selectsFiles)))")
+        check("T-TQC-21", "archived job folder name: _LTO added once",
+              TQCFlow.ltoName("Job 1") == "Job 1_LTO" && TQCFlow.ltoName("Job 1_LTO") == "Job 1_LTO")
+        let link = TQCFlow.basicsLink("http://127.0.0.1:8770/", name: "Gala & Co #1", points: 42, package: true)
+        var back: [String: Any]?
+        if let r = link.range(of: "/#plprefill="), let raw = String(link[r.upperBound...]).removingPercentEncoding,
+           let d = raw.data(using: .utf8) { back = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] }
+        check("T-TQC-22", "Basics Dashboard link: address kept, name/points/package round-trip, nothing unescaped",
+              link.hasPrefix("http://127.0.0.1:8770/#plprefill=") && TQC.str(back?["name"]) == "Gala & Co #1" && TQC.str(back?["points"]) == "42"
+                && (back?["package"] as? Bool) == true && !link.contains(" ") && !link.contains("&")
+                && TQCFlow.validAddress("http://127.0.0.1:8770") && !TQCFlow.validAddress("ftp://x") && TQCFlow.basicsBase("http://h:1/#x") == "http://h:1"
+                && TQCFlow.points(["three_star_count": 7]) == 7 && TQCFlow.jobName(nil, root: "/V/Job") == "Job",
+              link)
+        let zs: J = ["zones": [["id": "z1", "name": "Elvis Turnover"], ["id": "z2", "name": " Archive "]]]
+        check("T-TQC-23", "File Router zones found by name (any case, spaces ignored); a missing one is nil",
+              FRRoute.zoneID(named: "elvis turnover", in: zs) == "z1" && FRRoute.zoneID(named: "ARCHIVE", in: zs) == "z2"
+                && FRRoute.zoneID(named: "Other", in: zs) == nil && FRRoute.zoneNames(zs) == ["Elvis Turnover", " Archive "])
         check("T-TQC-8", "nothing in the job changed (the plugin only reads)", listing() == before)
         print("PASSED \(passed) FAILED \(failed)")
         return failed == 0 ? 0 : 1

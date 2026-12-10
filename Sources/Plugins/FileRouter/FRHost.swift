@@ -44,7 +44,10 @@ final class FRMacServices: FRServices {
         return kit.callAndWait("host.sharedText.write", ["path": path, "text": text], timeout: 60).result != nil
     }
 
-    func emit(_ job: J) { window?.event("job", job) }
+    func emit(_ job: J) {
+        window?.event("job", job)
+        FRRoute.heard(job)                  // alpha.147: Turnover waits for its routing to finish
+    }
     func log(_ text: String, warn: Bool) { kit.log(FR.ascii(text), warn: warn) }
     func attention(_ on: Bool) {
         if on { DispatchQueue.main.async { [weak self] in self?.window?.reveal() } }

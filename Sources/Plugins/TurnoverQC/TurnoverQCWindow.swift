@@ -84,7 +84,7 @@ final class TurnoverQCWindow: NSWindowController, NSWindowDelegate, NSOutlineVie
                 if roots.isEmpty {
                     let a = ThemedAlert()
                     a.messageText = "Not a job folder"
-                    a.informativeText = "Turnover QC checks a job folder: the one that contains \u{201C}\(TQCConfig.rawsFolder)\u{201D} and \u{201C}\(TQCConfig.selectsFolder)\u{201D}. Drop a job folder (or one of the pictures in it). Nothing was changed."
+                    a.informativeText = "Turnover checks a job folder: the one that contains \u{201C}\(TQCConfig.rawsFolder)\u{201D} and \u{201C}\(TQCConfig.selectsFolder)\u{201D}. Drop a job folder (or one of the pictures in it). Nothing was changed."
                     a.addButton(withTitle: "OK")
                     a.runModal()
                     return
@@ -126,7 +126,24 @@ final class TurnoverQCWindow: NSWindowController, NSWindowDelegate, NSOutlineVie
     private let statusLine = NSTextField(labelWithString: "")
     private var rescanButton: NSButton!
     private var stopButton: NSButton!
-    private var archiveButton: NSButton!
+    private var archiveButton: NSButton!       // alpha.147: Turnover Settings... (Archive Job is part of the workflow)
+    private var routerButton: NSButton!
+    // alpha.147 (user): the guided workflow (TurnoverFlow.swift; the steps in the extension at the end)
+    fileprivate enum FlowStep { case fixing, choose, ready, turningOver, askIngest, ingestDone, askBasics, basicsDone, archiveReady, archiving, archivedDone, finished }
+    fileprivate var flowStep = FlowStep.fixing
+    fileprivate var flowDest: (elvis: Bool, folder: String)?
+    fileprivate var flowPaperwork: [String: Any]?
+    fileprivate var flowPaperworkError: String?
+    fileprivate var flowPaperworkWaiters: [() -> Void] = []
+    fileprivate var flowPaperworkReading = false
+    fileprivate var flowCopyCall = 0
+    fileprivate var flowCopyStop = PluginAtomicInt()
+    fileprivate let flowBar = NSView()
+    fileprivate let flowTitle = NSTextField(labelWithString: "")
+    fileprivate let flowHint = NSTextField(labelWithString: "")
+    fileprivate let flowButtons = NSStackView()
+    fileprivate var flowCancel: NSButton!
+    fileprivate let flowDrop = TQCDropView(frame: NSRect(x: 0, y: 0, width: 200, height: 52))
 
     /// Outline rows: a kind, or an issue.
     private final class KindRow { let kind: String; init(_ k: String) { kind = k } }
@@ -152,7 +169,7 @@ final class TurnoverQCWindow: NSWindowController, NSWindowDelegate, NSOutlineVie
         self.root = root
         let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1040, height: 680),
                          styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
-        w.title = "Turnover QC \u{2013} \(Paths.lastComponent(root))"
+        w.title = "Turnover \u{2013} \(Paths.lastComponent(root))"
         w.isReleasedWhenClosed = false
         w.minSize = NSSize(width: 760, height: 460)
         super.init(window: w)
@@ -165,6 +182,7 @@ final class TurnoverQCWindow: NSWindowController, NSWindowDelegate, NSOutlineVie
 
     func windowWillClose(_ notification: Notification) {
         stopFlag.value = 1
+        flowStopRunning()
         TurnoverQCWindow.open.removeValue(forKey: root.lowercased())
     }
 
@@ -232,11 +250,13 @@ final class TurnoverQCWindow: NSWindowController, NSWindowDelegate, NSOutlineVie
         stopButton = NSButton(title: "Stop", target: self, action: #selector(stop(_:)))
         let showJob = NSButton(title: "Show Job in PhotoLab", target: self, action: #selector(showJob(_:)))
         let paperwork = NSButton(title: "Paperwork\u{2026}", target: self, action: #selector(openPaperwork(_:)))
-        archiveButton = NSButton(title: "Prepare for Archive", target: self, action: #selector(prepareForArchive(_:)))
-        archiveButton.isEnabled = false
-        archiveButton.toolTip = "When everything is resolved: each raw's XMP sidecar is embedded into it and checked; then the sidecars and camera JPGs go to the Trash"
+        archiveButton = NSButton(title: "Settings\u{2026}", target: self, action: #selector(flowSettings(_:)))
+        archiveButton.toolTip = "Turnover's settings: what is turned over, File Router's zones for Elvis and the archive, the Basics Dashboard's address"
+        routerButton = NSButton(title: "File Router", target: self, action: #selector(openFileRouter(_:)))
+        routerButton.toolTip = "File Router's drop zones (the same as the File Router plugin)"
+        buildFlowBar()
 
-        for v in [header, subtitle, countsLine, pill, leftScroll, detailScroll, progressBar, statusLine, rescanButton, stopButton, showJob, paperwork, archiveButton] as [NSView] {
+        for v in [header, subtitle, countsLine, pill, flowBar, leftScroll, detailScroll, progressBar, statusLine, rescanButton, stopButton, showJob, paperwork, routerButton, archiveButton] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             content.addSubview(v)
         }
@@ -252,7 +272,11 @@ final class TurnoverQCWindow: NSWindowController, NSWindowDelegate, NSOutlineVie
             countsLine.topAnchor.constraint(equalTo: subtitle.bottomAnchor, constant: 4),
             countsLine.leadingAnchor.constraint(equalTo: header.leadingAnchor),
             countsLine.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -18),
-            leftScroll.topAnchor.constraint(equalTo: countsLine.bottomAnchor, constant: 12),
+            flowBar.topAnchor.constraint(equalTo: countsLine.bottomAnchor, constant: 10),
+            flowBar.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 14),
+            flowBar.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -14),
+            flowBar.heightAnchor.constraint(equalToConstant: 64),
+            leftScroll.topAnchor.constraint(equalTo: flowBar.bottomAnchor, constant: 10),
             leftScroll.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 14),
             leftScroll.widthAnchor.constraint(equalToConstant: 340),
             leftScroll.bottomAnchor.constraint(equalTo: progressBar.topAnchor, constant: -10),
@@ -265,7 +289,9 @@ final class TurnoverQCWindow: NSWindowController, NSWindowDelegate, NSOutlineVie
             progressBar.centerYAnchor.constraint(equalTo: rescanButton.centerYAnchor),
             statusLine.leadingAnchor.constraint(equalTo: progressBar.trailingAnchor, constant: 10),
             statusLine.centerYAnchor.constraint(equalTo: rescanButton.centerYAnchor),
-            statusLine.trailingAnchor.constraint(lessThanOrEqualTo: paperwork.leadingAnchor, constant: -10),
+            statusLine.trailingAnchor.constraint(lessThanOrEqualTo: routerButton.leadingAnchor, constant: -10),
+            routerButton.trailingAnchor.constraint(equalTo: paperwork.leadingAnchor, constant: -8),
+            routerButton.centerYAnchor.constraint(equalTo: archiveButton.centerYAnchor),
             paperwork.trailingAnchor.constraint(equalTo: showJob.leadingAnchor, constant: -8),
             paperwork.centerYAnchor.constraint(equalTo: archiveButton.centerYAnchor),
             archiveButton.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -14),
@@ -279,6 +305,7 @@ final class TurnoverQCWindow: NSWindowController, NSWindowDelegate, NSOutlineVie
         ])
         statusLine.setContentCompressionResistancePriority(NSLayoutConstraint.Priority(rawValue: 200), for: .horizontal)
         waitingDetail()
+        renderFlow()
     }
 
     // MARK: Scanning
@@ -296,6 +323,7 @@ final class TurnoverQCWindow: NSWindowController, NSWindowDelegate, NSOutlineVie
         progressBar.isHidden = false
         statusLine.stringValue = "Scanning\u{2026}"
         pill.stringValue = ""
+        renderFlow()
         let root = self.root, ignore = ignoreWords, flag = stopFlag
         let started = Date()
         App.log.info("TQC-3 scan started")
@@ -321,6 +349,7 @@ final class TurnoverQCWindow: NSWindowController, NSWindowDelegate, NSOutlineVie
                 guard let r = res else {
                     App.log.info("TQC-4 scan stopped by user")
                     s.statusLine.stringValue = "Scan stopped. Nothing was changed."
+                    s.renderFlow()
                     return
                 }
                 App.log.info(String(format: "TQC-5 scan done in %.1f s: %d raws, %d selects, %d issues", secs, r.raws.count, r.selects.count, r.allIssues.count))
@@ -355,7 +384,6 @@ final class TurnoverQCWindow: NSWindowController, NSWindowDelegate, NSOutlineVie
     private func refreshChrome() {
         guard let r = result else { return }
         let open = r.openIssues
-        archiveButton.isEnabled = open.isEmpty && !busy && !scanning && !prepared
         let must = open.filter { $0.blocking }.count
         if open.isEmpty {
             pill.stringValue = "\u{25CF} Ready for archive"
@@ -371,6 +399,7 @@ final class TurnoverQCWindow: NSWindowController, NSWindowDelegate, NSOutlineVie
             statusLine.stringValue = "\(open.count) item(s) need confirming."
         }
         outline.reloadData()
+        renderFlow()
     }
 
     // MARK: Outline
@@ -757,8 +786,8 @@ final class TurnoverQCWindow: NSWindowController, NSWindowDelegate, NSOutlineVie
     private func summaryDone() {
         clearDetail()
         add(label("Everything is resolved", size: 17, bold: true))
-        add(label("Click Prepare for Archive: each raw's XMP sidecar is embedded into the raw and read back to check it; only after a raw passes are its sidecar and camera JPG moved to the Trash.", color: ThemeManager.shared.secondaryText))
-        add(row([button("Prepare for Archive", primary: true, #selector(prepareForArchive(_:)))]), gap: 16)
+        add(label("Click Job OK (above) to turn the job over: to an Elvis collection or a folder, then the dashboards, then the archive.", color: ThemeManager.shared.secondaryText))
+        if flowStep == .fixing { add(row([button("Job OK", primary: true, #selector(flowJobOK(_:)))]), gap: 16) }
     }
 
     // MARK: Prepare for Archive (alpha.50)
@@ -769,7 +798,6 @@ final class TurnoverQCWindow: NSWindowController, NSWindowDelegate, NSOutlineVie
         guard let r = result, r.openIssues.isEmpty, !busy, !scanning else { NSSound.beep(); return }
         let orphanDelete = orphanChoice.filter { $0.value == "delete" }.map { $0.key }.sorted()
         busy = true
-        archiveButton.isEnabled = false
         statusLine.stringValue = "Looking at the job\u{2026}"
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let exists: (String) -> Bool = { Sys.exists($0) }
@@ -784,6 +812,7 @@ final class TurnoverQCWindow: NSWindowController, NSWindowDelegate, NSOutlineVie
                 lines.append("Then, only for raws that passed: \(est.sidecars.count) sidecar(s) and \(est.jpgs.count) camera JPG(s) go to the Trash" + (est.orphans.isEmpty ? "." : ", and the \(est.orphans.count) unmatched JPG(s) you chose to delete."))
                 lines.append("A raw that fails the check keeps its sidecar and JPG. Stop works between raws; nothing is removed after a stop.")
                 guard s.ask("Prepare \u{201C}\(Paths.lastComponent(s.root))\u{201D} for archive?\n\n" + lines.joined(separator: "\n\n"), "Prepare for Archive") else {
+                    if s.flowStep == .archiving { s.flowStep = .archiveReady }
                     s.refreshChrome(); return
                 }
                 s.runPrepare(r, plan: plan, orphanDelete: orphanDelete)
@@ -796,7 +825,6 @@ final class TurnoverQCWindow: NSWindowController, NSWindowDelegate, NSOutlineVie
         stopFlag.value = 0
         rescanButton.isEnabled = false
         stopButton.isEnabled = true
-        archiveButton.isEnabled = false
         progressBar.isHidden = false
         progressBar.isIndeterminate = false
         progressBar.doubleValue = 0
@@ -918,7 +946,7 @@ final class TurnoverQCWindow: NSWindowController, NSWindowDelegate, NSOutlineVie
         pill.stringValue = emb.cancelled ? "\u{25CF} Stopped" : (ok ? "\u{25CF} Ready for archive" : "\u{25CF} Prepared, with problems")
         pill.textColor = emb.cancelled ? NSColor.systemOrange : (ok ? NSColor.systemGreen : NSColor.systemOrange)
         statusLine.stringValue = emb.cancelled ? "Stopped. Nothing was removed." : "Prepared. Rescan checks the job again."
-        archiveButton.isEnabled = emb.cancelled
+        flowPrepared(cancelled: emb.cancelled, problems: emb.failed.count + removeFailed.count)
     }
 
     @objc private func confirmEmpty(_ sender: Any?) { if let i = current { resolve([i], "Confirmed intentionally empty") } }
@@ -929,7 +957,7 @@ final class TurnoverQCWindow: NSWindowController, NSWindowDelegate, NSOutlineVie
 
     private func ask(_ message: String, _ ok: String) -> Bool {
         let a = ThemedAlert()
-        a.messageText = "Turnover QC"
+        a.messageText = "Turnover"
         a.informativeText = message
         a.addButton(withTitle: ok)
         a.addButton(withTitle: "Cancel")
@@ -976,7 +1004,7 @@ final class TurnoverQCWindow: NSWindowController, NSWindowDelegate, NSOutlineVie
         var oc: [String: String] = [:]
         for (p, c) in orphanChoice { oc[p.hasPrefix(old + "/") ? newRoot + String(p.dropFirst(old.count)) : p] = c }
         orphanChoice = oc
-        window?.title = "Turnover QC \u{2013} \(Paths.lastComponent(newRoot))"
+        window?.title = "Turnover \u{2013} \(Paths.lastComponent(newRoot))"
         header.stringValue = Paths.lastComponent(newRoot)
         subtitle.stringValue = newRoot
     }
@@ -1297,6 +1325,601 @@ final class TurnoverQCWindow: NSWindowController, NSWindowDelegate, NSOutlineVie
     /// alpha.59: this job's paperwork (the app's Paperwork tab).
     @objc private func openPaperwork(_ sender: Any?) {
         TQCPaperworkWindow.show(loading: root)
+    }
+}
+
+// MARK: - alpha.147 (user): the guided workflow - Job OK, turnover, dashboards, archive (TurnoverFlow.swift)
+
+extension TurnoverQCWindow {
+    fileprivate func buildFlowBar() {
+        let tm = ThemeManager.shared
+        flowBar.wantsLayer = true
+        flowBar.layer?.cornerRadius = 8
+        flowBar.layer?.borderWidth = 1
+        flowBar.layer?.borderColor = NSColor.separatorColor.cgColor
+        flowTitle.font = NSFont.boldSystemFont(ofSize: 15)
+        flowTitle.textColor = tm.text
+        flowTitle.lineBreakMode = .byTruncatingTail
+        flowHint.font = NSFont.systemFont(ofSize: 12)
+        flowHint.textColor = tm.secondaryText
+        flowHint.lineBreakMode = .byTruncatingMiddle
+        flowButtons.orientation = .horizontal
+        flowButtons.spacing = 8
+        flowCancel = NSButton(title: "Cancel", target: self, action: #selector(flowCancelPressed(_:)))
+        flowCancel.bezelStyle = .rounded
+        flowCancel.toolTip = "Leave the workflow for this job (what is done stays done)"
+        flowDrop.title = "Drop a folder here"
+        flowDrop.subtitle = "for Manual Transfer"
+        flowDrop.onDrop = { [weak self] paths in self?.flowDroppedFolder(paths) }
+        flowDrop.onClick = { [weak self] in self?.flowManual(nil) }
+        for v in [flowTitle, flowHint, flowButtons, flowCancel, flowDrop] as [NSView] {
+            v.translatesAutoresizingMaskIntoConstraints = false
+            flowBar.addSubview(v)
+        }
+        flowTitle.setContentCompressionResistancePriority(NSLayoutConstraint.Priority(rawValue: 250), for: .horizontal)
+        flowHint.setContentCompressionResistancePriority(NSLayoutConstraint.Priority(rawValue: 200), for: .horizontal)
+        NSLayoutConstraint.activate([
+            flowTitle.leadingAnchor.constraint(equalTo: flowBar.leadingAnchor, constant: 14),
+            flowTitle.topAnchor.constraint(equalTo: flowBar.topAnchor, constant: 11),
+            flowTitle.trailingAnchor.constraint(lessThanOrEqualTo: flowDrop.leadingAnchor, constant: -12),
+            flowHint.leadingAnchor.constraint(equalTo: flowTitle.leadingAnchor),
+            flowHint.topAnchor.constraint(equalTo: flowTitle.bottomAnchor, constant: 3),
+            flowHint.trailingAnchor.constraint(lessThanOrEqualTo: flowDrop.leadingAnchor, constant: -12),
+            flowCancel.trailingAnchor.constraint(equalTo: flowBar.trailingAnchor, constant: -12),
+            flowCancel.centerYAnchor.constraint(equalTo: flowBar.centerYAnchor),
+            flowButtons.trailingAnchor.constraint(equalTo: flowCancel.leadingAnchor, constant: -16),
+            flowButtons.centerYAnchor.constraint(equalTo: flowBar.centerYAnchor),
+            flowDrop.trailingAnchor.constraint(equalTo: flowButtons.leadingAnchor, constant: -12),
+            flowDrop.centerYAnchor.constraint(equalTo: flowBar.centerYAnchor),
+            flowDrop.widthAnchor.constraint(equalToConstant: 190),
+            flowDrop.heightAnchor.constraint(equalToConstant: 50),
+        ])
+    }
+
+    /// A big workflow button (the step's main one is the default button: Return presses it).
+    fileprivate func flowButton(_ title: String, _ action: Selector, primary: Bool = false) -> NSButton {
+        let b = NSButton(title: title, target: self, action: action)
+        b.bezelStyle = .rounded
+        b.controlSize = .regular
+        b.font = NSFont.boldSystemFont(ofSize: primary ? 15 : 13)
+        if primary { b.keyEquivalent = "\r" }
+        b.translatesAutoresizingMaskIntoConstraints = false
+        b.heightAnchor.constraint(greaterThanOrEqualToConstant: primary ? 32 : 28).isActive = true
+        return b
+    }
+
+    /// Shows the step the job is at: its title, a line on what happens, its buttons; Cancel is always there.
+    func renderFlow() {
+        guard flowCancel != nil else { return }
+        for v in flowButtons.arrangedSubviews { flowButtons.removeArrangedSubview(v); v.removeFromSuperview() }
+        let set = TQCFlowSettings.load()
+        let name = Paths.lastComponent(root)
+        flowDrop.isHidden = !(flowStep == .choose || flowStep == .ready)
+        flowCancel.isHidden = flowStep == .finished
+        var buttons: [NSButton] = []
+        switch flowStep {
+        case .fixing:
+            let open = result?.openIssues.count ?? 0
+            flowTitle.stringValue = "1 \u{00B7} Check and fix the job"
+            flowHint.stringValue = scanning ? "Scanning\u{2026}" : (result == nil ? "The job is read first." :
+                (open == 0 ? "Everything is resolved. Click Job OK to turn it over." : "Fix or confirm the \(open) item(s) listed, then click Job OK."))
+            let b = flowButton("Job OK", #selector(flowJobOK(_:)), primary: true)
+            b.isEnabled = result != nil && open == 0 && !busy && !scanning
+            b.toolTip = b.isEnabled ? "The job is checked: go on to turning it over" : "Everything listed must be fixed or confirmed first"
+            buttons = [b]
+        case .choose:
+            flowTitle.stringValue = "2 \u{00B7} Where does the job go?"
+            flowHint.stringValue = "Turns over: " + set.scope.label.lowercased() + "  (Settings\u{2026} to change)"
+            buttons = [flowButton("Route to Elvis Collection", #selector(flowElvis(_:)), primary: true),
+                       flowButton("Manual Transfer", #selector(flowManual(_:)))]
+        case .ready:
+            let d = flowDest
+            flowTitle.stringValue = "3 \u{00B7} Turnover"
+            flowHint.stringValue = d?.elvis == true ? "To Elvis through File Router\u{2019}s \u{201C}\(set.elvisZone)\u{201D} zone" :
+                "Copies into \(d?.folder ?? "")"
+            buttons = [flowButton("Change\u{2026}", #selector(flowChange(_:))), flowButton("Turnover", #selector(flowTurnover(_:)), primary: true)]
+        case .turningOver:
+            flowTitle.stringValue = "3 \u{00B7} Turning over\u{2026}"
+            flowHint.stringValue = flowDest?.elvis == true ? "File Router is routing it (its window shows each step)." : "PhotoLab is copying it (checked, never over a file)."
+        case .askIngest:
+            flowTitle.stringValue = "4 \u{00B7} Add to Ingest Dashboard?"
+            flowHint.stringValue = "Fills the tracking board\u{2019}s new-job dialog in Chrome with this job\u{2019}s paperwork; you check it and click Apply."
+            buttons = [flowButton("No", #selector(flowIngestNo(_:))), flowButton("Yes", #selector(flowIngestYes(_:)), primary: true)]
+        case .ingestDone:
+            flowTitle.stringValue = "4 \u{00B7} Ingest Dashboard"
+            flowHint.stringValue = "Check the new-job dialog in Chrome and click Apply there, then click Done."
+            buttons = [flowButton("Fill Again", #selector(flowIngestYes(_:))), flowButton("Done", #selector(flowIngestDone(_:)), primary: true)]
+        case .askBasics:
+            flowTitle.stringValue = "5 \u{00B7} Add to Basics Dashboard?"
+            flowHint.stringValue = "Opens the Stills Basics Dashboard in Chrome with the job name and its 3-star count filled in; you Save there."
+            buttons = [flowButton("No", #selector(flowBasicsNo(_:))), flowButton("Yes, just shots", #selector(flowBasicsShots(_:))),
+                       flowButton("Yes, shots and package", #selector(flowBasicsBoth(_:)), primary: true)]
+        case .basicsDone:
+            flowTitle.stringValue = "5 \u{00B7} Basics Dashboard"
+            flowHint.stringValue = "Check the fields in the dashboard and save them there (Save entry, Add to shared log), then click Done."
+            buttons = [flowButton("Done", #selector(flowBasicsDone(_:)), primary: true)]
+        case .archiveReady:
+            flowTitle.stringValue = "6 \u{00B7} Archive Job"
+            flowHint.stringValue = "Prepare for Archive (sidecars embedded, checked, then to the Trash), then File Router\u{2019}s \u{201C}\(set.archiveZone)\u{201D} zone."
+            buttons = [flowButton("Archive Job", #selector(flowArchive(_:)), primary: true)]
+        case .archiving:
+            flowTitle.stringValue = "6 \u{00B7} Archiving\u{2026}"
+            flowHint.stringValue = busy ? "Preparing for archive\u{2026}" : "File Router is copying the job to the archive (its window shows each step)."
+        case .archivedDone:
+            flowTitle.stringValue = "6 \u{00B7} Archived"
+            flowHint.stringValue = "Click Done: the job folder is renamed \u{201C}\(TQCFlow.ltoName(name))\u{201D}."
+            buttons = [flowButton("Done", #selector(flowArchivedDone(_:)), primary: true)]
+        case .finished:
+            flowTitle.stringValue = "\u{2713} Turnover finished"
+            flowHint.stringValue = name
+            buttons = [flowButton("Close", #selector(flowClose(_:)), primary: true)]
+        }
+        for b in buttons { flowButtons.addArrangedSubview(b) }
+    }
+
+    // MARK: Steps
+
+    @objc fileprivate func flowJobOK(_ sender: Any?) {
+        guard flowStep == .fixing else { return }
+        guard let r = result, r.openIssues.isEmpty, !busy, !scanning else {
+            inform("Not yet", "Everything listed has to be fixed or confirmed before the job can be turned over. Nothing was changed.")
+            return
+        }
+        App.log.info("TQC-20 workflow: job OK")
+        flowStep = .choose
+        flowReadPaperwork(nil)             // the dashboards need it later: read it now, in the background
+        renderFlow()
+    }
+
+    @objc fileprivate func flowElvis(_ sender: Any?) {
+        flowDest = (elvis: true, folder: "")
+        flowStep = .ready
+        renderFlow()
+    }
+
+    @objc fileprivate func flowManual(_ sender: Any?) {
+        guard flowStep == .choose || flowStep == .ready else { return }
+        var set = TQCFlowSettings.load()
+        let picked = PluginKit.shared.choose(["title": "Manual Transfer", "prompt": "Choose", "message": "The folder the job is copied into",
+                                              "files": false, "folders": true, "start": set.lastManualFolder.isEmpty ? NSHomeDirectory() : set.lastManualFolder])
+        guard let f = picked.first else { return }
+        set.lastManualFolder = f
+        set.save()
+        flowSetFolder(f)
+    }
+
+    fileprivate func flowDroppedFolder(_ paths: [String]) {
+        guard flowStep == .choose || flowStep == .ready, let f = paths.first else { return }
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            var d: ObjCBool = false
+            let isDir = FileManager.default.fileExists(atPath: f, isDirectory: &d) && d.boolValue
+            DispatchQueue.main.async {
+                guard let s = self else { return }
+                if !isDir { s.inform("Not a folder", "Drop the folder the job should be copied into. Nothing was changed."); return }
+                s.flowSetFolder(f)
+            }
+        }
+    }
+
+    fileprivate func flowSetFolder(_ f: String) {
+        let job = TQC.normPath(root), dest = TQC.normPath(f)
+        if dest == job || dest.hasPrefix(job + "/") {
+            inform("Not inside the job", "The job can\u{2019}t be copied into itself. Choose a folder outside it. Nothing was changed.")
+            return
+        }
+        flowDest = (elvis: false, folder: f)
+        flowStep = .ready
+        renderFlow()
+    }
+
+    @objc fileprivate func flowChange(_ sender: Any?) {
+        flowStep = .choose
+        renderFlow()
+    }
+
+    @objc fileprivate func flowTurnover(_ sender: Any?) {
+        guard flowStep == .ready, let d = flowDest, !busy, !scanning else { return }
+        let set = TQCFlowSettings.load()
+        let root = self.root
+        flowStep = .turningOver
+        renderFlow()
+        statusLine.stringValue = "Looking at what to turn over\u{2026}"
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let fm = FileManager.default
+            let (src, why) = TQCFlow.sources(root, scope: set.scope, list: { (try? fm.contentsOfDirectory(atPath: $0)) ?? [] }, isDir: { p in
+                var b: ObjCBool = false
+                return fm.fileExists(atPath: p, isDirectory: &b) && b.boolValue
+            })
+            DispatchQueue.main.async {
+                guard let s = self else { return }
+                guard let sources = src else {
+                    s.flowStep = .ready
+                    s.renderFlow()
+                    s.statusLine.stringValue = ""
+                    s.inform("Nothing to turn over", why ?? "Nothing was copied.")
+                    return
+                }
+                App.log.info("TQC-21 workflow: turnover started (\(d.elvis ? "Elvis zone" : "folder"), \(sources.count) item(s))")
+                if d.elvis { s.flowRoute(set.elvisZone, sources, next: .askIngest, back: .ready, what: "Turnover") }
+                else { s.flowCopy(sources, into: d.folder) }
+            }
+        }
+    }
+
+    /// Manual Transfer: PhotoLab's checked copy (temporary name, verified, never over a file: same names are kept
+    /// both), with progress; Cancel stops it.
+    fileprivate func flowCopy(_ sources: [String], into folder: String) {
+        progressBar.isHidden = false
+        progressBar.isIndeterminate = false
+        progressBar.doubleValue = 0
+        statusLine.stringValue = "Copying\u{2026}"
+        flowCopyStop = PluginAtomicInt()
+        let stop = flowCopyStop
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let kit = PluginKit.shared
+            let sem = DispatchSemaphore(value: 0)
+            var out: [String: Any] = [:]
+            var failure: String?
+            let id = kit.call("host.files.copy", ["sources": sources, "into": folder, "conflict": "keepBoth"], progress: { p in
+                let b = (p["bytes"] as? NSNumber)?.doubleValue ?? 0, t = (p["total"] as? NSNumber)?.doubleValue ?? 0
+                let n = (p["files"] as? NSNumber)?.intValue ?? 0, nt = (p["filesTotal"] as? NSNumber)?.intValue ?? 0
+                DispatchQueue.main.async {
+                    if t > 0 { self?.progressBar.doubleValue = min(1, b / t) }
+                    self?.statusLine.stringValue = "Copying \(min(n + 1, max(nt, 1))) of \(max(nt, 1))\u{2026}"
+                }
+            }) { r in
+                if let res = r.result { out = res } else { failure = r.message ?? "PhotoLab could not copy it." }
+                sem.signal()
+            }
+            DispatchQueue.main.async { self?.flowCopyCall = id }
+            var asked = false
+            while sem.wait(timeout: .now() + 0.3) == .timedOut {
+                if stop.value != 0 && !asked { asked = true; kit.cancel(id) }
+            }
+            let done = (out["done"] as? [Any] ?? []).count
+            let failed = (out["failed"] as? [[String: Any]] ?? [])
+            let cancelled = (out["cancelled"] as? Bool) ?? false
+            DispatchQueue.main.async {
+                guard let s = self else { return }
+                s.flowCopyCall = 0
+                s.progressBar.isHidden = true
+                PluginKit.shared.foldersChanged([folder])
+                if stop.value != 0 { return }               // Cancel: the window is closing
+                if let f = failure ?? (cancelled ? "The copy was stopped." : nil) ?? (failed.isEmpty ? nil :
+                    "\(failed.count) item(s) were not copied:\n" + failed.prefix(6).map { "\(TQC.base(TQC.str($0["path"]))): \(TQC.str($0["why"]))" }.joined(separator: "\n")) {
+                    App.log.warn("W-TQC-21 workflow: the turnover copy did not complete (\(done) done, \(failed.count) failed)")
+                    s.statusLine.stringValue = "\(done) item(s) copied."
+                    s.flowStep = .ready
+                    s.renderFlow()
+                    s.inform("Turnover not complete", f + "\n\nWhat was copied stays where it is; Turnover again keeps both copies of anything already there.")
+                    return
+                }
+                App.log.info("TQC-22 workflow: turnover copy done (\(done) item(s))")
+                s.statusLine.stringValue = "Turned over: \(done) item(s) copied."
+                s.flowStep = .askIngest
+                s.renderFlow()
+            }
+        }
+    }
+
+    /// Routes through a File Router zone (in this program: the File Router window shows it), then goes on to `next`,
+    /// or back to `back` when it didn't all go.
+    fileprivate func flowRoute(_ zone: String, _ paths: [String], next: FlowStep, back: FlowStep, what: String) {
+        statusLine.stringValue = "File Router: \(zone)\u{2026}"
+        if let problem = FRRoute.run(zone: zone, paths: paths, done: { [weak self] ok, text in
+            guard let s = self else { return }
+            s.window?.makeKeyAndOrderFront(nil)
+            if ok {
+                App.log.info("TQC-23 workflow: \(what == "Turnover" ? "turnover" : "archive") routing done")
+                s.statusLine.stringValue = "\(what): File Router finished."
+                s.flowStep = next
+                s.renderFlow()
+            } else {
+                App.log.warn("W-TQC-23 workflow: \(what == "Turnover" ? "turnover" : "archive") routing did not finish")
+                s.statusLine.stringValue = "\(what): File Router did not finish."
+                s.flowStep = back
+                s.renderFlow()
+                s.inform("\(what) did not finish", (text.isEmpty ? "File Router stopped." : text) + "\n\nNothing more is sent. Click \(what == "Turnover" ? "Turnover" : "Archive Job") to try again.")
+            }
+        }) {
+            statusLine.stringValue = ""
+            flowStep = back
+            renderFlow()
+            inform("File Router", problem)
+        }
+    }
+
+    // MARK: Paperwork (the dashboards' values), read once in the background
+
+    fileprivate func flowReadPaperwork(_ then: (() -> Void)?) {
+        if let t = then { flowPaperworkWaiters.append(t) }
+        if flowPaperwork != nil || flowPaperworkError != nil {
+            let w = flowPaperworkWaiters
+            flowPaperworkWaiters = []
+            for f in w { f() }
+            return
+        }
+        if flowPaperworkReading { return }
+        flowPaperworkReading = true
+        let path = root
+        let conf = TQCSettings.load()
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let (j, err) = TQCPaperwork.analyze([path], conf: conf, readMeta: { file in
+                let r = PluginKit.shared.callAndWait("host.exif.read", ["files": [file], "args": TQCPaperwork.readArgs], timeout: 60)
+                return (r.result?["records"] as? [Any])?.first as? [String: Any]
+            }, progress: { _ in })
+            DispatchQueue.main.async {
+                guard let s = self else { return }
+                s.flowPaperworkReading = false
+                s.flowPaperwork = j
+                s.flowPaperworkError = j == nil ? (err ?? "The job\u{2019}s paperwork could not be read.") : nil
+                let w = s.flowPaperworkWaiters
+                s.flowPaperworkWaiters = []
+                for f in w { f() }
+            }
+        }
+    }
+
+    // MARK: Ingest Dashboard (Paperwork's Add to Dashboard)
+
+    @objc fileprivate func flowIngestYes(_ sender: Any?) {
+        guard flowStep == .askIngest || flowStep == .ingestDone else { return }
+        statusLine.stringValue = "Reading the job\u{2019}s paperwork\u{2026}"
+        flowReadPaperwork { [weak self] in
+            guard let s = self else { return }
+            guard let j = s.flowPaperwork else {
+                s.statusLine.stringValue = ""
+                s.inform("Ingest Dashboard", (s.flowPaperworkError ?? "") + "\n\nOpen Paperwork\u{2026} to see the values, or click No to skip the dashboard.")
+                return
+            }
+            var v: [String: String] = [:]
+            for (k, _) in TQCPaperwork.fields { v[k] = TQC.str(j[k]) }
+            s.flowFillIngest(v, replace: false)
+        }
+    }
+
+    fileprivate func flowFillIngest(_ v: [String: String], replace: Bool) {
+        statusLine.stringValue = "Filling the dashboard\u{2019}s new-job dialog in Chrome\u{2026}"
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let res = TQCDashboard.fill(v, replace: replace)
+            DispatchQueue.main.async {
+                guard let s = self else { return }
+                let status = TQC.str(res["status"]), msg = TQC.str(res["message"])
+                s.statusLine.stringValue = msg
+                switch status {
+                case "ok", "partial":
+                    s.flowStep = .ingestDone
+                    s.renderFlow()
+                    if status == "partial" { s.inform("Ingest Dashboard", msg) }
+                case "notempty":
+                    let busy = (res["fields"] as? [String] ?? []).joined(separator: ", ")
+                    if s.ask("The new-job dialog in Chrome already has something different in: \(busy).\n\nReplace it with this job\u{2019}s values?", "Replace") {
+                        s.flowFillIngest(v, replace: true)
+                    }
+                case "jsoff":
+                    let al = ThemedAlert()
+                    al.messageText = "Turn on a Chrome setting"
+                    al.informativeText = msg
+                    al.addButton(withTitle: "OK")
+                    al.addButton(withTitle: "Copy for Bookmark")
+                    if al.runModal() != .alertFirstButtonReturn {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(TQCDashboard.bookmarkPacket(v), forType: .string)
+                        s.statusLine.stringValue = "Copied for the bookmark: in Chrome click it and paste."
+                        s.flowStep = .ingestDone
+                        s.renderFlow()
+                    }
+                default:
+                    s.inform("Ingest Dashboard", msg.isEmpty ? "The dashboard could not be filled." : msg)
+                }
+            }
+        }
+    }
+
+    @objc fileprivate func flowIngestNo(_ sender: Any?) {
+        guard flowStep == .askIngest else { return }
+        flowStep = .askBasics
+        renderFlow()
+    }
+
+    @objc fileprivate func flowIngestDone(_ sender: Any?) {
+        guard flowStep == .ingestDone else { return }
+        App.log.info("TQC-24 workflow: ingest dashboard done")
+        flowStep = .askBasics
+        renderFlow()
+    }
+
+    // MARK: Basics Dashboard (Shots in the Can, Photo Packages)
+
+    @objc fileprivate func flowBasicsBoth(_ sender: Any?) { flowBasics(package: true) }
+    @objc fileprivate func flowBasicsShots(_ sender: Any?) { flowBasics(package: false) }
+
+    fileprivate func flowBasics(package: Bool) {
+        guard flowStep == .askBasics else { return }
+        statusLine.stringValue = "Reading the job\u{2019}s paperwork\u{2026}"
+        flowReadPaperwork { [weak self] in
+            guard let s = self else { return }
+            let set = TQCFlowSettings.load()
+            let name = TQCFlow.jobName(s.flowPaperwork, root: s.root), pts = TQCFlow.points(s.flowPaperwork)
+            let link = TQCFlow.basicsLink(set.basicsAddress, name: name, points: pts, package: package)
+            let base = TQCFlow.basicsBase(set.basicsAddress)
+            s.statusLine.stringValue = "Opening the Basics Dashboard in Chrome\u{2026}"
+            DispatchQueue.global(qos: .userInitiated).async {
+                let ok = TQCFlowChrome.show(link: link, base: base)
+                DispatchQueue.main.async {
+                    App.log.info("TQC-25 workflow: basics dashboard opened (\(package ? "shots and package" : "shots"), \(ok ? "Chrome" : "default browser"))")
+                    s.statusLine.stringValue = s.flowPaperwork == nil ? "The paperwork could not be read: the job folder\u{2019}s name and 0 points were filled in." :
+                        "Filled in: \(name), \(pts) point\(pts == 1 ? "" : "s")" + (package ? ", and the Photo Package." : ".")
+                    s.flowStep = .basicsDone
+                    s.renderFlow()
+                }
+            }
+        }
+    }
+
+    @objc fileprivate func flowBasicsNo(_ sender: Any?) {
+        guard flowStep == .askBasics else { return }
+        flowStep = .archiveReady
+        renderFlow()
+    }
+
+    @objc fileprivate func flowBasicsDone(_ sender: Any?) {
+        guard flowStep == .basicsDone else { return }
+        flowStep = .archiveReady
+        renderFlow()
+    }
+
+    // MARK: Archive Job: Prepare for Archive, then File Router's Archive zone
+
+    @objc fileprivate func flowArchive(_ sender: Any?) {
+        guard flowStep == .archiveReady, !busy, !scanning else { return }
+        flowStep = .archiving
+        renderFlow()
+        if prepared { flowArchiveRoute(); return }      // already prepared (and not rescanned since)
+        guard let r = result, r.openIssues.isEmpty else {
+            flowStep = .archiveReady
+            renderFlow()
+            inform("Archive Job", "The job has open items again (see the list). Fix or confirm them, then click Archive Job. Nothing was changed.")
+            return
+        }
+        prepareForArchive(nil)
+    }
+
+    /// Prepare for Archive has finished (or stopped): on to the archive zone.
+    fileprivate func flowPrepared(cancelled: Bool, problems: Int) {
+        guard flowStep == .archiving else { return }
+        if cancelled { flowStep = .archiveReady; renderFlow(); return }
+        if problems > 0 && !ask("Prepare for Archive finished with \(problems) problem(s) (listed on the right).\n\nCopy the job to the archive anyway?", "Copy to Archive") {
+            flowStep = .archiveReady
+            renderFlow()
+            return
+        }
+        flowArchiveRoute()
+    }
+
+    fileprivate func flowArchiveRoute() {
+        let set = TQCFlowSettings.load()
+        renderFlow()
+        flowRoute(set.archiveZone, [root], next: .archivedDone, back: .archiveReady, what: "Archive")
+    }
+
+    /// Done: the job folder in its original place gets "_LTO" at the end of its name.
+    @objc fileprivate func flowArchivedDone(_ sender: Any?) {
+        guard flowStep == .archivedDone else { return }
+        let old = root, name = Paths.lastComponent(root), new = TQCFlow.ltoName(name)
+        if new == name { flowStep = .finished; renderFlow(); return }
+        statusLine.stringValue = "Renaming the job folder\u{2026}"
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let r = PluginKit.shared.callAndWait("host.files.rename", ["path": old, "name": new], timeout: 120)
+            DispatchQueue.main.async {
+                guard let s = self else { return }
+                if let np = r.result?["path"] as? String {
+                    App.log.info("TQC-26 workflow: job folder marked _LTO")
+                    s.jobMoved(to: np)
+                    PluginKit.shared.foldersChanged([Paths.parent(np)])
+                    s.statusLine.stringValue = "Renamed \u{201C}\(new)\u{201D}."
+                    s.flowStep = .finished
+                    s.renderFlow()
+                } else {
+                    App.log.warn("W-TQC-26 workflow: the job folder could not be renamed")
+                    s.statusLine.stringValue = ""
+                    s.inform("Not renamed", (r.message ?? "PhotoLab could not rename the job folder.") + "\n\nThe job is archived; only its name was not changed. Click Done to try again.")
+                }
+            }
+        }
+    }
+
+    // MARK: Cancel, close, settings, File Router
+
+    /// Stops a running copy or routing (the window is closing).
+    fileprivate func flowStopRunning() {
+        flowCopyStop.value = 1
+        if flowCopyCall != 0 { PluginKit.shared.cancel(flowCopyCall) }
+        if FRRoute.busy && (flowStep == .turningOver || flowStep == .archiving) { FRRoute.cancel() }
+    }
+
+    @objc fileprivate func flowCancelPressed(_ sender: Any?) {
+        let running = flowStep == .turningOver || flowStep == .archiving || busy
+        let text = running ? "Stop what is running and leave the workflow for this job? What is already copied, uploaded or prepared stays as it is."
+                           : "Leave the workflow for this job? What is already done stays done."
+        guard ask(text, "Leave") else { return }
+        App.log.info("TQC-27 workflow: cancelled at a step")
+        if busy { stopFlag.value = 1 }
+        flowStopRunning()
+        window?.close()
+    }
+
+    @objc fileprivate func flowClose(_ sender: Any?) { window?.close() }
+
+    @objc fileprivate func openFileRouter(_ sender: Any?) { FRWindow.show() }
+
+    /// Turnover's settings: what is turned over, File Router's zones, the Basics Dashboard's address.
+    @objc fileprivate func flowSettings(_ sender: Any?) {
+        var set = TQCFlowSettings.load()
+        let zones = FRRoute.zoneNames(FRWindow.shared?.engine.settings ?? FRConfig.load())
+        let a = ThemedAlert()
+        a.messageText = "Turnover Settings"
+        a.informativeText = "File Router zones on this Mac: " + (zones.isEmpty ? "none yet" : zones.joined(separator: ", "))
+        let v = NSView(frame: NSRect(x: 0, y: 0, width: 460, height: 150))
+        func lab(_ t: String, _ y: CGFloat) {
+            let l = NSTextField(labelWithString: t)
+            l.frame = NSRect(x: 0, y: y + 3, width: 170, height: 18)
+            v.addSubview(l)
+        }
+        lab("Turns over:", 118)
+        let scope = NSPopUpButton(frame: NSRect(x: 172, y: 114, width: 288, height: 26))
+        scope.addItems(withTitles: TQCTransferScope.all.map { $0.label })
+        scope.selectItem(at: TQCTransferScope.all.firstIndex(of: set.scope) ?? 0)
+        v.addSubview(scope)
+        lab("Elvis zone (File Router):", 82)
+        let elvis = NSComboBox(frame: NSRect(x: 172, y: 80, width: 288, height: 24))
+        elvis.addItems(withObjectValues: zones)
+        elvis.stringValue = set.elvisZone
+        v.addSubview(elvis)
+        lab("Archive zone (File Router):", 46)
+        let arch = NSComboBox(frame: NSRect(x: 172, y: 44, width: 288, height: 24))
+        arch.addItems(withObjectValues: zones)
+        arch.stringValue = set.archiveZone
+        v.addSubview(arch)
+        lab("Basics Dashboard address:", 10)
+        let addr = NSTextField(string: set.basicsAddress)
+        addr.frame = NSRect(x: 172, y: 8, width: 288, height: 24)
+        v.addSubview(addr)
+        a.accessoryView = v
+        a.addButton(withTitle: "Save")
+        a.addButton(withTitle: "Cancel")
+        guard a.runModal() == .alertFirstButtonReturn else { return }
+        set.scope = TQCTransferScope.all[max(0, scope.indexOfSelectedItem)]
+        if !TQC.strip(elvis.stringValue).isEmpty { set.elvisZone = TQC.strip(elvis.stringValue) }
+        if !TQC.strip(arch.stringValue).isEmpty { set.archiveZone = TQC.strip(arch.stringValue) }
+        if TQCFlow.validAddress(addr.stringValue) { set.basicsAddress = TQC.strip(addr.stringValue) }
+        else if !TQC.strip(addr.stringValue).isEmpty { inform("Not an address", "The Basics Dashboard\u{2019}s address starts with http:// (e.g. http://127.0.0.1:8770). It was not changed.") }
+        set.save()
+        App.log.info("TQC-28 workflow settings saved")
+        renderFlow()
+    }
+}
+
+/// Shows the Basics Dashboard in Chrome (TQCFlow.chromeScript); without Chrome, the default browser.
+enum TQCFlowChrome {
+    static func show(link: String, base: String) -> Bool {
+        let p = Process()
+        p.launchPath = "/usr/bin/osascript"
+        p.arguments = ["-", link, base]
+        let inP = Pipe(), outP = Pipe(), errP = Pipe()
+        p.standardInput = inP; p.standardOutput = outP; p.standardError = errP
+        var out = Data()
+        let g = DispatchGroup()
+        g.enter(); DispatchQueue.global().async { out = outP.fileHandleForReading.readDataToEndOfFile(); g.leave() }
+        g.enter(); DispatchQueue.global().async { _ = errP.fileHandleForReading.readDataToEndOfFile(); g.leave() }
+        p.launch()
+        inP.fileHandleForWriting.write(Data(TQCFlow.chromeScript.utf8))
+        inP.fileHandleForWriting.closeFile()
+        if g.wait(timeout: .now() + 60) == .timedOut { p.terminate() }
+        p.waitUntilExit()
+        if p.terminationStatus == 0, (String(data: out, encoding: .utf8) ?? "").contains("OK") { return true }
+        if let u = URL(string: link) { DispatchQueue.main.async { _ = NSWorkspace.shared.open(u) } }
+        return false
     }
 }
 

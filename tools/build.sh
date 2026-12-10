@@ -331,6 +331,11 @@ for PDIR in Sources/Plugins/*/; do
   [ -f "$MAN" ] || fail "E-BUILD-16" "plugin $PN has no plugin.json"
   PNAME="$(plutil -extract name raw -o - "$MAN")"; PID="$(plutil -extract id raw -o - "$MAN")"; PEXE="$(plutil -extract executable raw -o - "$MAN")"
   PSRC=(Sources/PluginKit/*.swift Sources/Core/PluginProtocol.swift "${PDIR}"*.swift)
+  # alpha.147 (user): File Router is part of Turnover too (and stays a plugin of its own): its sources (not its
+  # main.swift), its page and its Info keys go into Turnover as well
+  if [ "$PN" = TurnoverQC ]; then
+    for f in Sources/Plugins/FileRouter/*.swift; do [ "$(basename "$f")" = main.swift ] || PSRC+=("$f"); done
+  fi
   for pair in "x86_64:$TARGET_X86_64" "arm64:$TARGET_ARM64"; do
     ARCH="${pair%%:*}"; TARGET="${pair#*:}"
     # A plugin's program is kept in build/cache/plugins (like SQLite) under a key made of the compiler, the
@@ -375,16 +380,18 @@ for PDIR in Sources/Plugins/*/; do
 </plist>
 PPLIST
   # alpha.55: a plugin's own Info.plist keys (File Router: plain-http Elvis addresses, App Transport Security)
-  if [ -f "${PDIR}Info-extra.plist" ]; then sed -i '' -e "/<key>NSPrincipalClass<\/key>/r ${PDIR}Info-extra.plist" "$PB/Contents/Info.plist"; fi
+  PEXTRA="${PDIR}Info-extra.plist"; [ "$PN" = TurnoverQC ] && PEXTRA="Sources/Plugins/FileRouter/Info-extra.plist"
+  if [ -f "$PEXTRA" ]; then sed -i '' -e "/<key>NSPrincipalClass<\/key>/r $PEXTRA" "$PB/Contents/Info.plist"; fi
   plutil -lint "$PB/Contents/Info.plist" >> "$RAW" 2>&1 || fail "E-BUILD-16" "plugin $PN: Info.plist is not valid"
   if [ -d "${PDIR}Resources" ]; then cp -R "${PDIR}Resources/." "$PB/Contents/Resources/"; fi
+  if [ "$PN" = TurnoverQC ]; then cp -R Sources/Plugins/FileRouter/Resources/. "$PB/Contents/Resources/" || fail "E-BUILD-16" "plugin $PN: File Router's page could not be copied"; fi
   if [ "$PN" = TurnoverQC ]; then
     gunzip -c Resources/TurnoverQC/words.txt.gz > "$PB/Contents/Resources/tqc-words.txt" || fail "E-BUILD-15" "the Turnover QC word list is missing"
-    [ -n "$ICONTOOL" ] && "$ICONTOOL" "$PB/Contents/Resources/icon.png" "QC" "2E7D6B" >> "$RAW" 2>&1
+    [ -n "$ICONTOOL" ] && "$ICONTOOL" "$PB/Contents/Resources/icon.png" "TO" "2E7D6B" >> "$RAW" 2>&1
   fi
   if [ "$PN" = FileRouter ] && [ -n "$ICONTOOL" ]; then "$ICONTOOL" "$PB/Contents/Resources/icon.png" "FR" "3E6FA8" >> "$RAW" 2>&1; fi
   if [ "$PN" = BinderDrop ] && [ -n "$ICONTOOL" ]; then "$ICONTOOL" "$PB/Contents/Resources/icon.png" "BD" "2FA89C" >> "$RAW" 2>&1; fi
-  if [ "$PN" = Deliver ] && [ -n "$ICONTOOL" ]; then "$ICONTOOL" "$PB/Contents/Resources/icon.png" "DL" "B4632E" >> "$RAW" 2>&1; fi
+  if [ "$PN" = Deliver ] && [ -n "$ICONTOOL" ]; then "$ICONTOOL" "$PB/Contents/Resources/icon.png" "EX" "B4632E" >> "$RAW" 2>&1; fi
   if [ "$PN" = InstaBinder ] && [ -n "$ICONTOOL" ]; then "$ICONTOOL" "$PB/Contents/Resources/icon.png" "IB" "7A4FA8" >> "$RAW" 2>&1; fi
   if [ "$PN" = Approved ] && [ -n "$ICONTOOL" ]; then "$ICONTOOL" "$PB/Contents/Resources/icon.png" "AP" "3B8F4F" >> "$RAW" 2>&1; fi
   if [ "$EMBED_SWIFT_RUNTIME" = 1 ]; then

@@ -226,7 +226,7 @@ enum DLSelfTest {
         check("T-DL-20", "PhotoLab's look: labels in the theme's text colours (coloured ones kept), fields on its field background, button titles in its text colour (not the default button)",
               look.0, look.1)
 
-        print(failed == 0 ? "PASSED \(passed) Deliver checks" : "FAILED \(failed) of \(passed + failed) Deliver checks")
+        print(failed == 0 ? "PASSED \(passed) Export checks" : "FAILED \(failed) of \(passed + failed) Export checks")
         return failed == 0 ? 0 : 1
     }
 }

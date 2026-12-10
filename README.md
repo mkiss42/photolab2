@@ -32,8 +32,8 @@ decisions and their reasons are recorded in [docs/PLAN.md](docs/PLAN.md).
 - **AI culling** (Goodbye Drill) and **CLIP** search by description or similar pictures.
 - **Lab network** (Bonjour, no server needed): shared thumbnails, picture details and face database,
   change notices, and an optional server mode on the Mac that hosts a drive.
-- **Plugins**: separate programs behind a versioned protocol - Turnover QC, File Router, BinderDrop,
-  Deliver and InstaBinder.
+- **Plugins**: separate programs behind a versioned protocol - Turnover, File Router, BinderDrop,
+  Export and InstaBinder.
 
 ## Requirements
 

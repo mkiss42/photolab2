@@ -1,9 +1,9 @@
 {
   "id": "com.smp.photolab.plugin.deliver",
-  "name": "Deliver",
+  "name": "Export",
   "version": "__VERSION__",
   "protocol": 3,
   "executable": "Deliver",
   "icon": "icon.png",
-  "summary": "Drop pictures; Photoshop or DNG Converter exports them as JPG, PSD or DNG"
+  "summary": "Drop pictures; Photoshop or DNG Converter exports them as JPG, PSD or DNG (formerly Deliver)"
 }

@@ -29,7 +29,7 @@ final class TQCStartWindow: NSWindowController {
     private init() {
         let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 460, height: 260), styleMask: [.titled, .closable, .miniaturizable],
                          backing: .buffered, defer: false)
-        w.title = "Turnover QC"
+        w.title = "Turnover"
         w.isReleasedWhenClosed = false
         super.init(window: w)
         w.appearance = ThemeManager.shared.appearance
@@ -124,4 +124,4 @@ final class TQCDropView: NSView {
 }
 
 let version = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1"
-PluginApp.run(name: "Turnover QC", version: version, onRun: { _ in TQCStartWindow.show() }, selfTest: { TQCSelfTest.run() }, photoLabLook: true)
+PluginApp.run(name: "Turnover", version: version, onRun: { _ in TQCStartWindow.show() }, selfTest: { TQCSelfTest.run() }, photoLabLook: true)
