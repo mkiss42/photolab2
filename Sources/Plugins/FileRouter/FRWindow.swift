@@ -368,6 +368,19 @@ final class FRWindow: NSObject, WKScriptMessageHandler, WKUIDelegate, WKNavigati
 
     // MARK: Closing
 
+    /// alpha.148 (user): Turnover closes File Router's window when its drop has finished. Unsaved settings keep it
+    /// open (nothing is lost); a job still winding down is waited for a moment.
+    func closeAfterRoute(tries: Int = 10) {
+        if dirty || !window.isVisible { return }
+        if engine.busy {
+            if tries > 0 { DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.closeAfterRoute(tries: tries - 1) } }
+            return
+        }
+        closing = true
+        window.close()
+        closing = false
+    }
+
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         if closing { return true }
         if engine.busy {

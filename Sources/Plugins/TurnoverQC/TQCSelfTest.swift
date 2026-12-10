@@ -73,12 +73,12 @@ enum TQCSelfTest {
               "\(String(describing: src("/J", .selectsFiles)))")
         check("T-TQC-21", "archived job folder name: _LTO added once",
               TQCFlow.ltoName("Job 1") == "Job 1_LTO" && TQCFlow.ltoName("Job 1_LTO") == "Job 1_LTO")
-        let link = TQCFlow.basicsLink("http://127.0.0.1:8770/", name: "Gala & Co #1", points: 42, package: true)
+        let link = TQCFlow.basicsLink("http://127.0.0.1:8770/", name: "Gala & Co #1", points: 42, package: true, stamp: "17")
         var back: [String: Any]?
-        if let r = link.range(of: "/#plprefill="), let raw = String(link[r.upperBound...]).removingPercentEncoding,
+        if let r = link.range(of: "#plprefill="), let raw = String(link[r.upperBound...]).removingPercentEncoding,
            let d = raw.data(using: .utf8) { back = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] }
         check("T-TQC-22", "Basics Dashboard link: address kept, name/points/package round-trip, nothing unescaped",
-              link.hasPrefix("http://127.0.0.1:8770/#plprefill=") && TQC.str(back?["name"]) == "Gala & Co #1" && TQC.str(back?["points"]) == "42"
+              link.hasPrefix("http://127.0.0.1:8770/?pl=17#plprefill=") && TQC.str(back?["name"]) == "Gala & Co #1" && TQC.str(back?["points"]) == "42"
                 && (back?["package"] as? Bool) == true && !link.contains(" ") && !link.contains("&")
                 && TQCFlow.validAddress("http://127.0.0.1:8770") && !TQCFlow.validAddress("ftp://x") && TQCFlow.basicsBase("http://h:1/#x") == "http://h:1"
                 && TQCFlow.points(["three_star_count": 7]) == 7 && TQCFlow.jobName(nil, root: "/V/Job") == "Job",

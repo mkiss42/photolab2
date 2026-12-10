@@ -144,6 +144,18 @@ final class TurnoverQCWindow: NSWindowController, NSWindowDelegate, NSOutlineVie
     fileprivate let flowButtons = NSStackView()
     fileprivate var flowCancel: NSButton!
     fileprivate let flowDrop = TQCDropView(frame: NSRect(x: 0, y: 0, width: 200, height: 52))
+    // alpha.148 (user): after Job OK the workflow takes the window over - a dialog in the middle, the rest darkened
+    fileprivate let flowShade = TQCFlowShade()
+    fileprivate let flowPanel = NSView()
+    fileprivate let panelStep = NSTextField(labelWithString: "")
+    fileprivate let panelTitle = NSTextField(labelWithString: "")
+    fileprivate let panelHint = NSTextField(wrappingLabelWithString: "")
+    fileprivate let panelStatus = NSTextField(wrappingLabelWithString: "")
+    fileprivate let panelProgress = NSProgressIndicator()
+    fileprivate let panelButtons = NSStackView()
+    fileprivate var panelCancel: NSButton!
+    fileprivate var flowMirror: Timer?
+    fileprivate var flowLeaving = false
 
     /// Outline rows: a kind, or an issue.
     private final class KindRow { let kind: String; init(_ k: String) { kind = k } }
@@ -180,8 +192,16 @@ final class TurnoverQCWindow: NSWindowController, NSWindowDelegate, NSOutlineVie
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
+    /// alpha.148: during the workflow the close button is the same as Cancel.
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        if flowLeaving || flowStep == .fixing || flowStep == .finished { return true }
+        return flowConfirmLeave()
+    }
+
     func windowWillClose(_ notification: Notification) {
         stopFlag.value = 1
+        flowMirror?.invalidate()
+        flowMirror = nil
         flowStopRunning()
         TurnoverQCWindow.open.removeValue(forKey: root.lowercased())
     }
@@ -305,6 +325,7 @@ final class TurnoverQCWindow: NSWindowController, NSWindowDelegate, NSOutlineVie
         ])
         statusLine.setContentCompressionResistancePriority(NSLayoutConstraint.Priority(rawValue: 200), for: .horizontal)
         waitingDetail()
+        buildFlowTakeover(in: content)
         renderFlow()
     }
 
@@ -1348,11 +1369,7 @@ extension TurnoverQCWindow {
         flowCancel = NSButton(title: "Cancel", target: self, action: #selector(flowCancelPressed(_:)))
         flowCancel.bezelStyle = .rounded
         flowCancel.toolTip = "Leave the workflow for this job (what is done stays done)"
-        flowDrop.title = "Drop a folder here"
-        flowDrop.subtitle = "for Manual Transfer"
-        flowDrop.onDrop = { [weak self] paths in self?.flowDroppedFolder(paths) }
-        flowDrop.onClick = { [weak self] in self?.flowManual(nil) }
-        for v in [flowTitle, flowHint, flowButtons, flowCancel, flowDrop] as [NSView] {
+        for v in [flowTitle, flowHint, flowButtons, flowCancel] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             flowBar.addSubview(v)
         }
@@ -1361,19 +1378,116 @@ extension TurnoverQCWindow {
         NSLayoutConstraint.activate([
             flowTitle.leadingAnchor.constraint(equalTo: flowBar.leadingAnchor, constant: 14),
             flowTitle.topAnchor.constraint(equalTo: flowBar.topAnchor, constant: 11),
-            flowTitle.trailingAnchor.constraint(lessThanOrEqualTo: flowDrop.leadingAnchor, constant: -12),
+            flowTitle.trailingAnchor.constraint(lessThanOrEqualTo: flowButtons.leadingAnchor, constant: -12),
             flowHint.leadingAnchor.constraint(equalTo: flowTitle.leadingAnchor),
             flowHint.topAnchor.constraint(equalTo: flowTitle.bottomAnchor, constant: 3),
-            flowHint.trailingAnchor.constraint(lessThanOrEqualTo: flowDrop.leadingAnchor, constant: -12),
+            flowHint.trailingAnchor.constraint(lessThanOrEqualTo: flowButtons.leadingAnchor, constant: -12),
             flowCancel.trailingAnchor.constraint(equalTo: flowBar.trailingAnchor, constant: -12),
             flowCancel.centerYAnchor.constraint(equalTo: flowBar.centerYAnchor),
             flowButtons.trailingAnchor.constraint(equalTo: flowCancel.leadingAnchor, constant: -16),
             flowButtons.centerYAnchor.constraint(equalTo: flowBar.centerYAnchor),
-            flowDrop.trailingAnchor.constraint(equalTo: flowButtons.leadingAnchor, constant: -12),
-            flowDrop.centerYAnchor.constraint(equalTo: flowBar.centerYAnchor),
-            flowDrop.widthAnchor.constraint(equalToConstant: 190),
-            flowDrop.heightAnchor.constraint(equalToConstant: 50),
         ])
+    }
+
+    /// The take-over: a darkening layer over the whole window (it takes every click, scroll and drop) with the
+    /// workflow's dialog in the middle. Added last, so it is above everything.
+    fileprivate func buildFlowTakeover(in content: NSView) {
+        let tm = ThemeManager.shared
+        flowShade.translatesAutoresizingMaskIntoConstraints = false
+        flowShade.isHidden = true
+        content.addSubview(flowShade)
+        flowPanel.wantsLayer = true
+        flowPanel.layer?.backgroundColor = tm.background.cgColor
+        flowPanel.layer?.cornerRadius = 14
+        flowPanel.layer?.borderWidth = 1
+        flowPanel.layer?.borderColor = NSColor.gridColor.cgColor
+        flowPanel.translatesAutoresizingMaskIntoConstraints = false
+        flowShade.addSubview(flowPanel)
+        panelStep.font = NSFont.boldSystemFont(ofSize: 11)
+        panelStep.textColor = tm.secondaryText
+        panelTitle.font = NSFont.boldSystemFont(ofSize: 22)
+        panelTitle.textColor = tm.text
+        panelTitle.lineBreakMode = .byTruncatingTail
+        panelHint.font = NSFont.systemFont(ofSize: 13)
+        panelHint.textColor = tm.text
+        panelHint.preferredMaxLayoutWidth = 612
+        panelStatus.font = NSFont.systemFont(ofSize: 12)
+        panelStatus.textColor = tm.secondaryText
+        panelStatus.preferredMaxLayoutWidth = 612
+        panelProgress.style = .bar
+        panelProgress.minValue = 0
+        panelProgress.maxValue = 1
+        panelProgress.isIndeterminate = false
+        flowDrop.title = "Drop a folder here"
+        flowDrop.subtitle = "or click to choose one \u{2014} the job is copied into it"
+        flowDrop.onDrop = { [weak self] paths in self?.flowDroppedFolder(paths) }
+        flowDrop.onClick = { [weak self] in self?.flowManual(nil) }
+        panelButtons.orientation = .horizontal
+        panelButtons.spacing = 10
+        panelCancel = NSButton(title: "Cancel", target: self, action: #selector(flowCancelPressed(_:)))
+        panelCancel.bezelStyle = .rounded
+        panelCancel.keyEquivalent = "\u{1b}"
+        panelCancel.toolTip = "Leave the workflow and close this job\u{2019}s window (what is done stays done) - Esc"
+        let bottom = NSView()
+        for v in [panelCancel, panelButtons] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; bottom.addSubview(v) }
+        let stack = NSStackView(views: [panelStep, panelTitle, panelHint, flowDrop, panelStatus, panelProgress, bottom])
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 10
+        stack.setCustomSpacing(4, after: panelStep)
+        stack.setCustomSpacing(18, after: panelProgress)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        flowPanel.addSubview(stack)
+        NSLayoutConstraint.activate([
+            flowShade.topAnchor.constraint(equalTo: content.topAnchor),
+            flowShade.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+            flowShade.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            flowShade.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            flowPanel.centerXAnchor.constraint(equalTo: flowShade.centerXAnchor),
+            flowPanel.centerYAnchor.constraint(equalTo: flowShade.centerYAnchor, constant: -20),
+            flowPanel.widthAnchor.constraint(equalToConstant: 660),
+            stack.topAnchor.constraint(equalTo: flowPanel.topAnchor, constant: 22),
+            stack.bottomAnchor.constraint(equalTo: flowPanel.bottomAnchor, constant: -20),
+            stack.leadingAnchor.constraint(equalTo: flowPanel.leadingAnchor, constant: 24),
+            stack.trailingAnchor.constraint(equalTo: flowPanel.trailingAnchor, constant: -24),
+            panelHint.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            panelStatus.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            panelProgress.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            flowDrop.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            flowDrop.heightAnchor.constraint(equalToConstant: 74),
+            bottom.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            bottom.heightAnchor.constraint(equalToConstant: 34),
+            panelCancel.leadingAnchor.constraint(equalTo: bottom.leadingAnchor),
+            panelCancel.centerYAnchor.constraint(equalTo: bottom.centerYAnchor),
+            panelButtons.trailingAnchor.constraint(equalTo: bottom.trailingAnchor),
+            panelButtons.centerYAnchor.constraint(equalTo: bottom.centerYAnchor),
+            panelButtons.leadingAnchor.constraint(greaterThanOrEqualTo: panelCancel.trailingAnchor, constant: 16),
+        ])
+    }
+
+    /// While the workflow has the window, nothing under the dialog can be used - not even by a key (a default
+    /// button in the detail pane): every control outside the dialog is turned off.
+    fileprivate func flowLockUnder(_ v: NSView) {
+        if v === flowShade { return }
+        if let c = v as? NSControl { c.isEnabled = false }
+        for sub in v.subviews { flowLockUnder(sub) }
+    }
+
+    /// Copies the window's status line and progress into the dialog (the window's own are under the shade).
+    fileprivate func flowMirrorStatus() {
+        guard !flowShade.isHidden else { return }
+        panelStatus.stringValue = statusLine.stringValue
+        panelStatus.isHidden = statusLine.stringValue.isEmpty
+        panelProgress.isHidden = progressBar.isHidden
+        if panelProgress.isIndeterminate != progressBar.isIndeterminate {
+            panelProgress.isIndeterminate = progressBar.isIndeterminate
+            if progressBar.isIndeterminate { panelProgress.startAnimation(nil) } else { panelProgress.stopAnimation(nil) }
+        }
+        if !progressBar.isIndeterminate {
+            let span = progressBar.maxValue - progressBar.minValue
+            panelProgress.doubleValue = span > 0 ? (progressBar.doubleValue - progressBar.minValue) / span : 0
+        }
+        if let content = window?.contentView { for v in content.subviews { flowLockUnder(v) } }
     }
 
     /// A big workflow button (the step's main one is the default button: Return presses it).
@@ -1390,12 +1504,13 @@ extension TurnoverQCWindow {
 
     /// Shows the step the job is at: its title, a line on what happens, its buttons; Cancel is always there.
     func renderFlow() {
-        guard flowCancel != nil else { return }
+        guard flowCancel != nil, panelCancel != nil else { return }
         for v in flowButtons.arrangedSubviews { flowButtons.removeArrangedSubview(v); v.removeFromSuperview() }
+        for v in panelButtons.arrangedSubviews { panelButtons.removeArrangedSubview(v); v.removeFromSuperview() }
         let set = TQCFlowSettings.load()
         let name = Paths.lastComponent(root)
         flowDrop.isHidden = !(flowStep == .choose || flowStep == .ready)
-        flowCancel.isHidden = flowStep == .finished
+        panelCancel.isHidden = flowStep == .finished
         var buttons: [NSButton] = []
         switch flowStep {
         case .fixing:
@@ -1409,9 +1524,10 @@ extension TurnoverQCWindow {
             buttons = [b]
         case .choose:
             flowTitle.stringValue = "2 \u{00B7} Where does the job go?"
-            flowHint.stringValue = "Turns over: " + set.scope.label.lowercased() + "  (Settings\u{2026} to change)"
-            buttons = [flowButton("Route to Elvis Collection", #selector(flowElvis(_:)), primary: true),
-                       flowButton("Manual Transfer", #selector(flowManual(_:)))]
+            flowHint.stringValue = "Turns over: " + set.scope.label.lowercased() + "."
+            buttons = [flowButton("Settings\u{2026}", #selector(flowSettings(_:))),
+                       flowButton("Manual Transfer", #selector(flowManual(_:))),
+                       flowButton("Route to Elvis Collection", #selector(flowElvis(_:)), primary: true)]
         case .ready:
             let d = flowDest
             flowTitle.stringValue = "3 \u{00B7} Turnover"
@@ -1454,7 +1570,30 @@ extension TurnoverQCWindow {
             flowHint.stringValue = name
             buttons = [flowButton("Close", #selector(flowClose(_:)), primary: true)]
         }
-        for b in buttons { flowButtons.addArrangedSubview(b) }
+        // Step 1 (fixing) is the bar above the list; every later step takes the window over.
+        let takeover = flowStep != .fixing
+        let steps: [FlowStep: Int] = [.choose: 2, .ready: 3, .turningOver: 3, .askIngest: 4, .ingestDone: 4, .askBasics: 5,
+                                      .basicsDone: 5, .archiveReady: 6, .archiving: 6, .archivedDone: 6]
+        // the bar's titles carry their step number ("3 \u{00B7} Turnover"): the dialog shows it on its own line
+        var title = flowTitle.stringValue
+        if let r = title.range(of: " \u{00B7} ") { title = String(title[r.upperBound...]) }
+        if takeover {
+            panelStep.stringValue = steps[flowStep].map { "STEP \($0) OF 6  \u{2014}  TURNOVER" } ?? "TURNOVER"
+            panelTitle.stringValue = title
+            panelHint.stringValue = flowHint.stringValue
+            for b in buttons { panelButtons.addArrangedSubview(b) }
+            let wasHidden = flowShade.isHidden
+            flowShade.isHidden = false
+            if wasHidden {
+                window?.makeFirstResponder(flowShade)
+                flowMirror?.invalidate()
+                flowMirror = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: true) { [weak self] _ in self?.flowMirrorStatus() }
+            }
+            flowMirrorStatus()
+        } else {
+            flowShade.isHidden = true
+            for b in buttons { flowButtons.addArrangedSubview(b) }
+        }
     }
 
     // MARK: Steps
@@ -1610,6 +1749,7 @@ extension TurnoverQCWindow {
             guard let s = self else { return }
             s.window?.makeKeyAndOrderFront(nil)
             if ok {
+                FRWindow.shared?.closeAfterRoute()      // alpha.148 (user): its drop is done - File Router's window goes
                 App.log.info("TQC-23 workflow: \(what == "Turnover" ? "turnover" : "archive") routing done")
                 s.statusLine.stringValue = "\(what): File Router finished."
                 s.flowStep = next
@@ -1839,14 +1979,22 @@ extension TurnoverQCWindow {
     }
 
     @objc fileprivate func flowCancelPressed(_ sender: Any?) {
+        if flowStep == .finished { window?.close(); return }
+        guard flowConfirmLeave() else { return }
+        flowLeaving = true
+        window?.close()
+    }
+
+    /// Cancel (and the close button during the workflow): asks, then stops what is running.
+    fileprivate func flowConfirmLeave() -> Bool {
         let running = flowStep == .turningOver || flowStep == .archiving || busy
         let text = running ? "Stop what is running and leave the workflow for this job? What is already copied, uploaded or prepared stays as it is."
                            : "Leave the workflow for this job? What is already done stays done."
-        guard ask(text, "Leave") else { return }
+        guard ask(text, "Leave") else { return false }
         App.log.info("TQC-27 workflow: cancelled at a step")
         if busy { stopFlag.value = 1 }
         flowStopRunning()
-        window?.close()
+        return true
     }
 
     @objc fileprivate func flowClose(_ sender: Any?) { window?.close() }
@@ -1900,24 +2048,63 @@ extension TurnoverQCWindow {
     }
 }
 
+/// alpha.148: the darkening layer of the workflow's take-over: it takes every click, scroll, key and drop that is
+/// not meant for the dialog on it.
+final class TQCFlowShade: NSView {
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.backgroundColor = NSColor.black.withAlphaComponent(0.55).cgColor
+        registerForDraggedTypes([NSPasteboard.PasteboardType(rawValue: "NSFilenamesPboardType"), NSPasteboard.PasteboardType(rawValue: "public.file-url")])
+    }
+    convenience init() { self.init(frame: .zero) }
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+    override var acceptsFirstResponder: Bool { return true }
+    override var isOpaque: Bool { return false }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { return true }
+    override func mouseDown(with event: NSEvent) {}
+    override func mouseDragged(with event: NSEvent) {}
+    override func mouseUp(with event: NSEvent) {}
+    override func rightMouseDown(with event: NSEvent) {}
+    override func otherMouseDown(with event: NSEvent) {}
+    override func scrollWheel(with event: NSEvent) {}
+    override func keyDown(with event: NSEvent) {}
+    override func menu(for event: NSEvent) -> NSMenu? { return nil }
+    override func resetCursorRects() { addCursorRect(bounds, cursor: .arrow) }
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { return [] }
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { return [] }
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool { return false }
+}
+
 /// Shows the Basics Dashboard in Chrome (TQCFlow.chromeScript); without Chrome, the default browser.
 enum TQCFlowChrome {
     static func show(link: String, base: String) -> Bool {
+        // alpha.148: the script goes in as -e lines (not on standard input), then its two arguments
+        var args: [String] = []
+        for line in TQCFlow.chromeScript.components(separatedBy: "\n") where !line.trimmingCharacters(in: .whitespaces).isEmpty {
+            args += ["-e", line]
+        }
+        args += [link, base]
         let p = Process()
         p.launchPath = "/usr/bin/osascript"
-        p.arguments = ["-", link, base]
-        let inP = Pipe(), outP = Pipe(), errP = Pipe()
-        p.standardInput = inP; p.standardOutput = outP; p.standardError = errP
-        var out = Data()
+        p.arguments = args
+        let outP = Pipe(), errP = Pipe()
+        p.standardOutput = outP; p.standardError = errP
+        var out = Data(), err = Data()
         let g = DispatchGroup()
         g.enter(); DispatchQueue.global().async { out = outP.fileHandleForReading.readDataToEndOfFile(); g.leave() }
-        g.enter(); DispatchQueue.global().async { _ = errP.fileHandleForReading.readDataToEndOfFile(); g.leave() }
+        g.enter(); DispatchQueue.global().async { err = errP.fileHandleForReading.readDataToEndOfFile(); g.leave() }
         p.launch()
-        inP.fileHandleForWriting.write(Data(TQCFlow.chromeScript.utf8))
-        inP.fileHandleForWriting.closeFile()
         if g.wait(timeout: .now() + 60) == .timedOut { p.terminate() }
         p.waitUntilExit()
         if p.terminationStatus == 0, (String(data: out, encoding: .utf8) ?? "").contains("OK") { return true }
+        // the log gets only AppleScript's error number (e.g. -1743: not allowed to control Chrome), no text
+        let e = String(data: err, encoding: .utf8) ?? ""
+        var code = "none"
+        if let r = e.range(of: "\\(-?[0-9]+\\)\\s*$", options: .regularExpression) {
+            code = String(e[r]).trimmingCharacters(in: CharacterSet(charactersIn: "() \n"))
+        }
+        App.log.warn("W-TQC-25 Chrome could not be told to show the Basics Dashboard (osascript status \(p.terminationStatus), error \(code)); opened with the default browser")
         if let u = URL(string: link) { DispatchQueue.main.async { _ = NSWorkspace.shared.open(u) } }
         return false
     }

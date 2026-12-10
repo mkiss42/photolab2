@@ -1,5 +1,33 @@
 # Changes
 
+## 1.0.0-alpha.148 — Turnover's workflow takes the window over; File Router closes after its drop; Basics fill fixed
+
+- **After Job OK the workflow takes Turnover's window over** (user): a dialog in the middle of the window, the rest
+  darkened. Nothing under it can be clicked, scrolled, dropped on or reached by a key; only the dialog's buttons and
+  **Cancel** (also Esc, and the window's close button, which asks the same question). Each step shows "STEP n OF 6",
+  what happens, and the progress of a copy or of Prepare for Archive. Settings... is on the destination step.
+  Step 1 (check and fix) stays in the window with its Job OK bar.
+- **File Router's window closes by itself when the drop has gone through**, after the turnover and after the
+  archive (when it ends with an error it stays open, so its message can be read; with unsaved File Router settings
+  it stays open too).
+- **Basics Dashboard fill:** the dashboard is now loaded again with the job's values (before, a Chrome tab already
+  on the dashboard only got a new "#" and an earlier page never read it), and AppleScript gets its script the
+  documented way. If Chrome can't be told, the log has W-TQC-25 with AppleScript's error number (-1743: Chrome is
+  not allowed for PhotoLab's Turnover in System Preferences > Security & Privacy > Automation).
+- The dashboard's updated page (delivered separately, with its server) also has a **Clear** button for
+  "Recently deleted" (a backup of the database is taken first).
+
+**Test (5 minutes):**
+1. Turnover a test job: after Job OK the window darkens with a dialog; clicking the list, scrolling, dropping on it
+   or pressing Return for a button under it does nothing. Esc asks to leave; "Keep" returns to the dialog.
+2. Manual Transfer (drop a folder on the dialog's drop area): the copy's progress shows in the dialog.
+3. Route to Elvis Collection on a test job: File Router's window opens, routes and closes by itself; the dialog
+   goes on to the Ingest Dashboard question.
+4. Basics Dashboard "Yes, shots and package" with a dashboard tab already open in Chrome: it reloads and shows the
+   job name and points (with the updated dashboard page on the host).
+5. Archive Job: Prepare's progress shows in the dialog; File Router closes after the copy; Done gives "_LTO".
+6. Intel Mac (10.13): steps 1 and 4.
+
 ## 1.0.0-alpha.147 — Turnover: a guided job workflow; File Router inside it; Deliver is now Export
 
 - **Deliver is now called Export** (same plugin, same settings).

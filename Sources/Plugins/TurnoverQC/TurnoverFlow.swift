@@ -100,13 +100,16 @@ enum TQCFlow {
     /// The link that opens the Basics Dashboard with its fields filled (the dashboard page reads "#plprefill=",
     /// fills Shots in the Can's Description and Points - and Photo Packages' Description when `package` - and
     /// leaves Save to the user).
-    static func basicsLink(_ address: String, name: String, points: Int, package: Bool) -> String {
+    /// alpha.148: "?pl=<stamp>" makes Chrome load the page again (a tab already on the dashboard got only a new "#",
+    /// so a page loaded before the dashboard was updated never read it); the dashboard ignores the query.
+    static func basicsLink(_ address: String, name: String, points: Int, package: Bool,
+                           stamp: String = String(Int(Date().timeIntervalSince1970 * 1000))) -> String {
         let packet: [String: Any] = ["v": 1, "name": name, "points": String(points), "package": package]
         let json = (try? JSONSerialization.data(withJSONObject: packet, options: [.sortedKeys])).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
         var allowed = CharacterSet.alphanumerics
         allowed.insert(charactersIn: "-._~")
         let enc = json.addingPercentEncoding(withAllowedCharacters: allowed) ?? ""
-        return basicsBase(address) + "/#plprefill=" + enc
+        return basicsBase(address) + "/?pl=" + stamp + "#plprefill=" + enc
     }
 
     /// The job's name for the dashboards: Paperwork's Collection name, else the job folder's name.
@@ -146,8 +149,12 @@ enum TQCFlow {
                 if found then exit repeat
             end repeat
             if not found then
-                if (count of windows) is 0 then make new window
-                tell window 1 to make new tab with properties {URL:theLink}
+                if (count of windows) is 0 then
+                    make new window
+                    set URL of active tab of window 1 to theLink
+                else
+                    tell window 1 to make new tab with properties {URL:theLink}
+                end if
             end if
         end tell
         return "OK"
