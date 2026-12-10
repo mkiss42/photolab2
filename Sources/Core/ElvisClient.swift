@@ -316,6 +316,8 @@ final class ElvisClient {
     // MARK: Login state (memory only)
 
     var isLoggedIn: Bool { lock.lock(); defer { lock.unlock() }; return token != nil }
+    /// alpha.150: the Elvis user logged in (restores are asked for under it); "" when none.
+    var username: String { lock.lock(); defer { lock.unlock() }; return token == nil ? "" : (user ?? "") }
     var userName: String? { lock.lock(); defer { lock.unlock() }; return user }
     private var currentToken: String? { lock.lock(); defer { lock.unlock() }; return token }
 

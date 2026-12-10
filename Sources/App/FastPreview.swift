@@ -836,7 +836,12 @@ final class FastPreview: NSObject, NSWindowDelegate {
         guard showsPicture else { return false }
         let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
         let ch = event.charactersIgnoringModifiers?.lowercased() ?? ""
-        if flags.isEmpty && ch == "z" { canvas.toggleZoom(); return true }
+        if flags.isEmpty && ch == "z" {
+            canvas.toggleZoom()
+            // alpha.150 (user): "1:1" of the 1600 preview needs nothing bigger to the canvas - in Elvis, Z asks anyway
+            if canvas.intent != .fit, let e = currentEntry, ElvisCatalog.isElvis(e.path) { loadDetail() }
+            return true
+        }
         if flags.isEmpty && ch == "f" { toggleFaces(); return true }
         if flags == .command && ch == "0" { canvas.fit(); return true }
         if flags.isEmpty && ch == "d", let e = currentEntry, PhotoFormats.isRaw(e.name) { decodeFullRAW(e); return true }
@@ -929,7 +934,8 @@ final class FastPreview: NSObject, NSWindowDelegate {
             let md = cat.cachedRecord(e.path) ?? cat.record(e.path).metadata ?? [:]
             let w = ElvisClient.int(md["width"]) ?? 0, h = ElvisClient.int(md["height"]) ?? 0
             DispatchQueue.main.async {
-                guard let s = self, s.generation == gen, w > 0, h > 0 else { return }
+                // alpha.150 (user): not DNGs - their stored dimensions are wrong (and their preview is already their biggest)
+                guard let s = self, s.generation == gen, w > 0, h > 0, ext != "dng" else { return }
                 s.canvas.setFinalSize(CGSize(width: w, height: h))      // blown up now
             }
             guard wanted, !r.archived, let c = cat.client else { return }

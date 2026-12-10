@@ -717,6 +717,42 @@ final class ElvisSelfTest {
               ElvisClient.isCreatablePath("/Zone/Job/Report\r.pdf") && ElvisClient.isCreatablePath("/Zone/Job/a\tb.pdf")
                 && ElvisClient.pathProblem("/Zone//x") != nil && ElvisClient.pathProblem("/Zone/../x") != nil && ElvisClient.pathProblem("/Zone/a\u{0}b") != nil
                 && ElvisClient.pathProblem("/") != nil && ElvisClient.visible("a\rb.pdf") == "a[U+000D]b.pdf", safety: true)
+        // alpha.150: the archive service (restores from tape)
+        var asked: [URLRequest] = []
+        let svc = ArchiveService(base: "http://archive.example.org:8080/", send: { r in
+            asked.append(r)
+            if r.url?.path == "/api/archive/restoreList" {
+                return (200, Data("[{\"elvisID\":\"A1\",\"user\":\"u\",\"status\":0,\"modified\":5},{\"elvisID\":\"A1\",\"status\":1,\"modified\":9},{},{\"elvisID\":\"B2\",\"modified\":7}]".utf8), nil)
+            }
+            return (200, Data("ok".utf8), nil)
+        })
+        let down = ArchiveService(base: "http://archive.example.org:8080", send: { _ in (0, Data(), "could not connect") })
+        var downMessage = ""
+        do { _ = try down?.restoreList() } catch let e as ArchiveError { downMessage = e.message } catch {}
+        let list = (try? svc?.restoreList()) ?? nil
+        let latest = ArchiveService.latestStatus(list ?? [])
+        _ = try? svc?.restore(ids: ["A1", "B2"], user: "someone")
+        let restoreAsk = asked.last?.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) }
+        var badIDs = false
+        do { _ = try svc?.restore(ids: ["A1 OR *:*"], user: "u") } catch is ArchiveError { badIDs = true } catch {}
+        check("T-ELVIS-85", "archive service: the restore list read (padding left out, newest first, each asset's latest status); a restore request is exactly elvisId, userId, withCredentials=false; odd ids never sent; an unreachable service answers in words",
+              list?.map { $0.elvisID } == ["A1", "B2", "A1"] && latest["A1"] == .some(1) && latest["B2"] == .some(nil)
+                && restoreAsk?.path == "/api/archive/restore" && restoreAsk?.queryItems?.map { "\($0.name)=\($0.value ?? "")" } == ["elvisId=A1,B2", "userId=someone", "withCredentials=false"]
+                && badIDs && downMessage.hasPrefix("Can't reach the archive service")
+                && ArchiveService(base: "ftp://x") == nil && ArchiveService(base: "not an address") == nil,
+              safety: true, "\(list?.map { $0.elvisID } ?? []) / \(downMessage)")
+        typealias A = RestoreDownload.Asset
+        let w = A(id: "A1", name: "a.jpg", path: "p", size: 1, state: .waiting, note: "", seenBack: false)
+        let r1 = RestoreRules.next(w, status: .some(1), archived: true, destReachable: true)          // done, the flag lags: still waiting
+        let r2 = RestoreRules.next(w, status: .some(1), archived: false, destReachable: true)         // back: download
+        let r3 = RestoreRules.next(w, status: .some(1), archived: false, destReachable: false)        // back, folder gone
+        var seen = w; seen.state = .destinationMissing; seen.seenBack = true
+        let r4 = RestoreRules.next(seen, status: .some(1), archived: true, destReachable: true)       // back on tape before downloaded
+        let r5 = RestoreRules.next(w, status: .some(3), archived: true, destReachable: true)          // tape not in the machine
+        let r6 = RestoreRules.next(w, status: nil, archived: false, destReachable: true)               // online, but no done restore: wait
+        check("T-ELVIS-86", "restore and download: back only when the restore is done AND Elvis no longer says archived; a missing folder waits; back on tape before downloaded is shown; other statuses are \u{201C}tape not in the machine\u{201D}",
+              !r1.download && r1.state == .waiting && r2.download && r2.seenBack && !r3.download && r3.state == .destinationMissing
+                && r4.state == .backOnTape && !r4.download && r5.state == .tapeNotIn && !r6.download && r6.state == .waiting, safety: true)
         check("T-ELVIS-81", "upload speed limit: no limit sends 1 MB pieces; a limit sends a quarter second's worth (16 KB to 1 MB)",
               ElvisUploadBody.pieceSize(rate: 0) == 1 << 20 && ElvisUploadBody.pieceSize(rate: 1_250_000) == 312_500
                 && ElvisUploadBody.pieceSize(rate: 10_000) == 16 << 10 && ElvisUploadBody.pieceSize(rate: 100_000_000) == 1 << 20)

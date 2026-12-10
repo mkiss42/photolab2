@@ -63,6 +63,7 @@ enum Elvis {
 
     static func setup() {
         ElvisClient.appVersion = App.version
+        DispatchQueue.main.async { RestoreDownloads.shared.load() }     // alpha.150: restores being watched, from before
         ElvisCatalog.shared.archivedField = archivedField
         ElvisCatalog.shared.fields = ElvisFields.decode(UserDefaults.standard.data(forKey: fieldsKey))
         VirtualPlaces.shared.add(source)
@@ -644,9 +645,12 @@ enum ElvisSortMenu {
 // MARK: - Settings > Elvis
 
 final class ElvisSettingsController: NSObject, NSTextFieldDelegate {
-    let view = NSView(frame: NSRect(x: 0, y: 0, width: 600, height: 420))
+    let view = NSView(frame: NSRect(x: 0, y: 0, width: 600, height: 560))
     private let serverField = NSTextField(string: "")
     private let archivedField = NSTextField(string: "")
+    /// alpha.150: restores from tape (the lab's archive service)
+    private let ltoCheck = NSButton(checkboxWithTitle: "LTO interaction: restores from tape, through the archive service at:", target: nil, action: nil)
+    private let serviceField = NSTextField(string: "")
     private let fieldsStatus = NSTextField(wrappingLabelWithString: "")
     private let sessionStatus = NSTextField(wrappingLabelWithString: "")
     private let logoutButton = NSButton(title: "Log Out", target: nil, action: nil)
@@ -661,7 +665,7 @@ final class ElvisSettingsController: NSObject, NSTextFieldDelegate {
             t.widthAnchor.constraint(equalToConstant: 540).isActive = true
             return t
         }
-        let intro = NSTextField(wrappingLabelWithString: "Elvis appears in the sidebar under Archives and in Go > Elvis. In this version it is read-only: browse folders and collections, search, see thumbnails, previews and metadata. Nothing in Elvis can be changed, moved or deleted from PhotoLab, and originals are never downloaded (so nothing is ever fetched back from tape).")
+        let intro = NSTextField(wrappingLabelWithString: "Elvis appears in the sidebar under Archives and in Go > Elvis: browse, search, preview, download, upload, new folders and collections. Nothing in Elvis is ever moved, renamed or deleted from PhotoLab, and nothing is ever fetched back from tape unless you ask for a restore.")
         intro.widthAnchor.constraint(equalToConstant: 540).isActive = true
 
         let serverLabel = NSTextField(labelWithString: "Elvis server:")
@@ -686,6 +690,15 @@ final class ElvisSettingsController: NSObject, NSTextFieldDelegate {
         archivedField.widthAnchor.constraint(equalToConstant: 240).isActive = true
         let archNote = note("An asset whose field holds \u{201C}true\u{201D} shows a tape badge (\u{1F4FC} Archived). Leave empty for no badges.")
 
+        ltoCheck.target = self
+        ltoCheck.action = #selector(ltoChanged(_:))
+        serviceField.placeholderString = "http://server:port"
+        serviceField.target = self
+        serviceField.action = #selector(ltoChanged(_:))
+        serviceField.delegate = self
+        serviceField.cell?.sendsActionOnEndEditing = true
+        serviceField.widthAnchor.constraint(equalToConstant: 320).isActive = true
+        let ltoNote = note("Off: no restores and no requests to the archive service (for a Mac away from the lab network). When the service can't be reached, PhotoLab says so and carries on.")
         let sessionLabel = NSTextField(labelWithString: "Session:")
         sessionStatus.widthAnchor.constraint(equalToConstant: 540).isActive = true
         logoutButton.target = self
@@ -693,11 +706,11 @@ final class ElvisSettingsController: NSObject, NSTextFieldDelegate {
         let sessionNote = note("The login is kept in memory only. When Elvis ends the session, PhotoLab logs in again by itself and repeats what it was doing.")
 
         let stack = NSStackView(views: [intro, serverLabel, serverField, fieldsLabel, fieldsStatus, importButton, fieldsNote,
-                                        archLabel, archivedField, archNote, sessionLabel, sessionStatus, logoutButton, sessionNote])
+                                        archLabel, archivedField, archNote, ltoCheck, serviceField, ltoNote, sessionLabel, sessionStatus, logoutButton, sessionNote])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 8
-        for v in [intro, serverField, fieldsNote, archNote] { stack.setCustomSpacing(18, after: v) }
+        for v in [intro, serverField, fieldsNote, archNote, ltoNote] { stack.setCustomSpacing(18, after: v) }
         for v in [serverLabel, fieldsLabel, archLabel, sessionLabel] { stack.setCustomSpacing(4, after: v) }
         stack.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(stack)
@@ -716,6 +729,9 @@ final class ElvisSettingsController: NSObject, NSTextFieldDelegate {
     func refresh() {
         serverField.stringValue = Elvis.server
         archivedField.stringValue = Elvis.archivedField
+        ltoCheck.state = Elvis.ltoEnabled ? .on : .off
+        serviceField.stringValue = Elvis.archiveServiceAddress
+        serviceField.isEnabled = Elvis.ltoEnabled
         let info = Elvis.fieldsInfo
         fieldsStatus.stringValue = ElvisCatalog.shared.fields.isEmpty ? "Not imported - PhotoLab won't log in to Elvis without them."
             : (info.isEmpty ? "\(ElvisCatalog.shared.fields.count) fields" : info)
@@ -748,6 +764,21 @@ final class ElvisSettingsController: NSObject, NSTextFieldDelegate {
     func controlTextDidEndEditing(_ obj: Notification) {
         if (obj.object as? NSTextField) === serverField { serverChanged(nil) }
         if (obj.object as? NSTextField) === archivedField { archivedChanged(nil) }
+        if (obj.object as? NSTextField) === serviceField { ltoChanged(nil) }
+    }
+
+    /// alpha.150: LTO interaction and the archive service's address.
+    @objc private func ltoChanged(_ sender: Any?) {
+        Elvis.ltoEnabled = ltoCheck.state == .on
+        let a = serviceField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !a.isEmpty && ArchiveService(base: a) == nil {
+            NSSound.beep()
+            fieldsStatus.stringValue = "The archive service address must be http://server:port (or https)."
+        } else {
+            Elvis.archiveServiceAddress = a
+        }
+        serviceField.isEnabled = Elvis.ltoEnabled
+        App.log.info("LTO interaction \(Elvis.ltoEnabled ? "on" : "off")\(Elvis.archiveServiceAddress.isEmpty ? ", no archive service address" : "")")
     }
 
     @objc private func importFields(_ sender: Any?) {

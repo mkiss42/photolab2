@@ -1,5 +1,38 @@
 # Changes
 
+## 1.0.0-alpha.150 — Restores from tape: the LTO tool, restore and download; Z in Elvis fixed
+
+- **Z in an Elvis preview** now blows the picture up to its real size and asks Elvis for the big preview (before,
+  Z showed the 1600 preview 1:1 and only Cmd-+ did it). DNGs are not blown up (their stored size is wrong, and
+  their preview is already their biggest).
+- **Settings > Elvis: LTO interaction** (off at first) and the **archive service's address** - the lab's
+  service that restores Elvis assets from tape. Off: no restores, no requests to it (a Mac away from the lab).
+  When the service can't be reached, PhotoLab says so in words and carries on (it never hangs or crashes on it).
+- **LTO tool** (Elvis Tools, the tape icon): restore the selected archived assets (a click, confirmed - every
+  restore is deliberate; it can't be stopped once asked for); the restore list, newest first, every 5 seconds
+  while the tool shows - grey waiting, green done, red tape not in the machine (the archive person has been
+  told); your own in bold; double-click one to find it in Elvis.
+- **Restore and download:** dragging assets to a folder when some are archived offers, unticked, "Restore the
+  archived from tape and download them here when they are back". Ticked: the restore is asked for, and one job
+  waits in Transfers (it survives quitting PhotoLab). Once a minute it looks at the restore list and Elvis; an
+  asset is back only when its restore is done **and** Elvis no longer shows it archived (this round, as agreed),
+  and is then downloaded (checked as every download). The job says what needs a hand: the folder can't be
+  reached (Choose Folder..., or drop a folder on the job; a share that comes back is used again by itself);
+  went back to tape before it could be downloaded (Request Restore Again - a click); failed (Try Again).
+  Details... lists the assets by state; a day-old job is dimmed; Stop Watching / Dismiss ends it.
+- The tape queue of the tape library (which the Elvis Browser read but didn't show) is left out - so PhotoLab
+  trusts no unchecked certificate.
+- Self-tests: T-ELVIS-85 (archive service: list, request, unreachable), T-ELVIS-86 (when an asset counts as back).
+
+**Test (5 minutes):**
+1. Settings > Elvis: tick LTO interaction, type the archive service's address.
+2. Elvis Tools > LTO (tape icon): the restore list shows and refreshes. Type a wrong address in Settings: the
+   tool says it can't reach the service - PhotoLab keeps working.
+3. Select an archived asset: Restore 1 from Tape...; confirm; it shows in the list as yours.
+4. Drag an archived asset and a normal one onto a folder: tick the restore box; the normal one downloads now;
+   Transfers shows "Restore + download"; when it's back (status done and no tape badge) it arrives in the folder.
+5. Z on an Elvis picture: blown up at once, then sharp.
+
 ## 1.0.0-alpha.149 — Elvis: high-res zoom (never for archived assets), Sherlock, Reveal in New Tab, every file on its own
 
 - **Z in an Elvis preview:** the picture is blown up at once to its real size (from its record), and Elvis is

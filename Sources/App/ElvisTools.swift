@@ -24,6 +24,7 @@ enum ElvisTools {
         Kind(id: "relations", title: "Relations", symbol: "link", glyph: "\u{21C4}", tip: "Relations: the assets Elvis relates to the selected one"),
         Kind(id: "print", title: "Print", symbol: "printer", glyph: "\u{2399}", tip: "Print: contact sheets, layout prints and boards of the selection"),
         Kind(id: "transfers", title: "Transfers", symbol: "arrow.up.arrow.down", glyph: "\u{21C5}", tip: "Transfers: downloads from and uploads to Elvis, with their progress"),
+        Kind(id: "lto", title: "LTO", symbol: "externaldrive", glyph: "\u{1F4FC}", tip: "LTO: restore archived assets from tape, and the restore list"),
     ]
     static var known: [String] { return kinds.map { $0.id } }
 
@@ -152,6 +153,7 @@ final class ElvisPaneTools: NSObject {
         case "relations": t = ElvisRelationsTool()
         case "print": t = ElvisPrintTool()
         case "transfers": t = ElvisTransfersTool()
+        case "lto": t = ElvisLTOTool()
         default: return nil
         }
         tools[id] = t

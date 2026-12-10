@@ -62,6 +62,9 @@ second worst.
    Look for: a create that could land over an existing asset, a write that could carry a replace policy or reach
    another service, a download that could ask Elvis for an archived original (the state must be asked fresh, just
    before) or save a file of the wrong size, a downloaded file written anywhere but through FileOperations.
+   Since alpha.150 (`Sources/Core/ArchiveService.swift`, `Sources/App/ElvisLTO.swift`): restores from tape through the
+   lab's archive service. Look for: a restore asked for without the user's click, a big preview or download that
+   could reach an archived asset, a hang or crash when the archive service is not there.
 7. **Plugins**: `Sources/App/PluginHost.swift`, `Sources/Core/PluginProtocol.swift`. Plugins are separate
    programs; every change they want is a request PhotoLab checks. Can a plugin's request get past those checks?
 8. **Freezes**: anything that touches a network volume on the main thread, or waits on another queue from it.

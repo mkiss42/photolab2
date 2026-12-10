@@ -213,7 +213,9 @@ enum ElvisTransfer {
 
     private static func confirmDownload(_ plan: ElvisDownloadPlan, into dir: String, free: Int64?, error: String?, from pane: BrowserPane?) {
         let folder = Paths.lastComponent(dir)
-        if plan.items.isEmpty && plan.taken.isEmpty {
+        // alpha.150: archived ones can be restored and downloaded when back - only if ticked (every restore is deliberate)
+        let canRestore = !plan.archived.isEmpty && Elvis.archiveService().service != nil
+        if plan.items.isEmpty && plan.taken.isEmpty && !canRestore {
             var why: [String] = []
             if !plan.archived.isEmpty { why.append("\(n(plan.archived.count, "asset")) archived (on tape): this asset is archived - you need to restore it first.") }
             if plan.notAssets > 0 { why.append("Folders and collections can't be downloaded: select their assets.") }
@@ -224,7 +226,9 @@ enum ElvisTransfer {
         var lines = ["Into \u{201C}\(folder)\u{201D} (\(dir)). Files already in it are never replaced.",
                      "Elvis keeps everything as it is."]
         if !plan.archived.isEmpty {
-            lines.append("\(n(plan.archived.count, "asset")) archived (on tape) will not be downloaded - restore them first: \(names(plan.archived.map { $0.name }))")
+            lines.append("\(n(plan.archived.count, "asset")) archived (on tape) will not be downloaded now: \(names(plan.archived.map { $0.name }))."
+                         + (canRestore ? " Tick below to have them restored from tape and downloaded here when they are back (it can take hours; a restore can't be stopped)."
+                                       : " Restore them first (LTO tool)."))
         }
         if plan.notAssets > 0 { lines.append("\(n(plan.notAssets, "folder or collection")) left out: only assets download.") }
         if !plan.taken.isEmpty { lines.append("\(n(plan.taken.count, "name")) already in the folder: \(names(plan.taken.map { $0.name })).") }
@@ -234,10 +238,22 @@ enum ElvisTransfer {
             tell("Not enough free space", "The download needs \(size(total)); \u{201C}\(folder)\u{201D} has \(size(f)) free. Nothing was downloaded.")
             return
         }
-        let opts: [(String, Bool)] = plan.taken.isEmpty ? [] : [("Download those \(plan.taken.count) too, with a number (\u{201C}name 2.jpg\u{201D})", false)]
-        guard let chosen = confirm("Download \(n(plan.items.count, "original")) (\(size(plan.totalBytes))) from Elvis?", lines,
+        var opts: [(String, Bool)] = []
+        if !plan.taken.isEmpty { opts.append(("Download those \(plan.taken.count) too, with a number (\u{201C}name 2.jpg\u{201D})", false)) }
+        if canRestore { opts.append(("Restore the \(plan.archived.count) archived from tape and download them here when they are back", false)) }
+        let onlyArchived = plan.items.isEmpty && plan.taken.isEmpty
+        guard let chosen = confirm(onlyArchived ? "Download \(n(plan.archived.count, "archived asset")) when restored from tape?"
+                                                : "Download \(n(plan.items.count, "original")) (\(size(plan.totalBytes))) from Elvis?", lines,
                                    go: "Download", options: opts, window: pane?.view.window) else { return }
-        let items = plan.items + (chosen.first == true ? plan.taken : [])
+        let takenToo = !plan.taken.isEmpty && chosen.first == true
+        let restoreToo = canRestore && chosen.last == true
+        if restoreToo {
+            let arch = plan.archived
+            ElvisRestore.request(arch.map { $0.id }, names: arch.map { $0.name }, window: pane?.view.window) { problem in
+                if problem == nil { RestoreDownloads.shared.add(arch, into: dir); ElvisTools.showTransfers(near: pane) }
+            }
+        }
+        let items = plan.items + (takenToo ? plan.taken : [])
         guard !items.isEmpty else { return }
         let job = ElvisJob("Download \(n(items.count, "original")) to \(folder)")
         job.change { $0.total = items.count; $0.totalBytes = items.reduce(Int64(0)) { $0 + $1.size }; $0.status = "Waiting for the transfer before it" }
@@ -649,6 +665,7 @@ final class ElvisTransfersTool: NSObject, ElvisTool {
             stack.bottomAnchor.constraint(equalTo: doc.bottomAnchor, constant: -8),
         ])
         NotificationCenter.default.addObserver(self, selector: #selector(changed(_:)), name: ElvisJobs.changed, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(changed(_:)), name: RestoreDownloads.changed, object: nil)
         rebuild()
     }
 
@@ -659,13 +676,34 @@ final class ElvisTransfersTool: NSObject, ElvisTool {
 
     private var rows: [ObjectIdentifier: ElvisJobRow] = [:]
 
+    private var restoreRows: [String: RestoreJobRow] = [:]
+
     private func rebuild() {
         let jobs = ElvisJobs.shared.jobs
-        empty.isHidden = !jobs.isEmpty
+        // alpha.150: restore-and-download jobs first (they wait for tape, possibly for hours)
+        let restores = RestoreDownloads.shared.jobs
+        var keepR: [String: RestoreJobRow] = [:]
+        for j in restores {
+            let r = restoreRows[j.id] ?? RestoreJobRow(j)
+            r.refresh(j)
+            keepR[j.id] = r
+        }
+        restoreRows = keepR
+        let wantedTop: [NSView] = restores.compactMap { keepR[$0.id] }
+        let haveTop = stack.arrangedSubviews.filter { $0 is RestoreJobRow }
+        if haveTop.count != wantedTop.count || zip(haveTop, wantedTop).contains(where: { $0.0 !== $0.1 }) {
+            for v in stack.arrangedSubviews { stack.removeArrangedSubview(v); v.removeFromSuperview() }
+            for v in wantedTop {
+                stack.addArrangedSubview(v)
+                v.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+            }
+        }
+        empty.isHidden = !jobs.isEmpty || !restores.isEmpty
         clear.isEnabled = jobs.contains { $0.state.finished }
         let ids = jobs.map { ObjectIdentifier($0) }
-        if stack.arrangedSubviews.count != jobs.count || zip(stack.arrangedSubviews, ids).contains(where: { ($0.0 as? ElvisJobRow).map { ObjectIdentifier($0.job) } != $0.1 }) {
-            for v in stack.arrangedSubviews { stack.removeArrangedSubview(v); v.removeFromSuperview() }
+        let jobViews = stack.arrangedSubviews.filter { $0 is ElvisJobRow }
+        if jobViews.count != jobs.count || zip(jobViews, ids).contains(where: { ($0.0 as? ElvisJobRow).map { ObjectIdentifier($0.job) } != $0.1 }) {
+            for v in jobViews { stack.removeArrangedSubview(v); v.removeFromSuperview() }
             var keep: [ObjectIdentifier: ElvisJobRow] = [:]
             for j in jobs {
                 let r = rows[ObjectIdentifier(j)] ?? ElvisJobRow(j)

@@ -41,7 +41,9 @@ verdicts, the phases and the Decision Log. `docs/PROTOCOL.md` holds the peer (Ph
    (tape) original. Its list of services is the user's decision - never widen it, or weaken the guard, to make a build pass.
    Since alpha.141 (user): read services, plus only create / createFolder / createRelation ("contains") to add, and
    originals only after Elvis says the asset is not archived; never update, move, rename, copy, remove, checkout, versions.
-   No Elvis server name, field name or login in the repo.
+   Since alpha.150 (user): restores from tape only through the lab's archive service, only from
+   `Sources/Core/ArchiveService.swift` (GET restore / restoreList, E-GUARD-8), only on the user's click.
+   No Elvis server name, field name or login in the repo (nor the archive service's address).
 4. **Main thread:** never touches a network volume. Long work → background queue, with
    cancellation.
 5. **Done means CI is green.** Push, read the workflow result (`gh run list`, `gh run view
