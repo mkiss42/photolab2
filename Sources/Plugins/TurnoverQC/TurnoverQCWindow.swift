@@ -1990,7 +1990,12 @@ extension TurnoverQCWindow {
         let running = flowStep == .turningOver || flowStep == .archiving || busy
         let text = running ? "Stop what is running and leave the workflow for this job? What is already copied, uploaded or prepared stays as it is."
                            : "Leave the workflow for this job? What is already done stays done."
-        guard ask(text, "Leave") else { return false }
+        let a = ThemedAlert()
+        a.messageText = "Leave the Turnover?"
+        a.informativeText = text
+        a.addButton(withTitle: "Leave")
+        a.addButton(withTitle: "Keep Going")
+        guard a.runModal() == .alertFirstButtonReturn else { return false }
         App.log.info("TQC-27 workflow: cancelled at a step")
         if busy { stopFlag.value = 1 }
         flowStopRunning()

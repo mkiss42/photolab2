@@ -19,7 +19,7 @@
 
 **Test (5 minutes):**
 1. Turnover a test job: after Job OK the window darkens with a dialog; clicking the list, scrolling, dropping on it
-   or pressing Return for a button under it does nothing. Esc asks to leave; "Keep" returns to the dialog.
+   or pressing Return for a button under it does nothing. Esc asks to leave; "Keep Going" returns to the dialog.
 2. Manual Transfer (drop a folder on the dialog's drop area): the copy's progress shows in the dialog.
 3. Route to Elvis Collection on a test job: File Router's window opens, routes and closes by itself; the dialog
    goes on to the Ingest Dashboard question.
