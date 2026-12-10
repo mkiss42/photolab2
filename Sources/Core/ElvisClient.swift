@@ -64,7 +64,13 @@ struct ElvisUploadBody {
     let tail: Data
     let file: String
     let fileSize: Int64
+    /// alpha.146 (user): the most bytes a second to send (0: no limit) - asked as it goes, so a change counts at once.
+    var limit: (() -> Int)? = nil
     var length: Int64 { return Int64(head.count) + fileSize + Int64(tail.count) }
+
+    /// How much is read and sent at a time: 1 MB; under a speed limit a quarter second's worth (16 KB to 1 MB),
+    /// so the pace is even.
+    static func pieceSize(rate: Int) -> Int { return rate > 0 ? max(16 << 10, min(1 << 20, rate / 4)) : 1 << 20 }
     var contentType: String { return "multipart/form-data; boundary=" + boundary }
 
     init(file: String, name: String, size: Int64, boundary: String = "PhotoLab-" + UUID().uuidString) {
@@ -150,11 +156,27 @@ final class ElvisURLTransport: ElvisTransport {
             }
             var ok = put(body.head)
             var sent: Int64 = 0
+            // alpha.146: a speed limit paces the body: after each piece, wait until the time it may take has passed
+            var paceRate = 0
+            var paceStart = Date()
+            var paceBytes: Int64 = 0
             while ok && sent < body.fileSize {
-                let chunk = autoreleasepool { reader.readData(ofLength: 1 << 20) }
+                let rate = body.limit?() ?? 0
+                if rate != paceRate { paceRate = rate; paceStart = Date(); paceBytes = 0 }
+                let piece = ElvisUploadBody.pieceSize(rate: rate)
+                let chunk = autoreleasepool { reader.readData(ofLength: piece) }
                 if chunk.isEmpty { ok = false; break }          // the file got shorter: the size won't match
                 ok = put(chunk)
                 sent += Int64(chunk.count)
+                if rate > 0 {
+                    paceBytes += Int64(chunk.count)
+                    let due = Double(paceBytes) / Double(rate)
+                    while ok && Date().timeIntervalSince(paceStart) < due {
+                        if d.finished.value != 0 || isCancelled() { ok = false; break }
+                        if (body.limit?() ?? 0) != rate { break }
+                        usleep(20_000)
+                    }
+                }
             }
             if ok { _ = put(body.tail) }
             reader.closeFile()
@@ -585,7 +607,7 @@ final class ElvisClient {
     /// first, and Elvis itself refuses a taken path when it is given explicitly. Returns the new asset's id and
     /// the size Elvis holds.
     func createAsset(file: String, size: Int64, at assetPath: String, progress: ((Int64) -> Void)? = nil,
-                     isCancelled: @escaping () -> Bool = { false }) throws -> (id: String, size: Int64?) {
+                     isCancelled: @escaping () -> Bool = { false }, bytesPerSecond: (() -> Int)? = nil) throws -> (id: String, size: Int64?) {
         guard ElvisClient.isCreatablePath(assetPath), !assetPath.lowercased().hasSuffix(".collection") else {
             throw ElvisError(.blocked, "\u{201C}\(assetPath)\u{201D} is not a place PhotoLab can upload to.")
         }
@@ -604,7 +626,8 @@ final class ElvisClient {
             req.httpMethod = "POST"
             req.setValue("application/json", forHTTPHeaderField: "Accept")
             req.setValue("Bearer \(used)", forHTTPHeaderField: "Authorization")
-            let body = ElvisUploadBody(file: file, name: Paths.lastComponent(assetPath), size: size)
+            var body = ElvisUploadBody(file: file, name: Paths.lastComponent(assetPath), size: size)
+            body.limit = bytesPerSecond
             let r = transport.upload(req, body: body, progress: progress, isCancelled: isCancelled)
             if let e = r.error {
                 if isCancelled() { throw ElvisError(.network, "Stopped. Elvis keeps nothing of an upload that did not finish.") }

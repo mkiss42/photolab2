@@ -383,7 +383,7 @@ final class ElvisSelfTest {
         let l = cat.listing(job)
         let names = l.entries.map { $0.name }.sorted()
         check("T-ELVIS-30", "a folder lists its sub-folders, its collection (once) and its items",
-              names == ["Best", "DSC_0001.NEF", "DSC_0002.NEF", "DSC_0003.NEF", "DSC_0004.NEF", "Selects"] && l.error == nil, "\(names) \(l.status)")
+              names == ["Best.collection", "DSC_0001.NEF", "DSC_0002.NEF", "DSC_0003.NEF", "DSC_0004.NEF", "Selects"] && l.error == nil, "\(names) \(l.status)")
         let col = ElvisCatalog.virtualPath("/Zone/Job/Best.collection")
         check("T-ELVIS-31", "folders and collections open like folders; items are files",
               l.entries.first { $0.path == col }?.kind == .directory && l.entries.first { $0.name == "Selects" }?.kind == .directory
@@ -685,6 +685,9 @@ final class ElvisSelfTest {
               chunks.count > 2 && chunks.allSatisfy { c in c.reduce(0) { $0 + $1.utf8.count + 6 } <= 1500 } && chunks.flatMap { $0 } == long
                 && short.map { $0.count } == [50, 50, 20] && ElvisCatalog.queryChunks([String(repeating: "x", count: 3000)]).count == 1
                 && ElvisCatalog.queryChunks([]).isEmpty, "\(chunks.map { $0.count })")
+        check("T-ELVIS-81", "upload speed limit: no limit sends 1 MB pieces; a limit sends a quarter second's worth (16 KB to 1 MB)",
+              ElvisUploadBody.pieceSize(rate: 0) == 1 << 20 && ElvisUploadBody.pieceSize(rate: 1_250_000) == 312_500
+                && ElvisUploadBody.pieceSize(rate: 10_000) == 16 << 10 && ElvisUploadBody.pieceSize(rate: 100_000_000) == 1 << 20)
         check("T-ELVIS-78", "Metadata pins: pin and unpin; dragged pins land where dropped, only among the pins",
               ElvisMetaPins.toggled(pins, "keywords") == ["description", "cameraModel"] && ElvisMetaPins.toggled(pins, "rating") == pins + ["rating"]
                 && ElvisMetaPins.moved(pins, ["cameraModel"], to: 0) == ["cameraModel", "description", "keywords"]

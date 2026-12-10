@@ -509,7 +509,7 @@ final class ElvisToolsGrip: NSView {
 
 // MARK: - Relations (read-only)
 
-final class ElvisRelationsTool: NSObject, ElvisTool, NSTableViewDataSource, NSTableViewDelegate {
+final class ElvisRelationsTool: NSObject, ElvisTool, NSTableViewDataSource, NSTableViewDelegate, NSMenuDelegate {
     let view: NSView = FillView()
     private weak var pane: BrowserPane?
     private var path: String?
@@ -534,6 +534,9 @@ final class ElvisRelationsTool: NSObject, ElvisTool, NSTableViewDataSource, NSTa
         table.delegate = self
         table.target = self
         table.doubleAction = #selector(reveal(_:))
+        let menu = NSMenu()                       // alpha.146 (user): right-click
+        menu.delegate = self
+        table.menu = menu
         table.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
         let scroll = NSScrollView()
         scroll.hasVerticalScroller = true
@@ -592,6 +595,10 @@ final class ElvisRelationsTool: NSObject, ElvisTool, NSTableViewDataSource, NSTa
         cell.name.textColor = tm.text
         cell.folder.stringValue = Paths.parent(ref?.elvisPath ?? "")
         cell.folder.textColor = tm.secondaryText
+        if ref?.kind == .collection {          // alpha.146: the collection icon
+            cell.picture.image = ElvisCollectionIcon.image(side: 80).map { NSImage(cgImage: $0, size: NSSize(width: 40, height: 40)) }
+            return cell
+        }
         cell.picture.image = thumbs[e.path]
         if thumbs[e.path] == nil && !asked.contains(e.path) {
             asked.insert(e.path)
@@ -615,6 +622,38 @@ final class ElvisRelationsTool: NSObject, ElvisTool, NSTableViewDataSource, NSTa
         guard r >= 0, r < rows.count, let p = pane else { return }
         let e = rows[r]
         p.navigate(to: Paths.parent(e.path), select: [Paths.lastComponent(e.path)])
+    }
+
+    // alpha.146 (user): right-click - Open in New Window, Show in This Pane, Copy Name
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        let r = table.clickedRow
+        guard r >= 0, r < rows.count else { return }
+        for (title, sel) in [("Open in New Window", #selector(openInNewWindow(_:))), ("Show in This Pane", #selector(reveal(_:))),
+                             ("Copy Name", #selector(copyName(_:)))] {
+            let i = menu.addItem(withTitle: title, action: sel, keyEquivalent: "")
+            i.target = self
+            i.representedObject = rows[r].path
+        }
+    }
+
+    /// The related asset in a new window, in its folder, selected (a collection: opened).
+    @objc private func openInNewWindow(_ sender: NSMenuItem) {
+        guard let path = sender.representedObject as? String, let d = NSApp.delegate as? AppDelegate else { return }
+        if ElvisCatalog.shared.ref(path)?.kind == .collection {
+            _ = d.newWindow(path: path)
+            return
+        }
+        let w = d.newWindow(path: Paths.parent(path))
+        let name = Paths.lastComponent(path)
+        DispatchQueue.main.async { w.focusedPane?.navigate(to: Paths.parent(path), select: [name]) }
+    }
+
+    @objc private func copyName(_ sender: NSMenuItem) {
+        guard let path = sender.representedObject as? String, let e = rows.first(where: { $0.path == path }) else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(e.name, forType: .string)
     }
 }
 

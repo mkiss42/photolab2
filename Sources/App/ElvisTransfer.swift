@@ -62,6 +62,10 @@ final class ElvisJob {
     }
     let title: String
     let stop = AtomicFlag()
+    /// alpha.146 (user): an upload's pace - milliseconds between files, and bytes a second (0: none). No limit at first.
+    let pauseMs = AtomicFlag()
+    let bytesPerSecond = AtomicFlag()
+    var isUpload = false
     private let lock = NSLock()
     private var s = State()
 
@@ -285,6 +289,7 @@ enum ElvisTransfer {
         Elvis.whenLoggedIn { ok in
             guard ok else { return }
             let job = ElvisJob("Upload to \(ElvisCatalog.shared.displayPath(dest))")
+            job.isUpload = true
             job.change { $0.status = "Getting ready: looking at \(n(sources.count, "item")) on the drive" }
             start(job, from: pane)
             Elvis.queue.async {
@@ -366,7 +371,7 @@ enum ElvisTransfer {
             job.change { $0.status = "Uploading \(name)" }
             do {
                 let r = try c.createAsset(file: it.local, size: info.size, at: it.assetPath, progress: { b in job.change { $0.bytes = base + b } },
-                                          isCancelled: { job.stopped })
+                                          isCancelled: { job.stopped }, bytesPerSecond: { job.bytesPerSecond.value })
                 // alpha.143 (user): Elvis counts bytes its own way - no answer error is the success; the sizes are logged
                 if let held = r.size, held != info.size { Log.shared?.info("Elvis upload: \(name) - Elvis gives \(held) bytes, the file has \(info.size)") }
                 sent += 1
@@ -378,6 +383,9 @@ enum ElvisTransfer {
                 if let x = error as? ElvisError, x.kind == .notLoggedIn { sessionGone = true }
             }
             job.change { $0.done += 1; $0.bytes = base + info.size }
+            // alpha.146: a pause between files, if set (so others' work in Elvis is not queued behind this upload)
+            let until = Date().addingTimeInterval(Double(job.pauseMs.value) / 1000)
+            while Date() < until && !job.stopped { usleep(50_000) }
         }
         func drainReady() {
             while !job.stopped && !sessionGone {
@@ -677,6 +685,7 @@ final class ElvisJobRow: NSView {
     private let status = NSTextField(wrappingLabelWithString: "")
     private let bar = NSProgressIndicator()
     private let stopButton = NSButton(title: "Stop", target: nil, action: nil)
+    private let paceButton = NSButton(title: "\u{2699}\u{FE0E}", target: nil, action: nil)
     private let problemsButton = NSButton(title: "Details\u{2026}", target: nil, action: nil)
 
     init(_ j: ElvisJob) {
@@ -696,13 +705,24 @@ final class ElvisJobRow: NSView {
         bar.style = .bar
         for b in [stopButton, problemsButton] { b.bezelStyle = .rounded; b.controlSize = .small; b.target = self }
         stopButton.action = #selector(stopClicked(_:))
+        paceButton.bezelStyle = .rounded
+        paceButton.controlSize = .small
+        paceButton.target = self
+        paceButton.action = #selector(paceClicked(_:))
+        paceButton.toolTip = "Slow this upload down: a pause between files, or a speed limit"
+        if #available(macOS 11.0, *), let i = NSImage(systemSymbolName: "gearshape", accessibilityDescription: "Upload speed") {
+            paceButton.image = i
+            paceButton.imagePosition = .imageOnly
+        }
         problemsButton.action = #selector(problemsClicked(_:))
-        for v in [title, status, bar, stopButton, problemsButton] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
+        for v in [title, status, bar, stopButton, problemsButton, paceButton] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
         title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         NSLayoutConstraint.activate([
             title.topAnchor.constraint(equalTo: topAnchor),
             title.leadingAnchor.constraint(equalTo: leadingAnchor),
-            title.trailingAnchor.constraint(lessThanOrEqualTo: stopButton.leadingAnchor, constant: -6),
+            title.trailingAnchor.constraint(lessThanOrEqualTo: paceButton.leadingAnchor, constant: -6),
+            paceButton.centerYAnchor.constraint(equalTo: title.centerYAnchor),
+            paceButton.trailingAnchor.constraint(equalTo: stopButton.leadingAnchor, constant: -4),
             stopButton.centerYAnchor.constraint(equalTo: title.centerYAnchor),
             stopButton.trailingAnchor.constraint(equalTo: trailingAnchor),
             problemsButton.centerYAnchor.constraint(equalTo: title.centerYAnchor),
@@ -727,12 +747,48 @@ final class ElvisJobRow: NSView {
         if s.totalBytes > 0 && !s.finished {
             line += "  \u{00B7}  " + ByteCountFormatter.string(fromByteCount: s.bytes, countStyle: .file) + " of " + ByteCountFormatter.string(fromByteCount: s.totalBytes, countStyle: .file)
         }
+        if !s.finished && job.isUpload {
+            let bps = job.bytesPerSecond.value, ms = job.pauseMs.value
+            if bps > 0 { line += String(format: "  \u{00B7}  at most %.1f Mbps", Double(bps) * 8 / 1_000_000) }
+            if ms > 0 { line += "  \u{00B7}  \(ms) ms between files" }
+        }
         status.stringValue = line
         bar.doubleValue = s.totalBytes > 0 ? Double(s.bytes) / Double(s.totalBytes) : (s.total > 0 ? Double(s.done) / Double(s.total) : 0)
         bar.isHidden = s.finished
         stopButton.isHidden = s.finished
+        paceButton.isHidden = s.finished || !job.isUpload
         stopButton.isEnabled = !job.stopped
         problemsButton.isHidden = !s.finished || (s.problems.isEmpty && s.notes.isEmpty)
+    }
+
+    /// alpha.146 (user): the upload's pace - changed while it runs; no limit unless set here.
+    @objc private func paceClicked(_ sender: Any?) {
+        let a = NSAlert()
+        a.messageText = "Upload speed"
+        a.informativeText = "So a large upload doesn't queue up Elvis while others work. 0 = no limit. Counts at once, for this upload only."
+        let pause = NSTextField(frame: NSRect(x: 230, y: 30, width: 90, height: 22))
+        let mbps = NSTextField(frame: NSRect(x: 230, y: 0, width: 90, height: 22))
+        pause.stringValue = "\(job.pauseMs.value)"
+        let cur = Double(job.bytesPerSecond.value) * 8 / 1_000_000
+        mbps.stringValue = cur > 0 ? String(format: "%g", cur) : "0"
+        let l1 = NSTextField(labelWithString: "Pause between files (milliseconds):")
+        let l2 = NSTextField(labelWithString: "Speed limit (Mbps):")
+        l1.frame = NSRect(x: 0, y: 32, width: 225, height: 18)
+        l2.frame = NSRect(x: 0, y: 2, width: 225, height: 18)
+        for l in [l1, l2] { l.alignment = .right }
+        let box = NSView(frame: NSRect(x: 0, y: 0, width: 330, height: 54))
+        for v in [l1, l2, pause, mbps] as [NSView] { box.addSubview(v) }
+        a.accessoryView = box
+        a.addButton(withTitle: "Set")
+        a.addButton(withTitle: "Cancel")
+        a.window.initialFirstResponder = pause
+        guard a.runModal() == .alertFirstButtonReturn else { return }
+        let ms = max(0, min(600_000, Int(pause.stringValue.trimmingCharacters(in: .whitespaces)) ?? 0))
+        let m = max(0, Double(mbps.stringValue.replacingOccurrences(of: ",", with: ".").trimmingCharacters(in: .whitespaces)) ?? 0)
+        job.pauseMs.value = ms
+        job.bytesPerSecond.value = m > 0 ? max(16_000, Int(m * 1_000_000 / 8)) : 0
+        Log.shared?.info("Elvis upload pace: \(ms) ms between files, \(m > 0 ? String(format: "%g Mbps", m) : "no speed limit")")
+        refresh()
     }
 
     @objc private func stopClicked(_ sender: Any?) {

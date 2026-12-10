@@ -1,5 +1,30 @@
 # Changes
 
+## 1.0.0-alpha.146 — Upload speed; the whole name on a click; collections' icon; Relations menu; Metadata fixes
+
+- **Upload speed** (Transfers): a cogwheel on a running upload sets a pause between files (milliseconds) and a
+  speed limit (Mbps), so a large upload doesn't queue up Elvis while others work. No limit unless set; it
+  counts at once, for that upload. The limit paces the upload itself (also within one big file).
+- **Click a picture's name** in any Contact Sheet (Elvis or not): the whole name shows, selectable, laid over the
+  sheet where the name is - as wide as the name's place, as tall as it needs. It goes on the next click or
+  scroll. Clicking the name of the one selected picture again still renames it (not in Elvis).
+- **Collections** show their .collection extension and their own icon (list and Contact Sheet) - no more
+  four-thumbnail pictures (so nothing is fetched for them).
+- **Relations: right-click** - Open in New Window (its folder, the asset selected), Show in This Pane, Copy Name.
+- **Metadata:** a category folds shut again (it only opened); a long file name (and the path) wraps - after
+  spaces, - _ . / or anywhere in a long run - instead of widening the tools.
+- Self-test: T-ELVIS-81 (upload pace); T-ELVIS-30 now expects collections with .collection.
+
+**Test (4 minutes):**
+1. Start a big upload; click its cogwheel in Transfers: 500 ms and 20 Mbps; the status line shows both and the
+   upload slows; set both to 0: full speed again.
+2. Contact Sheet (a normal folder, then Elvis): click a long name: the whole name shows; select part of it,
+   Cmd-C; scroll: it goes.
+3. An Elvis folder with a collection: the slabs icon and "Name.collection", in the list and the sheet.
+4. Relations: right-click a related asset > Open in New Window.
+5. Metadata: fold a category open and shut; select an asset with a very long name: the tools keep their width.
+6. Intel Mac (10.13): steps 2 and 3 (the cogwheel is the ⚙ character there).
+
 ## 1.0.0-alpha.145 — Elvis uploads of long paths fixed; narrower Elvis Tools; Metadata names above values
 
 Carries alpha.144 (the new icons), which was not handed over on its own.

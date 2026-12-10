@@ -5,7 +5,7 @@ import AppKit
 import CoreServices
 
 enum App {
-    static let version = "1.0.0-alpha.145"   // must match VERSION (the build checks: E-BUILD-14)
+    static let version = "1.0.0-alpha.146"   // must match VERSION (the build checks: E-BUILD-14)
     static var files: AppFiles!
     static var log: Log!
     static var ops: FileOperations!
@@ -257,6 +257,13 @@ final class IconCache {
     var count: Int { return cache.count }
 
     func icon(for e: FileEntry) -> NSImage {
+        // alpha.146 (user): an Elvis collection has its own icon
+        if ElvisCatalog.isElvis(e.path), ElvisDrag.isCollection(e.path) {
+            if let c = cache["elvis:collection"] { return c }
+            let img = ElvisCollectionIcon.image(side: 64).map { NSImage(cgImage: $0, size: NSSize(width: 16, height: 16)) } ?? NSImage()
+            cache["elvis:collection"] = img
+            return img
+        }
         let key: String
         let make: () -> NSImage
         // On a network share, never ask macOS for a per-item icon on the main thread: it reads the item

@@ -299,6 +299,7 @@ final class ThumbnailGrid: NSView {
     }
 
     func setEntries(_ list0: [FileEntry], selected: [String]) {
+        defer { placeNameOverlay() }   // alpha.146: kept while its picture is still here
         watchTags()
         // 0.18.14: a share's listing taken while files are renamed can name a file twice: shown once.
         var seen = Set<String>()
@@ -331,6 +332,7 @@ final class ThumbnailGrid: NSView {
     var selectedPaths: [String] { return selection.compactMap { $0 < entries.count ? entries[$0].path : nil } }
 
     func relayout() {
+        defer { placeNameOverlay() }   // alpha.146: the whole name follows its picture
         guard let clip = superview else { return }
         let rows = (entries.count + columns - 1) / columns
         let h = max(clip.bounds.height, CGFloat(rows) * (cellHeight + pad) + pad)
@@ -660,8 +662,62 @@ final class ThumbnailGrid: NSView {
         // Scrolling: tiles for what comes into view are made at once (no blank cells, no draw calls).
         scrollObserver = NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: clip, queue: .main) { [weak self] _ in
             self?.updateTiles()
+            self?.hideNameOverlay()          // alpha.146: the whole name goes when the sheet scrolls
         }
     }
+
+    // MARK: The whole name (alpha.146, user)
+    // A click on a picture's name shows the whole name, selectable, laid over the sheet where the name is - as wide
+    // as the name's place, as tall as it needs (over whatever is below). It goes on the next click, scroll or
+    // relayout. (The Elvis Browser does the same with a text box it lays over the name.)
+
+    private var nameOverlay: NSTextField?
+    private var nameOverlayPath: String?
+    private var nameOverlayOnUp: Int?
+
+    func hideNameOverlay() {
+        nameOverlay?.removeFromSuperview()
+        nameOverlay = nil
+        nameOverlayPath = nil
+    }
+
+    private func placeNameOverlay() {
+        guard let p = nameOverlayPath else { return }
+        if let i = indexByPath[p], i < entries.count { showNameOverlay(i) } else { hideNameOverlay() }
+    }
+
+    private func showNameOverlay(_ i: Int) {
+        hideNameOverlay()
+        guard i < entries.count else { return }
+        nameOverlayPath = entries[i].path
+        let tm = ThemeManager.shared
+        let r = rect(of: i)
+        let box = NSRect(x: r.minX + 8, y: r.minY + 6, width: thumbSize, height: thumbSize)
+        let n = nameRect(cell: r, box: box)
+        let style = NSMutableParagraphStyle()
+        style.alignment = .center
+        style.lineBreakMode = .byWordWrapping          // at spaces and dashes; a long run without them anywhere
+        let text = NSAttributedString(string: entries[i].name, attributes: [.font: tm.smallFont, .foregroundColor: tm.text, .paragraphStyle: style])
+        let w = n.width + 4
+        let h = ceil(text.boundingRect(with: NSSize(width: w - 6, height: 10000), options: [.usesLineFragmentOrigin, .usesFontLeading]).height) + 6
+        let f = NSTextField(frame: NSRect(x: n.minX - 2, y: n.minY - 2, width: w, height: max(h, lineHeight + 6)))
+        f.isEditable = false
+        f.isSelectable = true
+        f.isBordered = false
+        f.drawsBackground = true
+        f.backgroundColor = tm.background
+        f.cell?.wraps = true
+        f.cell?.isScrollable = false
+        f.cell?.lineBreakMode = .byWordWrapping
+        f.attributedStringValue = text
+        f.wantsLayer = true
+        f.layer?.cornerRadius = 3
+        f.layer?.borderWidth = 1
+        f.layer?.borderColor = tm.separator.cgColor
+        addSubview(f)
+        nameOverlay = f
+    }
+
 
     private func scheduleTiles() {
         if tilesScheduled { return }
@@ -1173,6 +1229,8 @@ final class ThumbnailGrid: NSView {
     override func mouseDown(with event: NSEvent) {
         cancelClickRename()
         resetMouse()
+        hideNameOverlay()
+        nameOverlayOnUp = nil
         let wasFirst = window?.firstResponder === self
         window?.makeFirstResponder(self)
         let p = convert(event.locationInWindow, from: nil)
@@ -1192,14 +1250,17 @@ final class ThumbnailGrid: NSView {
             resetMouse()
             return
         }
-        if event.clickCount == 1, wasFirst, let i = index(at: p), selection == IndexSet(integer: i),
-            event.modifierFlags.intersection(.deviceIndependentFlagsMask).isEmpty {
+        if event.clickCount == 1, let i = index(at: p), event.modifierFlags.intersection(.deviceIndependentFlagsMask).isEmpty {
             let r = rect(of: i)
             let box = NSRect(x: r.minX + 8, y: r.minY + 6, width: thumbSize, height: thumbSize)
             if nameRect(cell: r, box: box).insetBy(dx: 0, dy: -2).contains(p) {
-                clickRenameIndex = i
-                perform(#selector(clickRenameFired), with: nil, afterDelay: FileTableView.clickRenameDelay)
-                return
+                // the name of the one selected picture, clicked again: rename (as before; not in Elvis or Archives)
+                if wasFirst, selection == IndexSet(integer: i), !VirtualPlaces.isVirtual(entries[i].path) {
+                    clickRenameIndex = i
+                    perform(#selector(clickRenameFired), with: nil, afterDelay: FileTableView.clickRenameDelay)
+                    return
+                }
+                nameOverlayOnUp = i           // alpha.146: otherwise the whole name, when the mouse comes up (not a drag)
             }
         }
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
@@ -1293,7 +1354,10 @@ final class ThumbnailGrid: NSView {
             anchor = i; cursor = anchor
             changed()
         }
+        let overlay = dragStarted ? nil : nameOverlayOnUp
+        nameOverlayOnUp = nil
         resetMouse()
+        if let i = overlay { showNameOverlay(i) }
     }
 
     /// Items whose cell touches `r`.

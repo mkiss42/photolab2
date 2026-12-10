@@ -30,7 +30,7 @@ enum ElvisPictures {
         case .folder, .more:
             return []
         case .collection:
-            return r.memberThumbs.compactMap { fetch($0) }
+            return []           // alpha.146: a collection's picture is the collection icon (ImageMeta), nothing to fetch
         case .asset:
             if maxPixels > thumbnailLimit, !r.previewURL.isEmpty, let d = fetch(r.previewURL) { return [d] }
             guard r.hasThumbnail, !r.thumbnailURL.isEmpty, let d = fetch(r.thumbnailURL) else { return [] }

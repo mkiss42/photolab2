@@ -35,7 +35,10 @@ final class ElvisMetaTool: NSObject, ElvisTool, NSOutlineViewDataSource, NSOutli
     private var record: [String: Any] = [:]
     private var gen = 0
     private var roots: [Node] = []
-    private let header = NSTextField(labelWithString: "Metadata")
+    /// alpha.146: what is shown - the roots with the children of open categories, one flat list (the tool keeps
+    /// open and shut itself: the outline's own folding did not fold shut again).
+    private var rows: [Node] = []
+    private let header = NSTextField(wrappingLabelWithString: "Metadata")
     private let sub = NSTextField(wrappingLabelWithString: "")
     private let find = NSSearchField()
     private let emptyBox = NSButton(checkboxWithTitle: "Empty", target: nil, action: nil)
@@ -62,10 +65,17 @@ final class ElvisMetaTool: NSObject, ElvisTool, NSOutlineViewDataSource, NSOutli
         let tm = ThemeManager.shared
         header.font = NSFont.boldSystemFont(ofSize: 12)
         header.textColor = tm.text
-        header.lineBreakMode = .byTruncatingMiddle
+        // alpha.146 (user): a long name wraps (never widens the tools, never cut short)
+        header.lineBreakMode = .byWordWrapping
+        for l in [header, sub] {
+            l.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            l.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        }
+        view.postsFrameChangedNotifications = true
+        NotificationCenter.default.addObserver(self, selector: #selector(widthChanged(_:)), name: NSView.frameDidChangeNotification, object: view)
         sub.font = NSFont.systemFont(ofSize: 10)
         sub.textColor = tm.secondaryText
-        sub.maximumNumberOfLines = 3
+        sub.maximumNumberOfLines = 0
         find.placeholderString = "Find a field or value"
         find.controlSize = .small
         find.sendsSearchStringImmediately = true
@@ -162,7 +172,7 @@ final class ElvisMetaTool: NSObject, ElvisTool, NSOutlineViewDataSource, NSOutli
         }
         let want = Array(got.prefix(50).map { $0.path })
         let cat = ElvisCatalog.shared
-        header.stringValue = got.count == 1 ? got[0].name : "\(got.count) selected" + (got.count > 50 ? " (the first 50 compared)" : "")
+        header.stringValue = got.count == 1 ? ElvisMetaTool.breakable(got[0].name) : "\(got.count) selected" + (got.count > 50 ? " (the first 50 compared)" : "")
         if want == paths && !record.isEmpty { return }
         paths = want
         let cached = want.compactMap { cat.cachedRecord($0) }
@@ -184,6 +194,7 @@ final class ElvisMetaTool: NSObject, ElvisTool, NSOutlineViewDataSource, NSOutli
     private func show(_ title: String?, _ text: String) {
         record = [:]
         roots = []
+        rows = []
         if let t = title { header.stringValue = t } else if paths.isEmpty { header.stringValue = "Metadata" }
         sub.stringValue = ""
         note.stringValue = text
@@ -233,11 +244,23 @@ final class ElvisMetaTool: NSObject, ElvisTool, NSOutlineViewDataSource, NSOutli
         updateSub()
         note.isHidden = !(rows.isEmpty && pinned.isEmpty)
         note.stringValue = low.isEmpty ? "Elvis has no values for this." : "No field matches."
-        outline.reloadData()
-        let shut = collapsed
-        for n in roots where n.kind == .header || n.kind == .pinnedHeader {
-            if !low.isEmpty || !shut.contains(n.title) { outline.expandItem(n) }
+        flatten()
+    }
+
+    /// The rows from the roots: a category's fields only while it is open (all open while Find has text).
+    private func flatten() {
+        let shut = find.stringValue.trimmingCharacters(in: .whitespaces).isEmpty ? collapsed : []
+        var out: [Node] = []
+        for n in roots {
+            out.append(n)
+            if (n.kind == .header || n.kind == .pinnedHeader) && !shut.contains(n.title) { out += n.children }
         }
+        rows = out
+        outline.reloadData()
+    }
+
+    private func isOpen(_ n: Node) -> Bool {
+        return !find.stringValue.trimmingCharacters(in: .whitespaces).isEmpty || !collapsed.contains(n.title)
     }
 
     private func updateSub() {
@@ -248,7 +271,7 @@ final class ElvisMetaTool: NSObject, ElvisTool, NSOutlineViewDataSource, NSOutli
         }
         if !r.checkedOutBy.isEmpty && paths.count == 1 { t += "\n\u{1F512} Checked out by \(r.checkedOutBy)" }
         t += "\n* also written into the file  \u{00B7}  \u{1F512} not editable in Elvis  \u{00B7}  read-only for now"
-        sub.stringValue = t
+        sub.stringValue = ElvisMetaTool.breakable(t)
     }
 
     @objc private func reload(_ sender: Any?) { if !record.isEmpty { rebuild() } }
@@ -262,22 +285,35 @@ final class ElvisMetaTool: NSObject, ElvisTool, NSOutlineViewDataSource, NSOutli
 
     @objc private func foldAll(_ sender: Any?) {
         let heads = roots.filter { $0.kind == .header || $0.kind == .pinnedHeader }
-        let anyOpen = heads.contains { outline.isItemExpanded($0) }
-        if anyOpen {
-            for h in heads { outline.collapseItem(h) }
-            collapsed = Set(heads.map { $0.title })
-        } else {
-            for h in heads { outline.expandItem(h) }
-            collapsed = []
-        }
+        collapsed = heads.contains { !collapsed.contains($0.title) } ? Set(heads.map { $0.title }) : []
+        flatten()
     }
 
     @objc private func clicked(_ sender: Any?) {
         let r = outline.clickedRow
-        guard r >= 0, let n = outline.item(atRow: r) as? Node, n.kind == .header || n.kind == .pinnedHeader else { return }
+        guard r >= 0, r < rows.count else { return }
+        let n = rows[r]
+        guard n.kind == .header || n.kind == .pinnedHeader else { return }
         var c = collapsed
-        if outline.isItemExpanded(n) { outline.collapseItem(n); c.insert(n.title) } else { outline.expandItem(n); c.remove(n.title) }
+        if c.contains(n.title) { c.remove(n.title) } else { c.insert(n.title) }
         collapsed = c
+        flatten()
+    }
+
+    /// A name or path that may break after - _ . / as well as at spaces (a zero-width space after each); a run
+    /// longer than the line breaks anywhere.
+    static func breakable(_ t: String) -> String {
+        var out = ""
+        for ch in t {
+            out.append(ch)
+            if ch == "_" || ch == "." || ch == "/" || ch == "-" { out.append("\u{200B}") }
+        }
+        return out
+    }
+
+    @objc private func widthChanged(_ n: Notification) {
+        let w = max(40, view.bounds.width - 18)
+        for l in [header, sub] where l.preferredMaxLayoutWidth != w { l.preferredMaxLayoutWidth = w }
     }
 
     @objc private func resized(_ n: Notification) {
@@ -287,19 +323,14 @@ final class ElvisMetaTool: NSObject, ElvisTool, NSOutlineViewDataSource, NSOutli
     // MARK: Data source and look
 
     func outlineView(_ outlineView: NSOutlineView, numberOfChildrenOfItem item: Any?) -> Int {
-        if let n = item as? Node { return n.children.count }
-        return roots.count
+        return item == nil ? rows.count : 0
     }
 
     func outlineView(_ outlineView: NSOutlineView, child index: Int, ofItem item: Any?) -> Any {
-        if let n = item as? Node { return n.children[index] }
-        return roots[index]
+        return rows[index]
     }
 
-    func outlineView(_ outlineView: NSOutlineView, isItemExpandable item: Any) -> Bool {
-        guard let n = item as? Node else { return false }
-        return n.kind == .header || n.kind == .pinnedHeader
-    }
+    func outlineView(_ outlineView: NSOutlineView, isItemExpandable item: Any) -> Bool { return false }
 
     func outlineView(_ outlineView: NSOutlineView, shouldShowOutlineCellForItem item: Any) -> Bool { return false }
 
@@ -330,7 +361,7 @@ final class ElvisMetaTool: NSObject, ElvisTool, NSOutlineViewDataSource, NSOutli
             let id = NSUserInterfaceItemIdentifier("metaHeader")
             let cell = outlineView.makeView(withIdentifier: id, owner: nil) as? ElvisMetaHeaderCell ?? ElvisMetaHeaderCell()
             cell.identifier = id
-            let open = outlineView.isItemExpanded(n)
+            let open = isOpen(n)
             cell.label.stringValue = (open ? "\u{25BE} " : "\u{25B8} ") + n.title + (n.kind == .pinnedHeader ? "  (drag to reorder)" : "")
             cell.label.textColor = tm.text
             cell.fill.fillColor = n.kind == .pinnedHeader ? ElvisWatermark.blue.withAlphaComponent(0.18) : tm.sidebar
@@ -348,14 +379,6 @@ final class ElvisMetaTool: NSObject, ElvisTool, NSOutlineViewDataSource, NSOutli
         cell.value.font = ElvisMetaTool.valueFont
         cell.toolTip = n.value.count > ElvisMetaTool.longLimit ? nil : (n.title + (n.value.isEmpty ? "" : ": " + n.value))
         return cell
-    }
-
-    func outlineViewItemDidExpand(_ notification: Notification) { refreshHeader(notification) }
-    func outlineViewItemDidCollapse(_ notification: Notification) { refreshHeader(notification) }
-    private func refreshHeader(_ n: Notification) {
-        guard let item = n.userInfo?["NSObject"] else { return }
-        let r = outline.row(forItem: item)
-        if r >= 0 { outline.reloadData(forRowIndexes: IndexSet(integer: r), columnIndexes: IndexSet(integer: 0)) }
     }
 
     func outlineView(_ outlineView: NSOutlineView, shouldSelectItem item: Any) -> Bool {
@@ -399,6 +422,14 @@ final class ElvisMetaTool: NSObject, ElvisTool, NSOutlineViewDataSource, NSOutli
 
     // MARK: Dragging pinned fields among themselves
 
+    /// The rows of the pinned fields shown (an empty range just under the Pinned heading when none are).
+    private var pinnedRows: Range<Int>? {
+        guard let h = rows.firstIndex(where: { $0.kind == .pinnedHeader }), isOpen(rows[h]) else { return nil }
+        var end = h + 1
+        while end < rows.count && rows[end].pinnedCopy { end += 1 }
+        return (h + 1)..<end
+    }
+
     func outlineView(_ outlineView: NSOutlineView, pasteboardWriterForItem item: Any) -> NSPasteboardWriting? {
         guard let n = item as? Node, n.kind == .field, n.pinnedCopy else { return nil }
         let p = NSPasteboardItem()
@@ -407,10 +438,10 @@ final class ElvisMetaTool: NSObject, ElvisTool, NSOutlineViewDataSource, NSOutli
     }
 
     func outlineView(_ outlineView: NSOutlineView, validateDrop info: NSDraggingInfo, proposedItem item: Any?, proposedChildIndex index: Int) -> NSDragOperation {
-        guard info.draggingSource as? NSOutlineView === outline, let pinHead = roots.first(where: { $0.kind == .pinnedHeader }) else { return [] }
-        if let n = item as? Node, n === pinHead, index >= 0 { return .move }
-        if let n = item as? Node, n.pinnedCopy, let i = pinHead.children.firstIndex(where: { $0 === n }) {
-            outlineView.setDropItem(pinHead, dropChildIndex: i)
+        guard info.draggingSource as? NSOutlineView === outline, let range = pinnedRows else { return [] }
+        if item == nil, index >= range.lowerBound, index <= range.upperBound { return .move }
+        if let n = item as? Node, n.pinnedCopy, let i = rows.firstIndex(where: { $0 === n }) {
+            outlineView.setDropItem(nil, dropChildIndex: i)
             return .move
         }
         return []
@@ -418,10 +449,11 @@ final class ElvisMetaTool: NSObject, ElvisTool, NSOutlineViewDataSource, NSOutli
 
     func outlineView(_ outlineView: NSOutlineView, acceptDrop info: NSDraggingInfo, item: Any?, childIndex index: Int) -> Bool {
         let names = (info.draggingPasteboard.pasteboardItems ?? []).compactMap { $0.string(forType: ElvisMetaTool.pinType) }
-        guard !names.isEmpty, let pinHead = roots.first(where: { $0.kind == .pinnedHeader }) else { return false }
+        guard !names.isEmpty, let range = pinnedRows else { return false }
         // the index counts the rows shown (Find may hide some pins): translate it to the whole pinned list
-        let shown = pinHead.children.map { $0.title }
-        let target = index >= 0 && index < shown.count ? (pins.firstIndex(of: shown[index]) ?? pins.count) : pins.count
+        let shown = rows[range].map { $0.title }
+        let k = index - range.lowerBound
+        let target = k >= 0 && k < shown.count ? (pins.firstIndex(of: shown[k]) ?? pins.count) : pins.count
         pins = ElvisMetaPins.moved(pins, names, to: target)
         rebuild()
         return true

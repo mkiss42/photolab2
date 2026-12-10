@@ -137,7 +137,9 @@ enum ImageMeta {
     }
 
     /// 1.0.0-alpha.134: an Elvis item's picture; a collection's is up to four members' thumbnails in a grid.
+    /// alpha.146 (user): a collection's picture is the collection icon.
     static func elvisPicture(_ path: String, maxPixels: Int) -> CGImage? {
+        if ElvisCatalog.shared.ref(path)?.kind == .collection { return ElvisCollectionIcon.image(side: min(512, max(64, maxPixels))) }
         let parts = ElvisPictures.data(path, maxPixels: maxPixels).compactMap { decodeStored($0) }
         if parts.count <= 1 || ElvisCatalog.shared.ref(path)?.kind != .collection { return parts.first }
         let side = 512, cell = side / 2, gap = 4

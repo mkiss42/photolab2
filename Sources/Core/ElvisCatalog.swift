@@ -107,9 +107,7 @@ final class ElvisCatalog {
         var acc = ""
         for part in ElvisCatalog.elvisPath(path).split(separator: "/") where !part.isEmpty {
             acc += "/" + part
-            var name = String(part)
-            if name.lowercased().hasSuffix(".collection") { name = String(name.dropLast(".collection".count)) }
-            out.append((name, ElvisCatalog.virtualPath(acc)))
+            out.append((String(part), ElvisCatalog.virtualPath(acc)))     // alpha.146: a collection keeps .collection (user)
         }
         return out
     }
@@ -224,7 +222,7 @@ final class ElvisCatalog {
         let isCollection = domain == "container" || ap.lowercased().hasSuffix(".collection")
         var name = ElvisClient.str(md[isCollection ? "name" : "filename"])
         if name.isEmpty { name = Paths.lastComponent(ap) }
-        if isCollection && name.lowercased().hasSuffix(".collection") { name = String(name.dropLast(".collection".count)) }
+        if isCollection && !name.lowercased().hasSuffix(".collection") { name += ".collection" }   // alpha.146: shown with it (user)
         let path = ElvisCatalog.virtualPath(ap)
         let a = archivedField
         let thumbs = (h["thumbnailHits"] as? [[String: Any]] ?? []).map { ElvisClient.str($0["thumbnailUrl"]) }.filter { !$0.isEmpty }
@@ -323,7 +321,6 @@ final class ElvisCatalog {
                 if name.isEmpty { name = Paths.lastComponent(ap) }
                 if isCollection {
                     let id = ElvisClient.str(d["containerId"]).isEmpty ? ElvisClient.str(d["id"]) : ElvisClient.str(d["containerId"])
-                    if name.lowercased().hasSuffix(".collection") { name = String(name.dropLast(".collection".count)) }
                     if ref(vp) == nil && !id.isEmpty {
                         register(vp, ElvisRef(kind: .collection, id: id, elvisPath: ap, thumbnailURL: "", previewURL: "", hasThumbnail: false,
                                               archived: false, checkedOutBy: "", memberThumbs: [], modified: 0))
