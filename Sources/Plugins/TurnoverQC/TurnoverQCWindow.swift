@@ -1336,7 +1336,7 @@ extension TurnoverQCWindow {
         flowBar.wantsLayer = true
         flowBar.layer?.cornerRadius = 8
         flowBar.layer?.borderWidth = 1
-        flowBar.layer?.borderColor = NSColor.separatorColor.cgColor
+        flowBar.layer?.borderColor = NSColor.gridColor.cgColor
         flowTitle.font = NSFont.boldSystemFont(ofSize: 15)
         flowTitle.textColor = tm.text
         flowTitle.lineBreakMode = .byTruncatingTail
