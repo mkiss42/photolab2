@@ -440,7 +440,9 @@ final class FREngine {
     }
 
     private func runShortcut(_ job: FRJob) throws {
-        let dest = FRConfig.expandLocal(FR.str(job.zone["path"]))
+        // alpha.161: Turnover's archive step may have chosen another folder than the zone's
+        let dest = FRConfig.expandLocal(job.folderOverride ?? FR.str(job.zone["path"]))
+        if job.folderOverride != nil { say(job, "Folder chosen in Turnover: \(dest)") }
         say(job, "Looking at the dropped items")
         for raw in job.paths {
             let p = FR.normpath(raw)

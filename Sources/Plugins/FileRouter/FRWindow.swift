@@ -405,7 +405,7 @@ final class FRWindow: NSObject, WKScriptMessageHandler, WKUIDelegate, WKNavigati
                 if !hideWhenRunning { hideWhenRunning = true; reveal(); NSApp.requestUserAttention(.criticalRequest) }
             } else if hideWhenRunning {
                 hideWhenRunning = false
-                NSApp.hide(nil)
+                sendBehind()
             }
         }
         if promptedJobs.contains(id) { return }
@@ -423,7 +423,7 @@ final class FRWindow: NSObject, WKScriptMessageHandler, WKUIDelegate, WKNavigati
         if pace > 0 { how.append(FRPace.human(pace) + " between files") }
         if wait { how.append("waits for each Elvis preview") }
         let paced: String = how.isEmpty ? "" : "This route is paced (" + how.joined(separator: ", ") + "): it can take a while. "
-        a.informativeText = paced + "File Router comes back by itself if it needs an answer."
+        a.informativeText = paced + "OK puts File Router\u{2019}s windows behind PhotoLab\u{2019}s (click them, the Dock or Command-Tab to look in); they come to the front by themselves if the drop needs an answer, and when it\u{2019}s done."
         a.addButton(withTitle: "OK")
         a.addButton(withTitle: "No, stay on top")
         let r = a.runModal()
@@ -433,12 +433,25 @@ final class FRWindow: NSObject, WKScriptMessageHandler, WKUIDelegate, WKNavigati
             topJob = nil
             window.level = .normal
             PluginKit.shared.log("FROUTER-22 job hidden in the background")
-            if FR.str(now["stage"]) != "halted" { NSApp.hide(nil) } else { hideWhenRunning = true }
+            if FR.str(now["stage"]) != "halted" { sendBehind() } else { hideWhenRunning = true }
         } else {
             topJob = id
             hiddenJob = nil
             window.level = .floating
             window.makeKeyAndOrderFront(nil)
+        }
+    }
+
+    /// alpha.161 (user): "hide" means behind PhotoLab's windows, not hidden: PhotoLab (the program that started
+    /// this plugin) comes to the front; File Router's windows stay open behind it (Dock, Command-Tab or a click bring
+    /// them back).
+    private func sendBehind() {
+        window.level = .normal
+        let parent = getppid()
+        if parent > 1, let app = NSRunningApplication(processIdentifier: parent) {
+            app.activate(options: [.activateIgnoringOtherApps])
+        } else {
+            window.orderBack(nil)
         }
     }
 

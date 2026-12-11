@@ -129,7 +129,7 @@ final class TurnoverQCWindow: NSWindowController, NSWindowDelegate, NSOutlineVie
     private var archiveButton: NSButton!       // alpha.147: Turnover Settings... (Archive Job is part of the workflow)
     private var routerButton: NSButton!
     // alpha.147 (user): the guided workflow (TurnoverFlow.swift; the steps in the extension at the end)
-    fileprivate enum FlowStep { case fixing, choose, manual, pickSelects, confirmDest, ready, turningOver, askIngest, ingestDone, askBasics, basicsDone, archiveReady, archiving, archivedDone, printReady, printing, finished }
+    fileprivate enum FlowStep { case fixing, choose, manual, pickSelects, confirmDest, confirmArchive, ready, turningOver, askIngest, ingestDone, askBasics, basicsDone, archiveReady, archiving, archivedDone, printReady, printing, finished }
     fileprivate var flowStep = FlowStep.fixing
     fileprivate var flowDest: (elvis: Bool, folder: String)?
     fileprivate var flowPaperwork: [String: Any]?
@@ -165,6 +165,8 @@ final class TurnoverQCWindow: NSWindowController, NSWindowDelegate, NSOutlineVie
     fileprivate var flowDestText = ""
     fileprivate var flowDestStart = "/"
     fileprivate var flowDestBusy = false
+    fileprivate var flowDestShortcut = false
+    fileprivate var flowArchiveFolder: String?
     fileprivate let panelPickScroll = NSScrollView()
     fileprivate let panelPickList = TQCFlippedStack()
     fileprivate var flowPrintedName = ""
@@ -1607,6 +1609,12 @@ extension TurnoverQCWindow {
             flowTitle.stringValue = "6 \u{00B7} Archive Job"
             flowHint.stringValue = "Prepare for Archive (sidecars embedded, checked, then to the Trash), then File Router\u{2019}s \u{201C}\(set.archiveZone)\u{201D} zone."
             buttons = [flowButton("Archive Job", #selector(flowArchive(_:)), primary: true)]
+        case .confirmArchive:
+            flowTitle.stringValue = "6 \u{00B7} Where the job is archived"
+            flowHint.stringValue = flowDestText.isEmpty ? "Working out where the job goes\u{2026}" : flowDestText + "\n\nConfirm Destination"
+            if !flowDestText.isEmpty && !flowDestBusy {
+                buttons = [flowButton("No", #selector(flowArchiveNo(_:))), flowButton("Yes", #selector(flowArchiveYes(_:)), primary: true)]
+            }
         case .archiving:
             flowTitle.stringValue = "6 \u{00B7} Archiving\u{2026}"
             flowHint.stringValue = busy ? "Preparing for archive\u{2026}" : "File Router is copying the job to the archive (its window shows each step)."
@@ -1628,7 +1636,7 @@ extension TurnoverQCWindow {
         }
         // Step 1 (fixing) is the bar above the list; every later step takes the window over.
         let takeover = flowStep != .fixing
-        let steps: [FlowStep: Int] = [.choose: 2, .manual: 3, .pickSelects: 3, .confirmDest: 3, .ready: 3, .turningOver: 3, .askIngest: 4, .ingestDone: 4, .askBasics: 5,
+        let steps: [FlowStep: Int] = [.choose: 2, .manual: 3, .pickSelects: 3, .confirmDest: 3, .confirmArchive: 6, .ready: 3, .turningOver: 3, .askIngest: 4, .ingestDone: 4, .askBasics: 5,
                                       .basicsDone: 5, .archiveReady: 6, .archiving: 6, .archivedDone: 6, .printReady: 7, .printing: 7]
         // the bar's titles carry their step number ("3 \u{00B7} Turnover"): the dialog shows it on its own line
         var title = flowTitle.stringValue
@@ -1742,14 +1750,50 @@ extension TurnoverQCWindow {
         flowStep = .confirmDest
         renderFlow()
         let zoneName = TQCFlowSettings.load().elvisZone
-        statusLine.stringValue = "Reading some of the job\u{2019}s metadata\u{2026}"
+        flowWorkOutDestination(zoneName, paths: paths, subs: subCollections.map { TQC.str($0["name"]) }) { [weak self] found, shortcut, lines, start in
+            guard let s = self, s.flowStep == .confirmDest else { return }
+            guard found else {
+                s.flowStep = .choose
+                s.renderFlow()
+                s.inform("File Router", "File Router on this Mac has no drop zone called \u{201C}\(zoneName)\u{201D}. Set the zone\u{2019}s name in Turnover\u{2019}s Settings. Nothing was uploaded.")
+                return
+            }
+            s.flowDestShortcut = shortcut
+            s.flowDestStart = start
+            s.flowDestText = lines.joined(separator: "\n")
+            App.log.info("TQC-32 workflow: turnover destination previewed")
+            s.renderFlow()
+        }
+    }
+
+    /// alpha.160/161: where a File Router zone would put these paths - an Elvis zone: worked out from some of the
+    /// pictures' metadata (Supp Cats, date); a shortcut zone (a folder): its folder plus the dropped folder's name.
+    /// `done` on the main thread: (zone found, is a shortcut, lines to show, folder to start a chooser at).
+    fileprivate func flowWorkOutDestination(_ zoneName: String, paths: [String], subs: [String],
+                                            done: @escaping (Bool, Bool, [String], String) -> Void) {
+        statusLine.stringValue = "Working out where it goes\u{2026}"
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let settings = FRConfig.load()
             let zone = FRRoute.zoneID(named: zoneName, in: settings).flatMap { id in (settings["zones"] as? [J] ?? []).first { FR.str($0["id"]) == id } }
-            var preview: [(folder: String, collection: String, files: Int)] = []
-            var sampled = 0
-            if let z = zone {
+            var lines: [String] = [], start = "/", shortcut = false
+            if let z = zone, FR.str(z["mode"]) == "shortcut" {
+                shortcut = true
+                let dest = FRConfig.expandLocal(FR.str(z["path"]))
+                start = dest
+                let fm = FileManager.default
+                var isDir: ObjCBool = false
+                let there = fm.fileExists(atPath: dest, isDirectory: &isDir) && isDir.boolValue
+                for p in paths {
+                    let target = (dest as NSString).appendingPathComponent(Paths.lastComponent(p))
+                    lines.append(target)
+                    if there && fm.fileExists(atPath: target) {
+                        lines.append("A folder with that name is already there: File Router asks then (keep both, replace, or skip).")
+                    }
+                }
+                if !there { lines.append("That folder isn\u{2019}t available right now (not mounted?): connect to it, or choose another one with No.") }
+            } else if let z = zone {
                 var metas: [J] = []
+                var sampled = 0
                 if FR.str(z["mode"]) == "preset" {
                     metas = [[:]]
                 } else {
@@ -1757,36 +1801,53 @@ extension TurnoverQCWindow {
                     sampled = sample.count
                     if let m = try? FRMacServices().readMeta(sample) { metas = Array(m.values) }
                 }
-                preview = FREngine.preview(zone: z, settings: settings, metas: metas)
-            }
-            let subs = subCollections.map { TQC.str($0["name"]) }
-            DispatchQueue.main.async {
-                guard let s = self, s.flowStep == .confirmDest else { return }
-                s.statusLine.stringValue = ""
-                guard zone != nil else {
-                    s.flowStep = .choose
-                    s.renderFlow()
-                    s.inform("File Router", "File Router on this Mac has no drop zone called \u{201C}\(zoneName)\u{201D}. Set the zone\u{2019}s name in Turnover\u{2019}s Settings. Nothing was uploaded.")
-                    return
-                }
-                var lines: [String] = []
+                let preview = FREngine.preview(zone: z, settings: settings, metas: metas)
                 if let top = preview.first {
-                    s.flowDestStart = top.folder
+                    start = top.folder
                     for (i, p) in preview.prefix(4).enumerated() {
-                        let where_ = p.collection.isEmpty ? p.folder : p.folder + "/" + p.collection
-                        lines.append(where_ + (preview.count > 1 ? "   (\(p.files) of \(sampled) files looked at)" : ""))
+                        let place = p.collection.isEmpty ? p.folder : p.folder + "/" + p.collection
+                        lines.append(place + (preview.count > 1 ? "   (\(p.files) of \(sampled) files looked at)" : ""))
                         if i == 0 { for sub in subs { lines.append("      \u{2514} " + sub) } }
                     }
                     if preview.count > 4 { lines.append("\u{2026} and \(preview.count - 4) more places") }
                     if preview.count > 1 { lines.insert("The files point to more than one place:", at: 0) }
                 } else {
-                    s.flowDestStart = "/"
-                    lines.append("File Router can\u{2019}t tell from the files\u{2019} metadata (Supp Cat 1, Supp Cat 2, capture date) where the job goes; it checks every file when it uploads and asks then.")
-                    lines.append("Yes lets it decide then; No lets you choose the Elvis folder now.")
+                    lines.append("File Router can\u{2019}t tell from the files\u{2019} metadata (Supp Cat 1, Supp Cat 2, capture date) where the job goes; it checks every file when it copies and asks then.")
+                    lines.append("Yes lets it decide then; No lets you choose the folder now.")
                 }
-                s.flowDestText = lines.joined(separator: "\n")
-                App.log.info("TQC-32 workflow: Elvis destination previewed (\(preview.count) place(s))")
-                s.renderFlow()
+            }
+            DispatchQueue.main.async {
+                self?.statusLine.stringValue = ""
+                done(zone != nil, shortcut, lines, start)
+            }
+        }
+    }
+
+    /// No: the folder chosen by hand - a shortcut zone in the folder chooser, an Elvis zone in PhotoLab's Elvis window.
+    fileprivate func flowChooseDestination(shortcut: Bool, start: String, what: String, done: @escaping (String?) -> Void) {
+        flowDestBusy = true
+        renderFlow()
+        let job = Paths.lastComponent(root)
+        statusLine.stringValue = shortcut ? "" : "Choose the Elvis folder in PhotoLab\u{2019}s window, then click Confirm there."
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            var folder: String?, failure: String?
+            if shortcut {
+                folder = PluginKit.shared.choose(["title": "Turnover \u{2014} \(what)", "prompt": "Confirm", "files": false, "folders": true, "start": start,
+                                                  "message": "The folder \u{201C}\(job)\u{201D} is copied into."]).first
+            } else {
+                let r = PluginKit.shared.callAndWait("host.elvis.chooseFolder", ["start": start, "title": "Turnover \u{2014} \(what)",
+                    "message": "Where \u{201C}\(job)\u{201D} goes in Elvis. Its collection is made in the folder you choose (with the same name). Select a folder and click Confirm."],
+                    timeout: 3600)
+                folder = r.result?["path"] as? String
+                if r.result == nil { failure = r.message ?? "PhotoLab could not show Elvis." }
+            }
+            DispatchQueue.main.async {
+                guard let s = self else { return }
+                s.flowDestBusy = false
+                s.window?.makeKeyAndOrderFront(nil)
+                NSApp.activate(ignoringOtherApps: true)
+                if folder == nil { s.statusLine.stringValue = failure ?? "No folder chosen."; s.renderFlow() }
+                done(folder?.isEmpty == false ? folder : nil)
             }
         }
     }
@@ -1820,27 +1881,10 @@ extension TurnoverQCWindow {
 
     @objc fileprivate func flowDestNo(_ sender: Any?) {
         guard flowStep == .confirmDest, !flowDestBusy, let p = flowPending else { return }
-        flowDestBusy = true
-        renderFlow()
-        statusLine.stringValue = "Choose the Elvis folder in PhotoLab\u{2019}s window, then click Confirm there."
-        let start = flowDestStart, job = Paths.lastComponent(root)
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let r = PluginKit.shared.callAndWait("host.elvis.chooseFolder", ["start": start, "title": "Turnover \u{2014} Choose the Elvis Folder",
-                "message": "Where \u{201C}\(job)\u{201D} goes in Elvis. Its collection is made in the folder you choose (with the same name). Select a folder and click Confirm."],
-                timeout: 3600)
-            DispatchQueue.main.async {
-                guard let s = self, s.flowStep == .confirmDest else { return }
-                s.flowDestBusy = false
-                s.window?.makeKeyAndOrderFront(nil)
-                NSApp.activate(ignoringOtherApps: true)
-                if let folder = r.result?["path"] as? String, !folder.isEmpty {
-                    App.log.info("TQC-33 workflow: Elvis folder chosen in PhotoLab")
-                    s.flowRouteToElvis(p.paths, p.subs, folder: folder)
-                } else {
-                    s.statusLine.stringValue = r.result == nil ? (r.message ?? "PhotoLab could not show Elvis.") : "No folder chosen."
-                    s.renderFlow()
-                }
-            }
+        flowChooseDestination(shortcut: flowDestShortcut, start: flowDestStart, what: "Choose the Turnover Folder") { [weak self] folder in
+            guard let s = self, s.flowStep == .confirmDest, let f = folder else { return }
+            App.log.info("TQC-33 workflow: turnover folder chosen by hand")
+            s.flowRouteToElvis(p.paths, p.subs, folder: f)
         }
     }
 
@@ -2170,8 +2214,48 @@ extension TurnoverQCWindow {
 
     // MARK: Archive Job: Prepare for Archive, then File Router's Archive zone
 
+    /// alpha.161 (user): Archive Job first shows where the job goes (Confirm Destination: Yes / No - No: choose it).
     @objc fileprivate func flowArchive(_ sender: Any?) {
         guard flowStep == .archiveReady, !busy, !scanning else { return }
+        flowDestText = ""
+        flowDestBusy = false
+        flowArchiveFolder = nil
+        flowStep = .confirmArchive
+        renderFlow()
+        let zoneName = TQCFlowSettings.load().archiveZone
+        flowWorkOutDestination(zoneName, paths: [root], subs: []) { [weak self] found, shortcut, lines, start in
+            guard let s = self, s.flowStep == .confirmArchive else { return }
+            guard found else {
+                s.flowStep = .archiveReady
+                s.renderFlow()
+                s.inform("File Router", "File Router on this Mac has no drop zone called \u{201C}\(zoneName)\u{201D}. Set the archive zone\u{2019}s name in Turnover\u{2019}s Settings. Nothing was changed.")
+                return
+            }
+            s.flowDestShortcut = shortcut
+            s.flowDestStart = start
+            s.flowDestText = lines.joined(separator: "\n")
+            App.log.info("TQC-34 workflow: archive destination previewed")
+            s.renderFlow()
+        }
+    }
+
+    @objc fileprivate func flowArchiveYes(_ sender: Any?) {
+        guard flowStep == .confirmArchive, !flowDestBusy else { return }
+        flowArchiveGo()
+    }
+
+    @objc fileprivate func flowArchiveNo(_ sender: Any?) {
+        guard flowStep == .confirmArchive, !flowDestBusy else { return }
+        flowChooseDestination(shortcut: flowDestShortcut, start: flowDestStart, what: "Choose the Archive Folder") { [weak self] folder in
+            guard let s = self, s.flowStep == .confirmArchive, let f = folder else { return }
+            App.log.info("TQC-35 workflow: archive folder chosen by hand")
+            s.flowArchiveFolder = f
+            s.flowArchiveGo()
+        }
+    }
+
+    fileprivate func flowArchiveGo() {
+        guard flowStep == .confirmArchive, !busy, !scanning else { return }
         flowStep = .archiving
         renderFlow()
         if prepared { flowArchiveRoute(); return }      // already prepared (and not rescanned since)
@@ -2199,7 +2283,7 @@ extension TurnoverQCWindow {
     fileprivate func flowArchiveRoute() {
         let set = TQCFlowSettings.load()
         renderFlow()
-        flowRoute(set.archiveZone, [root], next: .archivedDone, back: .archiveReady, what: "Archive")
+        flowRoute(set.archiveZone, [root], options: flowArchiveFolder.map { ["folder": $0] as [String: Any] } ?? [:], next: .archivedDone, back: .archiveReady, what: "Archive")
     }
 
     /// Done: the job folder in its original place gets "_LTO" at the end of its name.

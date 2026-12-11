@@ -1,5 +1,27 @@
 # Changes
 
+## 1.0.0-alpha.161 — Turnover: Confirm Destination for Archive Job too; "hide" means behind PhotoLab; Elvis chooser draws its names
+
+- **Archive Job now shows where the job goes first**, like Route to Elvis: for a folder route (the archive share)
+  the full path of the job folder in it (and a note if a folder with that name is already there, or if the share
+  isn't mounted); for an Elvis route the folder and collection. **Confirm Destination: Yes / No** - No opens a
+  folder chooser (or PhotoLab's Elvis window for an Elvis route); Confirm, then Prepare for Archive and the copy
+  run as before, into the folder chosen.
+- **"Hide process in background" no longer hides File Router / Turnover:** OK brings PhotoLab to the front, with
+  their windows still open behind it - click them, the Dock or Command-Tab to look in. They come to the front by
+  themselves for a question and when the drop is done.
+- **PhotoLab's Elvis folder window** shows the folder names from the start (the column was too narrow until the
+  tree was opened deep enough).
+- Self-test T-FR-22: a folder route copies into a folder chosen instead.
+
+**Test (5 minutes):**
+1. Archive Job on a test job: the dialog shows e.g. /Volumes/Archive/2026/<job> with Confirm Destination. No:
+   choose another test folder, Confirm: Prepare runs, then the copy goes there.
+2. Route to Elvis, No: the Elvis window shows all folder names right away.
+3. A drop with the "Hide process in background" question: OK - PhotoLab comes to the front, File Router's
+   window is behind it (Command-Tab brings it back).
+4. Intel Mac (10.13): steps 1 and 2.
+
 ## 1.0.0-alpha.160 — Turnover: Confirm Destination before Route to Elvis; choose the Elvis folder in PhotoLab
 
 - **Route to Elvis Collection now shows where the job will go first:** File Router works it out from some of the

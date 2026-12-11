@@ -34,6 +34,8 @@ final class ElvisFolderChooser: NSObject, NSOutlineViewDataSource, NSOutlineView
             c.window.center()
             NSApp.activate(ignoringOtherApps: true)
             c.window.makeKeyAndOrderFront(nil)
+            c.window.layoutIfNeeded()
+            c.outline.sizeLastColumnToFit()
         }
     }
 
@@ -58,7 +60,13 @@ final class ElvisFolderChooser: NSObject, NSOutlineViewDataSource, NSOutlineView
         head.textColor = tm.secondaryText
         let col = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("name"))
         col.resizingMask = .autoresizingMask
+        col.width = 560
+        col.minWidth = 200
         outline.addTableColumn(col)
+        // alpha.161 (user): the names were cut off until the tree was opened deep enough to resize the column -
+        // the one column follows the window's width from the start
+        outline.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
+        outline.autoresizingMask = [.width]
         outline.outlineTableColumn = col
         outline.headerView = nil
         outline.rowHeight = 22
@@ -132,6 +140,7 @@ final class ElvisFolderChooser: NSObject, NSOutlineViewDataSource, NSOutlineView
                 s.status.stringValue = r.error.map { "Elvis: \($0)" } ?? ""
                 if r.error?.kind == .notLoggedIn { Elvis.sessionLost() }
                 s.outline.reloadItem(n === s.root ? nil : n, reloadChildren: true)
+                s.outline.sizeLastColumnToFit()
                 s.continueRevealing(after: n)
             }
         }
@@ -188,6 +197,7 @@ final class ElvisFolderChooser: NSObject, NSOutlineViewDataSource, NSOutlineView
             for v in [img, t] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; c.addSubview(v) }
             c.imageView = img
             c.textField = t
+            t.font = ThemeManager.shared.font
             NSLayoutConstraint.activate([
                 img.leadingAnchor.constraint(equalTo: c.leadingAnchor, constant: 2),
                 img.centerYAnchor.constraint(equalTo: c.centerYAnchor),
@@ -203,6 +213,8 @@ final class ElvisFolderChooser: NSObject, NSOutlineViewDataSource, NSOutlineView
         cell.imageView?.image = NSImage(named: NSImage.folderName)
         return cell
     }
+    func windowDidResize(_ notification: Notification) { outline.sizeLastColumnToFit() }
+
     func outlineViewSelectionDidChange(_ notification: Notification) {
         let n = outline.item(atRow: outline.selectedRow) as? Node
         confirm.isEnabled = n != nil

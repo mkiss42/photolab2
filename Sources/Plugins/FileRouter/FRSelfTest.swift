@@ -340,10 +340,25 @@ enum FRSelfTest {
                 usleep(20_000)
             }
         }
-        check("T-FR-22", pv.count == 1 && pv.first?.folder == "/Root/Events/2026" && pv.first?.collection == "20260101_Event_Gala" && pv.first?.files == 2
+        // alpha.161: a shortcut zone copies into a folder chosen instead (Turnover's archive step)
+        sv.copies.removeAll(); sv.halts.removeAll()
+        let altDir = FR.join(fixture, "folders")
+        let es = FREngine(services: sv, settings: settings(fixture))
+        sv.engine = es
+        var jo2: J = ["stage": "not started"]
+        if let first = try? es.start("s1", [FR.join(fixture, "shortcut/src/one.txt")], options: ["folder": altDir]) {
+            let id = FR.str(first["job"]), end = Date().addingTimeInterval(20)
+            while Date() < end {
+                if let c = es.current(), FR.str(c["job"]) == id, ["done", "error", "cancelled"].contains(FR.str(c["stage"])) { jo2 = c; break }
+                usleep(20_000)
+            }
+        }
+        let shortcutOK = FR.str(jo2["stage"]) == "done" && sv.copies.count == 1 && sv.copies.first?.into == altDir
+        sv.engine = e4
+        check("T-FR-22", shortcutOK && pv.count == 1 && pv.first?.folder == "/Root/Events/2026" && pv.first?.collection == "20260101_Event_Gala" && pv.first?.files == 2
               && pp.first?.folder == "/Drop/Here" && pp.first?.collection == "Job" && pp.first?.files == 2
               && FR.str(jo["stage"]) == "done" && el4.log.contains("upload /Picked/Folder/A_0002.jpg") && el4.log.contains("collection /Picked/Folder/Job"),
-              "destination preview from the files' metadata (unplaceable files left out); a folder chosen instead keeps the collection's name")
+              "destination preview from the files' metadata (unplaceable files left out); a folder chosen instead keeps the collection's name; a shortcut copies into a folder chosen instead")
         sv.elvis = savedElvis
         sv.engine = e
         // alpha.156 (user): routes exported from one File Router and imported into another.
