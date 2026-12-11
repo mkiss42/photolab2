@@ -377,7 +377,7 @@ final class FRWindow: NSObject, WKScriptMessageHandler, WKUIDelegate, WKNavigati
         reload()
         let zones = FRRoutesIO.exportable(engine.settings)
         if zones.isEmpty { throw FRSettingsError("There are no routes to export yet: the built-in \u{201C}Jobs\u{201D} zone is on every File Router.") }
-        let picked: [String]? = DispatchQueue.main.sync {
+        let picked: [String]? = DispatchQueue.main.sync { () -> [String]? in
             self.pickRoutes(zones.map { (FR.str($0["id"]), FR.str($0["name"]), FRRoutesIO.describe($0), "") },
                             title: "Export Routes", message: "The routes to put in the file. Logins are never exported: whoever imports signs in to Elvis with their own.",
                             button: "Export\u{2026}")
@@ -420,7 +420,7 @@ final class FRWindow: NSObject, WKScriptMessageHandler, WKUIDelegate, WKNavigati
             var isDir: ObjCBool = false
             return !(FileManager.default.fileExists(atPath: FRConfig.expandLocal(FR.str(item.zone["path"])), isDirectory: &isDir) && isDir.boolValue)
         }
-        let decisions: [(FRRoutesIO.Item, FRRoutesIO.Choice)]? = DispatchQueue.main.sync {
+        let decisions: [(FRRoutesIO.Item, FRRoutesIO.Choice)]? = DispatchQueue.main.sync { () -> [(FRRoutesIO.Item, FRRoutesIO.Choice)]? in
             let rows = plan.enumerated().map { (i, it) -> (String, String, String, String) in
                 var note = it.clash == nil ? "" : "already here"
                 if missing[i] { note += (note.isEmpty ? "" : "; ") + "that folder isn\u{2019}t on this Mac (or not mounted)" }
