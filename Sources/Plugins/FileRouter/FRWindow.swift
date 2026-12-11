@@ -421,7 +421,8 @@ final class FRWindow: NSObject, WKScriptMessageHandler, WKUIDelegate, WKNavigati
             return !(FileManager.default.fileExists(atPath: FRConfig.expandLocal(FR.str(item.zone["path"])), isDirectory: &isDir) && isDir.boolValue)
         }
         let decisions: [(FRRoutesIO.Item, FRRoutesIO.Choice)]? = DispatchQueue.main.sync { () -> [(FRRoutesIO.Item, FRRoutesIO.Choice)]? in
-            let rows = plan.enumerated().map { (i, it) -> (String, String, String, String) in
+            let rows = plan.enumerated().map { pair -> (String, String, String, String) in
+                let i = pair.offset, it = pair.element
                 var note = it.clash == nil ? "" : "already here"
                 if missing[i] { note += (note.isEmpty ? "" : "; ") + "that folder isn\u{2019}t on this Mac (or not mounted)" }
                 return (String(i), it.name, FRRoutesIO.describe(it.zone), note)
@@ -440,11 +441,16 @@ final class FRWindow: NSObject, WKScriptMessageHandler, WKUIDelegate, WKNavigati
                 a.addButton(withTitle: "Replace")
                 a.addButton(withTitle: "Keep Both")
                 a.addButton(withTitle: "Skip")
-                a.showsSuppressionButton = plan.filter({ $0.clash != nil }).count > 1
-                a.suppressionButton?.title = "Do the same for the other routes already here"
+                var same: NSButton?
+                if plan.filter({ $0.clash != nil }).count > 1 {
+                    let cb = NSButton(checkboxWithTitle: "Do the same for the other routes already here", target: nil, action: nil)
+                    cb.frame = NSRect(x: 0, y: 0, width: 360, height: 20)
+                    a.accessoryView = cb
+                    same = cb
+                }
                 let r = a.runModal()
                 let c: FRRoutesIO.Choice = r == .alertFirstButtonReturn ? .replace : (r == .alertSecondButtonReturn ? .keepBoth : .skip)
-                if a.suppressionButton?.state == .on { forAll = c }
+                if same?.state == .on { forAll = c }
                 out.append((it, c))
             }
             return out
