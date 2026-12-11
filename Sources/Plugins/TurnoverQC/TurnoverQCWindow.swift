@@ -1452,6 +1452,8 @@ extension TurnoverQCWindow {
         panelPickScroll.drawsBackground = false
         panelPickScroll.isHidden = true
         panelPickList.widthAnchor.constraint(equalTo: panelPickScroll.contentView.widthAnchor).isActive = true
+        panelPickList.leadingAnchor.constraint(equalTo: panelPickScroll.contentView.leadingAnchor).isActive = true
+        panelPickList.topAnchor.constraint(equalTo: panelPickScroll.contentView.topAnchor).isActive = true
         let stack = NSStackView(views: [panelStep, panelTitle, panelHint, panelPickScroll, flowDrop, panelStatus, panelProgress, bottom])
         stack.orientation = .vertical
         stack.alignment = .leading
