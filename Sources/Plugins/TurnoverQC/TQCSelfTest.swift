@@ -96,7 +96,7 @@ enum TQCSelfTest {
         check("T-TQC-25", "Basics address as copied: scheme added when missing, \"#...\" dropped, other schemes and spaces refused",
               TQCFlow.normalizedAddress(" 127.0.0.1:8770/ ") == "http://127.0.0.1:8770/" && TQCFlow.normalizedAddress("http://h.local:8770/#x") == "http://h.local:8770/"
                 && TQCFlow.normalizedAddress("ftp://h") == nil && TQCFlow.normalizedAddress("a b") == nil && TQCFlow.normalizedAddress("") == nil
-                && TQCFlow.basicsFillJS(name: "x", points: 1, package: false).contains("getElementById('app')")
+                && TQCFlow.basicsFillJS(name: "x", points: 1, package: false).contains("el('app')")
                 && !TQCFlow.basicsFillJS(name: "x", points: 1, package: false).contains("currentRole"))
         let zs: J = ["zones": [["id": "z1", "name": "Elvis Turnover"], ["id": "z2", "name": " Archive "]]]
         check("T-TQC-23", "File Router zones found by name (any case, spaces ignored); a missing one is nil",
