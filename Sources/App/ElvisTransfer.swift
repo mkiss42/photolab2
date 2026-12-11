@@ -299,12 +299,18 @@ enum ElvisTransfer {
     /// every file was also read for its Elvis ID and asked of Elvis first). The checks with Elvis and the sidecar
     /// comparisons happen as the upload goes, 50 files at a time; RAWs whose sidecar must be embedded first are
     /// embedded beside the upload while the other files go up.
-    static func upload(_ sources: [String], into dest: String, from pane: BrowserPane) {
+    static func upload(_ sources: [String], into dropped: String, from pane: BrowserPane) {
+        // alpha.154 (user): dropped on a collection - up into the collection's folder, then added to the collection
+        let onCollection = ElvisDrag.isCollection(dropped)
+        let collection: ElvisRef? = onCollection ? ElvisCatalog.shared.ref(dropped) : nil
+        if onCollection && (collection?.kind != .collection || collection?.id.isEmpty != false) { NSSound.beep(); return }
+        let dest = onCollection ? Paths.parent(dropped) : dropped
         guard ElvisDrag.canUploadInto(dest), !sources.isEmpty, !sources.contains(where: { VirtualPlaces.isVirtual($0) }) else { NSSound.beep(); return }
         let elvisDir = ElvisCatalog.elvisPath(dest)
         Elvis.whenLoggedIn { ok in
             guard ok else { return }
-            let job = ElvisJob("Upload to \(ElvisCatalog.shared.displayPath(dest))")
+            let job = ElvisJob(collection == nil ? "Upload to \(ElvisCatalog.shared.displayPath(dest))"
+                               : "Upload to \(ElvisCatalog.shared.displayPath(dest)) + \(ElvisCatalog.shared.title(dropped))")
             job.isUpload = true
             job.change { $0.status = "Getting ready: looking at \(n(sources.count, "item")) on the drive" }
             start(job, from: pane)
@@ -317,13 +323,13 @@ enum ElvisTransfer {
                 let plan = ElvisUploadPlan.make(dragged: dragged, into: elvisDir, children: localChildren, sidecarFor: { Sidecars.find(for: $0) })
                 DispatchQueue.main.async {
                     if job.stopped { finish(job, "Nothing uploaded."); return }
-                    confirmUpload(job, plan, dest: dest, from: pane)
+                    confirmUpload(job, plan, dest: dest, collection: collection.map { (id: $0.id, name: ElvisCatalog.shared.title(dropped)) }, from: pane)
                 }
             }
         }
     }
 
-    private static func confirmUpload(_ job: ElvisJob, _ plan: ElvisUploadPlan, dest: String, from pane: BrowserPane) {
+    private static func confirmUpload(_ job: ElvisJob, _ plan: ElvisUploadPlan, dest: String, collection: (id: String, name: String)?, from pane: BrowserPane) {
         let where_ = ElvisCatalog.shared.displayPath(dest)
         if plan.items.isEmpty {
             var why: [String] = []
@@ -335,6 +341,9 @@ enum ElvisTransfer {
             return
         }
         var lines = ["Into \(where_). Nothing in Elvis is replaced, moved or removed."]
+        if let col = collection {
+            lines.append("Then the files uploaded are added to the collection \u{201C}\(col.name)\u{201D} (files skipped because they are in Elvis already are not - drag those from Elvis onto the collection).")
+        }
         if !plan.folders.isEmpty { lines.append("\(n(plan.folders.count, "folder")) made in Elvis for the dragged folders (one that is there already is used as it is).") }
         lines.append("Each file is checked with Elvis just before it goes up: one already in Elvis under the same name is skipped (nothing is replaced); one that came from Elvis (it carries an Elvis ID) is skipped unless ticked below. Both are listed at the end.")
         let raws = plan.items.filter { $0.sidecar != nil }.count
@@ -345,20 +354,20 @@ enum ElvisTransfer {
         if plan.hiddenLeftOut > 0 || !plan.linksLeftOut.isEmpty { lines.append("Hidden files and links stay behind (\(plan.hiddenLeftOut + plan.linksLeftOut.count)).") }
         if !plan.sameNameLeftOut.isEmpty { lines.append("\(n(plan.sameNameLeftOut.count, "file")) with a name already in this upload: left out - \(names(plan.sameNameLeftOut)).") }
         if !plan.unreadable.isEmpty { lines.append("Can't be read, left out: \(names(plan.unreadable)).") }
-        guard let chosen = confirm("Upload \(n(plan.items.count, "file")) (\(size(plan.totalBytes))) to Elvis?", lines, go: "Upload",
+        guard let chosen = confirm("Upload \(n(plan.items.count, "file")) (\(size(plan.totalBytes))) to Elvis\(collection.map { " and add them to \u{201C}\($0.name)\u{201D}" } ?? "")?", lines, go: "Upload",
                                    options: [("Upload files that came from Elvis too (as new, separate assets)", false)], window: pane.view.window) else {
             finish(job, "Cancelled - nothing uploaded.")
             return
         }
         let fromElvisToo = chosen.first == true
         job.change { $0.total = plan.items.count; $0.totalBytes = plan.totalBytes; $0.status = "Waiting for the transfer before it" }
-        queue.async { runUpload(job, plan, fromElvisToo: fromElvisToo) }
+        queue.async { runUpload(job, plan, fromElvisToo: fromElvisToo, collection: collection) }
     }
 
     /// Embedding runs here, beside the upload (one RAW group at a time).
     private static let embedQueue = DispatchQueue(label: "photolab.elvis.embed", qos: .userInitiated)
 
-    private static func runUpload(_ job: ElvisJob, _ plan: ElvisUploadPlan, fromElvisToo: Bool) {
+    private static func runUpload(_ job: ElvisJob, _ plan: ElvisUploadPlan, fromElvisToo: Bool, collection: (id: String, name: String)? = nil) {
         guard let c = ElvisCatalog.shared.client else { job.change { $0.problems.append("Not logged in to Elvis.") }; finish(job, "Nothing uploaded."); return }
         let cat = ElvisCatalog.shared
         var badFolders: [String] = []
@@ -371,6 +380,7 @@ enum ElvisTransfer {
             }
         }
         var sent = 0, inElvis = 0, fromElvis = 0, embedded = 0
+        var sentIDs: [String] = []          // alpha.154: for the collection they were dropped on
         var sessionGone = false
         let readyLock = NSLock()
         var ready: [ElvisUploadPlan.Item] = []
@@ -391,6 +401,7 @@ enum ElvisTransfer {
                 // alpha.143 (user): Elvis counts bytes its own way - no answer error is the success; the sizes are logged
                 if let held = r.size, held != info.size { Log.shared?.info("Elvis upload: \(name) - Elvis gives \(held) bytes, the file has \(info.size)") }
                 sent += 1
+                if !r.id.isEmpty { sentIDs.append(r.id) }
             } catch let x as ElvisError where x.code == 409 {
                 inElvis += 1
                 job.change { $0.notes.append("\(name): already in Elvis - skipped") }
@@ -496,6 +507,21 @@ enum ElvisTransfer {
         if inElvis > 0 { summary += " \(inElvis) already in Elvis." }
         if fromElvis > 0 { summary += " \(fromElvis) from Elvis skipped." }
         if embedded > 0 { summary += " \(n(embedded, "sidecar")) embedded first." }
+        if let col = collection {
+            if sentIDs.isEmpty {
+                summary += " Nothing added to \(col.name)."
+            } else if sessionGone {
+                job.change { $0.problems.append("Not added to \(col.name): the session ended - drag the uploaded files from Elvis onto it.") }
+            } else {
+                job.change { $0.status = "Adding \(n(sentIDs.count, "file")) to \(col.name)" }
+                do {
+                    let added = try c.addToCollection(col.id, assets: sentIDs)
+                    summary += " \(n(added, "file")) added to \(col.name)."
+                } catch {
+                    job.change { $0.problems.append("Uploaded, but not added to \(col.name): \(message(error)) - drag them from Elvis onto it.") }
+                }
+            }
+        }
         finish(job, summary)
     }
 

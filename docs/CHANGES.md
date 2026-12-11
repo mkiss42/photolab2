@@ -1,5 +1,35 @@
 # Changes
 
+## 1.0.0-alpha.154 — Elvis: the Elvis Browser's top bar, tabs come back as left, Sherlock in a new tab, drops on collections
+
+- **Contact Sheet bar in Elvis:** **Search for** (All assets, Images, PDFs, Collections, PSDs, JPGs, PNGs),
+  **stars** (click: that many or more; Option-click: exactly), **No Vault** and **Clear** - beside Sort and
+  Subfolders. They narrow every question the pane asks Elvis (folder, collection, Subfolders, search, Sherlock).
+  Clear: all assets, any stars, and out of a search back to its folder (No Vault stays, as in the Elvis Browser).
+  No Vault needs **Settings > Elvis > Vault folder** (an Elvis path; not in the repo). The Elvis Browser's
+  "Gems" entry is lab-only and left out.
+- **Elvis tabs come back exactly as left:** the items loaded so far (past the first 200), what loads next, the
+  selection and the scroll position - nothing asked of Elvis. If the pane was resized meanwhile: the selection,
+  its first item brought into view. A changed order or filter, or anything done to Elvis from PhotoLab (upload,
+  new folder, add to collection), makes tabs ask Elvis again. Cmd-R always asks again.
+- **Subfolders in an Elvis tab** showed only the folder's own items when the tab came back: fixed (an Elvis
+  folder with Subfolders on now always shows its whole tree when it loads).
+- **Sherlock** opens its results in a new tab; the tab you were in stays as it was.
+- **Files dropped on a collection** go up into the collection's folder and are then added to the collection
+  (one question first, as every upload). Elvis assets dropped on a collection are only added to it (no copy,
+  no move) - as before.
+- Self-test: T-ELVIS-88 (the bar's filters as Elvis words).
+
+**Test (5 minutes):**
+1. Settings > Elvis: type the vault folder. In an Elvis folder's Contact Sheet: Search for Images, 3 stars,
+   No Vault - the sheet narrows each time; Clear brings everything back.
+2. Scroll far down a big Elvis folder (past the first 200), select something, go to another tab and back:
+   same place, same selection, no "Asking Elvis". Same with Subfolders on, and with a search.
+3. Same, but resize the window while the other tab is in front: coming back, the selected picture is in view.
+4. Right-click an asset > Sherlock: a new tab with the results; the old tab is unchanged.
+5. Drag files from a drive onto a collection: one question, they go into the collection's folder and show in
+   the collection. Drag Elvis assets onto a collection: only added.
+
 ## 1.0.0-alpha.153 — Turnover: the Basics Dashboard fill really fills; addresses as copied from Chrome
 
 - **Basics Dashboard fill fixed.** Chrome runs the script AppleScript sends it in a separate "world": it sees the

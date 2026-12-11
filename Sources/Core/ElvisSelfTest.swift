@@ -756,6 +756,24 @@ final class ElvisSelfTest {
                 && RestoreEntry.label(nil) == "Submitted" && RestoreEntry.label(2) == "Missing Media" && RestoreEntry.label(3) == "No Media"
                 && TapeQueue.url("https://tapes.example.org/")?.absoluteString == "https://tapes.example.org/sws/v2/report/fsqueue/status?format=json"
                 && TapeQueue.url("ftp://x") == nil, "\(q1.map { $0.requestID }) \(q2.map { $0.requestID })")
+        // alpha.154: the Elvis bar's filters (Search for, stars, No Vault) - what is added to each question
+        var ef = ElvisFilter()
+        let none = ef.query(vault: "/Vault")
+        ef.kind = 1; ef.stars = 3
+        let some = ef.query(vault: "/Vault")
+        ef.exactStars = true; ef.noVault = true
+        let all = ef.query(vault: "/Vault/")
+        let noVaultSet = ef.query(vault: "")
+        ef.kind = 99; ef.stars = 9; ef.exactStars = false; ef.noVault = false
+        let odd = ef.query(vault: "/Vault")
+        check("T-ELVIS-88", "Elvis bar filters: kind, stars (N or more / exactly N), No Vault (only with a vault folder set) added to the question with AND; nothing added when off",
+              none == "" && some == "assetDomain:image AND rating:[3 TO 5]"
+                && all == "assetDomain:image AND rating:3 AND NOT ancestorPaths:\"/Vault\"" && noVaultSet == "assetDomain:image AND rating:3" && odd == ""
+                && ElvisFilter.and("folderPath:\"/A\"", "") == "folderPath:\"/A\""
+                && ElvisFilter.and("folderPath:\"/A\"", "rating:5") == "(folderPath:\"/A\") AND rating:5"
+                && ElvisFilter.and("*:*", "NOT ancestorPaths:\"/V\"") == "*:* AND NOT ancestorPaths:\"/V\""
+                && ElvisFilter.kinds.count == 7 && ElvisFilter().showsCollections && !ElvisFilter(kind: 1, stars: 0, exactStars: false, noVault: false).showsCollections,
+              "\(some) | \(all)")
         typealias A = RestoreDownload.Asset
         let w = A(id: "A1", name: "a.jpg", path: "p", size: 1, state: .waiting, note: "", seenBack: false)
         let r1 = RestoreRules.next(w, status: .some(1), archived: true, destReachable: true)          // done, the flag lags: still waiting

@@ -149,6 +149,8 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
     /// `serverSortProvider` (the pane) or this list's column, read by the paged source when it is called.
     static var virtualRequestSort = "filename"
     var serverSortProvider: (() -> String)?
+    /// alpha.154: called just before a virtual source is asked (Elvis: the pane's filters for the question).
+    var beforeVirtualRequest: (() -> Void)?
     /// The server order the shown virtual listing was asked in.
     private(set) var virtualServerSort = ""
     /// alpha.138: a paged virtual place (Elvis) is shown in the server's order - never sorted here.
@@ -1453,6 +1455,7 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
         }
         virtualPaging = nil
         FileListController.virtualRequestSort = serverSortProvider?() ?? sortForServer
+        beforeVirtualRequest?()
         virtualServerSort = FileListController.virtualRequestSort
         source.list(newPath) { [weak self] entries, status in
             let handed = FileListController.virtualHandOver
@@ -1475,9 +1478,53 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
         }
     }
 
+    /// alpha.154 (user): an Elvis tab coming back - its folder as it was left (the items loaded then, what loads
+    /// next, the status), nothing asked of Elvis.
+    func showVirtualKept(_ newPath: String, entries: [FileEntry], status: String, paging: AnyObject?, serverSort: String, select sel: [String]) {
+        token += 1
+        stopWatching()
+        TagWatcher.shared.watch(owner: self, folder: nil)
+        if newPath != path { wantSelected = []; pendingSelect = [] }
+        path = newPath
+        resultsMode = true
+        scoreResults = false
+        virtualFolder = true
+        virtualStatus = status
+        virtualServerSort = serverSort
+        applyVisibleColumns()
+        retire(roots)
+        roots = entries.map { FileNode($0, parent: nil) }
+        expandedPaths.removeAll()
+        result = FolderReadResult()
+        loading = false
+        table.reloadData()
+        virtualPaging = paging
+        select(paths: sel, scroll: false)
+        onRootsChanged?()
+        onLoaded?()
+    }
+
+    /// The top-level items shown (an Elvis tab keeps them when it is left).
+    var topEntries: [FileEntry] { return roots.map { $0.entry } }
+
+    /// Put the list's scroll position back (an Elvis tab coming back).
+    func setScrollY(_ y: CGFloat) {
+        let clip = scroll.contentView
+        let maxY = max(0, (scroll.documentView?.frame.height ?? 0) - clip.bounds.height)
+        clip.scroll(to: NSPoint(x: clip.bounds.origin.x, y: min(max(0, y), maxY)))
+        scroll.reflectScrolledClipView(clip)
+    }
+
     // MARK: Search results
 
-    func beginResults() {
+    /// alpha.154: `at` - the place the results belong to (an Elvis tab put back from memory: its folder).
+    func beginResults(at place: String? = nil) {
+        if let p = place, p != path {
+            wantSelected = []
+            pendingSelect = []
+            path = p
+            TagWatcher.shared.watch(owner: self, folder: nil)
+        }
         virtualPaging = nil
         token += 1
         stopWatching()

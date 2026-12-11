@@ -53,6 +53,42 @@ final class PhotoBar: FillView, NSTextFieldDelegate {
     private(set) var elvisSort: String? = nil
     var onElvisSort: ((String) -> Void)?
 
+    /// alpha.154 (user: the Elvis Browser's top bar): Search for, stars, No Vault, Clear - in Elvis only. They
+    /// narrow what the pane asks Elvis (its own stars: the picture filter's stay with the files on the drive).
+    private let elvisForLabel = makeLabel("Search for")
+    private let elvisKindPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    let elvisStars = StarFilterView(frame: NSRect(x: 0, y: 0, width: 96, height: 18))
+    private let elvisNoVault = NSButton(checkboxWithTitle: "No Vault", target: nil, action: nil)
+    private let elvisClear = NSButton(title: "Clear", target: nil, action: nil)
+    private var elvisViews: [NSView] { return [elvisForLabel, elvisKindPopup, elvisStars, elvisNoVault, elvisClear] }
+    private var shownElvisFilter = ElvisFilter()
+    var onElvisFilter: ((ElvisFilter) -> Void)?
+    var onElvisClear: (() -> Void)?
+
+    /// Show the pane's filters (no question is asked).
+    func setElvisFilter(_ f: ElvisFilter) {
+        shownElvisFilter = f
+        elvisKindPopup.selectItem(at: f.kind)
+        elvisStars.set(f.stars, exact: f.exactStars)
+        elvisNoVault.state = f.noVault ? .on : .off
+        let vault = Elvis.vaultFolder
+        elvisNoVault.isEnabled = !vault.isEmpty
+        elvisNoVault.toolTip = vault.isEmpty ? "Set the vault folder in Settings > Elvis first" : "Leave out everything in \(vault)"
+    }
+
+    @objc private func elvisFilterChanged(_ sender: Any?) {
+        var f = shownElvisFilter
+        f.kind = max(0, elvisKindPopup.indexOfSelectedItem)
+        f.stars = elvisStars.value
+        f.exactStars = elvisStars.exact
+        f.noVault = elvisNoVault.state == .on
+        if f == shownElvisFilter { return }
+        shownElvisFilter = f
+        onElvisFilter?(f)
+    }
+
+    @objc private func elvisClearClicked(_ sender: Any?) { onElvisClear?() }
+
     func setElvisSort(_ s: String?) {
         if s == elvisSort { return }
         elvisSort = s
@@ -153,7 +189,24 @@ final class PhotoBar: FillView, NSTextFieldDelegate {
         sortMenu.font = NSFont.systemFont(ofSize: 11)
         sortMenu.toolTip = "Sort the pictures (the Contact Sheet has its own order; the list view keeps its own)"
         refreshSortMenu()
-        filterViews = [sortMenu, subfoldersButton, rescanButton, formatPopup, stars, dots, textField, rateMenu, template, meta, sheet, compare]
+        elvisKindPopup.addItems(withTitles: ElvisFilter.kinds.map { $0.title })
+        elvisKindPopup.target = self
+        elvisKindPopup.action = #selector(elvisFilterChanged(_:))
+        elvisKindPopup.toolTip = "Only this kind of asset (Elvis is asked again)"
+        elvisNoVault.target = self
+        elvisNoVault.action = #selector(elvisFilterChanged(_:))
+        elvisClear.target = self
+        elvisClear.action = #selector(elvisClearClicked(_:))
+        elvisClear.toolTip = "Back to all assets, any stars - and out of a search, back to its folder"
+        elvisClear.bezelStyle = .texturedRounded
+        for c in [elvisKindPopup, elvisNoVault, elvisClear] as [NSControl] {
+            c.controlSize = .small
+            c.font = NSFont.systemFont(ofSize: 11)
+        }
+        elvisForLabel.font = NSFont.systemFont(ofSize: 11)
+        elvisStars.onChange = { [weak self] in self?.elvisFilterChanged(nil) }
+        fixedWidth[ObjectIdentifier(elvisStars)] = elvisStars.frame.width
+        filterViews = [elvisForLabel, elvisKindPopup, elvisStars, elvisNoVault, elvisClear, sortMenu, subfoldersButton, rescanButton, formatPopup, stars, dots, textField, rateMenu, template, meta, sheet, compare]
         status.lineBreakMode = .byTruncatingTail
         items = [sizeSlider] + filterViews + [status]
         for v in items {
@@ -229,7 +282,8 @@ final class PhotoBar: FillView, NSTextFieldDelegate {
     private func applyVisibility() {
         for v in filterViews {
             let inElvis = v === sortMenu || v === subfoldersButton
-            v.isHidden = !photoOn || (elvisMode && !inElvis)
+            let elvisOnly = elvisViews.contains { $0 === v }
+            v.isHidden = !photoOn || (elvisMode && !inElvis && !elvisOnly) || (!elvisMode && elvisOnly)
         }
         needsLayout = true
     }
@@ -417,6 +471,15 @@ final class StarFilterView: NSView {
 
     required init?(coder decoder: NSCoder) {
         fatalError("init(coder:) is not used")
+    }
+
+    /// Show a value (no onChange).
+    func set(_ v: Int, exact e: Bool) {
+        if v == value && e == exact { return }
+        value = max(0, min(5, v))
+        exact = e
+        updateTip()
+        needsDisplay = true
     }
 
     private func updateTip() {

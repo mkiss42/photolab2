@@ -192,7 +192,10 @@ enum Elvis {
     static func reloadPanes() {
         for w in NSApp.windows {
             guard let c = w.windowController as? BrowserWindowController else { continue }
-            for p in c.panes where ElvisCatalog.isElvis(p.currentPath) { p.list.reload(showHidden: false) }
+            for p in c.panes {
+                for t in p.tabs { t.keptElvis = nil }      // alpha.154: something changed in Elvis: tabs ask again
+                if ElvisCatalog.isElvis(p.currentPath) { p.list.reload(showHidden: false) }
+            }
         }
     }
 
@@ -211,14 +214,19 @@ enum Elvis {
 /// The list's source for Elvis folders: read on Elvis's queue, answered on the main thread. alpha.136: the
 /// first 200 items, in the list's order; the rest as the list or Contact Sheet scrolls (ElvisPager).
 final class ElvisFolders: VirtualFolderSource {
+    /// alpha.154: the asking pane's filters (set by its list just before it asks).
+    static var requestFilter = ""
+    static var requestCollections = true
+
     func handles(_ path: String) -> Bool { return ElvisCatalog.isElvis(path) }
 
     func list(_ path: String, completion: @escaping ([FileEntry], String) -> Void) {
         let sort = FileListController.virtualRequestSort
+        let filter = ElvisFolders.requestFilter, cols = ElvisFolders.requestCollections
         Elvis.whenLoggedIn { ok in
             guard ok else { completion([], "Not logged in to Elvis (click Elvis in the sidebar to log in)"); return }
             Elvis.queue.async {
-                let r = ElvisCatalog.shared.listing(path, sort: sort)
+                let r = ElvisCatalog.shared.listing(path, sort: sort, filter: filter, collections: cols)
                 DispatchQueue.main.async {
                     if r.error?.kind == .notLoggedIn { Elvis.sessionLost() }
                     let folders = r.entries.filter { $0.kind == .directory && ElvisCatalog.shared.ref($0.path)?.kind == .folder }.count
@@ -276,6 +284,12 @@ extension Elvis {
         }
         pane.photoBar.onElvisSort = { [weak pane] s in pane?.setElvisSort(s) }
         pane.search.onElvisSort = { [weak pane] s in pane?.setElvisSort(s) }
+        pane.list.beforeVirtualRequest = { [weak pane] in
+            ElvisFolders.requestFilter = pane?.elvisFilterQuery ?? ""
+            ElvisFolders.requestCollections = pane?.elvisFilter.showsCollections ?? true
+        }
+        pane.photoBar.onElvisFilter = { [weak pane] f in pane?.setElvisFilter(f) }
+        pane.photoBar.onElvisClear = { [weak pane] in pane?.clearElvisFilter() }
         watchScrolling(pane)
     }
 
@@ -476,6 +490,8 @@ extension BrowserPane {
                 App.log.info("Elvis: Sherlock for one asset (\(q.count) characters)")
                 var sq = SearchQuery()
                 sq.text = q
+                // alpha.154 (user): Sherlock's results in a new tab (the folder stays as it was in this one)
+                s.newTab(path: s.currentPath)
                 s.startElvisSearch(sq, everywhere: true)
             }
         }
@@ -522,6 +538,52 @@ extension BrowserPane {
         elvisSort = s
         photoBar.setElvisSort(s)
         search.setElvisSort(s)
+        askElvisAgain()
+    }
+
+    // MARK: The Elvis bar's filters (alpha.154, user: the Elvis Browser's top bar)
+
+    private static var filters = [ObjectIdentifier: ElvisFilter]()
+
+    /// This pane's filters (No Vault starts as it was last left, on any pane).
+    var elvisFilter: ElvisFilter {
+        get {
+            if let f = BrowserPane.filters[ObjectIdentifier(self)] { return f }
+            var f = ElvisFilter()
+            f.noVault = UserDefaults.standard.bool(forKey: "elvis.noVault")
+            return f
+        }
+        set { BrowserPane.filters[ObjectIdentifier(self)] = newValue }
+    }
+
+    var elvisFilterQuery: String { return elvisFilter.query(vault: Elvis.vaultFolder) }
+
+    func setElvisFilter(_ f: ElvisFilter) {
+        elvisFilter = f
+        UserDefaults.standard.set(f.noVault, forKey: "elvis.noVault")
+        photoBar.setElvisFilter(f)
+        App.log.info("Elvis filters: kind \(f.kind), stars \(f.stars)\(f.exactStars ? "=" : "+"), no vault \(f.noVault)")
+        askElvisAgain()
+    }
+
+    /// Clear (as the Elvis Browser's): all assets, any stars (No Vault stays); a search goes back to its folder.
+    func clearElvisFilter() {
+        var f = elvisFilter
+        f.kind = 0
+        f.stars = 0
+        f.exactStars = false
+        elvisFilter = f
+        photoBar.setElvisFilter(f)
+        if list.resultsMode && !list.virtualFolder && recursiveRoot == nil {
+            endSearchUI(reload: true)
+            updateTitle()
+        } else {
+            askElvisAgain()
+        }
+    }
+
+    /// The order or the filters changed: Elvis is asked again from the start, for what the pane shows.
+    func askElvisAgain() {
         guard ElvisCatalog.isElvis(currentPath) else { return }
         if recursiveRoot != nil {
             startElvisSubfolders()
@@ -566,6 +628,7 @@ extension BrowserPane {
         // alpha.138: Imported (newest first) unless another order was picked; relevance only for a search
         var sort = elvisSort
         if text.isEmpty && sort == "relevance" { sort = ElvisCatalog.defaultSort }
+        let filter = elvisFilterQuery
         Elvis.whenLoggedIn { [weak self] ok in
             guard ok else {
                 guard let s = self, s.archiveSearchTicket == ticket else { return }
@@ -576,7 +639,7 @@ extension BrowserPane {
                 return
             }
             Elvis.queue.async {
-                let r = ElvisCatalog.shared.search(text, extensions: exts, scope: scope, sort: sort)
+                let r = ElvisCatalog.shared.search(text, extensions: exts, scope: scope, sort: sort, filter: filter)
                 DispatchQueue.main.async {
                     if r.error?.kind == .notLoggedIn { Elvis.sessionLost() }
                     guard let s = self, s.archiveSearchTicket == ticket, s.list.resultsMode else { return }
@@ -645,9 +708,10 @@ enum ElvisSortMenu {
 // MARK: - Settings > Elvis
 
 final class ElvisSettingsController: NSObject, NSTextFieldDelegate {
-    let view = NSView(frame: NSRect(x: 0, y: 0, width: 600, height: 610))
+    let view = NSView(frame: NSRect(x: 0, y: 0, width: 600, height: 660))
     private let serverField = NSTextField(string: "")
     private let archivedField = NSTextField(string: "")
+    private let vaultField = NSTextField(string: "")       // alpha.154: what No Vault leaves out
     /// alpha.150: restores from tape (the lab's archive service)
     private let ltoCheck = NSButton(checkboxWithTitle: "LTO interaction: restores from tape, through the archive service at:", target: nil, action: nil)
     private let serviceField = NSTextField(string: "")
@@ -690,6 +754,13 @@ final class ElvisSettingsController: NSObject, NSTextFieldDelegate {
         archivedField.cell?.sendsActionOnEndEditing = true
         archivedField.widthAnchor.constraint(equalToConstant: 240).isActive = true
         let archNote = note("An asset whose field holds \u{201C}true\u{201D} shows a tape badge (\u{1F4FC} Archived). Leave empty for no badges.")
+        let vaultLabel = NSTextField(labelWithString: "Vault folder (left out by No Vault on the Contact Sheet bar):")
+        vaultField.placeholderString = "/Vault"
+        vaultField.target = self
+        vaultField.action = #selector(vaultChanged(_:))
+        vaultField.delegate = self
+        vaultField.cell?.sendsActionOnEndEditing = true
+        vaultField.widthAnchor.constraint(equalToConstant: 320).isActive = true
 
         ltoCheck.target = self
         ltoCheck.action = #selector(ltoChanged(_:))
@@ -713,11 +784,11 @@ final class ElvisSettingsController: NSObject, NSTextFieldDelegate {
         let sessionNote = note("The login is kept in memory only. When Elvis ends the session, PhotoLab logs in again by itself and repeats what it was doing.")
 
         let stack = NSStackView(views: [intro, serverLabel, serverField, fieldsLabel, fieldsStatus, importButton, fieldsNote,
-                                        archLabel, archivedField, archNote, ltoCheck, serviceField, tapesField, ltoNote, sessionLabel, sessionStatus, logoutButton, sessionNote])
+                                        archLabel, archivedField, archNote, vaultLabel, vaultField, ltoCheck, serviceField, tapesField, ltoNote, sessionLabel, sessionStatus, logoutButton, sessionNote])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 8
-        for v in [intro, serverField, fieldsNote, archNote, ltoNote] { stack.setCustomSpacing(18, after: v) }
+        for v in [intro, serverField, fieldsNote, archNote, vaultField, ltoNote] { stack.setCustomSpacing(18, after: v) }
         for v in [serverLabel, fieldsLabel, archLabel, sessionLabel] { stack.setCustomSpacing(4, after: v) }
         stack.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(stack)
@@ -736,6 +807,7 @@ final class ElvisSettingsController: NSObject, NSTextFieldDelegate {
     func refresh() {
         serverField.stringValue = Elvis.server
         archivedField.stringValue = Elvis.archivedField
+        vaultField.stringValue = Elvis.vaultFolder
         ltoCheck.state = Elvis.ltoEnabled ? .on : .off
         serviceField.stringValue = Elvis.archiveServiceAddress
         serviceField.isEnabled = Elvis.ltoEnabled
@@ -770,7 +842,21 @@ final class ElvisSettingsController: NSObject, NSTextFieldDelegate {
         Elvis.reloadPanes()
     }
 
+    @objc private func vaultChanged(_ sender: Any?) {
+        let v = vaultField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        if v == Elvis.vaultFolder { return }
+        if !v.isEmpty && !v.hasPrefix("/") {
+            NSSound.beep()
+            fieldsStatus.stringValue = "The vault folder is an Elvis path: it starts with /."
+            return
+        }
+        Elvis.vaultFolder = v
+        App.log.info("Elvis: vault folder \(v.isEmpty ? "cleared" : "set")")
+        Elvis.reloadPanes()
+    }
+
     func controlTextDidEndEditing(_ obj: Notification) {
+        if (obj.object as? NSTextField) === vaultField { vaultChanged(nil) }
         if (obj.object as? NSTextField) === serverField { serverChanged(nil) }
         if (obj.object as? NSTextField) === archivedField { archivedChanged(nil) }
         if (obj.object as? NSTextField) === serviceField || (obj.object as? NSTextField) === tapesField { ltoChanged(nil) }
@@ -813,5 +899,116 @@ final class ElvisSettingsController: NSObject, NSTextFieldDelegate {
     @objc private func logout(_ sender: Any?) {
         Elvis.logout()
         refresh()
+    }
+}
+
+// MARK: - An Elvis tab put back as it was left (alpha.154, user)
+
+/// What an Elvis tab showed when it was left: a folder or collection, its Subfolders view, or a search
+/// (Sherlock too) - the items loaded so far, what loads next, the selection and the scroll position.
+final class KeptElvis {
+    enum Kind { case folder, subfolders, search }
+    let kind: Kind
+    let path: String
+    let mode: String
+    let entries: [FileEntry]
+    let pager: ElvisPager?
+    let status: String
+    let serverSort: String
+    let query: SearchQuery?
+    let everywhere: Bool
+    let title: String?
+    let selection: [String]
+    let y: CGFloat
+    let width: CGFloat
+    /// the pane's order and filters then (changed since: Elvis is asked again)
+    let sort: String
+    let filter: String
+
+    init(kind: Kind, path: String, mode: String, entries: [FileEntry], pager: ElvisPager?, status: String, serverSort: String,
+         query: SearchQuery?, everywhere: Bool, title: String?, selection: [String], y: CGFloat, width: CGFloat, sort: String, filter: String) {
+        self.kind = kind; self.path = path; self.mode = mode; self.entries = entries; self.pager = pager; self.status = status
+        self.serverSort = serverSort; self.query = query; self.everywhere = everywhere; self.title = title; self.selection = selection
+        self.y = y; self.width = width; self.sort = sort; self.filter = filter
+    }
+}
+
+extension BrowserPane {
+    /// The Elvis view shown now, to keep with its tab (nil: not Elvis, or still loading).
+    func keepElvisView() -> KeptElvis? {
+        guard ElvisCatalog.isElvis(currentPath), ftpBrowser == nil, !list.loading, active < tabs.count else { return nil }
+        let kind: KeptElvis.Kind
+        var q: SearchQuery? = nil
+        if list.virtualFolder {
+            kind = .folder
+        } else if list.resultsMode, let r = recursiveRoot, r == currentPath {
+            kind = .subfolders
+        } else if list.resultsMode, let s = elvisLastSearch {
+            kind = .search
+            q = s
+        } else {
+            return nil
+        }
+        let clip = viewMode == "list" ? list.scroll.contentView : gridScroll.contentView
+        return KeptElvis(kind: kind, path: currentPath, mode: viewMode, entries: list.topEntries, pager: list.virtualPaging as? ElvisPager,
+                         status: kind == .folder ? list.virtualStatus : searchStatus, serverSort: list.virtualServerSort, query: q,
+                         everywhere: BrowserPane.searchesEverywhere[ObjectIdentifier(self)] ?? false, title: window?.title,
+                         selection: list.selectedPaths(), y: clip.bounds.origin.y, width: clip.bounds.width, sort: elvisSort, filter: elvisFilterQuery)
+    }
+
+    /// Put a kept Elvis view back (false: it no longer fits - another view, order, filter or Subfolders setting -
+    /// and the tab is read as usual). Same pane size: the same scroll position; resized meanwhile: the
+    /// selection's first item is brought into view.
+    func restoreElvisView(_ k: KeptElvis) -> Bool {
+        guard active < tabs.count, k.path == tabs[active].path, k.mode == viewMode, ftpBrowser == nil,
+              k.sort == elvisSort, k.filter == elvisFilterQuery else { return false }
+        let deep = subfoldersOn && viewMode == "photo"
+        if k.kind == .subfolders && !deep { return false }
+        if k.kind == .folder && deep { return false }
+        let photo = viewMode != "list"
+        let clip = photo ? gridScroll.contentView : list.scroll.contentView
+        let sameSize = abs(clip.bounds.width - k.width) < 1
+        if recursiveRoot != nil { stopRecursive(reload: false) }     // the other tab's
+        k.pager?.busy = false
+        list.pendingScrollY = nil
+        pendingScroll = nil
+        if photo {
+            gridShownPath = ""
+            pendingScroll = (k.path, sameSize ? k.y : 0)                 // 0: the first selected item into view
+        }
+        switch k.kind {
+        case .folder:
+            list.showVirtualKept(k.path, entries: k.entries, status: k.status, paging: k.pager, serverSort: k.serverSort, select: k.selection)
+        case .subfolders, .search:
+            recursiveToken += 1
+            lastSummary = nil
+            if k.kind == .subfolders {
+                recursiveRoot = k.path
+            } else {
+                BrowserPane.searchesEverywhere[ObjectIdentifier(self)] = k.everywhere
+                elvisLastSearch = k.query
+                search.setElvisSort(elvisSort)
+                search.showElvis(k.query?.text ?? "")
+            }
+            list.showMatchColumn = false
+            list.beginResults(at: k.path)
+            list.appendResults(k.entries)
+            list.endResults()
+            search.running = false
+            let ticket = UUID().uuidString
+            archiveSearchTicket = ticket
+            if let pg = k.pager { pg.ticket = ticket; list.virtualPaging = pg }
+            searchStatus = k.status
+            overlay.isHidden = true
+            list.select(paths: k.selection, scroll: false)
+        }
+        refreshGrid()
+        if !photo {
+            if sameSize { list.setScrollY(k.y) } else { list.select(paths: k.selection, scroll: true) }
+        }
+        updateStatus()
+        App.log.info("Elvis tab put back as it was left (\(k.entries.count) items, \(sameSize ? "same place" : "resized: selection into view"))")
+        DispatchQueue.main.async { [weak self] in if let s = self { Elvis.checkMore(s) } }
+        return true
     }
 }

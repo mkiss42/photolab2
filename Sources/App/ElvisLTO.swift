@@ -29,6 +29,11 @@ extension Elvis {
         guard let s = ArchiveService(base: a) else { return (nil, "The archive service's address is not an http(s) address (Settings > Elvis).") }
         return (s, "")
     }
+    /// alpha.154: the Elvis folder the bar's No Vault leaves out (e.g. /Vault); empty: No Vault can't be ticked.
+    static var vaultFolder: String {
+        get { return UserDefaults.standard.string(forKey: "elvis.vault") ?? "" }
+        set { UserDefaults.standard.set(newValue.trimmingCharacters(in: .whitespacesAndNewlines), forKey: "elvis.vault") }
+    }
     /// alpha.151: the tape library's address (https://server) - its queue is shown in the LTO tool.
     static var tapeLibraryAddress: String {
         get { return UserDefaults.standard.string(forKey: "elvis.lto.tapes") ?? "" }

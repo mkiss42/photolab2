@@ -33,6 +33,9 @@ final class BrowserTab {
     /// alpha.125 (user): how far down the tab was scrolled when it was left, in which view and folder; put
     /// back when the tab comes to the front (two tabs on one folder keep their own places).
     var scroll: (path: String, mode: String, y: CGFloat)?
+    /// alpha.154 (user): an Elvis tab's view as it was left (the items loaded, what loads next, selection,
+    /// scroll), put back as it was when the tab comes to the front - Elvis is not asked again.
+    var keptElvis: KeptElvis?
 
     func stopWatch() { watchToken += 1; watchSet?.cancelAll(); watchSet = nil }
     func forgetKept() { kept = nil; keptRecursive = nil; facts = nil; changed = false; stopWatch() }
@@ -878,7 +881,8 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
         stopRecursiveWatch()                  // alpha.89: the tab's own watch takes over (startTabWatch)
         guard active < tabs.count else { return }
         let t = tabs[active]
-        t.selection = list.resultsMode ? [] : list.selectedPaths()
+        t.selection = list.resultsMode && !list.virtualFolder ? [] : list.selectedPaths()   // alpha.154: an Elvis or Archives folder keeps it
+        t.keptElvis = keepElvisView()
         if !list.loading && ftpBrowser == nil {
             t.scroll = (t.path, viewMode, viewMode == "list" ? list.scrollY : gridScroll.contentView.bounds.origin.y)
         }
@@ -1009,13 +1013,21 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
         if let s = t.scroll, s.path == t.path, s.mode == viewMode {
             if viewMode == "list" { list.pendingScrollY = s.y } else { pendingScroll = (t.path, s.y); gridShownPath = "" }
         }
-        list.load(t.path, selectPaths: sel, showHidden: Prefs.showHidden, kept: kept, check: check)
-        showLoadingSoon()
+        let keptElvis = t.keptElvis
+        t.keptElvis = nil
+        var restored: KeptElvis? = nil
+        if let k = keptElvis, restoreElvisView(k) {
+            restored = k                    // alpha.154 (user): as it was left; nothing asked of Elvis
+        } else {
+            list.load(t.path, selectPaths: sel, showHidden: Prefs.showHidden, kept: kept, check: check)
+            showLoadingSoon()
+        }
         pathBar.setPath(t.path)
         if isFocused { host?.paneChangedFolder(self) }
         updateTabBar()
         updateNavButtons()
         updateTitle()
+        if let k = restored, k.kind == .search, let title = k.title { window?.title = title }
     }
 
     func updateTabBar() {
@@ -1783,7 +1795,15 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
             overlay.isHidden = true
         }
         updateStatus()
-        if list.resultsMode { return }
+        if list.resultsMode {
+            // alpha.154 (user): an Elvis folder (listed like results) with Subfolders on - its whole tree, one
+            // Elvis query (it showed only the folder's own items when its tab came back)
+            if list.virtualFolder && ElvisCatalog.isElvis(currentPath) && subfoldersOn && viewMode == "photo" && r.folderError == nil {
+                recursiveRoot = nil
+                DispatchQueue.main.async { [weak self] in self?.recursiveAfterLoad() }
+            }
+            return
+        }
         // 0.16: Photography mode with Include subfolders: this folder's whole tree.
         if r.folderError == nil && subfoldersOn && viewMode == "photo" {
             recursiveRoot = nil

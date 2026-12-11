@@ -296,15 +296,16 @@ final class ElvisCatalog {
     }
 
     /// A folder (sub-folders, then its items 200 at a time) or a collection (its members, 200 at a time).
-    func listing(_ path: String, sort: String = "filename") -> Listing {
+    /// alpha.154: `filter` (ElvisFilter.query) narrows the items; folders always show (they are the way around).
+    func listing(_ path: String, sort: String = "filename", filter: String = "", collections: Bool = true) -> Listing {
         guard let c = client else { return Listing(entries: [], status: "Not logged in to Elvis", error: ElvisError(.notLoggedIn, "Not logged in to Elvis.")) }
         let ep = ElvisCatalog.elvisPath(path)
         do {
-            if let r = ref(path), r.kind == .collection { return try members(c, r.id, path, sort) }
+            if let r = ref(path), r.kind == .collection { return try members(c, r.id, path, sort, filter) }
             if ep.lowercased().hasSuffix(".collection") {
                 let d = try c.search("assetPath:" + ElvisClient.quoted(ep), num: 1, fields: listFields)
                 if let h = (d["hits"] as? [[String: Any]])?.first, entry(hit: h) != nil, let r = ref(path), r.kind == .collection {
-                    return try members(c, r.id, path, sort)
+                    return try members(c, r.id, path, sort, filter)
                 }
                 return Listing(entries: [], status: "Elvis has no collection at \(ep)", error: nil)
             }
@@ -317,6 +318,7 @@ final class ElvisCatalog {
                 let vp = ElvisCatalog.virtualPath(ap)
                 let isCollection = ElvisClient.truthy(d["collection"])
                 if !ElvisClient.truthy(d["directory"]) && !isCollection { continue }
+                if isCollection && !collections { continue }      // alpha.154: "Search for" picked another kind
                 var name = ElvisClient.str(d["name"])
                 if name.isEmpty { name = Paths.lastComponent(ap) }
                 if isCollection {
@@ -336,7 +338,7 @@ final class ElvisCatalog {
             if ep == "/" {
                 return Listing(entries: out, status: "\(folders) folder\(folders == 1 ? "" : "s") in Elvis", error: nil)
             }
-            let p = try page(c, query: "folderPath:" + ElvisClient.quoted(ep), sort: sort, start: 0, scope: path)
+            let p = try page(c, query: ElvisFilter.and("folderPath:" + ElvisClient.quoted(ep), filter), sort: sort, start: 0, scope: path)
             for e in p.entries {
                 // browse listed this collection already: keep the search's richer record for it
                 if let i = seen[e.path] { out[i] = e; continue }
@@ -352,8 +354,8 @@ final class ElvisCatalog {
         }
     }
 
-    private func members(_ c: ElvisClient, _ id: String, _ path: String, _ sort: String) throws -> Listing {
-        let p = try page(c, query: "parentContainerIds:" + ElvisClient.quoted(id), sort: sort, start: 0, scope: path)
+    private func members(_ c: ElvisClient, _ id: String, _ path: String, _ sort: String, _ filter: String) throws -> Listing {
+        let p = try page(c, query: ElvisFilter.and("parentContainerIds:" + ElvisClient.quoted(id), filter), sort: sort, start: 0, scope: path)
         return Listing(entries: p.entries, status: ElvisCatalog.loadedStatus(min(p.total, p.next?.start ?? p.total), p.total, p.next, what: "item\(p.total == 1 ? "" : "s") in this collection"),
                        error: nil, next: p.next, total: p.total)
     }
@@ -362,9 +364,10 @@ final class ElvisCatalog {
 
     /// `text` is Elvis's own query language; inside a folder it is limited to everything below it, inside a
     /// collection to its members. Empty text: everything below (Include subfolders).
-    func search(_ text: String, extensions: [String], scope: String, sort: String = "filename") -> Listing {
+    func search(_ text: String, extensions: [String], scope: String, sort: String = "filename", filter: String = "") -> Listing {
         guard let c = client else { return Listing(entries: [], status: "Not logged in to Elvis", error: ElvisError(.notLoggedIn, "Not logged in to Elvis.")) }
-        let q = ElvisCatalog.query(text: text, extensions: extensions, scope: scope, collectionID: ref(scope).flatMap { $0.kind == .collection ? $0.id : nil })
+        let q0 = ElvisCatalog.query(text: text, extensions: extensions, scope: scope, collectionID: ref(scope).flatMap { $0.kind == .collection ? $0.id : nil })
+        let q = ElvisFilter.and(q0, filter)
         do {
             let p = try page(c, query: q, sort: sort, start: 0, scope: scope)
             return Listing(entries: p.entries, status: ElvisCatalog.loadedStatus(min(p.total, p.next?.start ?? p.total), p.total, p.next, what: "found in Elvis"),
@@ -640,5 +643,50 @@ final class ElvisCatalog {
             if keep(r) { out.append(r) }
         }
         return out
+    }
+}
+
+// MARK: - The Elvis bar's filters (alpha.154, user: the Elvis Browser's top bar)
+
+/// "Search for" (a kind of asset), the stars and No Vault - added to every question a pane asks Elvis
+/// (folder, collection, Subfolders, search, Sherlock). Read-only: it only narrows what Elvis sends.
+struct ElvisFilter: Equatable {
+    /// The Elvis Browser's "Search for" list (its lab-only entries left out).
+    static let kinds: [(title: String, query: String)] = [
+        ("All assets", ""),
+        ("Images", "assetDomain:image"),
+        ("PDFs", "assetDomain:pdf"),
+        ("Collections", "assetDomain:container"),
+        ("PSDs", "extension:(psd OR psb)"),
+        ("JPGs", "extension:(jpg OR jpeg)"),
+        ("PNGs", "extension:png"),
+    ]
+    var kind = 0
+    /// 1-5: that many stars or more (`exactStars`: exactly that many); 0: any.
+    var stars = 0
+    var exactStars = false
+    var noVault = false
+
+    /// Elvis's words for it; "" when it narrows nothing. `vault`: the Elvis folder No Vault leaves out
+    /// (Settings > Elvis; empty: No Vault does nothing).
+    func query(vault: String) -> String {
+        var parts: [String] = []
+        if kind > 0 && kind < ElvisFilter.kinds.count { parts.append(ElvisFilter.kinds[kind].query) }
+        if stars > 0 && stars <= 5 { parts.append(exactStars ? "rating:\(stars)" : "rating:[\(stars) TO 5]") }
+        let v = vault.trimmingCharacters(in: .whitespaces)
+        if noVault && v.hasPrefix("/") && v.count > 1 {
+            parts.append("NOT ancestorPaths:" + ElvisClient.quoted(v.hasSuffix("/") ? String(v.dropLast()) : v))
+        }
+        return parts.joined(separator: " AND ")
+    }
+
+    /// Collections from the folder walk show only for All assets and Collections.
+    var showsCollections: Bool { return kind == 0 || kind == 3 }
+
+    /// `base` narrowed by `filter` (either may be empty).
+    static func and(_ base: String, _ filter: String) -> String {
+        if filter.isEmpty { return base }
+        if base.isEmpty || base == "*:*" { return filter.hasPrefix("NOT ") ? "*:* AND " + filter : filter }
+        return "(" + base + ") AND " + filter
     }
 }

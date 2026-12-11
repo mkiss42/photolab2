@@ -220,6 +220,7 @@ extension BrowserPane {
         let elvis = ElvisCatalog.isElvis(currentPath)
         photoBar.setElvisSort(elvis ? elvisSort : nil)        // alpha.138: Elvis's orders in Elvis
         photoBar.setElvisMode(elvis)                            // alpha.143: only the tools that work in Elvis
+        if elvis { photoBar.setElvisFilter(elvisFilter) }      // alpha.154: this pane's Search for, stars, No Vault
         if !elvis && photoBar.folder != currentPath { photoBar.applyFolderSort(currentPath) }   // alpha.102: per-folder order
         let all = list.shownRootEntries   // PhotoLab: the filter (Cmd-F) applies to the thumbnails too
         // Sidecars pair with pictures in their own folder (search results and Include subfolders mix folders).
@@ -1081,7 +1082,8 @@ extension BrowserPane {
                 return
             }
         }
-        if subfoldersOn && viewMode == "photo" && !list.resultsMode && recursiveRoot == nil && !list.loading {
+        let elvisFolder = list.virtualFolder && ElvisCatalog.isElvis(currentPath)      // alpha.154
+        if subfoldersOn && viewMode == "photo" && (!list.resultsMode || elvisFolder) && recursiveRoot == nil && !list.loading {
             startRecursive()
         }
     }

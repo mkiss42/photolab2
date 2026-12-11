@@ -240,8 +240,10 @@ enum FileDrag {
         }
         elvisDropPayload = nil
         if ElvisCatalog.isElvis(dest) {
-            guard !sources.isEmpty, !sources.contains(where: { VirtualPlaces.isVirtual($0) }), ElvisDrag.canUploadInto(dest) else { return [] }
-            return .copy
+            guard !sources.isEmpty, !sources.contains(where: { VirtualPlaces.isVirtual($0) }) else { return [] }
+            // alpha.154 (user): files onto a collection go up into its folder and are added to it
+            if ElvisDrag.isCollection(dest) { return ElvisDrag.canUploadInto(Paths.parent(dest)) ? .copy : [] }
+            return ElvisDrag.canUploadInto(dest) ? .copy : []
         }
         if sources.isEmpty {
             // 0.16: files dragged out of an FTP pane: downloaded into a local folder (copy only).
