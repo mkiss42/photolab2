@@ -133,7 +133,7 @@ final class FRJob {
     var log: [String] = []
     var dupPolicy = "none"
     /// alpha.158 (Turnover): dropped subfolders whose files go into a collection of their own, inside the job's
-    /// collection ("<job collection> - <subfolder>"), so the folder structure is kept in Elvis.
+    /// collection and named like the subfolder (alpha.159), so the folder structure is kept in Elvis.
     var subCollections: [(path: String, name: String)] = []
     var subIDs: [String: String] = [:]
 
@@ -537,17 +537,28 @@ final class FREngine {
         return "\(stem) \(n)\(ext)"
     }
 
-    /// alpha.158: the sub-collection for a subfolder inside a job collection: found (a drop run again) or made,
-    /// then put into the job collection once.
+    /// alpha.158/159 (user): the sub-collection for a subfolder, named exactly like it, inside the job collection.
+    /// Elvis keeps a collection made in a collection under the parent's path ("<folder>/<job>.collection/01 DNGs"),
+    /// so the same name in another job's collection doesn't clash. Found (a drop run again) or made there; an
+    /// Elvis that won't make it there gets it in a folder named after the job collection instead (W-FROUTER-8).
+    /// Then put into the job collection once.
     private func subCollection(_ job: FRJob, _ elvis: FRElvisAPI, _ g: FRGroup, _ sub: String, parent: String) throws -> String {
-        let name = g.collection + " - " + sub
-        let key = g.folder + "|" + name
+        let inParent = g.folder + "/" + g.collection + ".collection"
+        let perJob = g.folder + "/" + g.collection
+        let key = inParent + "|" + sub
         if let id = job.subIDs[key] { return id }
-        var id = try elvis.findCollection(g.folder, name)
+        var id = try elvis.findCollection(inParent, sub)
+        if id == nil { id = try elvis.findCollection(perJob, sub) }
         let found = id != nil
         if id == nil {
-            say(job, "Creating collection \(name)")
-            id = try elvis.createCollection(g.folder, name)
+            say(job, "Creating collection \(sub) in \(g.collection)")
+            do {
+                id = try elvis.createCollection(inParent, sub)
+            } catch let e as FRElvisError where e.kind != "auth" && e.kind != "network" && e.kind != "cancelled" {
+                services.log("W-FROUTER-8 Elvis would not make a collection inside the collection: made in a folder named after it", warn: true)
+                do { try elvis.createFolder(perJob) } catch let f as FRElvisError { if !f.message.lowercased().contains("exist") { throw f } }
+                id = try elvis.createCollection(perJob, sub)
+            }
         }
         if !found || !g.members.contains(id!) { try elvis.relate(parent, id!) }
         job.subIDs[key] = id!

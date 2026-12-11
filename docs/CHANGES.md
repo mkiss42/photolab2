@@ -1,5 +1,19 @@
 # Changes
 
+## 1.0.0-alpha.159 — Turnover / File Router: sub-collections named exactly like the subfolders
+
+- **Sub-collections keep the subfolder's name** ("01 DNGs", not "<job> - 01 DNGs"). They are made inside the job's
+  collection the way Elvis does it when you make a collection in a collection (under the job collection's path),
+  so the same name in another job's collection doesn't clash. A drop run again finds and reuses them. If an Elvis
+  won't make a collection there, it is made in a folder named after the job collection instead (log W-FROUTER-8).
+- Self-test T-FR-21 updated.
+
+**Test (5 minutes):**
+1. A test job with "01 DNGs" and "02 PSDs" in 02 Selects, both ticked: in Elvis the job's collection holds
+   "01 DNGs" and "02 PSDs"; the info panel shows them under the job collection's path.
+2. A second test job with the same subfolder names: its own "01 DNGs" and "02 PSDs", no "-1".
+3. If the log says W-FROUTER-8, tell us: Elvis made them in a folder named after the job instead.
+
 ## 1.0.0-alpha.158 — Turnover: Manual Transfer's drop area only when chosen; Route to Elvis picks 02 Selects' subfolders as sub-collections
 
 - **Step 2 shows no drop area any more.** Manual Transfer opens its own step: the drop area for the destination
@@ -8,7 +22,7 @@
   With subfolders: a list with a checkbox for each subfolder (and its number of files), plus "Files directly in
   02 Selects" when there are loose files - all ticked. **Upload to Elvis** sends what's ticked:
   - two or more subfolders ticked: each becomes a collection of its own, **inside the job's collection**,
-    named "<job collection> - <subfolder>" (unique in the Elvis folder; a run again finds and reuses it); files in
+    named "<job collection> - <subfolder>" (alpha.159: named like the subfolder); files in
     deeper folders go into their top subfolder's collection; loose files go into the job's collection itself;
   - one subfolder ticked: its files go straight into the job's collection (nothing to nest).
   File Router does this for any drop that asks for it (if the route makes no collection, the files are uploaded

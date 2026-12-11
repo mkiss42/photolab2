@@ -10,6 +10,7 @@ final class FRFakeElvis: FRElvisAPI {
     var collections: [String: String] = [:]            // folder/name -> id
     var log: [String] = []
     var refuseLogin = false
+    var refuseNested = false                           // alpha.159: an Elvis that won't make a collection in a collection
     init(folders: Set<String>) { self.folders = folders }
     func login(_ user: String, _ password: String) throws -> J {
         if refuseLogin { throw FRElvisError("refused", 401, "auth") }
@@ -27,7 +28,9 @@ final class FRFakeElvis: FRElvisAPI {
     }
     func collectionMembers(_ id: String) throws -> Set<String> { return [] }
     func createFolder(_ path: String) throws { log.append("mkdir " + path); folders.insert(path) }
-    func createCollection(_ folder: String, _ name: String) throws -> String { log.append("collection " + folder + "/" + name); let id = "c\(collections.count + 1)"; collections[folder + "/" + name] = id; return id }
+    func createCollection(_ folder: String, _ name: String) throws -> String {
+        if refuseNested && folder.hasSuffix(".collection") { throw FRElvisError("parent folder does not exist", 404, "notfound") }
+        log.append("collection " + folder + "/" + name); let id = "c\(collections.count + 1)"; collections[folder + "/" + name] = id; return id }
     func relate(_ c: String, _ a: String) throws { log.append("relate " + c + " " + a) }
     func upload(_ path: String, folder: String, autoRename: Bool, replaceID: String?,
                 progress: @escaping (Int64, Int64) -> Void, cancelled: @escaping () -> Bool, tick: () -> Void) throws -> String {
@@ -305,10 +308,24 @@ enum FRSelfTest {
             }
         }
         lastHalts = sv_halts(); lastLog = sv_log()
-        check("T-FR-21", FR.str(jsc["stage"]) == "done" && el2.log.contains("collection /Drop/Here/Job") && el2.log.contains("collection /Drop/Here/Job - Clean")
+        let firstOK = FR.str(jsc["stage"]) == "done" && el2.log.contains("collection /Drop/Here/Job") && el2.log.contains("collection /Drop/Here/Job.collection/Clean")
               && el2.log.contains("relate c1 c2") && el2.log.contains("relate c2 a-x.jpg") && el2.log.contains("relate c1 a-A_0002.jpg")
-              && el2.log.filter { $0 == "relate c1 c2" }.count == 1,
-              "subfolders as their own collections inside the job's collection (nested files too); loose files in the job's collection")
+              && el2.log.filter { $0 == "relate c1 c2" }.count == 1
+        // the same drop again on an Elvis that refuses collections in collections: a folder named after the job collection
+        let el3 = FRFakeElvis(folders: ["/Drop", "/Drop/Here"])
+        el3.refuseNested = true
+        sv.elvis = el3
+        sv.answers["duplicates"] = "skip"
+        var jsc2: J = ["stage": "not started"]
+        if let first = try? e4.start("p1", [clean], options: ["sub_collections": [["path": clean, "name": "Clean"], ["path": FR.join(fixture, "folders/Dirty"), "name": "Dirty"]]]) {
+            let id = FR.str(first["job"]), end = Date().addingTimeInterval(20)
+            while Date() < end {
+                if let c = e4.current(), FR.str(c["job"]) == id, ["done", "error", "cancelled"].contains(FR.str(c["stage"])) { jsc2 = c; break }
+                usleep(20_000)
+            }
+        }
+        check("T-FR-21", firstOK && FR.str(jsc2["stage"]) == "done" && el3.log.contains("mkdir /Drop/Here/Job") && el3.log.contains("collection /Drop/Here/Job/Clean"),
+              "subfolders as collections named like them inside the job's collection (nested files too), loose files in the job's; an Elvis that won't: in a folder named after it")
         sv.elvis = savedElvis
         sv.engine = e
         // alpha.156 (user): routes exported from one File Router and imported into another.
