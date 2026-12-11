@@ -1,5 +1,26 @@
 # Changes
 
+## 1.0.0-alpha.155 — Compare Trees with Elvis: what is missing, uploaded in one go
+
+- **File > Compare Folders (Cmd-Ctrl-K) works with an Elvis folder** on either side (the other pane's folder,
+  or one you choose on a drive). Also in Elvis's right-click menu with nothing selected.
+  - Matched by **name** (and path, with Include subfolders). **Compare sizes too** (off at first): a file
+    whose size differs from Elvis's shows as Different - test whether Elvis's sizes match the files.
+  - Never by date (Elvis's dates are its own, not the file's) and never byte for byte against Elvis.
+  - Each Elvis folder is read whole, up to Elvis's 10,000; a folder with more says so in the results (the rest
+    not compared). Collections are left out.
+- **Upload Missing to Elvis…**: everything only on the drive (a folder only there counts once, with all it
+  holds) goes up into the matching Elvis folders - **one question, one job** in Transfers, the usual upload
+  rules (nothing replaced, same names skipped, files from Elvis skipped unless ticked, sidecars).
+- Nothing is ever removed or moved, on either side.
+- Self-test: T-ELVIS-89.
+
+**Test (4 minutes):**
+1. Left pane: an Elvis folder; right pane: its folder on a drive with a few extra files and a new subfolder.
+   File > Compare Folders: the extras and the subfolder show "Only in right"; the rest "Same".
+2. Tick Compare sizes too, Compare again: are files that match still "Same"? (Tell me what you see.)
+3. Upload Missing to Elvis…: one question listing the files and folders; after it, Compare again - all Same.
+
 ## 1.0.0-alpha.154 — Elvis: the Elvis Browser's top bar, tabs come back as left, Sherlock in a new tab, drops on collections
 
 - **Contact Sheet bar in Elvis:** **Search for** (All assets, Images, PDFs, Collections, PSDs, JPGs, PNGs),

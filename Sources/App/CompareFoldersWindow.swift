@@ -1,6 +1,9 @@
 // CompareFoldersWindow.swift
 // Compare two folders: what is only on one side, what differs (size, date or contents), what is the same.
 // Read-only. Double-click a row to show the item in its pane; Copy Report gives plain numbered text.
+// alpha.155 (user: Compare Trees): either side may be an Elvis folder - matched by name, and by size if asked
+// (never by date: Elvis's dates are its own); Upload Missing sends what is only on the drive into the matching
+// Elvis folders (one question, as every upload). Nothing is ever removed or moved, on either side.
 
 import AppKit
 
@@ -16,6 +19,11 @@ final class CompareFoldersWindow: NSWindowController, NSWindowDelegate, NSTableV
 
     private let subfolders = NSButton(checkboxWithTitle: "Include subfolders", target: nil, action: nil)
     private let contents = NSButton(checkboxWithTitle: "Compare contents byte for byte (slower)", target: nil, action: nil)
+    private let sizes = NSButton(checkboxWithTitle: "Compare sizes too (Elvis's file size)", target: nil, action: nil)
+    private var uploadButton: NSButton!
+    private var leftElvis: Bool { return ElvisCatalog.isElvis(left) }
+    private var rightElvis: Bool { return ElvisCatalog.isElvis(right) }
+    private var anyElvis: Bool { return leftElvis || rightElvis }
     private let filter = NSPopUpButton(frame: .zero, pullsDown: false)
     private let status = NSTextField(labelWithString: "")
     private let table = NSTableView()
@@ -31,6 +39,10 @@ final class CompareFoldersWindow: NSWindowController, NSWindowDelegate, NSTableV
             right = u
         }
         guard let r = right else { return }
+        for p in [left, r] where VirtualPlaces.isVirtual(p) {
+            if !ElvisCatalog.isElvis(p) { ElvisTransfer.tell("Can't compare here", "Compare Folders works on folders on a drive and on Elvis folders."); return }
+            if p == ElvisCatalog.root { ElvisTransfer.tell("Open an Elvis folder first", "Elvis as a whole is too big to compare: open the folder to compare in the pane."); return }
+        }
         let c = CompareFoldersWindow(left: left, right: r, pane: pane)
         open.append(c)
         c.showWindow(nil)
@@ -44,7 +56,7 @@ final class CompareFoldersWindow: NSWindowController, NSWindowDelegate, NSTableV
         self.pane = pane
         let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 600),
                          styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
-        w.title = "Compare \u{201C}\(Paths.lastComponent(left))\u{201D} with \u{201C}\(Paths.lastComponent(right))\u{201D}"
+        w.title = "Compare \u{201C}\(CompareFoldersWindow.name(left))\u{201D} with \u{201C}\(CompareFoldersWindow.name(right))\u{201D}"
         w.isReleasedWhenClosed = false
         w.minSize = NSSize(width: 640, height: 360)
         super.init(window: w)
@@ -57,11 +69,26 @@ final class CompareFoldersWindow: NSWindowController, NSWindowDelegate, NSTableV
         fatalError("init(coder:) is not used")
     }
 
+    private static func name(_ p: String) -> String {
+        return ElvisCatalog.isElvis(p) ? ElvisCatalog.shared.title(p) : Paths.lastComponent(p)
+    }
+
+    private static func shown(_ p: String) -> String {
+        return ElvisCatalog.isElvis(p) ? "Elvis " + ElvisCatalog.shared.displayPath(p) : p
+    }
+
     private func build() {
         guard let content = window?.contentView else { return }
         window?.appearance = ThemeManager.shared.appearance
-        let l1 = NSTextField(labelWithString: "Left:  \(left)")
-        let l2 = NSTextField(labelWithString: "Right: \(right)")
+        let l1 = NSTextField(labelWithString: "Left:  \(CompareFoldersWindow.shown(left))")
+        let l2 = NSTextField(labelWithString: "Right: \(CompareFoldersWindow.shown(right))")
+        contents.isHidden = anyElvis
+        sizes.isHidden = !anyElvis
+        sizes.toolTip = "Off: matched by name only. On: a file whose size differs from Elvis's shows as Different."
+        uploadButton = NSButton(title: "Upload Missing to Elvis\u{2026}", target: self, action: #selector(uploadMissing(_:)))
+        uploadButton.toolTip = "What is only on the drive, uploaded into the matching Elvis folders (asked first; nothing in Elvis is replaced, moved or removed)"
+        uploadButton.isHidden = leftElvis == rightElvis
+        uploadButton.isEnabled = false
         for l in [l1, l2] { l.lineBreakMode = .byTruncatingMiddle; l.font = NSFont.systemFont(ofSize: 11) }
         subfolders.state = .on
         runButton = NSButton(title: "Compare", target: self, action: #selector(run(_:)))
@@ -70,10 +97,10 @@ final class CompareFoldersWindow: NSWindowController, NSWindowDelegate, NSTableV
         filter.target = self
         filter.action = #selector(refilter(_:))
         let copy = NSButton(title: "Copy Report", target: self, action: #selector(copyReport(_:)))
-        let opts = NSStackView(views: [subfolders, contents, runButton, stop])
+        let opts = NSStackView(views: [subfolders, contents, sizes, runButton, stop])
         opts.orientation = .horizontal
         opts.spacing = 12
-        let bottom = NSStackView(views: [filter, status, copy])
+        let bottom = NSStackView(views: [filter, status, uploadButton, copy])
         bottom.orientation = .horizontal
         bottom.spacing = 12
         status.lineBreakMode = .byTruncatingTail
@@ -112,23 +139,70 @@ final class CompareFoldersWindow: NSWindowController, NSWindowDelegate, NSTableV
         running = true
         runButton.isEnabled = false
         cancel.value = 0
-        let rec = subfolders.state == .on, cont = contents.state == .on
+        uploadButton.isEnabled = false
+        let rec = subfolders.state == .on, cont = contents.state == .on && !anyElvis
         let flag = cancel
         let (l, r) = (left, right)
+        let elvis = anyElvis, bySize = !anyElvis || sizes.state == .on
         status.stringValue = "Comparing\u{2026}"
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let res = FolderCompare.compare(l, r, recursive: rec, checkContents: cont, isCancelled: { flag.value != 0 }) { n in
-                DispatchQueue.main.async { self?.status.stringValue = "Comparing\u{2026} \(n) folder\(n == 1 ? "" : "s")" }
+        let go = {
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                let cancelled = { flag.value != 0 }
+                let readElvis: (String) -> FolderReadResult = { ElvisCatalog.shared.folderForCompare($0, isCancelled: cancelled) }
+                let res = FolderCompare.compare(l, r, recursive: rec, checkContents: cont, isCancelled: cancelled,
+                                                readLeft: ElvisCatalog.isElvis(l) ? readElvis : nil, readRight: ElvisCatalog.isElvis(r) ? readElvis : nil,
+                                                sizes: bySize, dates: !elvis) { n in
+                    DispatchQueue.main.async { self?.status.stringValue = "Comparing\u{2026} \(n) folder\(n == 1 ? "" : "s")" }
+                }
+                self?.finished(res, l, r)
             }
-            DispatchQueue.main.async {
+        }
+        if !elvis { go(); return }
+        Elvis.whenLoggedIn { [weak self] ok in
+            guard let s = self else { return }
+            if ok { go(); return }
+            s.running = false
+            s.runButton.isEnabled = true
+            s.status.stringValue = "Not logged in to Elvis - nothing compared."
+        }
+    }
+
+    private func finished(_ res: CompareResult, _ l: String, _ r: String) {
+        do {
+            DispatchQueue.main.async { [weak self] in
                 guard let s = self else { return }
                 s.running = false
                 s.runButton.isEnabled = true
                 s.result = res
                 App.log.info("Compare folders: \(l) vs \(r): \(res.count(.onlyLeft)) only left, \(res.count(.onlyRight)) only right, \(res.count(.different)) different, \(res.count(.same)) same")
                 s.refilter(nil)
+                s.uploadButton.isEnabled = !s.missingOnDrive().isEmpty
             }
         }
+    }
+
+    /// The rows only on the drive side (a folder only there counts once, with all it holds).
+    private func missingOnDrive() -> [CompareRow] {
+        guard let r = result, leftElvis != rightElvis else { return [] }
+        let want: CompareStatus = leftElvis ? .onlyRight : .onlyLeft
+        return r.rows.filter { $0.status == want && ($0.left ?? $0.right) != nil }
+    }
+
+    /// alpha.155 (user): Compare Trees' first action - what is only on the drive goes up into the matching Elvis folders.
+    @objc private func uploadMissing(_ sender: Any?) {
+        guard let p = pane else { return }
+        let rows = missingOnDrive()
+        guard !rows.isEmpty else { NSSound.beep(); return }
+        let elvisRoot = leftElvis ? left : right
+        var groups: [(sources: [String], dest: String)] = []
+        for row in rows {
+            guard let e = leftElvis ? row.right : row.left else { continue }
+            let relDir = row.relPath.contains("/") ? String(row.relPath[..<row.relPath.range(of: "/", options: .backwards)!.lowerBound]) : ""
+            let dest = relDir.isEmpty ? elvisRoot : Paths.join(elvisRoot, relDir)
+            if let i = groups.firstIndex(where: { $0.dest == dest }) { groups[i].sources.append(e.path) } else { groups.append((sources: [e.path], dest: dest)) }
+        }
+        App.log.info("Compare: upload missing - \(rows.count) item(s) into \(groups.count) Elvis folder(s)")
+        ElvisTransfer.uploadMissing(groups, root: elvisRoot, from: p)
     }
 
     @objc private func stop(_ sender: Any?) {

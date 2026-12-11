@@ -360,6 +360,40 @@ final class ElvisCatalog {
                        error: nil, next: p.next, total: p.total)
     }
 
+    // MARK: Compare Trees (alpha.155) - one Elvis folder, all of it, for a comparison
+
+    /// One Elvis folder as a folder read: its sub-folders and all its items (every page, up to Elvis's 10,000),
+    /// in name order. Collections are left out (they are not files). Read-only, like every listing.
+    func folderForCompare(_ path: String, isCancelled: () -> Bool = { false }) -> FolderReadResult {
+        var out = FolderReadResult()
+        let first = listing(path, sort: "filename", filter: "", collections: false)
+        if let e = first.error {
+            out.folderError = ReadProblem(path: displayPath(path), code: 5, reason: e.message)
+            return out
+        }
+        var entries = first.entries
+        var next = first.next
+        while let n = next {
+            if isCancelled() { out.cancelled = true; break }
+            let p = nextPage(n)
+            if let e = p.error {
+                out.problems.append(ReadProblem(path: displayPath(path), code: 5, reason: "Elvis stopped sending this folder: \(e.message) - the rest was not compared"))
+                break
+            }
+            entries += p.entries
+            next = p.next
+        }
+        for e in entries {
+            if ElvisCatalog.isMoreEntry(e.path) {
+                out.problems.append(ReadProblem(path: displayPath(path), code: 27, reason: "more than \(ElvisCatalog.number(ElvisCatalog.window)) items - Elvis gives only the first \(ElvisCatalog.number(ElvisCatalog.window)); the rest were not compared"))
+                continue
+            }
+            if ref(e.path)?.kind == .collection { continue }
+            out.entries.append(e)
+        }
+        return out
+    }
+
     // MARK: Search and Include subfolders (the first page; more as the view scrolls)
 
     /// `text` is Elvis's own query language; inside a folder it is limited to everything below it, inside a

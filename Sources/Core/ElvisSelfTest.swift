@@ -774,6 +774,30 @@ final class ElvisSelfTest {
                 && ElvisFilter.and("*:*", "NOT ancestorPaths:\"/V\"") == "*:* AND NOT ancestorPaths:\"/V\""
                 && ElvisFilter.kinds.count == 7 && ElvisFilter().showsCollections && !ElvisFilter(kind: 1, stars: 0, exactStars: false, noVault: false).showsCollections,
               "\(some) | \(all)")
+        // alpha.155: Compare Trees with an Elvis side - read by its own reader; by name, or name and size; never dates
+        func fe(_ n: String, _ dir: String, _ size: Int64, _ mod: Double, folder: Bool = false) -> FileEntry {
+            return FileEntry(name: n, path: dir + "/" + n, kind: folder ? .directory : .file, size: folder ? -1 : size, modified: mod, created: 0,
+                             isHidden: false, linkToDirectory: false, device: 0, inode: 0, permissions: 0o444)
+        }
+        let driveTree: [String: [FileEntry]] = ["/D": [fe("a.jpg", "/D", 10, 1), fe("b.jpg", "/D", 20, 1), fe("Sub", "/D", 0, 0, folder: true), fe("New", "/D", 0, 0, folder: true)],
+                                                "/D/Sub": [fe("c.jpg", "/D/Sub", 5, 1)]]
+        let elvisTree: [String: [FileEntry]] = ["/E": [fe("a.jpg", "/E", 10, 999), fe("b.jpg", "/E", 21, 999), fe("z.jpg", "/E", 1, 1), fe("Sub", "/E", 0, 0, folder: true)],
+                                                "/E/Sub": []]
+        func reader(_ t: [String: [FileEntry]]) -> (String) -> FolderReadResult {
+            return { p in var r = FolderReadResult(); r.entries = t[p] ?? []; return r }
+        }
+        let byName = FolderCompare.compare("/D", "/E", recursive: true, checkContents: false, readLeft: reader(driveTree), readRight: reader(elvisTree), sizes: false, dates: false)
+        let bySize = FolderCompare.compare("/D", "/E", recursive: true, checkContents: false, readLeft: reader(driveTree), readRight: reader(elvisTree), sizes: true, dates: false)
+        func st(_ r: CompareResult, _ p: String) -> CompareStatus? { return r.rows.first { $0.relPath == p }?.status }
+        var p1 = ElvisUploadPlan(); p1.items = [ElvisUploadPlan.Item(local: "/D/New/x.jpg", assetPath: "/E/New/x.jpg", size: 3, sidecar: nil)]; p1.folders = ["/E/New"]
+        var p2 = ElvisUploadPlan(); p2.items = [ElvisUploadPlan.Item(local: "/D/Sub/c.jpg", assetPath: "/E/Sub/c.jpg", size: 5, sidecar: nil)]; p2.folders = ["/E/New"]; p2.hiddenLeftOut = 2
+        let mp = ElvisUploadPlan.merged([p1, p2])
+        check("T-ELVIS-89", "Compare Trees drive-Elvis: by name (dates never; size only if asked), a folder only on the drive listed once, inside folders compared; Upload Missing's plans merged into one",
+              st(byName, "a.jpg") == .same && st(byName, "b.jpg") == .same && st(bySize, "b.jpg") == .different && st(bySize, "a.jpg") == .same
+                && st(byName, "z.jpg") == .onlyRight && st(byName, "New") == .onlyLeft && st(byName, "Sub/c.jpg") == .onlyLeft
+                && byName.rows.filter { $0.relPath.hasPrefix("New/") }.isEmpty
+                && mp.items.count == 2 && mp.folders == ["/E/New"] && mp.hiddenLeftOut == 2 && mp.totalBytes == 8,
+              "\(byName.rows.map { "\($0.relPath)=\($0.status.rawValue)" })")
         typealias A = RestoreDownload.Asset
         let w = A(id: "A1", name: "a.jpg", path: "p", size: 1, state: .waiting, note: "", seenBack: false)
         let r1 = RestoreRules.next(w, status: .some(1), archived: true, destReachable: true)          // done, the flag lags: still waiting

@@ -30,16 +30,22 @@ struct CompareResult {
 enum FolderCompare {
     /// Compare `left` and `right`. `checkContents` reads both files when size matches (slow on big files).
     /// Folders present on one side only are listed once (their contents are not listed separately).
+    /// alpha.155 (Compare Trees with Elvis): `readLeft` / `readRight` read a side that is not a folder on a drive
+    /// (Elvis); `sizes` / `dates` off: matched by name only, or name and size (Elvis's dates are its own, not the
+    /// file's, so a drive-Elvis comparison never uses them).
     static func compare(_ left: String, _ right: String, recursive: Bool, checkContents: Bool,
                         includeHidden: Bool = false, isCancelled: () -> Bool = { return false },
+                        readLeft: ((String) -> FolderReadResult)? = nil, readRight: ((String) -> FolderReadResult)? = nil,
+                        sizes: Bool = true, dates: Bool = true,
                         progress: ((Int) -> Void)? = nil) -> CompareResult {
         var result = CompareResult()
         var queue: [String] = [""]   // relative folders to compare
         while !queue.isEmpty {
             if isCancelled() { result.cancelled = true; return result }
             let rel = queue.removeFirst()
-            let l = DirectoryReader.read(rel.isEmpty ? left : Paths.join(left, rel), includeHidden: includeHidden, isCancelled: isCancelled)
-            let r = DirectoryReader.read(rel.isEmpty ? right : Paths.join(right, rel), includeHidden: includeHidden, isCancelled: isCancelled)
+            let lp = rel.isEmpty ? left : Paths.join(left, rel), rp = rel.isEmpty ? right : Paths.join(right, rel)
+            let l = readLeft?(lp) ?? DirectoryReader.read(lp, includeHidden: includeHidden, isCancelled: isCancelled)
+            let r = readRight?(rp) ?? DirectoryReader.read(rp, includeHidden: includeHidden, isCancelled: isCancelled)
             result.foldersScanned += 1
             progress?(result.foldersScanned)
             if let e = l.folderError { result.problems.append(e) }
@@ -70,13 +76,13 @@ enum FolderCompare {
                     if recursive { queue.append(relPath) }
                     continue
                 }
-                if x.size != y.size {
+                if sizes && x.size != y.size {
                     result.rows.append(CompareRow(relPath: relPath, status: .different, left: x, right: y, why: "size"))
                 } else if checkContents {
                     let same = FileCompare.identical(x.path, y.path, isCancelled: isCancelled)
                     result.rows.append(CompareRow(relPath: relPath, status: same == true ? .same : .different, left: x, right: y,
                                                   why: same == nil ? "could not be read" : (same! ? "" : "contents")))
-                } else if abs(x.modified - y.modified) > 2.0 {
+                } else if dates && abs(x.modified - y.modified) > 2.0 {
                     // 2 s slack: FAT/exFAT and some network shares store times coarsely.
                     result.rows.append(CompareRow(relPath: relPath, status: .different, left: x, right: y, why: "date"))
                 } else {

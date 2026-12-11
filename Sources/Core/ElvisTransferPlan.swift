@@ -46,6 +46,21 @@ struct ElvisUploadPlan {
     var sameNameLeftOut: [String] = []
     var totalBytes: Int64 { return items.reduce(Int64(0)) { $0 + $1.size } }
 
+    /// alpha.155 (Compare Trees: upload the missing ones): plans for several Elvis folders as one upload.
+    static func merged(_ plans: [ElvisUploadPlan]) -> ElvisUploadPlan {
+        var m = ElvisUploadPlan()
+        for p in plans {
+            m.items += p.items
+            for f in p.folders where !m.folders.contains(f) { m.folders.append(f) }
+            m.sidecarsLeftOut += p.sidecarsLeftOut
+            m.hiddenLeftOut += p.hiddenLeftOut
+            m.linksLeftOut += p.linksLeftOut
+            m.unreadable += p.unreadable
+            m.sameNameLeftOut += p.sameNameLeftOut
+        }
+        return m
+    }
+
     static func join(_ dir: String, _ name: String) -> String { return dir == "/" ? "/" + name : dir + "/" + name }
 
     /// `dragged`: what was dropped (local paths); `children`: a local folder's contents (nil: can't be read);

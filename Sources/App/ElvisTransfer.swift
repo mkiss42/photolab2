@@ -329,6 +329,36 @@ enum ElvisTransfer {
         }
     }
 
+    /// alpha.155 (user: Compare Trees' first action): what is only on the drive, uploaded into the matching Elvis
+    /// folders - one plan, one question, one job (as a drag would, folder by folder).
+    static func uploadMissing(_ groups: [(sources: [String], dest: String)], root: String, from pane: BrowserPane) {
+        let ok = groups.filter { !$0.sources.isEmpty && ElvisDrag.canUploadInto($0.dest) && !$0.sources.contains(where: { VirtualPlaces.isVirtual($0) }) }
+        guard !ok.isEmpty else { tell("Nothing to upload here", "The missing items' Elvis folders can't take uploads (the top of Elvis or a collection)."); return }
+        Elvis.whenLoggedIn { loggedIn in
+            guard loggedIn else { return }
+            let count = ok.reduce(0) { $0 + $1.sources.count }
+            let job = ElvisJob("Upload missing to \(ElvisCatalog.shared.displayPath(root))")
+            job.isUpload = true
+            job.change { $0.status = "Getting ready: looking at \(n(count, "item")) on the drive" }
+            start(job, from: pane)
+            Elvis.queue.async {
+                let plans: [ElvisUploadPlan] = ok.map { g in
+                    let dragged: [(path: String, node: ElvisUploadPlan.Node)] = g.sources.compactMap { p in
+                        var e: Int32 = 0
+                        guard let i = Sys.lstatInfo(p, &e) else { return nil }
+                        return (path: p, node: ElvisUploadPlan.Node(name: Paths.lastComponent(p), isDir: i.isDirectory, isLink: i.isSymlink, size: i.size, modified: i.modified))
+                    }
+                    return ElvisUploadPlan.make(dragged: dragged, into: ElvisCatalog.elvisPath(g.dest), children: localChildren, sidecarFor: { Sidecars.find(for: $0) })
+                }
+                let plan = ElvisUploadPlan.merged(plans)
+                DispatchQueue.main.async {
+                    if job.stopped { finish(job, "Nothing uploaded."); return }
+                    confirmUpload(job, plan, dest: root, collection: nil, from: pane)
+                }
+            }
+        }
+    }
+
     private static func confirmUpload(_ job: ElvisJob, _ plan: ElvisUploadPlan, dest: String, collection: (id: String, name: String)?, from pane: BrowserPane) {
         let where_ = ElvisCatalog.shared.displayPath(dest)
         if plan.items.isEmpty {

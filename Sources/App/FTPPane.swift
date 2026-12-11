@@ -1144,6 +1144,8 @@ extension BrowserPane {
         if !isFTP, VirtualPlaces.isVirtual(currentPath), let a = item.action {
             let s = NSStringFromSelector(a)
             // alpha.141: an Elvis pane makes folders and collections and downloads (each asked first)
+            // alpha.155: Compare Folders with an Elvis folder (read-only; its upload asks first)
+            if ElvisCatalog.isElvis(currentPath) && s == "compareFolders:" { return currentPath != ElvisCatalog.root }
             if ElvisCatalog.isElvis(currentPath) && BrowserPane.elvisAllowed.contains(s) { return ElvisDrag.canUploadInto(currentPath) || s == "downloadFromElvis:" }
             return !BrowserPane.archiveBlocked.contains(s) && !BrowserPane.elvisOnlyCommands.contains(s)
         }

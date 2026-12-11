@@ -440,6 +440,7 @@ extension BrowserPane {
             add("New Elvis Collection\u{2026}", #selector(newElvisCollection(_:)))
             m.addItem(NSMenuItem.separator())
             add("Refresh", #selector(refresh(_:)))
+            add("Compare Folders (with the other pane)", #selector(compareFolders(_:)))     // alpha.155
             return m
         }
         if !assets.isEmpty {
