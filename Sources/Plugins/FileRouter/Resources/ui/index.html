@@ -481,7 +481,9 @@
       '<h2 class="sec">Drop zones</h2><div class="note" style="margin:-4px 0 10px 2px">Each zone has its own required metadata and its own list of tools to open when it finishes. Order here = order on the Drop zones tab.</div>' +
       s.zones.map(zoneEditor).join("") +
       '<button class="small" id="s-zone-add">Add preset zone</button><button class="small" id="s-tree-add">Add automatic zone with its own folder tree</button>' +
-      '<button class="small" id="s-short-add">Add shortcut to a folder</button>';
+      '<button class="small" id="s-short-add">Add shortcut to a folder</button>' +
+      '<div style="margin-top:14px"><button class="small" id="s-routes-export">Export Routes…</button><button class="small" id="s-routes-import">Import Routes…</button>' +
+      '<span class="note" style="margin-left:8px">Share routes with someone else’s File Router (logins are never exported).</span></div>';
     $("settings").innerHTML = h;
     wireSettings();
     updateDirty();
@@ -680,6 +682,22 @@
     $("s-zone-add").onclick = function () {
       D.zones.push({ id: newId(), mode: "preset", upload: "files", exceptions: { v: 3, no_meta: [], exempt_folders: [], date_fallback: "through", video: false }, name: "", folder: "", collection: "", required_fields: DEFREQ.slice(), then_open: [], open_when: "done" });
       renderSettings();
+    };
+    $("s-routes-export").onclick = function () {
+      if (DIRTY) { toast("Save or discard your settings changes first, then export."); return; }
+      HT.backend("routes_export", {}).then(function (r) {
+        if (r && r.exported) toast("Exported " + r.exported + " route" + (r.exported === 1 ? "" : "s") + " to “" + r.name + "”");
+      }).catch(function (e) { toast(e.message); });
+    };
+    $("s-routes-import").onclick = function () {
+      if (DIRTY) { toast("Save or discard your settings changes first, then import."); return; }
+      HT.backend("routes_import", {}).then(function (r) {
+        if (!r || !r.settings) return;
+        S = r.settings; drawZones();
+        D = clone(S); SNAP = JSON.stringify(D);
+        renderSettings(); updateDirty();
+        toast("Imported " + r.imported + " route" + (r.imported === 1 ? "" : "s"));
+      }).catch(function (e) { toast(e.message); });
     };
     $("s-short-add").onclick = function () {
       D.zones.push({ id: newId(), mode: "shortcut", upload: "files", name: "", path: "", required_fields: [], then_open: [], open_when: "done",

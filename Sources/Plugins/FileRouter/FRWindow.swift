@@ -278,6 +278,10 @@ final class FRWindow: NSObject, WKScriptMessageHandler, WKUIDelegate, WKNavigati
         case "arrange":
             reload()
             return ["settings": try save(try FRConfig.arrange(e.settings, order: (p["order"] as? [Any])?.map { FR.str($0) }, layout: p["layout"] as? J))] as J
+        case "routes_export":
+            return try exportRoutes()
+        case "routes_import":
+            return try importRoutes()
         case "path_status":
             let path = FRConfig.expandLocal(FR.strip(FR.str(p["path"])))
             if path.isEmpty { return ["exists": false, "writable": false] as J }
@@ -364,6 +368,130 @@ final class FRWindow: NSObject, WKScriptMessageHandler, WKUIDelegate, WKNavigati
         lock.lock(); logins.removeValue(forKey: rid); lock.unlock()
         guard let a = box.value, !a.0.isEmpty, !a.1.isEmpty else { return nil }
         return a
+    }
+
+    // MARK: Export / import routes (alpha.156, user)
+
+    /// On the backend's thread; the dialogs on the main thread.
+    private func exportRoutes() throws -> J {
+        reload()
+        let zones = FRRoutesIO.exportable(engine.settings)
+        if zones.isEmpty { throw FRSettingsError("There are no routes to export yet: the built-in \u{201C}Jobs\u{201D} zone is on every File Router.") }
+        let picked: [String]? = DispatchQueue.main.sync {
+            self.pickRoutes(zones.map { (FR.str($0["id"]), FR.str($0["name"]), FRRoutesIO.describe($0), "") },
+                            title: "Export Routes", message: "The routes to put in the file. Logins are never exported: whoever imports signs in to Elvis with their own.",
+                            button: "Export\u{2026}")
+        }
+        guard let ids = picked, !ids.isEmpty else { return ["cancelled": true] as J }
+        let dest = PluginKit.shared.choose(["title": "Export Routes", "prompt": "Export", "files": true, "saveName": FRRoutesIO.fileName,
+                                            "message": "Where to save the routes file"]).first
+        guard let d = dest else { return ["cancelled": true] as J }
+        let fmt = DateFormatter()
+        fmt.dateFormat = "yyyy-MM-dd HH:mm"
+        let doc = FRRoutesIO.exportDoc(engine.settings, ids: ids, date: fmt.string(from: Date()))
+        let data = Data(FR.json(doc, pretty: true).utf8)
+        // never over another file: if the name is taken by now, PhotoLab gives the new file a free name
+        let r = PluginKit.shared.callAndWait("host.files.writeNew", ["folder": (d as NSString).deletingLastPathComponent, "name": FR.base(d),
+                                                                     "data": data.base64EncodedString(), "replace": false], timeout: 120)
+        guard let path = r.result?["path"] as? String else {
+            throw FRSettingsError("PhotoLab could not save the routes file: \(r.message ?? "unknown problem"). Nothing was changed.")
+        }
+        PluginKit.shared.foldersChanged([(path as NSString).deletingLastPathComponent])
+        PluginKit.shared.log("FROUTER-20 routes exported (\(ids.count))")
+        return ["exported": ids.count, "name": FR.base(path)] as J
+    }
+
+    private func importRoutes() throws -> J {
+        if dirty { throw FRSettingsError("Save or discard your settings changes first, then import.") }
+        guard let file = PluginKit.shared.choose(["title": "Import Routes", "prompt": "Import", "files": true, "folders": false, "types": ["json"],
+                                                  "message": "A routes file made with Export Routes\u{2026} in someone\u{2019}s File Router"]).first else {
+            return ["cancelled": true] as J
+        }
+        guard let data = FileManager.default.contents(atPath: file) else {
+            throw FRSettingsError("The routes file could not be read. Nothing was changed.")
+        }
+        let incoming = try FRRoutesIO.parse(data)
+        reload()
+        let current = engine.settings
+        let plan = FRRoutesIO.plan(incoming, current: current)
+        // folders a shortcut copies into that this Mac can't see (looked at here, off the main thread)
+        let missing: [Bool] = plan.map { item in
+            guard FR.str(item.zone["mode"]) == "shortcut" else { return false }
+            var isDir: ObjCBool = false
+            return !(FileManager.default.fileExists(atPath: FRConfig.expandLocal(FR.str(item.zone["path"])), isDirectory: &isDir) && isDir.boolValue)
+        }
+        let decisions: [(FRRoutesIO.Item, FRRoutesIO.Choice)]? = DispatchQueue.main.sync {
+            let rows = plan.enumerated().map { (i, it) -> (String, String, String, String) in
+                var note = it.clash == nil ? "" : "already here"
+                if missing[i] { note += (note.isEmpty ? "" : "; ") + "that folder isn\u{2019}t on this Mac (or not mounted)" }
+                return (String(i), it.name, FRRoutesIO.describe(it.zone), note)
+            }
+            guard let picked = self.pickRoutes(rows, title: "Import Routes",
+                                               message: "The routes in \u{201C}\(FR.base(file))\u{201D}. Check where each one sends files before using it on this Mac.",
+                                               button: "Import") else { return nil }
+            var out: [(FRRoutesIO.Item, FRRoutesIO.Choice)] = []
+            var forAll: FRRoutesIO.Choice?
+            for (i, it) in plan.enumerated() where picked.contains(String(i)) {
+                if it.clash == nil { out.append((it, .add)); continue }
+                if let c = forAll { out.append((it, c)); continue }
+                let a = PluginAlert()
+                a.messageText = "\u{201C}\(it.name)\u{201D} is already a route here"
+                a.informativeText = "Replace it with the imported one (same place on the Drop zones tab), keep both (the imported one gets a new name), or skip it?"
+                a.addButton(withTitle: "Replace")
+                a.addButton(withTitle: "Keep Both")
+                a.addButton(withTitle: "Skip")
+                a.showsSuppressionButton = plan.filter({ $0.clash != nil }).count > 1
+                a.suppressionButton?.title = "Do the same for the other routes already here"
+                let r = a.runModal()
+                let c: FRRoutesIO.Choice = r == .alertFirstButtonReturn ? .replace : (r == .alertSecondButtonReturn ? .keepBoth : .skip)
+                if a.suppressionButton?.state == .on { forAll = c }
+                out.append((it, c))
+            }
+            return out
+        }
+        guard let ds = decisions, ds.contains(where: { $0.1 != .skip }) else { return ["cancelled": true] as J }
+        let merged = try FRRoutesIO.merge(current, ds)
+        let saved = try save(merged)
+        let n = ds.filter { $0.1 != .skip }.count
+        PluginKit.shared.log("FROUTER-21 routes imported (\(n))")
+        return ["settings": saved, "imported": n] as J
+    }
+
+    /// A list of routes with checkboxes (all on): the ids of those left on, or nil (Cancel). Rows: (id, name, where, note).
+    private func pickRoutes(_ rows: [(String, String, String, String)], title: String, message: String, button: String) -> [String]? {
+        let a = PluginAlert()
+        a.messageText = title
+        a.informativeText = message
+        let rowH: CGFloat = 40
+        let w: CGFloat = 480
+        let doc = NSView(frame: NSRect(x: 0, y: 0, width: w, height: rowH * CGFloat(rows.count)))
+        var boxes: [(String, NSButton)] = []
+        for (i, r) in rows.enumerated() {
+            let y = doc.frame.height - rowH * CGFloat(i + 1)
+            let cb = NSButton(checkboxWithTitle: r.1, target: nil, action: nil)
+            cb.state = .on
+            cb.font = NSFont.boldSystemFont(ofSize: 12)
+            cb.frame = NSRect(x: 0, y: y + 18, width: w, height: 18)
+            let sub = NSTextField(labelWithString: r.2 + (r.3.isEmpty ? "" : "  \u{2014}  " + r.3))
+            sub.font = NSFont.systemFont(ofSize: 11)
+            sub.textColor = r.3.contains("isn\u{2019}t on this Mac") ? NSColor.systemOrange : NSColor.secondaryLabelColor
+            sub.lineBreakMode = .byTruncatingMiddle
+            sub.frame = NSRect(x: 20, y: y + 2, width: w - 20, height: 15)
+            sub.toolTip = sub.stringValue
+            doc.addSubview(cb)
+            doc.addSubview(sub)
+            boxes.append((r.0, cb))
+        }
+        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: w, height: min(rowH * CGFloat(rows.count), 320)))
+        scroll.hasVerticalScroller = rows.count > 8
+        scroll.drawsBackground = false
+        scroll.documentView = doc
+        doc.scroll(NSPoint(x: 0, y: doc.frame.height))
+        a.accessoryView = scroll
+        a.addButton(withTitle: button)
+        a.addButton(withTitle: "Cancel")
+        guard a.runModal() == .alertFirstButtonReturn else { return nil }
+        return boxes.filter { $0.1.state == .on }.map { $0.0 }
     }
 
     // MARK: Closing

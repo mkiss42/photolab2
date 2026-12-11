@@ -1,5 +1,29 @@
 # Changes
 
+## 1.0.0-alpha.156 — Drag where pane dividers cross; File Router: Export / Import Routes
+
+- **Cross-point handle** (user): where a divider between panes meets another at right angles - a T, or a cross where
+  four panes meet - a small dot sits on the meeting point. Drag it and both dividers move together (all three
+  when two dividers line up across the other one), so every pane around it is reshaped at once. The hand cursor
+  shows over it; panes keep their minimum sizes; the new sizes are saved with the window as after any divider drag.
+- **File Router: Export Routes... / Import Routes...** (Settings, under the drop zones; also in Turnover's File
+  Router window): export picks routes (all ticked) and saves one file (never over another file; a taken name gets
+  a free one). Import shows the routes in a file with where each one sends files; a route with the same name as one
+  already here asks **Replace** (keeps its place and what refers to it, e.g. Turnover's zone names) / **Keep Both**
+  (the imported one gets "(2)") / **Skip**, with "do the same for the others". A shortcut's folder that this Mac
+  can't see is marked in orange. Logins (Keychain) and the Elvis server address are never in the file; the built-in
+  "Jobs" zone isn't exported (every File Router has it). Save or discard unsaved settings first.
+- Self-test T-FR-19 (the routes file: no ids / logins / server; new, Keep Both, Replace, Skip; other files refused).
+
+**Test (5 minutes):**
+1. A window with four panes (Split Right, then Split Down in each half): a dot at the middle where the dividers
+   cross; drag it - all four panes change size together; close and reopen the window: sizes kept.
+2. Three panes (one Split Right, then Split Down on the right): a dot where the right-hand divider meets the middle
+   one; drag it - the left/right split and the top/bottom split move together.
+3. File Router > Settings > Export Routes...: untick one, save to the Desktop. On another Mac (or after renaming a
+   route here): Import Routes... with that file - the clash question, then the routes appear on Drop zones.
+4. Intel Mac (10.13): steps 1 and 3.
+
 ## 1.0.0-alpha.155 — Compare Trees with Elvis: what is missing, uploaded in one go
 
 - **File > Compare Folders (Cmd-Ctrl-K) works with an Elvis folder** on either side (the other pane's folder,

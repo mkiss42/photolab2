@@ -267,6 +267,35 @@ enum FRSelfTest {
         sv.lock.lock(); let ran = Set(sv.halts.map { $0.split(separator: "#").last.map(String.init) ?? "" }).count; sv.lock.unlock()
         check("T-FR-18", held && BD_int(q1["queued"]) == 1 && BD_int(q2["queued"]) == 2 && shown == 2 && ran == 3 && e.queuedCount == 0 && !e.busy,
               "drops made while one is routed wait in line and run one after the other by themselves")
+        // alpha.156 (user): routes exported from one File Router and imported into another.
+        var mine = FRConfig.defaults()
+        mine["zones"] = [FRConfig.defaultAutoZone(),
+                         ["id": "z-a", "name": "Elvis Turnover", "mode": "preset", "folder": "/Photos/In", "collection": "", "upload": "files"] as J,
+                         ["id": "z-b", "name": "Archive", "mode": "shortcut", "path": "/Volumes/Share/Archive"] as J]
+        mine = (try? FRConfig.validate(mine)) ?? mine
+        let doc = FRRoutesIO.exportDoc(mine, ids: ["z-a", "z-b", "auto"], date: "2026-12-11")
+        let fileData = Data(FR.json(doc, pretty: true).utf8)
+        let back = (try? FRRoutesIO.parse(fileData)) ?? []
+        var theirs = FRConfig.defaults()
+        theirs["zones"] = [FRConfig.defaultAutoZone(),
+                           ["id": "z-x", "name": "archive", "mode": "shortcut", "path": "/Volumes/Other/Old"] as J]
+        theirs = (try? FRConfig.validate(theirs)) ?? theirs
+        let plan = FRRoutesIO.plan(back, current: theirs)
+        let kept = (try? FRRoutesIO.merge(theirs, plan.map { ($0, $0.clash == nil ? FRRoutesIO.Choice.add : .keepBoth) })) ?? [:]
+        let replaced = (try? FRRoutesIO.merge(theirs, plan.map { ($0, $0.clash == nil ? FRRoutesIO.Choice.add : .replace) })) ?? [:]
+        let skipped = (try? FRRoutesIO.merge(theirs, plan.map { ($0, $0.clash == nil ? FRRoutesIO.Choice.add : .skip) })) ?? [:]
+        func zn(_ s: J) -> [String] { return (s["zones"] as? [J] ?? []).map { FR.str($0["name"]) } }
+        let rz = (replaced["zones"] as? [J] ?? []).first { FR.str($0["id"]) == "z-x" }
+        var badFile = false
+        do { _ = try FRRoutesIO.parse(Data("{\"zones\": []}".utf8)) } catch { badFile = true }
+        check("T-FR-19", back.count == 2 && !fileData.isEmpty && !String(data: fileData, encoding: .utf8)!.contains("\"id\"")
+                && !String(data: fileData, encoding: .utf8)!.contains("server")
+                && plan.map { $0.clash } == [nil, "z-x"]
+                && zn(kept) == ["Jobs", "archive", "Elvis Turnover", "Archive (2)"]
+                && zn(replaced) == ["Jobs", "archive", "Elvis Turnover"] && FR.str(rz?["path"]) == "/Volumes/Share/Archive"
+                && zn(skipped) == ["Jobs", "archive", "Elvis Turnover"] && badFile
+                && Set((kept["zones"] as? [J] ?? []).map { FR.str($0["id"]) }).count == 4,
+              "routes: exported without ids, logins or server; imported as new, Keep Both (renamed), Replace (same id, same place) or Skip; other files refused")
         FRConfig.read = savedRead
         FRConfig.dataDir = savedDir
         print("PASSED \(passed) FAILED \(failed)")

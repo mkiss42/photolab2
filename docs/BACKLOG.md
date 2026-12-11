@@ -10,14 +10,6 @@ early even if its feature comes late, so nothing has to be rebuilt.
 
 ## Open
 
-- **TODO: File Router - export and import routes** (user 2026-12-10; with the next set of updates, not the
-  release under way). Export the routes (drop zones) set up on one Mac to a file and import them into someone
-  else's File Router (the plugin and the copy inside Turnover). Planned shape: Export Routes... (pick which, saved
-  as one small file through PhotoLab, never over another file); Import Routes... (shows what's in the file;
-  a route with the same name asks Replace / Keep Both / Skip); logins and passwords are never exported; folders
-  or Elvis destinations that don't exist on this Mac are flagged on import, not silently kept. Self-test for the
-  file format round-trip and name clashes.
-
 - **TODO: one version number** (user 2026-12-06). The build writes `App.version` from `VERSION` itself, so a release
   bumps one file (today both, checked by E-BUILD-14; forgotten twice). Next release that touches the build.
 

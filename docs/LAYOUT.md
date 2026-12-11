@@ -67,6 +67,8 @@ A folder already open in a tab of the receiving sheet goes to that tab (as befor
   under the focused one). Window > Arrange Side by Side / Stacked flips the split around the focused
   pane. At most 6 panes per window, docked sheets included.
 - Tab / F5 / F6 go through the panes in reading order (top-left first).
+- (alpha.156) Where dividers meet at right angles (T or cross) a dot handle moves them together
+  (PaneCrossHandles.swift, a layer over the pane area; only the dots take clicks).
 - Saved windows store the tree; windows saved before it (a flat list + stacked flag) are read as one
   split, so nobody loses a layout. Docked sheets are saved and reopened with their window (tabs and
   Subfolders flags); floating sheets are still not reopened.

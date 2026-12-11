@@ -22,6 +22,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSSpl
     /// alpha.101 (docs/LAYOUT.md 4): the panes' area. It holds one pane, or nested split views built from
     /// `layout` (PaneLayout); the split views are made again whenever the tree changes.
     private let paneArea = NSView()
+    /// alpha.156 (user): handles where dividers of the pane tree cross (PaneCrossHandles.swift).
+    private let crossHandles = PaneCrossHandles()
     private var layout = PaneLayout.leaf(0)
     private var byID: [Int: BrowserPane] = [:]
     private var nextPaneID = 1
@@ -356,6 +358,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSSpl
             }
         }
         for p in panes { p.list.fitColumns() }
+        if splitViews.contains(where: { $0 === sv }) { crossHandles.scheduleRefresh() }
     }
 
     /// The least room a pane or a split of panes needs along one direction (widths: side by side).
@@ -416,10 +419,21 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSSpl
         root.autoresizingMask = [.width, .height]
         paneArea.addSubview(root)
         rootView = root
+        crossHandles.frame = paneArea.bounds
+        crossHandles.autoresizingMask = [.width, .height]
+        crossHandles.splits = { [weak self] in (self?.splitViews ?? []).map { $0 as NSSplitView } }
+        crossHandles.clamp = { [weak self] sv, i, pos in
+            guard let s = self else { return pos }
+            let lo = s.splitView(sv, constrainMinCoordinate: 0, ofSubviewAt: i)
+            let hi = s.splitView(sv, constrainMaxCoordinate: sv.isVertical ? sv.bounds.width : sv.bounds.height, ofSubviewAt: i)
+            return min(max(pos, lo), max(lo, hi))
+        }
+        paneArea.addSubview(crossHandles, positioned: .above, relativeTo: nil)
         if grow { growWindowIfNeeded() }
         window?.contentView?.layoutSubtreeIfNeeded()
         root.frame = paneArea.bounds
         placeDividers(layout, root)
+        crossHandles.scheduleRefresh()
         for q in panes { q.panesChanged(); q.list.fitColumns(); q.refreshGridLayout() }
         updateMinSize()
         if let k = keep, let w = window, k.window === w { w.makeFirstResponder(k) }
