@@ -326,7 +326,9 @@ enum FRConfig {
             let req: [String]
             if let r = z["required_fields"] as? [Any] { req = r.map { FR.str($0) }.filter { labels.contains($0) } } else { req = FRMeta.defaultRequired() }
             let common: J = ["required_fields": req, "then_open": cleanTargets(z["then_open"]),
-                             "open_when": FR.str(z["open_when"]) == "always" ? "always" : "done"]
+                             "open_when": FR.str(z["open_when"]) == "always" ? "always" : "done",
+                             "pace": FRPace.clean(z["pace"]),
+                             "pace_wait": mode != "shortcut" && FR.truthy(z["pace_wait"])]
             var zone: J
             if mode == "auto" {
                 if zones.contains(where: { FR.str($0["mode"]) == "auto" }) { continue }
@@ -392,5 +394,35 @@ enum FRConfig {
             s["layout"] = cur
         }
         return try validate(s)
+    }
+}
+
+/// alpha.157 (user): a route's pace - seconds of pause between files, so a big job doesn't take all of Elvis's
+/// preview making (one file at a time, in the order received) or the share from everyone else. 0 = full speed.
+enum FRPace {
+    static let choices: [Double] = [0, 1, 2, 3, 5, 8, 10, 15, 20, 30, 45, 60, 90, 120]
+
+    static func clean(_ v: Any?) -> Double {
+        let d: Double
+        if let n = v as? NSNumber { d = n.doubleValue } else if let t = v as? String, let n = Double(t) { d = n } else { d = 0 }
+        if !d.isFinite || d <= 0 { return 0 }
+        return (min(d, 600) * 2).rounded() / 2
+    }
+
+    static func of(_ zone: J) -> Double { return clean(zone["pace"]) }
+
+    /// Seconds a job of `files` files takes at this pace, sending one file in `perFile` seconds.
+    static func estimate(files: Int, pace: Double, perFile: Double) -> Double {
+        guard files > 0 else { return 0 }
+        return Double(files) * max(0, perFile) + Double(files - 1) * pace
+    }
+
+    /// "45 s", "12 min", "1 h 05 min".
+    static func human(_ secs: Double) -> String {
+        let t = Int(secs.rounded())
+        if t < 60 { return "\(max(t, 0)) s" }
+        if t < 3600 { return "\(Int((Double(t) / 60).rounded())) min" }
+        let h = t / 3600, m = Int((Double(t % 3600) / 60).rounded())
+        return m == 60 ? "\(h + 1) h 00 min" : String(format: "%d h %02d min", h, m)
     }
 }

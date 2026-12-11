@@ -1,5 +1,35 @@
 # Changes
 
+## 1.0.0-alpha.157 — File Router: a pace per route (with time estimates), hide or stay on top; no update while files are moving
+
+- **Pace, per route** (File Router > Settings, each drop zone): Full speed, or a pause of 1-120 s between files, so
+  a big job is spread out and leaves Elvis (its preview making takes files one at a time, in the order they
+  arrive) and the shares free for everyone else between files. A shortcut route with a pace copies file by file.
+  Under the setting: how long the pauses add for 100 / 500 / 1,000 files. While a job runs: "about X left" on
+  every file, and the pause counts down.
+- **"Wait for Elvis to make each preview before sending the next file"** (Elvis routes): the next file goes only
+  once Elvis has made the last one's preview, so the job never has more than one file waiting in Elvis's preview
+  line and other people's uploads get theirs in between - the closest thing to "lower priority" Elvis allows.
+  If this Elvis doesn't say when a preview is made, the pace alone is used (log W-FROUTER-5); a preview taking
+  more than 10 minutes doesn't hold the job (W-FROUTER-6). Can be combined with a pause.
+- **When a drop starts:** "Hide process in background and alert me when done?" - **OK** hides File Router behind
+  PhotoLab (it comes back by itself for a question, and with a message when the drop is done); **No, stay on top**
+  keeps its window above PhotoLab until the drop ends.
+- **No update while anything copies, moves, deletes or uploads:** besides an ingest, the Copy Queue and metadata
+  writing, Update Now now also waits for copies/moves in PhotoLab, Elvis uploads/downloads, any file change a
+  plugin asked for, and a File Router drop in progress (plugins say so with the new host.busy).
+- Self-test T-FR-20 (paced copy file by file, pace values, estimates).
+
+**Test (5 minutes):**
+1. File Router > Settings: an Elvis route, Pace "Pause 5 s between files": the note says 500 files +42 min.
+   Save. Drop 3 pictures (dry run off, a test folder): the hide question; OK - File Router goes behind; the
+   pause counts down ("next file in 5 s - about ... left"); a message when done.
+2. Same route with "Wait for Elvis to make each preview": the job says it waits for Elvis between files.
+3. A shortcut route with a 2 s pace, drop a small folder: "No, stay on top" - the window stays above PhotoLab;
+   files arrive one by one.
+4. While 3 is copying: Update Now (with an update in the folder) - "PhotoLab can't update right now".
+5. Intel Mac (10.13): steps 1 and 4.
+
 ## 1.0.0-alpha.156 — Drag where pane dividers cross; File Router: Export / Import Routes
 
 - **Cross-point handle** (user): where a divider between panes meets another at right angles - a T, or a cross where

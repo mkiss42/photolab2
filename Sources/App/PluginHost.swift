@@ -283,6 +283,30 @@ func ascii(_ s: String) -> String {
 }
 
 /// A running plugin program and the conversation with it.
+/// alpha.157 (user): what plugins are doing that an update must not cut off - PhotoLab quits to install one,
+/// and its plugins with it. Changes a plugin asked for that haven't been answered yet, and what a plugin says it is
+/// busy with (host.busy: File Router routing a drop to Elvis, which doesn't go through PhotoLab).
+enum PluginActivity {
+    private static let lock = NSLock()
+    private static var changes = 0
+    private static var busy: [String: String] = [:]      // plugin name -> what
+
+    static func changeStarted() { lock.lock(); changes += 1; lock.unlock() }
+    static func changeEnded() { lock.lock(); changes = max(0, changes - 1); lock.unlock() }
+    static func setBusy(_ name: String, _ what: String?) {
+        lock.lock()
+        if let w = what, !w.isEmpty { busy[name] = w } else { busy.removeValue(forKey: name) }
+        lock.unlock()
+    }
+    /// Why an update has to wait, or nil.
+    static func reason() -> String? {
+        lock.lock(); defer { lock.unlock() }
+        if let (name, what) = busy.sorted(by: { $0.key < $1.key }).first { return "\(name) is \(what)." }
+        if changes > 0 { return "A plugin is still changing files (copying, moving, writing or uploading)." }
+        return nil
+    }
+}
+
 final class PluginProcess {
     let plugin: InstalledPlugin
     private var proc: Process?
@@ -293,6 +317,8 @@ final class PluginProcess {
     private var nextID = 1
     private var waiting: [Int: (([String: Any]?, String?) -> Void)] = [:]
     private var cancelFlags: [Int: AtomicInt] = [:]
+    /// alpha.157: the ids of change requests not answered yet (PluginActivity counts them).
+    private var openChanges: Set<Int> = []
     private var described = false
     private var errTail: [String] = []          // the last lines the plugin wrote to its error output
     private var errPartial = Data()
@@ -377,7 +403,11 @@ final class PluginProcess {
             s.waiting.removeAll()
             for (_, f) in s.cancelFlags { f.value = 1 }
             s.watch = nil
+            let open = s.openChanges.count
+            s.openChanges.removeAll()
             s.lock.unlock()
+            for _ in 0..<open { PluginActivity.changeEnded() }
+            PluginActivity.setBusy(s.tag, nil)
             PluginRooms.shared.leaveAll(s)
             for (_, f) in w { f(nil, "the plugin ended") }
         }
@@ -485,12 +515,33 @@ final class PluginProcess {
 
     private func reply(_ id: Int?, _ result: [String: Any]) {
         guard let id = id else { return }
+        closeChange(id)
         send(["id": id, "result": result])
     }
 
     private func fail(_ id: Int?, _ code: String, _ message: String) {
         guard let id = id else { return }
+        closeChange(id)
         send(["id": id, "error": ["code": code, "message": message]])
+    }
+
+    /// alpha.157: the requests that change files (or upload): open from the request until its answer.
+    static let changeMethods: Set<String> = ["host.files.rename", "host.files.trash", "host.files.deletePermanently", "host.files.moveTo",
+                                             "host.files.copy", "host.files.download", "host.files.writeNew", "host.files.makeFolders",
+                                             "host.files.embedSidecars", "host.meta.write", "host.pdf.combine", "host.files.writeState"]
+
+    private func openChange(_ id: Int) {
+        lock.lock()
+        let isNew = openChanges.insert(id).inserted
+        lock.unlock()
+        if isNew { PluginActivity.changeStarted() }
+    }
+
+    private func closeChange(_ id: Int) {
+        lock.lock()
+        let was = openChanges.remove(id) != nil
+        lock.unlock()
+        if was { PluginActivity.changeEnded() }
     }
 
     // MARK: Host services (what a plugin may ask PhotoLab to do)
@@ -510,6 +561,7 @@ final class PluginProcess {
     ]
 
     private func serve(_ method: String, id: Int?, params: [String: Any]) {
+        if let i = id, PluginProcess.changeMethods.contains(method) { openChange(i) }
         if let op = PluginProcess.lockdownOps[method], Lockdown.refuses(op, quiet: true) {
             fail(id, PluginProtocol.Code.refused, LockdownRules.refusal(op).text); return
         }
@@ -517,6 +569,11 @@ final class PluginProcess {
         case "host.log":
             let t = ascii(params["text"] as? String ?? "")
             if (params["level"] as? String) == "warn" { App.log.warn("PLUGIN \(tag): \(t)") } else { App.log.info("PLUGIN \(tag): \(t)") }
+
+        case "host.busy":
+            // alpha.157: {what: "routing a drop to Elvis"} while busy, {} when done (cleared when the plugin ends)
+            let w = ascii(params["what"] as? String ?? "")
+            PluginActivity.setBusy(tag, w.isEmpty ? nil : w)
 
         case "host.cancel":
             if let c = params["call"] as? Int { lock.lock(); cancelFlags[c]?.value = 1; lock.unlock() }

@@ -523,6 +523,52 @@ final class FREngine {
         return "\(stem) \(n)\(ext)"
     }
 
+    /// alpha.157 (user: "lower priority"): with "Wait for Elvis" on, the next file goes only when Elvis has made
+    /// this one's preview - the job never has more than one file in Elvis's preview line, so other people's
+    /// uploads get their previews in between. At most 10 minutes per file; an Elvis that doesn't say -> the pace only.
+    private func waitForPreview(_ job: FRJob, _ elvis: FRElvisAPI, _ id: String, _ clock: FRPaceClock) throws {
+        let until = Date().addingTimeInterval(600)
+        var asked = 0
+        while Date() < until {
+            try checkCancel(job)
+            var ready: Bool?
+            do { ready = try elvis.previewReady(id) } catch { ready = nil }
+            if ready == nil {
+                if !previewUnknownLogged { previewUnknownLogged = true; services.log("W-FROUTER-5 Elvis doesn't say when a preview is made: pace only", warn: true) }
+                return
+            }
+            if ready == true { return }
+            asked += 1
+            if asked == 1 || asked % 5 == 0 { say(job, "Waiting for Elvis to make the preview (others' uploads go first)" + clock.left(done: clock.started)) }
+            for _ in 0..<15 { try checkCancel(job); usleep(200_000) }      // ask every 3 s
+        }
+        services.log("W-FROUTER-6 a preview took more than 10 minutes: going on", warn: true)
+    }
+    private var previewUnknownLogged: Bool {
+        get { return FREngine.unknownLogged.value }
+        set { FREngine.unknownLogged.value = newValue }
+    }
+    private static let unknownLogged = FRLocked<Bool>(false)
+
+    /// alpha.157: a paced route's pause before every file but the first, counted down on screen; Cancel stops it.
+    private func paceBefore(_ job: FRJob, _ clock: FRPaceClock) throws {
+        guard clock.pace > 0, clock.started > 0 else { return }
+        let end = Date().addingTimeInterval(clock.pace)
+        var lastShown = -1
+        while true {
+            try checkCancel(job)
+            let left = end.timeIntervalSinceNow
+            if left <= 0 { break }
+            let s = Int(left.rounded(.up))
+            if s != lastShown {
+                lastShown = s
+                job.current = ["name": "", "index": clock.started, "count": clock.total, "sent": 0, "size": 0]
+                say(job, "Paced route: next file in \(s) s" + clock.left(done: clock.started))
+            }
+            usleep(200_000)
+        }
+    }
+
     /// One copy through PhotoLab, with its progress shown; Retry / Skip / Stop when it fails.
     /// Returns the copied sources ([source: where it went]) or nil when skipped.
     private func copyThrough(_ job: FRJob, _ sources: [String], into: String, conflict: String, label: String,
@@ -577,11 +623,37 @@ final class FREngine {
     private func copyAll(_ job: FRJob, policy: String, dest: String) throws {
         job.stage = "uploading"
         let total = job.groups.reduce(0) { $0 + ($1.planned ?? 0) }
+        let clock = FRPaceClock(pace: FRPace.of(job.zone), total: total)
         var n = 0
         for (u, g) in zip(job.units, job.groups) {
             g.uploaded = 0; g.skipped = 0; g.failed = 0
             if u.skip { g.skipped = u.files.count; continue }
             let bytes = u.files.reduce(Int64(0)) { $0 + $1.size }
+            if clock.pace > 0 {
+                // alpha.157: a paced route copies file by file with its pause between (a folder: its folders first)
+                if u.kind == "folder" {
+                    try services.makeFolders(u.dirs.map { $0.isEmpty ? u.dest : FR.join(u.dest, $0) })
+                }
+                for f in u.files {
+                    try paceBefore(job, clock)
+                    n += 1
+                    job.current = ["name": f.name, "index": n, "count": total, "sent": 0, "size": f.size]
+                    say(job, "Copying \(n) of \(total): \(f.name)" + clock.left(done: n - 1))
+                    clock.fileStarted()
+                    let into = u.kind == "folder" ? (f.rel.isEmpty ? u.dest : FR.join(u.dest, f.rel)) : FR.dir(u.dest)
+                    let conflict = policy == "replace" ? "replace" : "keepBoth"
+                    let got = try copyThrough(job, [f.path], into: into, conflict: conflict, label: f.name, count: 1, bytes: f.size)
+                    clock.fileEnded(counted: got != nil)
+                    if let to = got?[f.path] {
+                        g.uploaded! += 1
+                        if u.kind == "file" { u.dest = to; g.folder = to; g.renamed = FR.base(to) != u.name }
+                    } else {
+                        g.failed! += 1
+                    }
+                }
+                emit(job)
+                continue
+            }
             if u.kind == "folder" && policy == "replace" && FREngine.isDir(u.dest) {
                 // Replace on a folder: copy into the existing one, replacing files with the same names.
                 try services.makeFolders(u.dirs.map { $0.isEmpty ? u.dest : FR.join(u.dest, $0) })
@@ -1236,6 +1308,7 @@ final class FREngine {
         }
         job.mkdirs = []
         for g in job.groups { g.folderPendingCreate = false }
+        let clock = FRPaceClock(pace: FRPace.of(job.zone), total: totalFiles)
         for g in job.groups {
             g.uploaded = 0; g.skipped = 0; g.copies = 0; g.replaced = 0; g.failed = 0
             if !g.collection.isEmpty && g.collectionID == nil {
@@ -1246,9 +1319,11 @@ final class FREngine {
                 try checkCancel(job)
                 let existing = g.dups[f.name.lowercased()]
                 if existing != nil && job.dupPolicy == "skip" { g.skipped! += 1; continue }
+                try paceBefore(job, clock)
                 n += 1
                 job.current = ["name": f.name, "index": n, "count": totalFiles, "sent": 0, "size": f.size]
-                say(job, "Uploading \(n) of \(totalFiles): \(f.name)")
+                say(job, "Uploading \(n) of \(totalFiles): \(f.name)" + clock.left(done: n - 1))
+                clock.fileStarted()
                 let base = job.bytesDone
                 let sent = FRLocked<Int64>(0)
                 var last = Date()
@@ -1271,6 +1346,8 @@ final class FREngine {
                             if existing != nil { g.copies! += 1 }
                         }
                         if let cid = g.collectionID { try elvis.relate(cid, hit) }
+                        if FR.truthy(job.zone["pace_wait"]) && n < totalFiles { try waitForPreview(job, elvis, hit, clock) }
+                        clock.fileEnded()
                         g.uploaded! += 1
                         job.bytesDone = base + f.size
                         break
@@ -1290,7 +1367,7 @@ final class FREngine {
                                         [["id": "retry", "label": "Retry", "primary": true], ["id": "skip", "label": "Skip this file"], ["id": "cancel", "label": "Stop here"]])
                         job.stage = "uploading"
                         if c == "retry" { freshSession() }
-                        if c == "skip" { g.failed! += 1; break }
+                        if c == "skip" { g.failed! += 1; clock.fileEnded(counted: false); break }
                         attempt = 0
                     }
                 }
@@ -1428,5 +1505,30 @@ final class FRLocked<T> {
     var value: T {
         get { lock.lock(); defer { lock.unlock() }; return v }
         set { lock.lock(); v = newValue; lock.unlock() }
+    }
+}
+
+/// alpha.157: how a paced job is going - files started, the time a file takes to send - for the "about X left".
+final class FRPaceClock {
+    let pace: Double
+    let total: Int
+    private(set) var started = 0
+    private var sent = 0
+    private var sendTime: Double = 0
+    private var fileStart: Date?
+
+    init(pace: Double, total: Int) { self.pace = pace; self.total = total }
+
+    func fileStarted() { started += 1; fileStart = Date() }
+    func fileEnded(counted: Bool = true) {
+        if counted, let t = fileStart { sendTime += Date().timeIntervalSince(t); sent += 1 }
+        fileStart = nil
+    }
+
+    /// " - about 42 min left" once a file has been sent; "" before (or for a job of one file).
+    func left(done: Int) -> String {
+        guard sent > 0, total > 1, done < total else { return "" }
+        let rest = FRPace.estimate(files: total - done, pace: pace, perFile: sendTime / Double(sent)) + (done > 0 && pace > 0 ? pace : 0)
+        return " \u{2014} about \(FRPace.human(rest)) left"
     }
 }

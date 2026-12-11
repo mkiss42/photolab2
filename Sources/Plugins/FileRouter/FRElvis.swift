@@ -35,6 +35,12 @@ protocol FRElvisAPI: AnyObject {
     /// `tick` about every 0.3 s on the calling thread while the file is sent.
     func upload(_ path: String, folder: String, autoRename: Bool, replaceID: String?,
                 progress: @escaping (Int64, Int64) -> Void, cancelled: @escaping () -> Bool, tick: () -> Void) throws -> String
+    /// alpha.157: whether Elvis has made the asset's preview yet (true / false), nil when this Elvis doesn't say.
+    func previewReady(_ id: String) throws -> Bool?
+}
+
+extension FRElvisAPI {
+    func previewReady(_ id: String) throws -> Bool? { return nil }
 }
 
 final class FRElvis: NSObject, FRElvisAPI, URLSessionDataDelegate {
@@ -177,6 +183,15 @@ final class FRElvis: NSObject, FRElvisAPI, URLSessionDataDelegate {
     func search(_ q: String, num: Int = 200, fields: String = "assetPath,folderPath,filename,name,assetDomain", start: Int = 0) throws -> [J] {
         let d = try request("GET", "search", [("q", q), ("num", String(num)), ("start", String(start)), ("metadataToReturn", fields)])
         return (d as? J)?["hits"] as? [J] ?? []
+    }
+
+    /// alpha.157 (a read: search): the asset's previewState - "yes" when made; "no" (or empty) while it waits.
+    func previewReady(_ id: String) throws -> Bool? {
+        guard let h = try search("id:" + FRElvis.q(id), num: 1, fields: "previewState,thumbnailState").first else { return nil }
+        let m = h["metadata"] as? J ?? [:]
+        guard let v = m["previewState"] ?? m["thumbnailState"] else { return nil }
+        let st = FR.str(v).lowercased()
+        return !(st.isEmpty || st == "no" || st == "pending" || st == "queued")
     }
 
     func browse(_ path: String) throws -> [J] {

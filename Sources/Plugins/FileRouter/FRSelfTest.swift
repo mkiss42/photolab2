@@ -244,6 +244,23 @@ enum FRSelfTest {
         j = drop(e, "s1", [FR.join(src, "one.txt")])
         lastHalts = sv_halts(); lastLog = sv_log()
         check("T-FR-16", FR.str(j["stage"]) == "done" && sv.copies.isEmpty, "shortcut zone: Skip copies nothing")
+        // alpha.157: a paced route copies file by file with its pause between
+        var sp = settings(fixture, dryRun: false)
+        sp["zones"] = (sp["zones"] as? [J] ?? []).map { z -> J in var c = z; if FR.str(c["id"]) == "s1" { c["pace"] = 0.5 }; return c }
+        let e3 = FREngine(services: sv, settings: sp)
+        sv.engine = e3
+        sv.copies.removeAll(); sv.halts.removeAll(); sv.made.removeAll()
+        sv.answers["duplicates"] = "keep"
+        let t0 = Date()
+        j = drop(e3, "s1", [FR.join(src, "Dir")])
+        let took = Date().timeIntervalSince(t0)
+        lastHalts = sv_halts(); lastLog = sv_log()
+        check("T-FR-20", FR.str(j["stage"]) == "done" && sv.copies.count == 2 && sv.copies.allSatisfy { $0.sources.count == 1 }
+              && sv.made.contains(FR.join(dest, "Dir 2/Inner")) && sv.copies.contains { $0.into == FR.join(dest, "Dir 2/Inner") } && took >= 0.5
+              && FRPace.clean("5") == 5 && FRPace.clean(-1) == 0 && FRPace.clean(1000) == 600 && FRPace.human(3700) == "1 h 02 min"
+              && FRPace.human(42) == "42 s" && FRPace.estimate(files: 3, pace: 2, perFile: 1) == 7,
+              "paced route: file by file with its pause between (folders made first, Keep Both kept); pace values and time estimates")
+        sv.engine = e
         // T-FR-17 (PhotoLab alpha.96): World Region is never checked - not required, not offered, a FILL in it ignored
         let wr: J = ["XMP-iptcExt:LocationShown": [["City": "Town", "WorldRegion": FRMeta.fill]] as [Any],
                      "XMP-iptcExt:LocationShownWorldRegion": FRMeta.fill, "XMP-dc:Description": "Fine"]

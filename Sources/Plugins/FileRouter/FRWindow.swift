@@ -173,6 +173,7 @@ final class FRWindow: NSObject, WKScriptMessageHandler, WKUIDelegate, WKNavigati
     }
 
     func reveal() {
+        if NSApp.isHidden { NSApp.unhide(nil) }
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
     }
@@ -368,6 +369,92 @@ final class FRWindow: NSObject, WKScriptMessageHandler, WKUIDelegate, WKNavigati
         lock.lock(); logins.removeValue(forKey: rid); lock.unlock()
         guard let a = box.value, !a.0.isEmpty, !a.1.isEmpty else { return nil }
         return a
+    }
+
+    // MARK: Hide in the background / stay on top (alpha.157, user)
+
+    private var promptedJobs = Set<String>()
+    private var hiddenJob: String?
+    private var topJob: String?
+    private var lastBusy = false
+    private var hideWhenRunning = false      // hidden job came back for a question: hide again once answered
+
+    /// Every snapshot of a job, on the main thread: asks once per job, when it starts, whether to hide File
+    /// Router (alert when done) or keep its window on top; tells PhotoLab while a job runs (no update then).
+    func jobSeen(_ job: J) {
+        let id = FR.str(job["job"]), stage = FR.str(job["stage"])
+        let ended = ["done", "error", "cancelled"].contains(stage)
+        let b = engine?.busy ?? false
+        if b != lastBusy {
+            lastBusy = b
+            PluginKit.shared.setBusy(b ? "routing a drop (File Router)" : nil)
+        }
+        guard !id.isEmpty else { return }
+        if ended {
+            if topJob == id { topJob = nil; window.level = .normal }
+            if hiddenJob == id {
+                hiddenJob = nil
+                hideWhenRunning = false
+                finishedWhileHidden(job)
+            }
+            promptedJobs.insert(id)
+            return
+        }
+        if hiddenJob == id {
+            if stage == "halted" {
+                if !hideWhenRunning { hideWhenRunning = true; reveal(); NSApp.requestUserAttention(.criticalRequest) }
+            } else if hideWhenRunning {
+                hideWhenRunning = false
+                NSApp.hide(nil)
+            }
+        }
+        if promptedJobs.contains(id) { return }
+        promptedJobs.insert(id)
+        DispatchQueue.main.async { [weak self] in self?.askHide(id) }
+    }
+
+    private func askHide(_ id: String) {
+        guard let cur = engine?.current(), FR.str(cur["job"]) == id, !["done", "error", "cancelled"].contains(FR.str(cur["stage"])) else { return }
+        let zone = (engine.settings["zones"] as? [J] ?? []).first { FR.str($0["name"]) == FR.str(cur["zone"]) }
+        let pace = zone.map { FRPace.of($0) } ?? 0, wait = zone.map { FR.truthy($0["pace_wait"]) } ?? false
+        let a = PluginAlert()
+        a.messageText = "Hide process in background and alert me when done?"
+        var how: [String] = []
+        if pace > 0 { how.append(FRPace.human(pace) + " between files") }
+        if wait { how.append("waits for each Elvis preview") }
+        let paced: String = how.isEmpty ? "" : "This route is paced (" + how.joined(separator: ", ") + "): it can take a while. "
+        a.informativeText = paced + "File Router comes back by itself if it needs an answer."
+        a.addButton(withTitle: "OK")
+        a.addButton(withTitle: "No, stay on top")
+        let r = a.runModal()
+        guard let now = engine?.current(), FR.str(now["job"]) == id, !["done", "error", "cancelled"].contains(FR.str(now["stage"])) else { return }
+        if r == .alertFirstButtonReturn {
+            hiddenJob = id
+            topJob = nil
+            window.level = .normal
+            PluginKit.shared.log("FROUTER-22 job hidden in the background")
+            if FR.str(now["stage"]) != "halted" { NSApp.hide(nil) } else { hideWhenRunning = true }
+        } else {
+            topJob = id
+            hiddenJob = nil
+            window.level = .floating
+            window.makeKeyAndOrderFront(nil)
+        }
+    }
+
+    /// The job ended while File Router was hidden: show it and say how it went (Turnover says it itself).
+    private func finishedWhileHidden(_ job: J) {
+        reveal()
+        NSApp.requestUserAttention(.informationalRequest)
+        if FRRoute.busy { return }
+        let sum = job["summary"] as? J ?? [:]
+        let a = PluginAlert()
+        let stage = FR.str(job["stage"])
+        a.messageText = stage == "done" ? "File Router: the drop is done" : (stage == "cancelled" ? "File Router: the drop was stopped" : "File Router: the drop stopped with a problem")
+        let text = FR.str(sum["text"])
+        a.informativeText = String((text.isEmpty ? FR.str(job["step"]) : text).prefix(600))
+        a.addButton(withTitle: "OK")
+        DispatchQueue.main.async { _ = a.runModal() }
     }
 
     // MARK: Export / import routes (alpha.156, user)

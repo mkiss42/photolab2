@@ -227,6 +227,10 @@ final class Updater: NSObject {
         if IngestManager.shared.jobs.contains(where: { $0.active }) { return "An ingest is running." }
         if CopyQueueManager.shared.isRunning { return "The Copy Queue is copying." }
         if BackgroundMetaWriter.shared.isBusy { return "Metadata is still being written." }
+        // alpha.157 (user): no update while anything copies, moves, deletes or uploads.
+        if CopiesCenter.shared.activeCount > 0 { return "A copy or move is running." }
+        if ElvisJobs.shared.jobs.contains(where: { !$0.state.finished }) { return "An Elvis upload or download is running." }
+        if let r = PluginActivity.reason() { return r }
         return nil
     }
 

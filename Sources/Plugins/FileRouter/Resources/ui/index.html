@@ -488,6 +488,26 @@
     wireSettings();
     updateDirty();
   }
+  // alpha.157: a route's pace - a pause between files so a big job leaves room for everyone else
+  var PACES = [0, 1, 2, 3, 5, 8, 10, 15, 20, 30, 45, 60, 90, 120];
+  function human(secs) {
+    var t = Math.round(secs);
+    if (t < 60) return t + " s";
+    if (t < 3600) return Math.round(t / 60) + " min";
+    var h = Math.floor(t / 3600), m = Math.round((t % 3600) / 60);
+    if (m === 60) { h += 1; m = 0; }
+    return h + " h " + (m < 10 ? "0" : "") + m + " min";
+  }
+  function paceNote(z) {
+    var p = Number(z.pace) || 0, wait = z.pace_wait && z.mode !== "shortcut";
+    var what = z.mode === "shortcut" ? "copied" : "uploaded";
+    if (!p && !wait) return "Files are " + what + " one right after the other.";
+    var parts = [100, 500, 1000].map(function (n) { return n.toLocaleString() + " files +" + human((n - 1) * p); });
+    return (p ? "The pauses add about: " + parts.join(" · ") + ". " : "") +
+      (p ? "That’s on top of the time each file takes to send" : "Each file waits") +
+      (wait ? (p ? ", plus however long Elvis takes for each preview" : " for Elvis to make its preview before the next one goes; how long depends on how busy Elvis is") : "") +
+      ". " + (z.mode === "shortcut" ? "Files are copied one by one. " : "") + "While it runs, File Router shows the time left.";
+  }
   function zoneEditor(z, i) {
     var p = "zones." + i + ".";
     var req = {};
@@ -534,6 +554,15 @@
     } else if (z.mode === "auto") {
       h += '<div class="sub meta">Files go to ' + esc(D.root) + '/<i>category</i>/<i>year</i>, each job into its own collection (root and categories are at the top of Settings).</div>';
     }
+    // alpha.157 (user): the route's pace
+    var pace = Number(z.pace) || 0, pv = PACES.slice();
+    if (pv.indexOf(pace) < 0) { pv.push(pace); pv.sort(function (a, b) { return a - b; }); }
+    h += '<div class="sub"><h4>Pace</h4><select data-pace>' + pv.map(function (v) {
+        return '<option value="' + v + '"' + (v === pace ? " selected" : "") + '>' + (v === 0 ? "Full speed" : "Pause " + v + " s between files") + '</option>';
+      }).join("") + '</select>' +
+      (z.mode !== "shortcut" ? '<label class="chk" style="margin-left:14px"><input type="checkbox" data-pacewait' + (z.pace_wait ? " checked" : "") +
+        '>Wait for Elvis to make each preview before sending the next file (other people’s uploads go first)</label>' : "") +
+      '<div class="note" data-paceest>' + paceNote(z) + '</div></div>';
     // pipeline
     var then = z.then_open || [];
     h += '<div class="sub"><h4>When this zone finishes, open</h4><div class="chips">' +
@@ -724,6 +753,18 @@
         };
       }, card);
       card.querySelector("[data-zcopy]").onclick = function () { copyZone(i); };
+      var paceSel = card.querySelector("[data-pace]");
+      if (paceSel) paceSel.onchange = function () {
+        z.pace = parseFloat(paceSel.value) || 0;
+        card.querySelector("[data-paceest]").innerHTML = paceNote(z);
+        updateDirty();
+      };
+      var paceWait = card.querySelector("[data-pacewait]");
+      if (paceWait) paceWait.onchange = function () {
+        z.pace_wait = paceWait.checked;
+        card.querySelector("[data-paceest]").innerHTML = paceNote(z);
+        updateDirty();
+      };
       var pick = card.querySelector("[data-pickfolder]");
       if (pick) pick.onclick = function () {
         HT.host("choose_files", { types: [], multiple: false, folders: true, create: true, prompt: "Choose the folder this drop zone copies into" }).then(function (r) {

@@ -182,6 +182,12 @@ final class PluginKit {
     func cancel(_ call: Int) { send(["method": "host.cancel", "params": ["call": call]]) }
 
     /// A line in PhotoLab's log (ASCII, no file or folder names - the user's rule).
+    /// alpha.157 (protocol, host.busy): tells PhotoLab the plugin is busy with something an update must not cut
+    /// off ("routing a drop to Elvis"), or nil when done. PhotoLab forgets it when the plugin ends.
+    func setBusy(_ what: String?) {
+        send(["method": "host.busy", "params": what.map { ["what": $0] } ?? [:]])
+    }
+
     func log(_ text: String, warn: Bool = false) {
         send(["method": "host.log", "params": ["level": warn ? "warn" : "info", "text": text]])
     }

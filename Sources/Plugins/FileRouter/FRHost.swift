@@ -46,6 +46,7 @@ final class FRMacServices: FRServices {
 
     func emit(_ job: J) {
         window?.event("job", job)
+        DispatchQueue.main.async { [weak self] in self?.window?.jobSeen(job) }      // alpha.157: hide / stay on top, busy
         FRRoute.heard(job)                  // alpha.147: Turnover waits for its routing to finish
     }
     func log(_ text: String, warn: Bool) { kit.log(FR.ascii(text), warn: warn) }
