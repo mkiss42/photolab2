@@ -110,7 +110,7 @@ final class ElvisFolderChooser: NSObject, NSOutlineViewDataSource, NSOutlineView
         var p = start.hasPrefix("/") ? start : "/" + start
         while p.hasSuffix("/") && p.count > 1 { p.removeLast() }
         var acc = ElvisCatalog.root
-        revealing = p.split(separator: "/").map { part in acc += "/" + part; return acc }
+        revealing = p.split(separator: "/").map { part in acc += "/" + String(part); return acc }
         pathLine.stringValue = "Choose a folder"
         load(root)
     }
