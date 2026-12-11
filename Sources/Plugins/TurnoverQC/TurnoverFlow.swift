@@ -64,6 +64,43 @@ enum TQCFlow {
         return names.first(where: { TQCPaperwork.isSelects($0) }).map { TQC.join(root, $0) }
     }
 
+    /// alpha.158 (user): 02 Selects for Route to Elvis - its loose files and its subfolders (each with the number of
+    /// files in it, at any depth; hidden ones not counted). nil when the job has no selects folder.
+    struct SelectsContents {
+        var folder: String
+        var loose: [String]
+        var subs: [(path: String, name: String, files: Int)]
+    }
+
+    static func selectsContents(_ root: String, list: (String) -> [String], isDir: (String) -> Bool) -> SelectsContents? {
+        guard let sel = selectsFolder(root, list: list) else { return nil }
+        let items = list(sel).filter { !$0.hasPrefix(".") }.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+        var loose: [String] = [], subs: [(path: String, name: String, files: Int)] = []
+        func count(_ dir: String, _ depth: Int) -> Int {
+            if depth > 20 { return 0 }
+            var n = 0
+            for x in list(dir) where !x.hasPrefix(".") {
+                let p = TQC.join(dir, x)
+                n += isDir(p) ? count(p, depth + 1) : 1
+            }
+            return n
+        }
+        for x in items {
+            let p = TQC.join(sel, x)
+            if isDir(p) { subs.append((path: p, name: x, files: count(p, 0))) } else { loose.append(p) }
+        }
+        return SelectsContents(folder: sel, loose: loose, subs: subs)
+    }
+
+    /// What Route to Elvis sends for the ticked parts of 02 Selects, and the sub-collections File Router makes
+    /// (only when two or more subfolders are ticked: one subfolder alone goes straight into the job collection).
+    static func elvisDrop(_ c: SelectsContents, loose: Bool, subs: [String]) -> (paths: [String], subCollections: [[String: Any]]) {
+        let picked = c.subs.filter { subs.contains($0.path) }
+        let paths = (loose ? c.loose : []) + picked.map { $0.path }
+        let sc: [[String: Any]] = picked.count >= 2 ? picked.map { ["path": $0.path, "name": $0.name] as [String: Any] } : []
+        return (paths, sc)
+    }
+
     /// What a turnover sends, as the paths handed to the copy or to File Router: nil with a reason when there is
     /// nothing to send. `list` names a folder's items; `isDir` tells folders apart (both read the disk: background).
     static func sources(_ root: String, scope: TQCTransferScope, list: (String) -> [String], isDir: (String) -> Bool) -> ([String]?, String?) {

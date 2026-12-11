@@ -98,6 +98,18 @@ enum TQCSelfTest {
                 && TQCFlow.normalizedAddress("ftp://h") == nil && TQCFlow.normalizedAddress("a b") == nil && TQCFlow.normalizedAddress("") == nil
                 && TQCFlow.basicsFillJS(name: "x", points: 1, package: false).contains("el('app')")
                 && !TQCFlow.basicsFillJS(name: "x", points: 1, package: false).contains("currentRole"))
+        let sl: [String: [String]] = ["/J": ["02 Selects"], "/J/02 Selects": ["b.jpg", "Sub 10", "Sub 2", ".DS_Store"],
+                                      "/J/02 Selects/Sub 2": ["x.jpg", "Deep"], "/J/02 Selects/Sub 2/Deep": ["y.jpg", ".h"], "/J/02 Selects/Sub 10": ["z.jpg"]]
+        let sd: Set<String> = ["/J/02 Selects", "/J/02 Selects/Sub 2", "/J/02 Selects/Sub 10", "/J/02 Selects/Sub 2/Deep"]
+        let scs = TQCFlow.selectsContents("/J", list: { sl[$0] ?? [] }, isDir: { sd.contains($0) })
+        let one = scs.map { TQCFlow.elvisDrop($0, loose: true, subs: ["/J/02 Selects/Sub 2"]) }
+        let two = scs.map { TQCFlow.elvisDrop($0, loose: false, subs: ["/J/02 Selects/Sub 2", "/J/02 Selects/Sub 10"]) }
+        check("T-TQC-26", "Route to Elvis: 02 Selects' loose files and subfolders (natural order, files counted at any depth, hidden skipped); "
+              + "sub-collections only when two or more subfolders are ticked",
+              scs?.loose == ["/J/02 Selects/b.jpg"] && (scs?.subs.map { "\($0.name):\($0.files)" } ?? []) == ["Sub 2:2", "Sub 10:1"]
+                && one?.paths == ["/J/02 Selects/b.jpg", "/J/02 Selects/Sub 2"] && one?.subCollections.isEmpty == true
+                && two?.paths == ["/J/02 Selects/Sub 2", "/J/02 Selects/Sub 10"] && (two?.subCollections.map { TQC.str($0["name"]) } ?? []) == ["Sub 2", "Sub 10"]
+                && TQCFlow.selectsContents("/K", list: { _ in [] }, isDir: { _ in false }) == nil)
         let zs: J = ["zones": [["id": "z1", "name": "Elvis Turnover"], ["id": "z2", "name": " Archive "]]]
         check("T-TQC-23", "File Router zones found by name (any case, spaces ignored); a missing one is nil",
               FRRoute.zoneID(named: "elvis turnover", in: zs) == "z1" && FRRoute.zoneID(named: "ARCHIVE", in: zs) == "z2"

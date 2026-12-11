@@ -132,6 +132,10 @@ final class FRJob {
     let started = Date()
     var log: [String] = []
     var dupPolicy = "none"
+    /// alpha.158 (Turnover): dropped subfolders whose files go into a collection of their own, inside the job's
+    /// collection ("<job collection> - <subfolder>"), so the folder structure is kept in Elvis.
+    var subCollections: [(path: String, name: String)] = []
+    var subIDs: [String: String] = [:]
 
     // shared with other threads (the window's commands)
     private let lock = NSLock()
@@ -176,14 +180,15 @@ final class FREngine {
     private let lock = NSLock()
     /// PhotoLab alpha.96 (user): drops made while one is being routed wait here and start by themselves,
     /// one after the other, in the order they were dropped.
-    private var waiting: [(zone: J, paths: [String])] = []
+    private var waiting: [(zone: J, paths: [String], options: J)] = []
     private var elvis: FRElvisAPI?
 
     init(services: FRServices, settings: J) { self.services = services; _settings = settings }
 
     // MARK: Public API (any thread)
 
-    func start(_ zoneID: String, _ paths: [String]) throws -> J {
+    /// options (alpha.158): "sub_collections": [{path, name}] - see FRJob.subCollections.
+    func start(_ zoneID: String, _ paths: [String], options: J = [:]) throws -> J {
         guard let zone = (settings["zones"] as? [J] ?? []).first(where: { FR.str($0["id"]) == zoneID }) else {
             throw FRJobError("That drop zone no longer exists.")
         }
@@ -191,7 +196,7 @@ final class FREngine {
         let busy = jobs.values.contains { ["checking", "halted", "uploading", "dry_run"].contains(FR.str($0.snapshot["stage"])) || $0.snapshot.isEmpty }
             || !waiting.isEmpty
         if busy {
-            waiting.append((zone, paths))
+            waiting.append((zone, paths, options))
             let n = waiting.count
             let cur = jobs.values.max(by: { $0.started < $1.started })
             lock.unlock()
@@ -200,9 +205,17 @@ final class FREngine {
             return ["queued": n, "zone": FR.str(zone["name"]), "files": paths.count] as J
         }
         let job = FRJob(zone: zone, paths: paths, dryRun: FR.truthy(settings["dry_run"]))
+        FREngine.apply(options, to: job)
         jobs[job.id] = job
         lock.unlock()
         return launch(job)
+    }
+
+    private static func apply(_ options: J, to job: FRJob) {
+        job.subCollections = (options["sub_collections"] as? [Any] ?? []).compactMap { $0 as? J }.compactMap { o in
+            let p = FR.normpath(FR.str(o["path"])), n = FR.strip(FR.str(o["name"])).replacingOccurrences(of: "/", with: "-")
+            return p.isEmpty || n.isEmpty ? nil : (path: p, name: n)
+        }.sorted { $0.path.count > $1.path.count }          // the deepest first: a file belongs to the closest one
     }
 
     private func launch(_ job: FRJob) -> J {
@@ -230,6 +243,7 @@ final class FREngine {
             return
         }
         let job = FRJob(zone: z, paths: w.paths, dryRun: FR.truthy(settings["dry_run"]))
+        FREngine.apply(w.options, to: job)
         jobs[job.id] = job
         lock.unlock()
         services.log("I-FROUTER-3 the next waiting drop starts", warn: false)
@@ -522,6 +536,28 @@ final class FREngine {
         while taken.contains("\(stem) \(n)\(ext)".lowercased()) { n += 1 }
         return "\(stem) \(n)\(ext)"
     }
+
+    /// alpha.158: the sub-collection for a subfolder inside a job collection: found (a drop run again) or made,
+    /// then put into the job collection once.
+    private func subCollection(_ job: FRJob, _ elvis: FRElvisAPI, _ g: FRGroup, _ sub: String, parent: String) throws -> String {
+        let name = g.collection + " - " + sub
+        let key = g.folder + "|" + name
+        if let id = job.subIDs[key] { return id }
+        var id = try elvis.findCollection(g.folder, name)
+        let found = id != nil
+        if id == nil {
+            say(job, "Creating collection \(name)")
+            id = try elvis.createCollection(g.folder, name)
+        }
+        if !found || !g.members.contains(id!) { try elvis.relate(parent, id!) }
+        job.subIDs[key] = id!
+        return id!
+    }
+    private var subWarned: Bool {
+        get { return FREngine.subWarnedFlag.value }
+        set { FREngine.subWarnedFlag.value = newValue }
+    }
+    private static let subWarnedFlag = FRLocked<Bool>(false)
 
     /// alpha.157 (user: "lower priority"): with "Wait for Elvis" on, the next file goes only when Elvis has made
     /// this one's preview - the job never has more than one file in Elvis's preview line, so other people's
@@ -1345,7 +1381,16 @@ final class FREngine {
                                                    cancelled: { job.cancelled }, tick: tick)
                             if existing != nil { g.copies! += 1 }
                         }
-                        if let cid = g.collectionID { try elvis.relate(cid, hit) }
+                        if let cid = g.collectionID {
+                            if let sub = job.subCollections.first(where: { f.path.hasPrefix($0.path + "/") }) {
+                                try elvis.relate(try subCollection(job, elvis, g, sub.name, parent: cid), hit)
+                            } else {
+                                try elvis.relate(cid, hit)
+                            }
+                        } else if !job.subCollections.isEmpty && !subWarned {
+                            subWarned = true
+                            services.log("W-FROUTER-7 sub-collections asked for, but this zone makes no collection: files uploaded without", warn: true)
+                        }
                         if FR.truthy(job.zone["pace_wait"]) && n < totalFiles { try waitForPreview(job, elvis, hit, clock) }
                         clock.fileEnded()
                         g.uploaded! += 1

@@ -36,7 +36,7 @@ enum FRRoute {
 
     /// Opens File Router and routes `paths` through the zone called `zone`. `done(ok, summary)` on the main thread
     /// when the drop has finished (done, cancelled or stopped). Returns a problem instead when it can't start.
-    static func run(zone: String, paths: [String], done: @escaping (Bool, String) -> Void) -> String? {
+    static func run(zone: String, paths: [String], options: J = [:], done: @escaping (Bool, String) -> Void) -> String? {
         if active != nil { return "File Router is still routing the last one." }
         FRWindow.show()
         guard let w = FRWindow.shared else { return "File Router could not open." }
@@ -51,7 +51,7 @@ enum FRRoute {
         let engine = w.engine!
         DispatchQueue.global(qos: .userInitiated).async {
             do {
-                let first = try engine.start(id, paths)
+                let first = try engine.start(id, paths, options: options)
                 let jid = FR.str(first["job"])
                 DispatchQueue.main.async { if !jid.isEmpty, active?.zone == zone { active?.job = jid } }
             } catch {

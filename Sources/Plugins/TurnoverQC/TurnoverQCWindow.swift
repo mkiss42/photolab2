@@ -129,7 +129,7 @@ final class TurnoverQCWindow: NSWindowController, NSWindowDelegate, NSOutlineVie
     private var archiveButton: NSButton!       // alpha.147: Turnover Settings... (Archive Job is part of the workflow)
     private var routerButton: NSButton!
     // alpha.147 (user): the guided workflow (TurnoverFlow.swift; the steps in the extension at the end)
-    fileprivate enum FlowStep { case fixing, choose, ready, turningOver, askIngest, ingestDone, askBasics, basicsDone, archiveReady, archiving, archivedDone, printReady, printing, finished }
+    fileprivate enum FlowStep { case fixing, choose, manual, pickSelects, ready, turningOver, askIngest, ingestDone, askBasics, basicsDone, archiveReady, archiving, archivedDone, printReady, printing, finished }
     fileprivate var flowStep = FlowStep.fixing
     fileprivate var flowDest: (elvis: Bool, folder: String)?
     fileprivate var flowPaperwork: [String: Any]?
@@ -156,6 +156,12 @@ final class TurnoverQCWindow: NSWindowController, NSWindowDelegate, NSOutlineVie
     fileprivate var panelCancel: NSButton!
     fileprivate var flowMirror: Timer?
     fileprivate var flowLeaving = false
+    // alpha.158 (user): Route to Elvis with 02 Selects' subfolders - ticked in the dialog
+    fileprivate var flowSelects: TQCFlow.SelectsContents?
+    fileprivate var flowLooseBox: NSButton?
+    fileprivate var flowSubBoxes: [(String, NSButton)] = []
+    fileprivate let panelPickScroll = NSScrollView()
+    fileprivate let panelPickList = TQCFlippedStack()
     fileprivate var flowPrintedName = ""
     fileprivate var flowBasicsPackage = false
     fileprivate var flowBasicsStatus = ""
@@ -1434,7 +1440,19 @@ extension TurnoverQCWindow {
         panelCancel.toolTip = "Leave the workflow and close this job\u{2019}s window (what is done stays done) - Esc"
         let bottom = NSView()
         for v in [panelCancel, panelButtons] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; bottom.addSubview(v) }
-        let stack = NSStackView(views: [panelStep, panelTitle, panelHint, flowDrop, panelStatus, panelProgress, bottom])
+        panelPickList.orientation = .vertical
+        panelPickList.alignment = .leading
+        panelPickList.spacing = 6
+        panelPickList.edgeInsets = NSEdgeInsets(top: 6, left: 8, bottom: 6, right: 8)
+        panelPickList.translatesAutoresizingMaskIntoConstraints = false
+        panelPickScroll.documentView = panelPickList
+        panelPickScroll.hasVerticalScroller = true
+        panelPickScroll.autohidesScrollers = true
+        panelPickScroll.borderType = .bezelBorder
+        panelPickScroll.drawsBackground = false
+        panelPickScroll.isHidden = true
+        panelPickList.widthAnchor.constraint(equalTo: panelPickScroll.contentView.widthAnchor).isActive = true
+        let stack = NSStackView(views: [panelStep, panelTitle, panelHint, panelPickScroll, flowDrop, panelStatus, panelProgress, bottom])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 10
@@ -1458,6 +1476,7 @@ extension TurnoverQCWindow {
             panelStatus.widthAnchor.constraint(equalTo: stack.widthAnchor),
             panelProgress.widthAnchor.constraint(equalTo: stack.widthAnchor),
             flowDrop.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            panelPickScroll.widthAnchor.constraint(equalTo: stack.widthAnchor),
             flowDrop.heightAnchor.constraint(equalToConstant: 74),
             bottom.widthAnchor.constraint(equalTo: stack.widthAnchor),
             bottom.heightAnchor.constraint(equalToConstant: 34),
@@ -1513,7 +1532,9 @@ extension TurnoverQCWindow {
         for v in panelButtons.arrangedSubviews { panelButtons.removeArrangedSubview(v); v.removeFromSuperview() }
         let set = TQCFlowSettings.load()
         let name = Paths.lastComponent(root)
-        flowDrop.isHidden = !(flowStep == .choose || flowStep == .ready)
+        // alpha.158 (user): the drop area only once Manual Transfer is chosen
+        flowDrop.isHidden = !(flowStep == .manual || (flowStep == .ready && flowDest?.elvis == false))
+        panelPickScroll.isHidden = flowStep != .pickSelects
         panelCancel.isHidden = flowStep == .finished
         var buttons: [NSButton] = []
         switch flowStep {
@@ -1528,10 +1549,20 @@ extension TurnoverQCWindow {
             buttons = [b]
         case .choose:
             flowTitle.stringValue = "2 \u{00B7} Where does the job go?"
-            flowHint.stringValue = "Turns over: " + set.scope.label.lowercased() + "."
+            flowHint.stringValue = "Route to Elvis Collection sends 02 Selects (you pick its subfolders if it has any). Manual Transfer copies " +
+                set.scope.label.lowercased() + "."
             buttons = [flowButton("Settings\u{2026}", #selector(flowSettings(_:))),
                        flowButton("Manual Transfer", #selector(flowManual(_:))),
                        flowButton("Route to Elvis Collection", #selector(flowElvis(_:)), primary: true)]
+        case .manual:
+            flowTitle.stringValue = "3 \u{00B7} Manual Transfer: where to?"
+            flowHint.stringValue = "Drop the folder the job is copied into on the area below, or click Choose Folder\u{2026} to find it."
+            buttons = [flowButton("Back", #selector(flowChange(_:))), flowButton("Choose Folder\u{2026}", #selector(flowPickFolder(_:)), primary: true)]
+        case .pickSelects:
+            let n = flowSelects?.subs.count ?? 0
+            flowTitle.stringValue = "3 \u{00B7} What goes to Elvis?"
+            flowHint.stringValue = "02 Selects has \(n) subfolder\(n == 1 ? "" : "s"). Tick what to upload. With two or more subfolders ticked, each becomes a collection of its own inside the job\u{2019}s collection; loose files go into the job\u{2019}s collection itself."
+            buttons = [flowButton("Back", #selector(flowChange(_:))), flowButton("Upload to Elvis", #selector(flowElvisPicked(_:)), primary: true)]
         case .ready:
             let d = flowDest
             flowTitle.stringValue = "3 \u{00B7} Turnover"
@@ -1584,7 +1615,7 @@ extension TurnoverQCWindow {
         }
         // Step 1 (fixing) is the bar above the list; every later step takes the window over.
         let takeover = flowStep != .fixing
-        let steps: [FlowStep: Int] = [.choose: 2, .ready: 3, .turningOver: 3, .askIngest: 4, .ingestDone: 4, .askBasics: 5,
+        let steps: [FlowStep: Int] = [.choose: 2, .manual: 3, .pickSelects: 3, .ready: 3, .turningOver: 3, .askIngest: 4, .ingestDone: 4, .askBasics: 5,
                                       .basicsDone: 5, .archiveReady: 6, .archiving: 6, .archivedDone: 6, .printReady: 7, .printing: 7]
         // the bar's titles carry their step number ("3 \u{00B7} Turnover"): the dialog shows it on its own line
         var title = flowTitle.stringValue
@@ -1625,12 +1656,90 @@ extension TurnoverQCWindow {
     @objc fileprivate func flowElvis(_ sender: Any?) {
         guard flowStep == .choose else { return }
         flowDest = (elvis: true, folder: "")
-        flowStep = .ready
-        flowTurnover(nil)            // alpha.152 (user): Route to Elvis starts the turnover - no extra click
+        // alpha.158 (user): 02 Selects with subfolders -> pick them first; without -> straight on (alpha.152: no extra click)
+        let root = self.root
+        statusLine.stringValue = "Looking at 02 Selects\u{2026}"
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let fm = FileManager.default
+            let c = TQCFlow.selectsContents(root, list: { (try? fm.contentsOfDirectory(atPath: $0)) ?? [] }, isDir: { p in
+                var b: ObjCBool = false
+                return fm.fileExists(atPath: p, isDirectory: &b) && b.boolValue
+            })
+            DispatchQueue.main.async {
+                guard let s = self, s.flowStep == .choose else { return }
+                s.statusLine.stringValue = ""
+                guard let c = c else {
+                    s.inform("Nothing to turn over", "This job has no \u{201C}\(TQCConfig.selectsFolder)\u{201D} folder, so there is nothing to send to Elvis. Nothing was uploaded.")
+                    return
+                }
+                if c.subs.isEmpty {
+                    if c.loose.isEmpty { s.inform("Nothing to turn over", "02 Selects is empty. Nothing was uploaded."); return }
+                    s.flowElvisStart(c.loose, subCollections: [])
+                    return
+                }
+                s.flowSelects = c
+                s.flowFillPickList(c)
+                s.flowStep = .pickSelects
+                s.renderFlow()
+            }
+        }
     }
 
+    /// The checkboxes: 02 Selects' loose files (when there are any), then each subfolder, all ticked.
+    fileprivate func flowFillPickList(_ c: TQCFlow.SelectsContents) {
+        for v in panelPickList.arrangedSubviews { panelPickList.removeArrangedSubview(v); v.removeFromSuperview() }
+        flowSubBoxes = []
+        flowLooseBox = nil
+        func box(_ title: String) -> NSButton {
+            let b = NSButton(checkboxWithTitle: title, target: nil, action: nil)
+            b.state = .on
+            b.font = NSFont.systemFont(ofSize: 13)
+            b.lineBreakMode = .byTruncatingMiddle
+            panelPickList.addArrangedSubview(b)
+            return b
+        }
+        if !c.loose.isEmpty {
+            flowLooseBox = box("Files directly in 02 Selects (\(c.loose.count))")
+        }
+        for sub in c.subs {
+            flowSubBoxes.append((sub.path, box("\(sub.name)  (\(sub.files) file\(sub.files == 1 ? "" : "s"))")))
+        }
+        let rows = CGFloat(panelPickList.arrangedSubviews.count)
+        panelPickScroll.removeConstraints(panelPickScroll.constraints.filter { $0.firstAttribute == .height && $0.firstItem === panelPickScroll })
+        panelPickScroll.heightAnchor.constraint(equalToConstant: min(240, rows * 24 + 14)).isActive = true
+        panelPickList.layoutSubtreeIfNeeded()
+        panelPickScroll.contentView.scroll(to: .zero)
+    }
+
+    @objc fileprivate func flowElvisPicked(_ sender: Any?) {
+        guard flowStep == .pickSelects, let c = flowSelects else { return }
+        let loose = flowLooseBox?.state == .on
+        let subs = flowSubBoxes.filter { $0.1.state == .on }.map { $0.0 }
+        if !loose && subs.isEmpty { inform("Nothing ticked", "Tick what should go to Elvis. Nothing was uploaded."); return }
+        let drop = TQCFlow.elvisDrop(c, loose: loose, subs: subs)
+        flowElvisStart(drop.paths, subCollections: drop.subCollections)
+    }
+
+    fileprivate func flowElvisStart(_ paths: [String], subCollections: [[String: Any]]) {
+        let set = TQCFlowSettings.load()
+        flowStep = .turningOver
+        renderFlow()
+        App.log.info("TQC-21 workflow: turnover started (Elvis zone, \(paths.count) item(s), \(subCollections.count) sub-collection(s))")
+        flowRoute(set.elvisZone, paths, options: subCollections.isEmpty ? [:] : ["sub_collections": subCollections],
+                  next: .askIngest, back: .choose, what: "Turnover")
+    }
+
+    /// Manual Transfer: the drop area and Choose Folder... (alpha.158: the chooser opens at once, as before).
     @objc fileprivate func flowManual(_ sender: Any?) {
-        guard flowStep == .choose || flowStep == .ready else { return }
+        guard flowStep == .choose || flowStep == .manual || flowStep == .ready else { return }
+        flowDest = nil
+        flowStep = .manual
+        renderFlow()
+        flowPickFolder(nil)
+    }
+
+    @objc fileprivate func flowPickFolder(_ sender: Any?) {
+        guard flowStep == .manual || flowStep == .ready else { return }
         var set = TQCFlowSettings.load()
         let picked = PluginKit.shared.choose(["title": "Manual Transfer", "prompt": "Choose", "message": "The folder the job is copied into",
                                               "files": false, "folders": true, "start": set.lastManualFolder.isEmpty ? NSHomeDirectory() : set.lastManualFolder])
@@ -1641,7 +1750,7 @@ extension TurnoverQCWindow {
     }
 
     fileprivate func flowDroppedFolder(_ paths: [String]) {
-        guard flowStep == .choose || flowStep == .ready, let f = paths.first else { return }
+        guard flowStep == .manual || flowStep == .ready, let f = paths.first else { return }
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             var d: ObjCBool = false
             let isDir = FileManager.default.fileExists(atPath: f, isDirectory: &d) && d.boolValue
@@ -1756,9 +1865,9 @@ extension TurnoverQCWindow {
 
     /// Routes through a File Router zone (in this program: the File Router window shows it), then goes on to `next`,
     /// or back to `back` when it didn't all go.
-    fileprivate func flowRoute(_ zone: String, _ paths: [String], next: FlowStep, back: FlowStep, what: String) {
+    fileprivate func flowRoute(_ zone: String, _ paths: [String], options: [String: Any] = [:], next: FlowStep, back: FlowStep, what: String) {
         statusLine.stringValue = "File Router: \(zone)\u{2026}"
-        if let problem = FRRoute.run(zone: zone, paths: paths, done: { [weak self] ok, text in
+        if let problem = FRRoute.run(zone: zone, paths: paths, options: options, done: { [weak self] ok, text in
             guard let s = self else { return }
             s.window?.makeKeyAndOrderFront(nil)
             if ok {
@@ -2101,7 +2210,7 @@ extension TurnoverQCWindow {
             l.frame = NSRect(x: 0, y: y + 3, width: 170, height: 18)
             v.addSubview(l)
         }
-        lab("Turns over:", 118)
+        lab("Manual Transfer copies:", 118)
         let scope = NSPopUpButton(frame: NSRect(x: 172, y: 114, width: 288, height: 26))
         scope.addItems(withTitles: TQCTransferScope.all.map { $0.label })
         scope.selectItem(at: TQCTransferScope.all.firstIndex(of: set.scope) ?? 0)
@@ -2251,5 +2360,10 @@ enum TQCFlowChrome {
 
 /// A flipped document view (the detail starts at the top).
 private final class TQCFlippedView: NSView {
+    override var isFlipped: Bool { return true }
+}
+
+/// alpha.158: Route to Elvis's list of 02 Selects' parts, top down.
+final class TQCFlippedStack: NSStackView {
     override var isFlipped: Bool { return true }
 }

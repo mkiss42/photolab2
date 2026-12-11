@@ -27,7 +27,7 @@ final class FRFakeElvis: FRElvisAPI {
     }
     func collectionMembers(_ id: String) throws -> Set<String> { return [] }
     func createFolder(_ path: String) throws { log.append("mkdir " + path); folders.insert(path) }
-    func createCollection(_ folder: String, _ name: String) throws -> String { log.append("collection " + folder + "/" + name); collections[folder + "/" + name] = "c1"; return "c1" }
+    func createCollection(_ folder: String, _ name: String) throws -> String { log.append("collection " + folder + "/" + name); let id = "c\(collections.count + 1)"; collections[folder + "/" + name] = id; return id }
     func relate(_ c: String, _ a: String) throws { log.append("relate " + c + " " + a) }
     func upload(_ path: String, folder: String, autoRename: Bool, replaceID: String?,
                 progress: @escaping (Int64, Int64) -> Void, cancelled: @escaping () -> Bool, tick: () -> Void) throws -> String {
@@ -284,6 +284,33 @@ enum FRSelfTest {
         sv.lock.lock(); let ran = Set(sv.halts.map { $0.split(separator: "#").last.map(String.init) ?? "" }).count; sv.lock.unlock()
         check("T-FR-18", held && BD_int(q1["queued"]) == 1 && BD_int(q2["queued"]) == 2 && shown == 2 && ran == 3 && e.queuedCount == 0 && !e.busy,
               "drops made while one is routed wait in line and run one after the other by themselves")
+        // alpha.158 (Turnover): subfolders as collections inside the job's collection
+        let savedElvis = sv.elvis
+        let el2 = FRFakeElvis(folders: ["/Drop", "/Drop/Here"])
+        sv.elvis = el2
+        var sc = settings(fixture, dryRun: false)
+        sc["zones"] = (sc["zones"] as? [J] ?? []).map { z -> J in var c = z; if FR.str(c["id"]) == "p1" { c["collection"] = "Job" }; return c }
+        let e4 = FREngine(services: sv, settings: sc)
+        sv.engine = e4
+        sv.halts.removeAll()
+        sv.metas["x.jpg"] = meta(cat1: "Event", cat2: "Gala")
+        sv.metas["A_0002.jpg"] = meta(cat1: "Event", cat2: "Gala")
+        let clean = FR.join(fixture, "folders/Clean")
+        var jsc: J = ["stage": "not started"]
+        if let first = try? e4.start("p1", [clean, FR.join(d, "A_0002.jpg")], options: ["sub_collections": [["path": clean, "name": "Clean"]]]) {
+            let id = FR.str(first["job"]), end = Date().addingTimeInterval(20)
+            while Date() < end {
+                if let c = e4.current(), FR.str(c["job"]) == id, ["done", "error", "cancelled"].contains(FR.str(c["stage"])) { jsc = c; break }
+                usleep(20_000)
+            }
+        }
+        lastHalts = sv_halts(); lastLog = sv_log()
+        check("T-FR-21", FR.str(jsc["stage"]) == "done" && el2.log.contains("collection /Drop/Here/Job") && el2.log.contains("collection /Drop/Here/Job - Clean")
+              && el2.log.contains("relate c1 c2") && el2.log.contains("relate c2 a-x.jpg") && el2.log.contains("relate c1 a-A_0002.jpg")
+              && el2.log.filter { $0 == "relate c1 c2" }.count == 1,
+              "subfolders as their own collections inside the job's collection (nested files too); loose files in the job's collection")
+        sv.elvis = savedElvis
+        sv.engine = e
         // alpha.156 (user): routes exported from one File Router and imported into another.
         var mine = FRConfig.defaults()
         mine["zones"] = [FRConfig.defaultAutoZone(),

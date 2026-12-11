@@ -1,5 +1,31 @@
 # Changes
 
+## 1.0.0-alpha.158 — Turnover: Manual Transfer's drop area only when chosen; Route to Elvis picks 02 Selects' subfolders as sub-collections
+
+- **Step 2 shows no drop area any more.** Manual Transfer opens its own step: the drop area for the destination
+  folder, plus Choose Folder... (the chooser opens at once, as before); Back returns to step 2.
+- **Route to Elvis Collection looks inside 02 Selects first.** No subfolders: it uploads straight away, as before.
+  With subfolders: a list with a checkbox for each subfolder (and its number of files), plus "Files directly in
+  02 Selects" when there are loose files - all ticked. **Upload to Elvis** sends what's ticked:
+  - two or more subfolders ticked: each becomes a collection of its own, **inside the job's collection**,
+    named "<job collection> - <subfolder>" (unique in the Elvis folder; a run again finds and reuses it); files in
+    deeper folders go into their top subfolder's collection; loose files go into the job's collection itself;
+  - one subfolder ticked: its files go straight into the job's collection (nothing to nest).
+  File Router does this for any drop that asks for it (if the route makes no collection, the files are uploaded
+  without one and the log says W-FROUTER-7).
+- Turnover's Settings: "Turns over" is now "Manual Transfer copies" (it only applies to Manual Transfer).
+- Self-tests T-TQC-26 (02 Selects' parts, which become sub-collections) and T-FR-21 (sub-collections inside the job's
+  collection).
+
+**Test (5 minutes):**
+1. Turnover a test job to step 2: no drop area. Manual Transfer: the drop area and Choose Folder... appear; Back.
+2. A test job whose 02 Selects has two subfolders and a loose picture: Route to Elvis Collection - the list with
+   three ticks. Upload to Elvis (to a test route): in Elvis, the job's collection holds the loose picture and two
+   collections "<job> - <subfolder>" with their pictures.
+3. Same job, tick only one subfolder: its pictures land directly in the job's collection.
+4. A job with no subfolders in 02 Selects: Route to Elvis uploads straight away, as before.
+5. Intel Mac (10.13): step 2.
+
 ## 1.0.0-alpha.157 — File Router: a pace per route (with time estimates), hide or stay on top; no update while files are moving
 
 - **Pace, per route** (File Router > Settings, each drop zone): Full speed, or a pause of 1-120 s between files, so
