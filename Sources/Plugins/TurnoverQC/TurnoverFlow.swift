@@ -84,6 +84,20 @@ enum TQCFlow {
         return name.hasSuffix("_LTO") ? name : name + "_LTO"
     }
 
+    /// alpha.153: what Settings keeps for an address as typed or copied: "http://" added when it has no scheme
+    /// (Chrome's address bar can hide it), anything from "#" on dropped; nil when it can't be an address.
+    static func normalizedAddress(_ s: String) -> String? {
+        var t = TQC.strip(s)
+        if let h = t.firstIndex(of: "#") { t = String(t[..<h]) }
+        if t.isEmpty || t.contains(" ") { return nil }
+        let low = t.lowercased()
+        if !(low.hasPrefix("http://") || low.hasPrefix("https://")) {
+            if low.contains("://") { return nil }
+            t = "http://" + t
+        }
+        return validAddress(t) ? t : nil
+    }
+
     static func validAddress(_ s: String) -> Bool {
         let t = TQC.strip(s).lowercased()
         return (t.hasPrefix("http://") || t.hasPrefix("https://")) && t.count > 8 && !t.contains(" ")
@@ -135,15 +149,20 @@ enum TQCFlow {
         let data = (try? JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys])) ?? Data("{}".utf8)
         let lit = (String(data: data, encoding: .utf8) ?? "{}")
             .replacingOccurrences(of: "\u{2028}", with: "\\u2028").replacingOccurrences(of: "\u{2029}", with: "\\u2029")
+        // alpha.153: Chrome runs AppleScript's JavaScript in an isolated world: the page's DOM is there, its
+        // variables and functions are not (alpha.152 asked for currentRole, never found it, and answered
+        // "nofields"). So only the DOM is used: the landing/app blocks, clicks on the page's own buttons, values.
         return "(function(v){try{" +
-            "var d=document.getElementById('e-desc'),p=document.getElementById('e-pts');" +
-            "if(!d||!p||typeof currentRole==='undefined')return 'nofields';" +
-            "if(!currentRole)return 'norole';" +
-            "if(typeof switchView==='function'&&typeof currentView!=='undefined'&&currentView!=='entries')switchView('entries');" +
-            "if(typeof setEntryType==='function')setEntryType('shots');" +
-            "d.value=v.name;p.value=v.points;" +
-            "if(v.pkg){var k=document.getElementById('pkg-desc');if(k)k.value=v.name;}" +
-            "var m=document.getElementById('e-msg');if(m)m.textContent='Filled in from PhotoLab. Check it, then click Save entry.';" +
+            "function el(i){return document.getElementById(i);}" +
+            "function put(e,x){e.value=x;e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}));}" +
+            "var d=el('e-desc'),p=el('e-pts');" +
+            "if(!d||!p)return 'nofields';" +
+            "var app=el('app');if(app&&app.style.display==='none')return 'norole';" +
+            "var nav=document.querySelector('nav button[data-view=\"entries\"]');if(nav&&!/\\bon\\b/.test(nav.className))nav.click();" +
+            "var t=el('etype-shots');if(t&&!/\\bon\\b/.test(t.className))t.click();" +
+            "put(d,v.name);put(p,v.points);" +
+            "if(v.pkg){var k=el('pkg-desc');if(k)put(k,v.name);}" +
+            "var m=el('e-msg');if(m)m.textContent='Filled in from PhotoLab. Check it, then click Save entry.';" +
             "d.focus();return 'filled';}catch(e){return 'error';}})(" + lit + ")"
     }
 

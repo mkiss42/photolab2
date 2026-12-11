@@ -1,5 +1,23 @@
 # Changes
 
+## 1.0.0-alpha.153 — Turnover: the Basics Dashboard fill really fills; addresses as copied from Chrome
+
+- **Basics Dashboard fill fixed.** Chrome runs the script AppleScript sends it in a separate "world": it sees the
+  page's fields but not the page's own variables. alpha.152's script looked for one of those variables, didn't find
+  it, and said the page wasn't the dashboard ("check the address"). The script now uses only the page's fields and
+  buttons, and was tested that way (in Chrome, in the same kind of separate world) on the old and the new dashboard
+  page: filled, saved, still there after a reload; no Post Title chosen -> it says so.
+- **Settings... takes the dashboard's address as copied** from Chrome's address bar: "http://" is added when it's
+  missing, a trailing "/" or "#..." doesn't matter. When the page really isn't the dashboard, the step shows the
+  address it used.
+- Self-test T-TQC-25.
+
+**Test (5 minutes):**
+1. Turnover a test job to step 5, Basics "Yes, shots and package" (Chrome's Allow JavaScript from Apple Events on):
+   the dashboard comes up with the job name, the points and the Photo Package filled in; the dialog says "filled in".
+2. Settings...: paste the dashboard's address from Chrome's address bar: it's accepted.
+3. Intel Mac (10.13): step 1.
+
 ## 1.0.0-alpha.152 — Turnover: Route to Elvis starts at once; Print Paperwork; the Basics Dashboard is filled by Turnover
 
 - **Route to Elvis Collection starts the turnover right away** (no extra Turnover click). Manual Transfer still

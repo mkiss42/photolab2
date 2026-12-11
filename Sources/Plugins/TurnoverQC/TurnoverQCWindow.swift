@@ -1556,7 +1556,8 @@ extension TurnoverQCWindow {
                        flowButton("Yes, shots and package", #selector(flowBasicsBoth(_:)), primary: true)]
         case .basicsDone:
             flowTitle.stringValue = "5 \u{00B7} Basics Dashboard"
-            flowHint.stringValue = TQCFlow.basicsMessage(flowBasicsStatus, package: flowBasicsPackage) + "\n\nThen click Done."
+            flowHint.stringValue = TQCFlow.basicsMessage(flowBasicsStatus, package: flowBasicsPackage)
+                + (flowBasicsStatus == "nofields" ? "\n(Address used: \(set.basicsAddress))" : "") + "\n\nThen click Done."
             buttons = [flowButton("Fill Again", #selector(flowBasicsAgain(_:))), flowButton("Done", #selector(flowBasicsDone(_:)), primary: true)]
         case .archiveReady:
             flowTitle.stringValue = "6 \u{00B7} Archive Job"
@@ -2126,8 +2127,8 @@ extension TurnoverQCWindow {
         set.scope = TQCTransferScope.all[max(0, scope.indexOfSelectedItem)]
         if !TQC.strip(elvis.stringValue).isEmpty { set.elvisZone = TQC.strip(elvis.stringValue) }
         if !TQC.strip(arch.stringValue).isEmpty { set.archiveZone = TQC.strip(arch.stringValue) }
-        if TQCFlow.validAddress(addr.stringValue) { set.basicsAddress = TQC.strip(addr.stringValue) }
-        else if !TQC.strip(addr.stringValue).isEmpty { inform("Not an address", "The Basics Dashboard\u{2019}s address starts with http:// (e.g. http://127.0.0.1:8770). It was not changed.") }
+        if let a = TQCFlow.normalizedAddress(addr.stringValue) { set.basicsAddress = a }
+        else if !TQC.strip(addr.stringValue).isEmpty { inform("Not an address", "That doesn\u{2019}t look like a web address (for example http://127.0.0.1:8770). The Basics Dashboard\u{2019}s address was not changed.") }
         set.save()
         App.log.info("TQC-28 workflow settings saved")
         renderFlow()
