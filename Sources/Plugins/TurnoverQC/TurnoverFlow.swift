@@ -127,13 +127,50 @@ enum TQCFlow {
 
     /// The AppleScript that shows the Basics Dashboard in Chrome: a tab already on it (any window) gets the link
     /// and comes to the front; otherwise a new tab opens. Arguments: link, base address.
+    /// alpha.152: the script that fills the Basics Dashboard's fields once the page has loaded (Chrome runs it in
+    /// the tab; needs Chrome's View > Developer > Allow JavaScript from Apple Events, as the Ingest Dashboard). It
+    /// works with any version of the dashboard page and answers what it found: filled | norole | nofields | error.
+    static func basicsFillJS(name: String, points: Int, package: Bool) -> String {
+        let obj: [String: Any] = ["name": name, "points": String(points), "pkg": package]
+        let data = (try? JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys])) ?? Data("{}".utf8)
+        let lit = (String(data: data, encoding: .utf8) ?? "{}")
+            .replacingOccurrences(of: "\u{2028}", with: "\\u2028").replacingOccurrences(of: "\u{2029}", with: "\\u2029")
+        return "(function(v){try{" +
+            "var d=document.getElementById('e-desc'),p=document.getElementById('e-pts');" +
+            "if(!d||!p||typeof currentRole==='undefined')return 'nofields';" +
+            "if(!currentRole)return 'norole';" +
+            "if(typeof switchView==='function'&&typeof currentView!=='undefined'&&currentView!=='entries')switchView('entries');" +
+            "if(typeof setEntryType==='function')setEntryType('shots');" +
+            "d.value=v.name;p.value=v.points;" +
+            "if(v.pkg){var k=document.getElementById('pkg-desc');if(k)k.value=v.name;}" +
+            "var m=document.getElementById('e-msg');if(m)m.textContent='Filled in from PhotoLab. Check it, then click Save entry.';" +
+            "d.focus();return 'filled';}catch(e){return 'error';}})(" + lit + ")"
+    }
+
+    /// What Turnover says after the Basics Dashboard step (status from TQCFlowChrome.show).
+    static func basicsMessage(_ status: String, package: Bool) -> String {
+        let save = "Check them and click Save entry" + (package ? "; the Photo Package is in Photo Packages: Add to shared log." : ".")
+        switch status {
+        case "filled": return "The Basics Dashboard is filled in. " + save
+        case "norole": return "The Basics Dashboard has no Post Title chosen in this Chrome yet: choose it there, then click Fill Again."
+        case "nofields": return "The page that opened isn\u{2019}t the Basics Dashboard, or it didn\u{2019}t load. Check the dashboard\u{2019}s address in Turnover\u{2019}s Settings\u{2026} and that its server is running, then click Fill Again."
+        case "jsoff": return "Chrome didn\u{2019}t let Turnover fill the page: in Chrome choose View > Developer > Allow JavaScript from Apple Events (as for the Ingest Dashboard), then click Fill Again."
+        case "nochrome": return "Chrome couldn\u{2019}t be reached, so the dashboard was opened in the default browser; its fields may be empty. Click Fill Again once Chrome is running."
+        default: return "Turnover couldn\u{2019}t check the dashboard page. Click Fill Again, or type the values in."
+        }
+    }
+
+    /// Finds a Chrome tab on the dashboard (or opens one), loads the link, waits for the page, then runs the fill
+    /// script in it. Arguments: link, base, script. Answers "OK <status>" (status from the script, or "js<n>"
+    /// when Chrome refused to run it).
     static let chromeScript = """
     on run argv
         set theLink to item 1 of argv
         set theBase to item 2 of argv
+        set theJS to item 3 of argv
         tell application "Google Chrome"
             activate
-            set found to false
+            set theTab to missing value
             repeat with w in windows
                 set i to 0
                 repeat with t in tabs of w
@@ -142,22 +179,34 @@ enum TQCFlow {
                         set URL of t to theLink
                         set active tab index of w to i
                         set index of w to 1
-                        set found to true
+                        set theTab to t
                         exit repeat
                     end if
                 end repeat
-                if found then exit repeat
+                if theTab is not missing value then exit repeat
             end repeat
-            if not found then
+            if theTab is missing value then
                 if (count of windows) is 0 then
                     make new window
                     set URL of active tab of window 1 to theLink
                 else
                     tell window 1 to make new tab with properties {URL:theLink}
                 end if
+                set theTab to active tab of window 1
             end if
+            delay 0.5
+            repeat 80 times
+                if not (loading of theTab) then exit repeat
+                delay 0.25
+            end repeat
+            delay 0.5
+            try
+                set r to execute theTab javascript theJS
+            on error errMsg number errNum
+                return "OK js" & (errNum as text)
+            end try
         end tell
-        return "OK"
+        return "OK " & (r as text)
     end run
     """
 }

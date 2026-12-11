@@ -1,5 +1,27 @@
 # Changes
 
+## 1.0.0-alpha.152 — Turnover: Route to Elvis starts at once; Print Paperwork; the Basics Dashboard is filled by Turnover
+
+- **Route to Elvis Collection starts the turnover right away** (no extra Turnover click). Manual Transfer still
+  shows the chosen folder with Turnover, so the folder can be checked first.
+- **New last step, Print Paperwork** (step 7, after Done renames the job "_LTO"): Paperwork's PDF (Turnover, Archive
+  and Alert forms) is made into Downloads (never over an earlier file: a new one gets a free name), opened in
+  Preview, and Preview's Print dialog comes up - press Return to print. Skip goes straight to the end.
+- **Basics Dashboard:** Turnover now fills the fields itself once the page has loaded (Chrome runs a small script in
+  the tab, as for the Ingest Dashboard - Chrome's View > Developer > Allow JavaScript from Apple Events must be on).
+  It works with any version of the dashboard page. The step then says what happened: filled; no Post Title chosen in
+  that Chrome yet; the page isn't the dashboard (address / server); Chrome refused the script (the setting above);
+  Chrome not reachable. **Fill Again** repeats it. Log: TQC-29 / W-TQC-29.
+- Self-test T-TQC-24 (the fill script's values).
+
+**Test (5 minutes):**
+1. Turnover a test job: Route to Elvis Collection starts File Router at once.
+2. Basics "Yes, shots and package" (Chrome's Allow JavaScript from Apple Events on): the fields fill and the dialog
+   says so; turn the setting off and click Fill Again: the dialog says what to turn on.
+3. After Archive Job > Done: Print Paperwork - the PDF lands in Downloads, opens in Preview with the Print dialog;
+   press Esc there (no paper needed). Run it twice: the second PDF gets a new name.
+4. Intel Mac (10.13): steps 2 and 3.
+
 ## 1.0.0-alpha.151 — The tape library's queue in the LTO tool
 
 - **LTO tool: Tape library** - what the tape library is doing (StorNext's queue): each job's state (COPY green,

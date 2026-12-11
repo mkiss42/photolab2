@@ -83,6 +83,16 @@ enum TQCSelfTest {
                 && TQCFlow.validAddress("http://127.0.0.1:8770") && !TQCFlow.validAddress("ftp://x") && TQCFlow.basicsBase("http://h:1/#x") == "http://h:1"
                 && TQCFlow.points(["three_star_count": 7]) == 7 && TQCFlow.jobName(nil, root: "/V/Job") == "Job",
               link)
+        let fjs = TQCFlow.basicsFillJS(name: "Gala \"#1\" \u{2028}", points: 7, package: false)
+        var fobj: [String: Any]?
+        if let a = fjs.range(of: "})(", options: .backwards), fjs.hasSuffix(")"),
+           let d = String(fjs[a.upperBound..<fjs.index(before: fjs.endIndex)]).data(using: .utf8) {
+            fobj = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any]
+        }
+        check("T-TQC-24", "Basics Dashboard fill script: the values go in as a JSON literal (quotes, line separators safe); every answer has a message",
+              TQC.str(fobj?["name"]) == "Gala \"#1\" \u{2028}" && TQC.str(fobj?["points"]) == "7" && (fobj?["pkg"] as? Bool) == false
+                && !fjs.contains("\u{2028}") && ["filled", "norole", "nofields", "jsoff", "nochrome", "error"].allSatisfy { !TQCFlow.basicsMessage($0, package: true).isEmpty },
+              fjs.count > 0 ? "" : "empty")
         let zs: J = ["zones": [["id": "z1", "name": "Elvis Turnover"], ["id": "z2", "name": " Archive "]]]
         check("T-TQC-23", "File Router zones found by name (any case, spaces ignored); a missing one is nil",
               FRRoute.zoneID(named: "elvis turnover", in: zs) == "z1" && FRRoute.zoneID(named: "ARCHIVE", in: zs) == "z2"

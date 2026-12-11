@@ -129,7 +129,7 @@ final class TurnoverQCWindow: NSWindowController, NSWindowDelegate, NSOutlineVie
     private var archiveButton: NSButton!       // alpha.147: Turnover Settings... (Archive Job is part of the workflow)
     private var routerButton: NSButton!
     // alpha.147 (user): the guided workflow (TurnoverFlow.swift; the steps in the extension at the end)
-    fileprivate enum FlowStep { case fixing, choose, ready, turningOver, askIngest, ingestDone, askBasics, basicsDone, archiveReady, archiving, archivedDone, finished }
+    fileprivate enum FlowStep { case fixing, choose, ready, turningOver, askIngest, ingestDone, askBasics, basicsDone, archiveReady, archiving, archivedDone, printReady, printing, finished }
     fileprivate var flowStep = FlowStep.fixing
     fileprivate var flowDest: (elvis: Bool, folder: String)?
     fileprivate var flowPaperwork: [String: Any]?
@@ -156,6 +156,10 @@ final class TurnoverQCWindow: NSWindowController, NSWindowDelegate, NSOutlineVie
     fileprivate var panelCancel: NSButton!
     fileprivate var flowMirror: Timer?
     fileprivate var flowLeaving = false
+    fileprivate var flowPrintedName = ""
+    fileprivate var flowBasicsPackage = false
+    fileprivate var flowBasicsStatus = ""
+    fileprivate var flowBasicsBusy = false
 
     /// Outline rows: a kind, or an issue.
     private final class KindRow { let kind: String; init(_ k: String) { kind = k } }
@@ -1552,8 +1556,8 @@ extension TurnoverQCWindow {
                        flowButton("Yes, shots and package", #selector(flowBasicsBoth(_:)), primary: true)]
         case .basicsDone:
             flowTitle.stringValue = "5 \u{00B7} Basics Dashboard"
-            flowHint.stringValue = "Check the fields in the dashboard and save them there (Save entry, Add to shared log), then click Done."
-            buttons = [flowButton("Done", #selector(flowBasicsDone(_:)), primary: true)]
+            flowHint.stringValue = TQCFlow.basicsMessage(flowBasicsStatus, package: flowBasicsPackage) + "\n\nThen click Done."
+            buttons = [flowButton("Fill Again", #selector(flowBasicsAgain(_:))), flowButton("Done", #selector(flowBasicsDone(_:)), primary: true)]
         case .archiveReady:
             flowTitle.stringValue = "6 \u{00B7} Archive Job"
             flowHint.stringValue = "Prepare for Archive (sidecars embedded, checked, then to the Trash), then File Router\u{2019}s \u{201C}\(set.archiveZone)\u{201D} zone."
@@ -1565,20 +1569,27 @@ extension TurnoverQCWindow {
             flowTitle.stringValue = "6 \u{00B7} Archived"
             flowHint.stringValue = "Click Done: the job folder is renamed \u{201C}\(TQCFlow.ltoName(name))\u{201D}."
             buttons = [flowButton("Done", #selector(flowArchivedDone(_:)), primary: true)]
+        case .printReady:
+            flowTitle.stringValue = "7 \u{00B7} Print Paperwork"
+            flowHint.stringValue = "Makes the job\u{2019}s paperwork PDF (Turnover, Archive and Alert forms) in your Downloads folder, opens it in Preview and brings up the Print dialog: press Return to print."
+            buttons = [flowButton("Skip", #selector(flowPrintSkip(_:))), flowButton("Print Paperwork", #selector(flowPrint(_:)), primary: true)]
+        case .printing:
+            flowTitle.stringValue = "7 \u{00B7} Making the paperwork\u{2026}"
+            flowHint.stringValue = "The PDF goes to your Downloads folder and opens in Preview with the Print dialog."
         case .finished:
             flowTitle.stringValue = "\u{2713} Turnover finished"
-            flowHint.stringValue = name
+            flowHint.stringValue = name + (flowPrintedName.isEmpty ? "" : "\n\nPaperwork: \(flowPrintedName).")
             buttons = [flowButton("Close", #selector(flowClose(_:)), primary: true)]
         }
         // Step 1 (fixing) is the bar above the list; every later step takes the window over.
         let takeover = flowStep != .fixing
         let steps: [FlowStep: Int] = [.choose: 2, .ready: 3, .turningOver: 3, .askIngest: 4, .ingestDone: 4, .askBasics: 5,
-                                      .basicsDone: 5, .archiveReady: 6, .archiving: 6, .archivedDone: 6]
+                                      .basicsDone: 5, .archiveReady: 6, .archiving: 6, .archivedDone: 6, .printReady: 7, .printing: 7]
         // the bar's titles carry their step number ("3 \u{00B7} Turnover"): the dialog shows it on its own line
         var title = flowTitle.stringValue
         if let r = title.range(of: " \u{00B7} ") { title = String(title[r.upperBound...]) }
         if takeover {
-            panelStep.stringValue = steps[flowStep].map { "STEP \($0) OF 6  \u{2014}  TURNOVER" } ?? "TURNOVER"
+            panelStep.stringValue = steps[flowStep].map { "STEP \($0) OF 7  \u{2014}  TURNOVER" } ?? "TURNOVER"
             panelTitle.stringValue = title
             panelHint.stringValue = flowHint.stringValue
             for b in buttons { panelButtons.addArrangedSubview(b) }
@@ -1611,9 +1622,10 @@ extension TurnoverQCWindow {
     }
 
     @objc fileprivate func flowElvis(_ sender: Any?) {
+        guard flowStep == .choose else { return }
         flowDest = (elvis: true, folder: "")
         flowStep = .ready
-        renderFlow()
+        flowTurnover(nil)            // alpha.152 (user): Route to Elvis starts the turnover - no extra click
     }
 
     @objc fileprivate func flowManual(_ sender: Any?) {
@@ -1874,8 +1886,15 @@ extension TurnoverQCWindow {
     @objc fileprivate func flowBasicsBoth(_ sender: Any?) { flowBasics(package: true) }
     @objc fileprivate func flowBasicsShots(_ sender: Any?) { flowBasics(package: false) }
 
+    @objc fileprivate func flowBasicsAgain(_ sender: Any?) {
+        guard flowStep == .basicsDone else { return }
+        flowStep = .askBasics
+        flowBasics(package: flowBasicsPackage)
+    }
+
     fileprivate func flowBasics(package: Bool) {
-        guard flowStep == .askBasics else { return }
+        guard flowStep == .askBasics, !flowBasicsBusy else { return }
+        flowBasicsPackage = package
         statusLine.stringValue = "Reading the job\u{2019}s paperwork\u{2026}"
         flowReadPaperwork { [weak self] in
             guard let s = self else { return }
@@ -1883,13 +1902,17 @@ extension TurnoverQCWindow {
             let name = TQCFlow.jobName(s.flowPaperwork, root: s.root), pts = TQCFlow.points(s.flowPaperwork)
             let link = TQCFlow.basicsLink(set.basicsAddress, name: name, points: pts, package: package)
             let base = TQCFlow.basicsBase(set.basicsAddress)
-            s.statusLine.stringValue = "Opening the Basics Dashboard in Chrome\u{2026}"
+            let js = TQCFlow.basicsFillJS(name: name, points: pts, package: package)
+            s.statusLine.stringValue = "Opening the Basics Dashboard in Chrome and filling it in\u{2026}"
+            s.flowBasicsBusy = true             // the question's buttons do nothing while Chrome works
             DispatchQueue.global(qos: .userInitiated).async {
-                let ok = TQCFlowChrome.show(link: link, base: base)
+                let st = TQCFlowChrome.show(link: link, base: base, js: js)
                 DispatchQueue.main.async {
-                    App.log.info("TQC-25 workflow: basics dashboard opened (\(package ? "shots and package" : "shots"), \(ok ? "Chrome" : "default browser"))")
-                    s.statusLine.stringValue = s.flowPaperwork == nil ? "The paperwork could not be read: the job folder\u{2019}s name and 0 points were filled in." :
-                        "Filled in: \(name), \(pts) point\(pts == 1 ? "" : "s")" + (package ? ", and the Photo Package." : ".")
+                    App.log.info("TQC-25 workflow: basics dashboard (\(package ? "shots and package" : "shots")): \(st)")
+                    s.flowBasicsStatus = st
+                    s.flowBasicsBusy = false
+                    s.statusLine.stringValue = s.flowPaperwork == nil ? "The paperwork could not be read: the job folder\u{2019}s name and 0 points were used." :
+                        "Values: \(name), \(pts) point\(pts == 1 ? "" : "s")" + (package ? ", and the Photo Package." : ".")
                     s.flowStep = .basicsDone
                     s.renderFlow()
                 }
@@ -1898,7 +1921,7 @@ extension TurnoverQCWindow {
     }
 
     @objc fileprivate func flowBasicsNo(_ sender: Any?) {
-        guard flowStep == .askBasics else { return }
+        guard flowStep == .askBasics, !flowBasicsBusy else { return }
         flowStep = .archiveReady
         renderFlow()
     }
@@ -1947,7 +1970,7 @@ extension TurnoverQCWindow {
     @objc fileprivate func flowArchivedDone(_ sender: Any?) {
         guard flowStep == .archivedDone else { return }
         let old = root, name = Paths.lastComponent(root), new = TQCFlow.ltoName(name)
-        if new == name { flowStep = .finished; renderFlow(); return }
+        if new == name { flowStep = .printReady; renderFlow(); return }
         statusLine.stringValue = "Renaming the job folder\u{2026}"
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let r = PluginKit.shared.callAndWait("host.files.rename", ["path": old, "name": new], timeout: 120)
@@ -1958,12 +1981,70 @@ extension TurnoverQCWindow {
                     s.jobMoved(to: np)
                     PluginKit.shared.foldersChanged([Paths.parent(np)])
                     s.statusLine.stringValue = "Renamed \u{201C}\(new)\u{201D}."
-                    s.flowStep = .finished
+                    s.flowStep = .printReady
                     s.renderFlow()
                 } else {
                     App.log.warn("W-TQC-26 workflow: the job folder could not be renamed")
                     s.statusLine.stringValue = ""
                     s.inform("Not renamed", (r.message ?? "PhotoLab could not rename the job folder.") + "\n\nThe job is archived; only its name was not changed. Click Done to try again.")
+                }
+            }
+        }
+    }
+
+    // MARK: Print Paperwork (alpha.152, user): Paperwork's PDF into Downloads, opened in Preview with its Print dialog
+
+    @objc fileprivate func flowPrintSkip(_ sender: Any?) {
+        guard flowStep == .printReady else { return }
+        flowStep = .finished
+        renderFlow()
+    }
+
+    @objc fileprivate func flowPrint(_ sender: Any?) {
+        guard flowStep == .printReady else { return }
+        flowStep = .printing
+        renderFlow()
+        statusLine.stringValue = "Reading the job\u{2019}s paperwork\u{2026}"
+        flowReadPaperwork { [weak self] in
+            guard let s = self else { return }
+            guard let j = s.flowPaperwork else {
+                s.flowStep = .printReady
+                s.renderFlow()
+                s.statusLine.stringValue = ""
+                s.inform("Paperwork", (s.flowPaperworkError ?? "The job\u{2019}s paperwork could not be read.") + "\n\nClick Skip, or Print Paperwork to try again.")
+                return
+            }
+            s.statusLine.stringValue = "Making the paperwork PDF\u{2026}"
+            let folder = TQCPaperwork.templatesDir, outDir = TQCPaperwork.outputDir
+            DispatchQueue.global(qos: .userInitiated).async {
+                var notes: [String] = []
+                let (data, name, err) = TQCPDFFill.generate(j, folder: folder, notes: &notes)
+                var path: String? = nil, failure = err
+                if let d = data {
+                    // never over another file: an earlier PDF of that name stays, the new one gets a free name
+                    let r = PluginKit.shared.callAndWait("host.files.writeNew", ["folder": outDir, "name": name, "data": d.base64EncodedString(), "replace": false], timeout: 120)
+                    path = r.result?["path"] as? String
+                    if path == nil { failure = "PhotoLab could not save the PDF: \(r.message ?? "unknown problem"). Nothing was changed." }
+                }
+                var printed = false
+                if let p = path { printed = TQCFlowPrint.openAndPrint(p) }
+                DispatchQueue.main.async {
+                    guard let p = path else {
+                        App.log.warn("W-TQC-30 workflow: the paperwork PDF was not made")
+                        s.flowStep = .printReady
+                        s.renderFlow()
+                        s.statusLine.stringValue = ""
+                        s.inform("Paperwork not made", (failure ?? "The PDF could not be made.") + "\n\nClick Print Paperwork to try again, or Skip.")
+                        return
+                    }
+                    PluginKit.shared.foldersChanged([outDir])
+                    App.log.info("TQC-30 workflow: paperwork PDF saved, \(printed ? "Print dialog shown" : "opened without the Print dialog")")
+                    s.flowPrintedName = "\u{201C}" + TQC.base(p) + "\u{201D} in " + TQC.base(TQC.dir(p))
+                    s.statusLine.stringValue = printed ? "The paperwork is open in Preview with its Print dialog: press Return to print." :
+                        "The paperwork is open: choose File > Print (Command-P) to print it."
+                    if !notes.isEmpty { s.inform("Paperwork", "Saved, but check this: " + notes.joined(separator: " ")) }
+                    s.flowStep = .finished
+                    s.renderFlow()
                 }
             }
         }
@@ -2053,6 +2134,47 @@ extension TurnoverQCWindow {
     }
 }
 
+/// alpha.152: opens a PDF in Preview and brings up Preview's Print dialog (AppleScript); if Preview can't be told,
+/// the PDF is just opened.
+enum TQCFlowPrint {
+    static let script = """
+    on run argv
+        set f to POSIX file (item 1 of argv)
+        tell application "Preview"
+            activate
+            open f
+            delay 1.5
+            ignoring application responses
+                print front document with print dialog
+            end ignoring
+        end tell
+        return "OK"
+    end run
+    """
+
+    static func openAndPrint(_ path: String) -> Bool {
+        var args: [String] = []
+        for line in script.components(separatedBy: "\n") where !line.trimmingCharacters(in: .whitespaces).isEmpty { args += ["-e", line] }
+        args.append(path)
+        let p = Process()
+        p.launchPath = "/usr/bin/osascript"
+        p.arguments = args
+        let outP = Pipe(), errP = Pipe()
+        p.standardOutput = outP; p.standardError = errP
+        var out = Data()
+        let g = DispatchGroup()
+        g.enter(); DispatchQueue.global().async { out = outP.fileHandleForReading.readDataToEndOfFile(); g.leave() }
+        g.enter(); DispatchQueue.global().async { _ = errP.fileHandleForReading.readDataToEndOfFile(); g.leave() }
+        p.launch()
+        if g.wait(timeout: .now() + 60) == .timedOut { p.terminate() }
+        p.waitUntilExit()
+        if p.terminationStatus == 0, (String(data: out, encoding: .utf8) ?? "").contains("OK") { return true }
+        App.log.warn("W-TQC-31 Preview could not be told to print (osascript status \(p.terminationStatus)); the PDF was opened")
+        DispatchQueue.main.async { _ = NSWorkspace.shared.open(URL(fileURLWithPath: path)) }
+        return false
+    }
+}
+
 /// alpha.148: the darkening layer of the workflow's take-over: it takes every click, scroll, key and drop that is
 /// not meant for the dialog on it.
 final class TQCFlowShade: NSView {
@@ -2083,13 +2205,14 @@ final class TQCFlowShade: NSView {
 
 /// Shows the Basics Dashboard in Chrome (TQCFlow.chromeScript); without Chrome, the default browser.
 enum TQCFlowChrome {
-    static func show(link: String, base: String) -> Bool {
-        // alpha.148: the script goes in as -e lines (not on standard input), then its two arguments
+    /// Answers filled | norole | nofields | jsoff | error | nochrome (TQCFlow.basicsMessage says each).
+    static func show(link: String, base: String, js: String) -> String {
+        // alpha.148: the script goes in as -e lines (not on standard input), then its three arguments
         var args: [String] = []
         for line in TQCFlow.chromeScript.components(separatedBy: "\n") where !line.trimmingCharacters(in: .whitespaces).isEmpty {
             args += ["-e", line]
         }
-        args += [link, base]
+        args += [link, base, js]
         let p = Process()
         p.launchPath = "/usr/bin/osascript"
         p.arguments = args
@@ -2100,9 +2223,19 @@ enum TQCFlowChrome {
         g.enter(); DispatchQueue.global().async { out = outP.fileHandleForReading.readDataToEndOfFile(); g.leave() }
         g.enter(); DispatchQueue.global().async { err = errP.fileHandleForReading.readDataToEndOfFile(); g.leave() }
         p.launch()
-        if g.wait(timeout: .now() + 60) == .timedOut { p.terminate() }
+        if g.wait(timeout: .now() + 90) == .timedOut { p.terminate() }
         p.waitUntilExit()
-        if p.terminationStatus == 0, (String(data: out, encoding: .utf8) ?? "").contains("OK") { return true }
+        let answer = (String(data: out, encoding: .utf8) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if p.terminationStatus == 0, answer.hasPrefix("OK") {
+            let st = answer.dropFirst(2).trimmingCharacters(in: .whitespaces)
+            if st.hasPrefix("js") {
+                App.log.warn("W-TQC-29 Chrome would not run the Basics Dashboard fill (AppleScript error \(st.dropFirst(2)))")
+                return "jsoff"
+            }
+            let known = ["filled", "norole", "nofields", "error"]
+            App.log.info("TQC-29 Basics Dashboard page: \(known.contains(st) ? st : "unknown answer")")
+            return known.contains(st) ? st : "error"
+        }
         // the log gets only AppleScript's error number (e.g. -1743: not allowed to control Chrome), no text
         let e = String(data: err, encoding: .utf8) ?? ""
         var code = "none"
@@ -2111,7 +2244,7 @@ enum TQCFlowChrome {
         }
         App.log.warn("W-TQC-25 Chrome could not be told to show the Basics Dashboard (osascript status \(p.terminationStatus), error \(code)); opened with the default browser")
         if let u = URL(string: link) { DispatchQueue.main.async { _ = NSWorkspace.shared.open(u) } }
-        return false
+        return "nochrome"
     }
 }
 
