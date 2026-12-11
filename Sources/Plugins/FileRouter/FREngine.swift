@@ -136,6 +136,8 @@ final class FRJob {
     /// collection and named like the subfolder (alpha.159), so the folder structure is kept in Elvis.
     var subCollections: [(path: String, name: String)] = []
     var subIDs: [String: String] = [:]
+    /// alpha.160 (Turnover): an Elvis folder the user chose instead of the planned one (collections keep their names).
+    var folderOverride: String?
 
     // shared with other threads (the window's commands)
     private let lock = NSLock()
@@ -216,6 +218,8 @@ final class FREngine {
             let p = FR.normpath(FR.str(o["path"])), n = FR.strip(FR.str(o["name"])).replacingOccurrences(of: "/", with: "-")
             return p.isEmpty || n.isEmpty ? nil : (path: p, name: n)
         }.sorted { $0.path.count > $1.path.count }          // the deepest first: a file belongs to the closest one
+        let o = FRConfig.normPath(options["folder"])
+        job.folderOverride = o.isEmpty ? nil : o
     }
 
     private func launch(_ job: FRJob) -> J {
@@ -354,6 +358,10 @@ final class FREngine {
             let metas = try readMetadata(job)
             try checkMetadata(job, metas)
             try destinations(job, metas)
+            if let o = job.folderOverride, !foldersMode(job) {
+                for g in job.groups { g.folder = o; g.categoryFolder = nil; g.conforming = false }
+                say(job, "Destination chosen in Turnover: \(o)")
+            }
             try connect(job)
             try folders(job)
             try collectionsAndDuplicates(job)
@@ -984,6 +992,26 @@ final class FREngine {
         let name = collection ? ([d, FR.str(cc["cat"]), cat2] + (cat3.isEmpty ? [] : [cat3])).joined(separator: "_").replacingOccurrences(of: "/", with: "-") : ""
         let usesDate = collection || !need.isDisjoint(with: ["year", "month", "day", "date"])
         return ((folder, name, catFolder, sub(0, 4), byFile && usesDate), [])
+    }
+
+    /// alpha.160 (Turnover's "Confirm Destination"): where a drop's files would go, from some of their metadata -
+    /// [(Elvis folder, collection, files)], the most files first; files that can't be placed are left out.
+    static func preview(zone: J, settings: J, metas: [J]) -> [(folder: String, collection: String, files: Int)] {
+        if FR.str(zone["mode"]) == "preset" {
+            return [(FR.str(zone["folder"]), FRConfig.uploadKind(zone) == "folders" ? "" : FR.str(zone["collection"]), metas.count)]
+        }
+        let mode = FR.str(zone["mode"])
+        let collect = mode == "auto" || (mode == "tree" && FRConfig.uploadKind(zone) == "files" && !FR.isFalse(zone["collection"]))
+        let (root, cats) = FRConfig.treeOf(settings, zone)
+        var counts: [String: (String, String, Int)] = [:]
+        var order: [String] = []
+        for m in metas {
+            guard let p = plan(m, root: root, categories: cats, collection: collect).0 else { continue }
+            let k = p.folder + "|" + p.name
+            if counts[k] == nil { counts[k] = (p.folder, p.name, 0); order.append(k) }
+            counts[k]!.2 += 1
+        }
+        return order.map { counts[$0]! }.sorted { $0.2 > $1.2 }.map { (folder: $0.0, collection: $0.1, files: $0.2) }
     }
 
     private func fileDate(_ f: FRFile, _ zone: J) -> String? {

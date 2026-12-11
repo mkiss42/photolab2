@@ -138,6 +138,7 @@ The plugin may ask PhotoLab (host requests; PhotoLab answers on the plugin's std
 |---|---|---|---|
 | `host.log` | level, text | - (notification) | ASCII, no file or folder names |
 | `host.foldersChanged` | folders | - (notification) | panes read them again |
+| `host.elvis.chooseFolder` | start (Elvis path), title, message | {path} or {cancelled} | alpha.160: PhotoLab's Elvis folder chooser (logs in first if needed) |
 | `host.busy` | what (omit when done) | - (notification) | alpha.157: PhotoLab won't update while a plugin is busy (and while any change request is unanswered) |
 | `host.cancel` | call | - (notification) | stops a running request between files |
 | `host.reveal` | path, open | ok | a PhotoLab window on its folder, the item selected; (alpha.60) open: true shows the folder's own contents |

@@ -129,7 +129,7 @@ final class TurnoverQCWindow: NSWindowController, NSWindowDelegate, NSOutlineVie
     private var archiveButton: NSButton!       // alpha.147: Turnover Settings... (Archive Job is part of the workflow)
     private var routerButton: NSButton!
     // alpha.147 (user): the guided workflow (TurnoverFlow.swift; the steps in the extension at the end)
-    fileprivate enum FlowStep { case fixing, choose, manual, pickSelects, ready, turningOver, askIngest, ingestDone, askBasics, basicsDone, archiveReady, archiving, archivedDone, printReady, printing, finished }
+    fileprivate enum FlowStep { case fixing, choose, manual, pickSelects, confirmDest, ready, turningOver, askIngest, ingestDone, askBasics, basicsDone, archiveReady, archiving, archivedDone, printReady, printing, finished }
     fileprivate var flowStep = FlowStep.fixing
     fileprivate var flowDest: (elvis: Bool, folder: String)?
     fileprivate var flowPaperwork: [String: Any]?
@@ -160,6 +160,11 @@ final class TurnoverQCWindow: NSWindowController, NSWindowDelegate, NSOutlineVie
     fileprivate var flowSelects: TQCFlow.SelectsContents?
     fileprivate var flowLooseBox: NSButton?
     fileprivate var flowSubBoxes: [(String, NSButton)] = []
+    // alpha.160 (user): "Confirm Destination" before Route to Elvis
+    fileprivate var flowPending: (paths: [String], subs: [[String: Any]])?
+    fileprivate var flowDestText = ""
+    fileprivate var flowDestStart = "/"
+    fileprivate var flowDestBusy = false
     fileprivate let panelPickScroll = NSScrollView()
     fileprivate let panelPickList = TQCFlippedStack()
     fileprivate var flowPrintedName = ""
@@ -1565,6 +1570,12 @@ extension TurnoverQCWindow {
             flowTitle.stringValue = "3 \u{00B7} What goes to Elvis?"
             flowHint.stringValue = "02 Selects has \(n) subfolder\(n == 1 ? "" : "s"). Tick what to upload. With two or more subfolders ticked, each becomes a collection of its own inside the job\u{2019}s collection; loose files go into the job\u{2019}s collection itself."
             buttons = [flowButton("Back", #selector(flowChange(_:))), flowButton("Upload to Elvis", #selector(flowElvisPicked(_:)), primary: true)]
+        case .confirmDest:
+            flowTitle.stringValue = "3 \u{00B7} Where it goes in Elvis"
+            flowHint.stringValue = flowDestText.isEmpty ? "Working out where the job goes\u{2026}" : flowDestText + "\n\nConfirm Destination"
+            if !flowDestText.isEmpty && !flowDestBusy {
+                buttons = [flowButton("No", #selector(flowDestNo(_:))), flowButton("Yes", #selector(flowDestYes(_:)), primary: true)]
+            }
         case .ready:
             let d = flowDest
             flowTitle.stringValue = "3 \u{00B7} Turnover"
@@ -1617,7 +1628,7 @@ extension TurnoverQCWindow {
         }
         // Step 1 (fixing) is the bar above the list; every later step takes the window over.
         let takeover = flowStep != .fixing
-        let steps: [FlowStep: Int] = [.choose: 2, .manual: 3, .pickSelects: 3, .ready: 3, .turningOver: 3, .askIngest: 4, .ingestDone: 4, .askBasics: 5,
+        let steps: [FlowStep: Int] = [.choose: 2, .manual: 3, .pickSelects: 3, .confirmDest: 3, .ready: 3, .turningOver: 3, .askIngest: 4, .ingestDone: 4, .askBasics: 5,
                                       .basicsDone: 5, .archiveReady: 6, .archiving: 6, .archivedDone: 6, .printReady: 7, .printing: 7]
         // the bar's titles carry their step number ("3 \u{00B7} Turnover"): the dialog shows it on its own line
         var title = flowTitle.stringValue
@@ -1722,13 +1733,126 @@ extension TurnoverQCWindow {
         flowElvisStart(drop.paths, subCollections: drop.subCollections)
     }
 
+    /// alpha.160 (user): before Route to Elvis, where the job will go - worked out by File Router from some of the
+    /// files' metadata (Supp Cats, date) - with Confirm Destination: Yes / No (No: choose the folder in PhotoLab).
     fileprivate func flowElvisStart(_ paths: [String], subCollections: [[String: Any]]) {
+        flowPending = (paths, subCollections)
+        flowDestText = ""
+        flowDestBusy = false
+        flowStep = .confirmDest
+        renderFlow()
+        let zoneName = TQCFlowSettings.load().elvisZone
+        statusLine.stringValue = "Reading some of the job\u{2019}s metadata\u{2026}"
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let settings = FRConfig.load()
+            let zone = FRRoute.zoneID(named: zoneName, in: settings).flatMap { id in (settings["zones"] as? [J] ?? []).first { FR.str($0["id"]) == id } }
+            var preview: [(folder: String, collection: String, files: Int)] = []
+            var sampled = 0
+            if let z = zone {
+                var metas: [J] = []
+                if FR.str(z["mode"]) == "preset" {
+                    metas = [[:]]
+                } else {
+                    let sample = TurnoverQCWindow.sampleImages(paths, max: 15)
+                    sampled = sample.count
+                    if let m = try? FRMacServices().readMeta(sample) { metas = Array(m.values) }
+                }
+                preview = FREngine.preview(zone: z, settings: settings, metas: metas)
+            }
+            let subs = subCollections.map { TQC.str($0["name"]) }
+            DispatchQueue.main.async {
+                guard let s = self, s.flowStep == .confirmDest else { return }
+                s.statusLine.stringValue = ""
+                guard zone != nil else {
+                    s.flowStep = .choose
+                    s.renderFlow()
+                    s.inform("File Router", "File Router on this Mac has no drop zone called \u{201C}\(zoneName)\u{201D}. Set the zone\u{2019}s name in Turnover\u{2019}s Settings. Nothing was uploaded.")
+                    return
+                }
+                var lines: [String] = []
+                if let top = preview.first {
+                    s.flowDestStart = top.folder
+                    for (i, p) in preview.prefix(4).enumerated() {
+                        let where_ = p.collection.isEmpty ? p.folder : p.folder + "/" + p.collection
+                        lines.append(where_ + (preview.count > 1 ? "   (\(p.files) of \(sampled) files looked at)" : ""))
+                        if i == 0 { for sub in subs { lines.append("      \u{2514} " + sub) } }
+                    }
+                    if preview.count > 4 { lines.append("\u{2026} and \(preview.count - 4) more places") }
+                    if preview.count > 1 { lines.insert("The files point to more than one place:", at: 0) }
+                } else {
+                    s.flowDestStart = "/"
+                    lines.append("File Router can\u{2019}t tell from the files\u{2019} metadata (Supp Cat 1, Supp Cat 2, capture date) where the job goes; it checks every file when it uploads and asks then.")
+                    lines.append("Yes lets it decide then; No lets you choose the Elvis folder now.")
+                }
+                s.flowDestText = lines.joined(separator: "\n")
+                App.log.info("TQC-32 workflow: Elvis destination previewed (\(preview.count) place(s))")
+                s.renderFlow()
+            }
+        }
+    }
+
+    /// Up to `max` pictures among the paths (folders read down), spread over them.
+    static func sampleImages(_ paths: [String], max: Int) -> [String] {
+        let exts = Set(FRConfig.baseExtensions + FRConfig.extendedExtensions)
+        var all: [String] = []
+        let fm = FileManager.default
+        for p in paths {
+            var d: ObjCBool = false
+            guard fm.fileExists(atPath: p, isDirectory: &d) else { continue }
+            if !d.boolValue { if exts.contains(FR.ext(FR.base(p))) { all.append(p) }; continue }
+            if let en = fm.enumerator(atPath: p) {
+                while let rel = en.nextObject() as? String {
+                    if all.count >= 5000 { break }
+                    if FR.base(rel).hasPrefix(".") { continue }
+                    if exts.contains(FR.ext(FR.base(rel))) { all.append(FR.join(p, rel)) }
+                }
+            }
+        }
+        if all.count <= max { return all }
+        let step = Double(all.count) / Double(max)
+        return (0..<max).map { all[Int(Double($0) * step)] }
+    }
+
+    @objc fileprivate func flowDestYes(_ sender: Any?) {
+        guard flowStep == .confirmDest, !flowDestBusy, let p = flowPending else { return }
+        flowRouteToElvis(p.paths, p.subs, folder: nil)
+    }
+
+    @objc fileprivate func flowDestNo(_ sender: Any?) {
+        guard flowStep == .confirmDest, !flowDestBusy, let p = flowPending else { return }
+        flowDestBusy = true
+        renderFlow()
+        statusLine.stringValue = "Choose the Elvis folder in PhotoLab\u{2019}s window, then click Confirm there."
+        let start = flowDestStart, job = Paths.lastComponent(root)
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let r = PluginKit.shared.callAndWait("host.elvis.chooseFolder", ["start": start, "title": "Turnover \u{2014} Choose the Elvis Folder",
+                "message": "Where \u{201C}\(job)\u{201D} goes in Elvis. Its collection is made in the folder you choose (with the same name). Select a folder and click Confirm."],
+                timeout: 3600)
+            DispatchQueue.main.async {
+                guard let s = self, s.flowStep == .confirmDest else { return }
+                s.flowDestBusy = false
+                s.window?.makeKeyAndOrderFront(nil)
+                NSApp.activate(ignoringOtherApps: true)
+                if let folder = r.result?["path"] as? String, !folder.isEmpty {
+                    App.log.info("TQC-33 workflow: Elvis folder chosen in PhotoLab")
+                    s.flowRouteToElvis(p.paths, p.subs, folder: folder)
+                } else {
+                    s.statusLine.stringValue = r.result == nil ? (r.message ?? "PhotoLab could not show Elvis.") : "No folder chosen."
+                    s.renderFlow()
+                }
+            }
+        }
+    }
+
+    fileprivate func flowRouteToElvis(_ paths: [String], _ subCollections: [[String: Any]], folder: String?) {
         let set = TQCFlowSettings.load()
         flowStep = .turningOver
         renderFlow()
-        App.log.info("TQC-21 workflow: turnover started (Elvis zone, \(paths.count) item(s), \(subCollections.count) sub-collection(s))")
-        flowRoute(set.elvisZone, paths, options: subCollections.isEmpty ? [:] : ["sub_collections": subCollections],
-                  next: .askIngest, back: .choose, what: "Turnover")
+        App.log.info("TQC-21 workflow: turnover started (Elvis zone, \(paths.count) item(s), \(subCollections.count) sub-collection(s)\(folder == nil ? "" : ", folder chosen"))")
+        var options: [String: Any] = [:]
+        if !subCollections.isEmpty { options["sub_collections"] = subCollections }
+        if let f = folder { options["folder"] = f }
+        flowRoute(set.elvisZone, paths, options: options, next: .askIngest, back: .choose, what: "Turnover")
     }
 
     /// Manual Transfer: the drop area and Choose Folder... (alpha.158: the chooser opens at once, as before).

@@ -570,6 +570,17 @@ final class PluginProcess {
             let t = ascii(params["text"] as? String ?? "")
             if (params["level"] as? String) == "warn" { App.log.warn("PLUGIN \(tag): \(t)") } else { App.log.info("PLUGIN \(tag): \(t)") }
 
+        case "host.elvis.chooseFolder":
+            // alpha.160 (user): a PhotoLab window to choose an Elvis folder (PhotoLab's own login first if needed)
+            let start = params["start"] as? String ?? "/"
+            let title = ascii(params["title"] as? String ?? "Choose an Elvis Folder")
+            let message = params["message"] as? String ?? "Choose the Elvis folder, then click Confirm."
+            DispatchQueue.main.async { [weak self] in
+                ElvisFolderChooser.choose(title: title, message: message, start: start) { path in
+                    if let p = path { self?.reply(id, ["path": p]) } else { self?.reply(id, ["cancelled": true]) }
+                }
+            }
+
         case "host.busy":
             // alpha.157: {what: "routing a drop to Elvis"} while busy, {} when done (cleared when the plugin ends)
             let w = ascii(params["what"] as? String ?? "")

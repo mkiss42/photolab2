@@ -326,6 +326,24 @@ enum FRSelfTest {
         }
         check("T-FR-21", firstOK && FR.str(jsc2["stage"]) == "done" && el3.log.contains("mkdir /Drop/Here/Job") && el3.log.contains("collection /Drop/Here/Job/Clean"),
               "subfolders as collections named like them inside the job's collection (nested files too), loose files in the job's; an Elvis that won't: in a folder named after it")
+        // alpha.160: Turnover's preview of the destination, and a folder chosen instead of it
+        let pv = FREngine.preview(zone: (s["zones"] as? [J] ?? []).first { FR.str($0["id"]) == "auto" } ?? [:], settings: s,
+                                  metas: [meta(cat1: "Event", cat2: "Gala"), meta(cat1: "Event", cat2: "Gala"), meta(cat1: "Nope", cat2: "X")])
+        let pp = FREngine.preview(zone: (sc["zones"] as? [J] ?? []).first { FR.str($0["id"]) == "p1" } ?? [:], settings: sc, metas: [[:], [:]])
+        let el4 = FRFakeElvis(folders: ["/Drop", "/Drop/Here", "/Picked", "/Picked/Folder"])
+        sv.elvis = el4
+        var jo: J = ["stage": "not started"]
+        if let first = try? e4.start("p1", [FR.join(d, "A_0002.jpg")], options: ["folder": "/Picked/Folder"]) {
+            let id = FR.str(first["job"]), end = Date().addingTimeInterval(20)
+            while Date() < end {
+                if let c = e4.current(), FR.str(c["job"]) == id, ["done", "error", "cancelled"].contains(FR.str(c["stage"])) { jo = c; break }
+                usleep(20_000)
+            }
+        }
+        check("T-FR-22", pv.count == 1 && pv.first?.folder == "/Root/Events/2026" && pv.first?.collection == "20260101_Event_Gala" && pv.first?.files == 2
+              && pp.first?.folder == "/Drop/Here" && pp.first?.collection == "Job" && pp.first?.files == 2
+              && FR.str(jo["stage"]) == "done" && el4.log.contains("upload /Picked/Folder/A_0002.jpg") && el4.log.contains("collection /Picked/Folder/Job"),
+              "destination preview from the files' metadata (unplaceable files left out); a folder chosen instead keeps the collection's name")
         sv.elvis = savedElvis
         sv.engine = e
         // alpha.156 (user): routes exported from one File Router and imported into another.

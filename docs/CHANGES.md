@@ -1,5 +1,26 @@
 # Changes
 
+## 1.0.0-alpha.160 — Turnover: Confirm Destination before Route to Elvis; choose the Elvis folder in PhotoLab
+
+- **Route to Elvis Collection now shows where the job will go first:** File Router works it out from some of the
+  job's pictures (their Supp Cats and capture date, up to 15 read) and the dialog shows the full Elvis path with
+  the new collection (and its sub-collections, when subfolders were ticked), then **Confirm Destination: Yes / No**.
+  If the files point to more than one place, each is listed; if they don't say, the dialog says so.
+- **Yes** uploads as before. **No** opens a PhotoLab window with Elvis's folders (PhotoLab asks for the Elvis login
+  first if this session hasn't logged in), opened at the proposed folder (or the nearest one that exists). Select
+  a folder, **Confirm**: the window closes and the upload goes into that folder; the collection keeps its name.
+  Cancel returns to the question.
+- New for plugins: host.elvis.chooseFolder (PhotoLab's own Elvis folder chooser; reads only).
+- Self-test T-FR-22 (destination preview; a chosen folder instead of the planned one).
+
+**Test (5 minutes):**
+1. Route a test job to Elvis: the dialog shows e.g. /Root/Events/2026/20261211_Event_Gala (and the sub-collections
+   under it when ticked) with Confirm Destination. Yes: it uploads there.
+2. Again with No: PhotoLab's Elvis window opens at that folder (log in when asked); select another test folder,
+   Confirm: the upload goes there, the collection has the same name.
+3. No, then Cancel in the window: back to the question; nothing uploaded.
+4. Intel Mac (10.13): step 2.
+
 ## 1.0.0-alpha.159 — Turnover / File Router: sub-collections named exactly like the subfolders
 
 - **Sub-collections keep the subfolder's name** ("01 DNGs", not "<job> - 01 DNGs"). They are made inside the job's
