@@ -37,10 +37,19 @@ protocol FRElvisAPI: AnyObject {
                 progress: @escaping (Int64, Int64) -> Void, cancelled: @escaping () -> Bool, tick: () -> Void) throws -> String
     /// alpha.157: whether Elvis has made the asset's preview yet (true / false), nil when this Elvis doesn't say.
     func previewReady(_ id: String) throws -> Bool?
+    /// alpha.164: how many of these asset ids Elvis has (wherever they are now); nil when it doesn't say.
+    func countIDs(_ ids: [String]) throws -> Int?
+    /// alpha.164: who made an asset and when (assetCreator, assetCreated), nil when unknown.
+    func assetInfo(_ id: String) throws -> J?
+    /// alpha.164: the user signed in, if known.
+    var signedInUser: String? { get }
 }
 
 extension FRElvisAPI {
     func previewReady(_ id: String) throws -> Bool? { return nil }
+    func countIDs(_ ids: [String]) throws -> Int? { return nil }
+    func assetInfo(_ id: String) throws -> J? { return nil }
+    var signedInUser: String? { return nil }
 }
 
 final class FRElvis: NSObject, FRElvisAPI, URLSessionDataDelegate {
@@ -194,6 +203,28 @@ final class FRElvis: NSObject, FRElvisAPI, URLSessionDataDelegate {
         return !(st.isEmpty || st == "no" || st == "pending" || st == "queued")
     }
 
+    /// alpha.164 (searches, read only): the end-of-job count, 100 ids a request; who made a collection.
+    func countIDs(_ ids: [String]) throws -> Int? {
+        var found = 0
+        var i = 0
+        while i < ids.count {
+            let chunk = Array(ids[i..<min(ids.count, i + 100)])
+            i += 100
+            let q = chunk.map { "id:" + FRElvis.q($0) }.joined(separator: " OR ")
+            let d = try request("GET", "search", [("q", q), ("num", "0")])
+            guard let o = d as? J, let n = FR.int(o["totalHits"]) else { return nil }
+            found += n
+        }
+        return found
+    }
+
+    func assetInfo(_ id: String) throws -> J? {
+        guard let h = try search("id:" + FRElvis.q(id), num: 1, fields: "assetCreator,assetCreated").first else { return nil }
+        return h["metadata"] as? J
+    }
+
+    var signedInUser: String? { return username }
+
     func browse(_ path: String) throws -> [J] {
         return try request("GET", "browse", [("path", path)]) as? [J] ?? []
     }
@@ -290,7 +321,7 @@ final class FRElvis: NSObject, FRElvisAPI, URLSessionDataDelegate {
         }
     }
 
-    private static func mb(_ n: Int64) -> String { return String(format: "%.1f MB", Double(n) / 1_048_576) }
+    static func mb(_ n: Int64) -> String { return String(format: "%.1f MB", Double(n) / 1_048_576) }
 
     func upload(_ path: String, folder: String, autoRename: Bool, replaceID: String?,
                 progress: @escaping (Int64, Int64) -> Void, cancelled: @escaping () -> Bool, tick: () -> Void) throws -> String {
@@ -316,6 +347,8 @@ final class FRElvis: NSObject, FRElvisAPI, URLSessionDataDelegate {
         for attempt in 1...2 {
             var req = URLRequest(url: url(service))
             req.httpMethod = "POST"
+            // alpha.164: big files get more time (Elvis answers only once it has taken the whole file in)
+            req.timeoutInterval = max(FRElvis.timeout, 120 + Double(size) / 2_000_000)
             req.setValue("multipart/form-data; boundary=" + boundary, forHTTPHeaderField: "Content-Type")
             req.setValue(String(total), forHTTPHeaderField: "Content-Length")
             if let c = csrf { req.setValue(c, forHTTPHeaderField: "X-CSRF-TOKEN") }

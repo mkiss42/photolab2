@@ -1818,6 +1818,12 @@ extension TurnoverQCWindow {
                     lines.append("File Router can\u{2019}t tell from the files\u{2019} metadata (Supp Cat 1, Supp Cat 2, capture date) where the job goes; it checks every file when it copies and asks then.")
                     lines.append("Yes lets it decide then; No lets you choose the folder now.")
                 }
+                // alpha.164 (user): whose Elvis login uploads it (a shared station may still have someone else's)
+                let loginName = FR.str(settings["login_name"])
+                if let who = FRMacServices.ownLogin(loginName)?.0 ?? FRMacServices.htLogin(loginName)?.user, !who.isEmpty {
+                    lines.append("")
+                    lines.append("Uploading as \(who)")
+                }
             }
             DispatchQueue.main.async {
                 self?.statusLine.stringValue = ""
@@ -2293,7 +2299,8 @@ extension TurnoverQCWindow {
     fileprivate func flowArchiveRoute() {
         let set = TQCFlowSettings.load()
         renderFlow()
-        flowRoute(set.archiveZone, [root], options: flowArchiveFolder.map { ["folder": $0, "selects_name": TQCConfig.selectsFolder] as [String: Any] } ?? ["selects_name": TQCConfig.selectsFolder], next: .archivedDone, back: .archiveReady, what: "Archive")
+        flowRoute(set.archiveZone, [root], options: flowArchiveFolder.map { ["folder": $0, "selects_name": TQCConfig.selectsFolder, "no_replace": true] as [String: Any] }
+                    ?? ["selects_name": TQCConfig.selectsFolder, "no_replace": true], next: .archivedDone, back: .archiveReady, what: "Archive")
     }
 
     /// Done: the job folder in its original place gets "_LTO" at the end of its name.

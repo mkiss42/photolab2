@@ -313,6 +313,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             a.addButton(withTitle: "Quit")
             if a.runModal() != .alertSecondButtonReturn { return .terminateCancel }
         }
+        // alpha.164 (user): a plugin still copying or uploading (File Router to Elvis, Turnover's turnover): ask first.
+        if let why = PluginActivity.reason() {
+            let a = ThemedAlert()
+            a.messageText = "A plugin is still working"
+            a.informativeText = why + " Quit anyway? It stops where it is: what was already sent stays, and dropping the same files again later goes on from there."
+            a.addButton(withTitle: "Keep Running")
+            a.addButton(withTitle: "Quit")
+            if a.runModal() != .alertSecondButtonReturn { return .terminateCancel }
+        }
         // A queued copy that is running: ask; if quitting, it is stopped safely and starts again next time.
         if CopyQueueManager.shared.isRunning {
             let a = ThemedAlert()

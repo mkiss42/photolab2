@@ -1,5 +1,46 @@
 # Changes
 
+## 1.0.0-alpha.164 — Safeties for uploads to Elvis (File Router, Turnover's turnover and archive)
+
+What File Router now catches, and what it does (each one pauses with a clear question, logged without file names):
+- **Someone else uploads the same file meanwhile** (another station): Elvis refusing the name is recognised - Skip
+  (theirs stays) / Upload as numbered copy / Stop, used for the rest of the job (W-FROUTER-11).
+- **The job's collection already exists, made by someone else:** asked before anything is sent, with who and when.
+- **The same drop twice on this Mac** (running or waiting): refused.
+- **The Elvis folder moved, renamed or deleted mid-upload** (checked once a minute): Stop / Make it again there (W-FROUTER-15).
+- **The collection deleted mid-upload:** Make it again (with what was already uploaded) / Go on without / Stop
+  (W-FROUTER-14). A deleted sub-collection is made again by itself.
+- **A file of the job gone or changed after the check** (moved, deleted, share disconnected, still being saved):
+  Retry / Skip / Stop, or Upload it as it is now (W-FROUTER-16/17). **Files still being written** when the upload
+  starts: Wait and check again / Upload as they are / Cancel.
+- **The Elvis login expires mid-upload** (e.g. a password that must be changed): File Router tries to sign in again;
+  if Elvis refuses, it says so in Elvis's own words ("Your password has expired"...), asks for the login and goes on
+  from there (W-FROUTER-13). The first sign-in shows Elvis's reason the same way.
+- **No permission in the Elvis folder:** stops at once instead of failing every file (E-FROUTER-3).
+- **Elvis full or under maintenance:** pauses with Retry / Stop instead of burning the retries (W-FROUTER-12).
+- **Big files** get more time before Elvis must answer.
+- A file Elvis took is never sent twice: only the upload itself is retried, linking it into the collection separately.
+- **The end of the job:** one light count of what this run put in Elvis (100 files a request, by id, wherever they
+  were moved to). Missing ones count as failed, so Turnover doesn't add "_LTO" (W-FROUTER-10).
+- **A drop that didn't finish** (crash, forced quit, Stop, failed files): its record is kept. Dropping the same files
+  again goes on, skipping what that run put in Elvis without questions; opening File Router offers Continue /
+  Later / Forget It.
+- **While a drop runs:** the Mac doesn't go to sleep; Quit PhotoLab asks first ("File Router is uploading 412 of 980
+  file(s)..."); Stop in File Router asks first once files are in Elvis.
+- **Turnover:** Confirm Destination shows "Uploading as <user>"; the archive no longer offers "Replace with new
+  versions".
+- Fixed: two warnings shared the log code W-FROUTER-5 (the preview one is now W-FROUTER-9).
+- Self-tests T-FR-25..28 (and T-FR-18: the same drop twice refused).
+
+**Test (5 minutes, test folders and a test job only):**
+1. Route a test job to Elvis: Confirm Destination shows "Uploading as <you>". Click Stop in File Router after a few
+   files: it asks first; Stop. Drop the same files again (or reopen File Router: Continue): it goes on with the rest,
+   no duplicate question.
+2. While a test job uploads, rename its Elvis folder in the Elvis web page: within a minute File Router asks.
+3. While a test job uploads, Quit PhotoLab: it asks first (Keep Running).
+4. Drop the same test files on File Router twice quickly: the second is refused.
+5. Intel Mac (10.13): steps 1 and 3.
+
 ## 1.0.0-alpha.163 — "In the background" really goes behind PhotoLab; Confirm as intentional for 02 Selects files without metadata
 
 - **OK on "Hide process in background"** now turns the plugins' "always on top of PhotoLab" rule off for the job:

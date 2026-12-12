@@ -11,12 +11,22 @@ final class FRFakeElvis: FRElvisAPI {
     var log: [String] = []
     var refuseLogin = false
     var refuseNested = false                           // alpha.159: an Elvis that won't make a collection in a collection
+    // alpha.164: things going wrong during an upload
+    var failUpload: [String: (FRElvisError, Int)] = [:] // file name -> (error, how many times)
+    var failRelate: [String: FRElvisError] = [:]        // collection id -> error, once
+    var reloginError: FRElvisError?
+    var countShort = 0
+    var infos: [String: J] = [:]
+    var afterUpload: ((String) -> Void)?
+    var signedInUser: String? { return "tester" }
+    func countIDs(_ ids: [String]) throws -> Int? { return max(0, ids.count - countShort) }
+    func assetInfo(_ id: String) throws -> J? { return infos[id] }
     init(folders: Set<String>) { self.folders = folders }
     func login(_ user: String, _ password: String) throws -> J {
         if refuseLogin { throw FRElvisError("refused", 401, "auth") }
         return ["loginSuccess": true, "serverVersion": "6.test"]
     }
-    func relogin() throws {}
+    func relogin() throws { if let e = reloginError { throw e } }
     func logout() {}
     func folderExists(_ path: String) throws -> Bool { log.append("exists " + path); return folders.contains(path) }
     func findCollection(_ folder: String, _ name: String) throws -> String? { return collections[folder + "/" + name] }
@@ -31,10 +41,15 @@ final class FRFakeElvis: FRElvisAPI {
     func createCollection(_ folder: String, _ name: String) throws -> String {
         if refuseNested && folder.hasSuffix(".collection") { throw FRElvisError("parent folder does not exist", 404, "notfound") }
         log.append("collection " + folder + "/" + name); let id = "c\(collections.count + 1)"; collections[folder + "/" + name] = id; return id }
-    func relate(_ c: String, _ a: String) throws { log.append("relate " + c + " " + a) }
+    func relate(_ c: String, _ a: String) throws {
+        if let e = failRelate.removeValue(forKey: c) { throw e }
+        log.append("relate " + c + " " + a)
+    }
     func upload(_ path: String, folder: String, autoRename: Bool, replaceID: String?,
                 progress: @escaping (Int64, Int64) -> Void, cancelled: @escaping () -> Bool, tick: () -> Void) throws -> String {
+        if let (e, n) = failUpload[FR.base(path)], n > 0 { failUpload[FR.base(path)] = (e, n - 1); throw e }
         log.append("upload \(folder)/\(FR.base(path))\(autoRename ? " rename" : "")\(replaceID != nil ? " replace" : "")")
+        defer { afterUpload?(FR.base(path)) }
         names[folder, default: [:]][FR.base(path).lowercased()] = "a-" + FR.base(path)
         progress(1, 1); tick()
         return "a-" + FR.base(path)
@@ -46,6 +61,7 @@ final class FRFakeServices: FRServices {
     var elvis: FRFakeElvis
     var answers: [String: String] = [:]                // halt kind -> choice
     var halts: [String] = []
+    var choices: [String: [String]] = [:]              // halt kind -> the choices offered
     var copies: [(sources: [String], into: String, conflict: String)] = []
     var made: [String] = []
     var written: [String: String] = [:]
@@ -71,6 +87,7 @@ final class FRFakeServices: FRServices {
         guard let h = job["halt"] as? J, let id = job["job"] as? String else { return }
         let kind = FR.str(h["kind"])
         lock.lock()
+        choices[kind] = (h["choices"] as? [J] ?? []).map { FR.str($0["id"]) }
         if halts.last == kind + "#" + id { lock.unlock(); return }
         halts.append(kind + "#" + id)
         lock.unlock()
@@ -162,6 +179,7 @@ enum FRSelfTest {
         lastHalts = sv_halts(); lastLog = sv_log()
         check("T-FR-5", pl?.folder == "/Root/Events/2026" && pl?.name == "20260101_Event_Gala" && why.isEmpty,
               "job naming convention: folder and collection")
+        FREngine.stillWrittenAge = 0            // the fixture was just made: no waiting for "still being written"
         // drops
         let elvis = FRFakeElvis(folders: ["/Root", "/Root/Events", "/Drop", "/Drop/Here", "/Drop/Folders"])
         elvis.names["/Root/Events/2026"] = ["a_0002.jpg": "x2"]
@@ -277,7 +295,8 @@ enum FRSelfTest {
         let firstJob = (try? e.start("s1", [FR.join(src, "one.txt")])) ?? [:]
         var held = false
         for _ in 0..<500 { if FR.str(e.current()?["stage"]) == "halted" { held = true; break }; usleep(10_000) }
-        let q1 = (try? e.start("s1", [FR.join(src, "one.txt")])) ?? [:]
+        let q0 = try? e.start("s1", [FR.join(src, "one.txt")])     // alpha.164: the same drop again is refused
+        let q1 = (try? e.start("s1", [FR.join(src, "one.txt"), FR.join(src, "Dir/two.txt")])) ?? [:]
         let q2 = (try? e.start("s1", [FR.join(src, "Dir")])) ?? [:]
         let shown = (e.current()?["queued"] as? [Any] ?? []).count
         sv.answers["duplicates"] = "skip"
@@ -285,7 +304,7 @@ enum FRSelfTest {
         let until = Date().addingTimeInterval(20)
         while Date() < until && (e.busy || sv.haltKinds.count < 3) { usleep(10_000) }
         sv.lock.lock(); let ran = Set(sv.halts.map { $0.split(separator: "#").last.map(String.init) ?? "" }).count; sv.lock.unlock()
-        check("T-FR-18", held && BD_int(q1["queued"]) == 1 && BD_int(q2["queued"]) == 2 && shown == 2 && ran == 3 && e.queuedCount == 0 && !e.busy,
+        check("T-FR-18", q0 == nil && held && BD_int(q1["queued"]) == 1 && BD_int(q2["queued"]) == 2 && shown == 2 && ran == 3 && e.queuedCount == 0 && !e.busy,
               "drops made while one is routed wait in line and run one after the other by themselves")
         // alpha.158 (Turnover): subfolders as collections inside the job's collection
         let savedElvis = sv.elvis
@@ -435,6 +454,98 @@ enum FRSelfTest {
                 && zn(skipped) == ["Jobs", "archive", "Elvis Turnover"] && badFile
                 && Set((kept["zones"] as? [J] ?? []).map { FR.str($0["id"]) }).count == 4,
               "routes: exported without ids, logins or server; imported as new, Keep Both (renamed), Replace (same id, same place) or Skip; other files refused")
+        // alpha.164 (user): safeties during an upload
+        do {
+            FREngine.folderCheckEvery = 0
+            let ex = FRFakeElvis(folders: ["/Drop", "/Drop/Here"])
+            sv.elvis = ex
+            sv.halts.removeAll()
+            sv.metas["A_0001.jpg"] = meta(cat1: "Event", cat2: "Gala"); sv.metas["A_0002.jpg"] = meta(cat1: "Event", cat2: "Gala")
+            var sj = settings(fixture)
+            sj["zones"] = (sj["zones"] as? [J] ?? []).map { z -> J in var c = z; if FR.str(c["id"]) == "p1" { c["collection"] = "Job" }; return c }
+            let es2 = FREngine(services: sv, settings: sj)
+            sv.engine = es2
+            func go(_ paths: [String], _ opts: J = [:]) -> J {
+                guard let first = try? es2.start("p1", paths, options: opts) else { return ["stage": "not started"] }
+                let id = FR.str(first["job"]), end = Date().addingTimeInterval(20)
+                while Date() < end {
+                    if let c = es2.current(), FR.str(c["job"]) == id, ["done", "error", "cancelled"].contains(FR.str(c["stage"])) { return c }
+                    usleep(20_000)
+                }
+                return ["stage": "timeout"]
+            }
+            // the same name twice in one drop still stops it before anything is sent (names must be unique in a folder)
+            let jsame = go([FR.join(d, "A_0001.jpg"), FR.join(fixture, "dupe/A_0001.jpg")])
+            let sameStopped = FR.str(jsame["stage"]) == "cancelled" && sv.haltKinds.contains("same_names") && ex.log.isEmpty
+            sv.halts.removeAll()
+            let three = [FR.join(d, "A_0001.jpg"), FR.join(d, "A_0002.jpg")]
+            // a name taken by "someone else" meanwhile, the collection deleted meanwhile
+            sv.answers = ["taken": "skip", "collection_gone": "recreate"]
+            ex.failUpload["A_0002.jpg"] = (FRElvisError("AlreadyExists: an asset with that path exists", 409, "exists"), 1)
+            ex.failRelate["c1"] = FRElvisError("not found", 404, "notfound")
+            var savedRecords: [String: String] = [:]
+            let j1 = go(three)
+            sv.lock.lock(); savedRecords = sv.written; sv.lock.unlock()
+            lastHalts = sv_halts(); lastLog = ex.log
+            check("T-FR-25", sameStopped && FR.str(j1["stage"]) == "done" && sv.haltKinds.contains("taken") && sv.haltKinds.contains("collection_gone")
+                  && ex.log.contains("upload /Drop/Here/A_0001.jpg") && !ex.log.contains("upload /Drop/Here/A_0002.jpg")
+                  && ex.log.filter { $0 == "collection /Drop/Here/Job" }.count == 2 && ex.log.contains("relate c2 a-A_0001.jpg"),
+                  "same name twice in a drop -> stopped before Elvis; a name taken meanwhile -> asked (skipped); collection deleted meanwhile -> made again")
+            // the end count finds one missing -> not complete, the run record is kept; dropping again goes on without questions
+            let ex2 = FRFakeElvis(folders: ["/Drop", "/Drop/Here"])
+            sv.elvis = ex2
+            sv.halts.removeAll()
+            ex2.countShort = 1
+            let two = [FR.join(d, "A_0001.jpg"), FR.join(d, "A_0002.jpg")]
+            let j2 = go(two)
+            let kept = sv.written[FREngine.runRecordPath] ?? ""
+            let summary2 = j2["summary"] as? J ?? [:]
+            let savedReadNow = FRConfig.read
+            FRConfig.read = { p in p == FREngine.runRecordPath ? sv.written[p].map { Data($0.utf8) } : savedReadNow(p) }
+            ex2.countShort = 0
+            ex2.log.removeAll(); sv.halts.removeAll()
+            let j3 = go(two)
+            FRConfig.read = savedReadNow
+            lastHalts = sv_halts(); lastLog = ex2.log
+            check("T-FR-26", FR.str(j2["stage"]) == "done" && BD_int(summary2["failed"]) == 1 && kept.contains("a-A_0001.jpg")
+                  && FR.str(j3["stage"]) == "done" && !sv.haltKinds.contains("duplicates") && !ex2.log.contains(where: { $0.hasPrefix("upload") })
+                  && sv.written[FREngine.runRecordPath] == "{}" && !savedRecords.isEmpty,
+                  "end count short -> the job isn't complete, the run record stays; the same drop again skips what that run put in Elvis, then clears it")
+            // the login expires mid-upload (Elvis says why); then no permission in the folder
+            let ex3 = FRFakeElvis(folders: ["/Drop", "/Drop/Here"])
+            sv.elvis = ex3
+            sv.halts.removeAll()
+            sv.answers = ["login_expired": "login", "denied": "cancel"]
+            ex3.failUpload["A_0001.jpg"] = (FRElvisError("Not logged in", 401, "auth"), 1)
+            ex3.reloginError = FRElvisError("Your password has expired", 401, "auth")
+            DispatchQueue.global().asyncAfter(deadline: .now() + 1) { ex3.reloginError = nil }
+            let j4 = go([FR.join(d, "A_0001.jpg")])
+            let expiredOK = FR.str(j4["stage"]) == "done" && sv.haltKinds.contains("login_expired") && ex3.log.contains("upload /Drop/Here/A_0001.jpg")
+            ex3.reloginError = nil
+            sv.halts.removeAll()
+            ex3.failUpload["A_0002.jpg"] = (FRElvisError("Permission denied", 403, "auth"), 5)
+            let j5 = go([FR.join(d, "A_0002.jpg")])
+            lastHalts = sv_halts(); lastLog = ex3.log
+            check("T-FR-27", expiredOK && FR.str(j5["stage"]) == "cancelled" && sv.haltKinds.contains("denied"),
+                  "login expired mid-upload -> asked with Elvis's reason, then goes on; no permission -> stops at once")
+            // the folder moved away mid-upload; the collection made by someone else; the archive offers no Replace
+            let ex4 = FRFakeElvis(folders: ["/Drop", "/Drop/Here"])
+            sv.elvis = ex4
+            sv.halts.removeAll()
+            ex4.collections["/Drop/Here/Job"] = "c9"
+            ex4.infos["c9"] = ["assetCreator": "someone", "assetCreated": 1765400000000]
+            ex4.names["/Drop/Here"] = ["a_0002.jpg": "x2"]
+            ex4.afterUpload = { _ in ex4.folders.remove("/Drop/Here") }
+            sv.answers = ["collection_exists": "continue", "duplicates": "copy", "folder_gone": "cancel"]
+            let j6 = go([FR.join(d, "A_0001.jpg"), FR.join(d, "A_0002.jpg")], ["no_replace": true])
+            lastHalts = sv_halts(); lastLog = ex4.log
+            check("T-FR-28", FR.str(j6["stage"]) == "cancelled" && sv.haltKinds.contains("collection_exists") && sv.haltKinds.contains("folder_gone")
+                  && !(sv.choices["duplicates"] ?? []).contains("replace") && (sv.choices["duplicates"] ?? []).contains("copy")
+                  && ex4.log.filter { $0.hasPrefix("upload") }.count == 1 && !FREngine.whenText(1765400000000).isEmpty,
+                  "collection made by someone else -> asked; folder moved away mid-upload -> asked (stopped); no Replace for the archive")
+            FREngine.folderCheckEvery = 60
+            sv.engine = e
+        }
         FRConfig.read = savedRead
         FRConfig.dataDir = savedDir
         print("PASSED \(passed) FAILED \(failed)")

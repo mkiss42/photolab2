@@ -59,6 +59,8 @@ final class FRGroup {
     var collectionNew: Bool?
     var planned: Int?
     var uploaded: Int?, skipped: Int?, copies: Int?, replaced: Int?, failed: Int?
+    /// alpha.164: the Elvis ids of the files this run put (or found, resuming) in this group
+    var ids: [String] = []
 
     init(key: String, folder: String, collection: String, conforming: Bool, files: [FRFile]) {
         self.key = key; self.folder = folder; self.collection = collection; self.conforming = conforming; self.files = files
@@ -142,6 +144,12 @@ final class FRJob {
     /// metadata when the user confirms it as intentional; those files then go with the rest of the drop.
     var selectsName = "02 Selects"
     var intentional = Set<String>()
+    // alpha.164 (user): safeties
+    var noReplace = false                         // archive: "Replace with new versions" not offered
+    var options: J = [:]                          // as started (kept in the run record)
+    var resumeIDs = Set<String>()                 // ids a stopped earlier run of this drop already put in Elvis
+    var resumeSkip = Set<String>()                // files of this drop found among them
+    var takenPolicy: String?                      // someone else uploaded a name meanwhile: "skip" / "copy" for the rest
 
     // shared with other threads (the window's commands)
     private let lock = NSLock()
@@ -195,6 +203,18 @@ final class FREngine {
 
     /// options (alpha.158): "sub_collections": [{path, name}] - see FRJob.subCollections.
     func start(_ zoneID: String, _ paths: [String], options: J = [:]) throws -> J {
+        // alpha.164 (user): the same drop twice on this Mac (running or waiting) is refused
+        let key = Set(paths.map { FR.normpath($0) })
+        lock.lock()
+        let twice = jobs.values.contains { j in
+            !["done", "error", "cancelled"].contains(FR.str(j.snapshot["stage"])) && FR.str(j.zone["id"]) == zoneID && Set(j.paths.map { FR.normpath($0) }) == key
+        } || waiting.contains { FR.str($0.zone["id"]) == zoneID && Set($0.paths.map { FR.normpath($0) }) == key }
+        lock.unlock()
+        if twice { throw FRSettingsError("That is already being routed (or waiting) on this Mac. Nothing new was started.") }
+        return try startChecked(zoneID, paths, options: options)
+    }
+
+    private func startChecked(_ zoneID: String, _ paths: [String], options: J) throws -> J {
         guard let zone = (settings["zones"] as? [J] ?? []).first(where: { FR.str($0["id"]) == zoneID }) else {
             throw FRJobError("That drop zone no longer exists.")
         }
@@ -226,6 +246,8 @@ final class FREngine {
         job.folderOverride = o.isEmpty ? nil : o
         let sn = FR.strip(FR.str(options["selects_name"]))
         if !sn.isEmpty { job.selectsName = sn }
+        job.noReplace = FR.truthy(options["no_replace"])
+        job.options = options
     }
 
     private func launch(_ job: FRJob) -> J {
@@ -360,6 +382,11 @@ final class FREngine {
     private func run(_ job: FRJob) {
         do {
             if job.isShortcut { try runShortcut(job); return }
+            // alpha.164: an earlier run of this same drop that stopped - what it put in Elvis is skipped without questions
+            if let r = FREngine.runRecord(), FR.str(r["zone"]) == FR.str(job.zone["id"]),
+               Set((r["paths"] as? [Any] ?? []).map { FR.normpath(FR.str($0)) }) == Set(job.paths.map { FR.normpath($0) }) {
+                job.resumeIDs = Set((r["ids"] as? [Any] ?? []).map { FR.str($0) })
+            }
             try scan(job)
             let metas = try readMetadata(job)
             try checkMetadata(job, metas)
@@ -597,7 +624,7 @@ final class FREngine {
             var ready: Bool?
             do { ready = try elvis.previewReady(id) } catch { ready = nil }
             if ready == nil {
-                if !previewUnknownLogged { previewUnknownLogged = true; services.log("W-FROUTER-5 Elvis doesn't say when a preview is made: pace only", warn: true) }
+                if !previewUnknownLogged { previewUnknownLogged = true; services.log("W-FROUTER-9 Elvis doesn't say when a preview is made: pace only", warn: true) }
                 return
             }
             if ready == true { return }
@@ -1250,8 +1277,9 @@ final class FREngine {
 
     // MARK: 4. Sign in
 
-    private func connect(_ job: FRJob) throws {
-        var reenter = false
+    private func connect(_ job: FRJob, forceReenter: Bool = false, why: String? = nil) throws {
+        var reenter = forceReenter
+        var reason = why
         while true {
             try checkCancel(job)
             say(job, "Signing in to Elvis")
@@ -1259,7 +1287,7 @@ final class FREngine {
             do {
                 (user, pw) = try services.credential(name: FR.str(settings["login_name"]),
                                                      purpose: reenter ? "Upload files to Elvis as you." : "Upload files to Elvis (\(FR.str(settings["server"]))) as you.",
-                                                     reenter: reenter, message: reenter ? "Elvis didn't accept the saved login." : nil)
+                                                     reenter: reenter, message: reenter ? (reason ?? "Elvis didn't accept the saved login.") : nil)
             } catch {
                 try ask(job, "no_login", "No Elvis login", "The router can't sign in without your Elvis login (\((error as? FRJobError)?.message ?? "\(error)")).",
                         [["id": "retry", "label": "Try again", "primary": true], ["id": "cancel", "label": "Cancel"]])
@@ -1273,9 +1301,13 @@ final class FREngine {
                 return
             } catch let e as FRElvisError {
                 if e.kind == "auth" {
-                    let c = try ask(job, "login_failed", "Elvis didn't accept the login", e.message,
+                    // alpha.164 (user): Elvis's own reason (e.g. an expired password) is shown as it says it
+                    let expired = e.message.lowercased().contains("expir")
+                    let c = try ask(job, "login_failed", expired ? "Your Elvis password has expired" : "Elvis didn't accept the login",
+                                    "Elvis says: \u{201C}\(e.message)\u{201D}." + (expired ? " Change your password in Elvis (in its web page), then enter the new one here." : ""),
                                     [["id": "reenter", "label": "Enter login again", "primary": true], ["id": "cancel", "label": "Cancel"]])
                     reenter = c == "reenter"
+                    reason = "Elvis said: \u{201C}\(e.message)\u{201D}"
                 } else {
                     try ask(job, "network", "Can't reach Elvis", e.message + " Check that this Mac is on the network, and the server address in Settings.",
                             [["id": "retry", "label": "Retry", "primary": true], ["id": "cancel", "label": "Cancel"]])
@@ -1370,6 +1402,7 @@ final class FREngine {
     private func collectionsAndDuplicates(_ job: FRJob, recheck: Bool = false) throws {
         guard let elvis = elvis else { return }
         var policyItems: [J] = []
+        job.resumeSkip = []
         for g in job.groups {
             try checkCancel(job)
             say(job, g.collection.isEmpty ? "Checking \(g.folder)" : "Looking for collection \(g.collection)")
@@ -1386,7 +1419,21 @@ final class FREngine {
                 g.dups = try elvis.existingNames(g.folder, g.files.map { $0.name })
             }
             g.collectionNew = !g.collection.isEmpty && g.collectionID == nil
+            // alpha.164 (user): the job's collection is already there, made by someone else - maybe uploading it right now
+            if let cid = g.collectionID, !recheck, job.resumeIDs.isEmpty, let info = try? elvis.assetInfo(cid),
+               let who = info["assetCreator"].map({ FR.str($0) }), !who.isEmpty,
+               who.lowercased() != (elvis.signedInUser ?? "").lowercased() {
+                let when = FREngine.whenText(info["assetCreated"])
+                try ask(job, "collection_exists", "This job\u{2019}s collection is already in Elvis",
+                        "\u{201C}\(g.collection)\u{201D} was made by \(who)\(when.isEmpty ? "" : " " + when). Someone may be uploading this job right now, or did before. "
+                        + "Continue adds this drop to it (files already there are asked about next).",
+                        [["id": "continue", "label": "Continue", "primary": true], ["id": "cancel", "label": "Cancel"]])
+            }
             for f in g.files {
+                if let aid = g.dups[f.name.lowercased()], job.resumeIDs.contains(aid) {
+                    job.resumeSkip.insert(f.path)          // put there by the earlier run of this drop: no question
+                    continue
+                }
                 if let aid = g.dups[f.name.lowercased()] {
                     policyItems.append(["name": f.name, "detail": g.members.contains(aid) ? "already in this job's collection" : "a file with this name is already in \(g.folder)"])
                 }
@@ -1396,13 +1443,17 @@ final class FREngine {
         let previous = recheck ? job.dupPolicy : "none"
         job.dupPolicy = previous
         if !policyItems.isEmpty && previous == "none" {
+            var choices: [J] = [["id": "skip", "label": "Skip these files", "primary": true], ["id": "copy", "label": "Upload as numbered copies"]]
+            if !job.noReplace { choices.append(["id": "replace", "label": "Replace with new versions"]) }   // alpha.164: not for the archive
+            choices.append(["id": "cancel", "label": "Cancel everything"])
             job.dupPolicy = try ask(job, "duplicates", "\(policyItems.count) file name(s) already exist in Elvis", "Choose what to do with these files. Other files upload normally.",
-                                    [["id": "skip", "label": "Skip these files", "primary": true], ["id": "copy", "label": "Upload as numbered copies"],
-                                     ["id": "replace", "label": "Replace with new versions"], ["id": "cancel", "label": "Cancel everything"]], policyItems)
+                                    choices, policyItems)
         }
+        if !job.resumeSkip.isEmpty { say(job, "Continuing an earlier run of this drop: \(job.resumeSkip.count) file(s) are already in Elvis") }
         let skip = job.dupPolicy == "skip"
-        for g in job.groups { g.planned = g.files.filter { !(skip && g.dups[$0.name.lowercased()] != nil) }.count }
-        job.bytesTotal = job.groups.reduce(0) { t, g in t + g.files.filter { !(skip && g.dups[$0.name.lowercased()] != nil) }.reduce(0) { $0 + $1.size } }
+        func goes(_ g: FRGroup, _ f: FRFile) -> Bool { return !job.resumeSkip.contains(f.path) && !(skip && g.dups[f.name.lowercased()] != nil) }
+        for g in job.groups { g.planned = g.files.filter { goes(g, $0) }.count }
+        job.bytesTotal = job.groups.reduce(0) { t, g in t + g.files.filter { goes(g, $0) }.reduce(0) { $0 + $1.size } }
         say(job, "Plan ready: \(job.groups.reduce(0) { $0 + ($1.planned ?? 0) }) file(s) to upload")
     }
 
@@ -1422,8 +1473,12 @@ final class FREngine {
         job.mkdirs = []
         for g in job.groups { g.folderPendingCreate = false }
         let clock = FRPaceClock(pace: FRPace.of(job.zone), total: totalFiles)
+        try waitWhileStillWritten(job)
+        writeRunRecord(job, done: 0, total: totalFiles, force: true)
+        var lastFolderCheck = Date()
         for g in job.groups {
             g.uploaded = 0; g.skipped = 0; g.copies = 0; g.replaced = 0; g.failed = 0
+            g.ids = []
             if !g.collection.isEmpty && g.collectionID == nil {
                 say(job, "Creating collection \(g.collection)")
                 g.collectionID = try elvis.createCollection(g.folder, g.collection)
@@ -1431,7 +1486,19 @@ final class FREngine {
             for f in g.files {
                 try checkCancel(job)
                 let existing = g.dups[f.name.lowercased()]
+                if job.resumeSkip.contains(f.path) {
+                    g.skipped! += 1
+                    if let id = existing { g.ids.append(id) }
+                    continue
+                }
                 if existing != nil && job.dupPolicy == "skip" { g.skipped! += 1; continue }
+                // alpha.164: the destination folder still where it was (once a minute: one small request)
+                if Date().timeIntervalSince(lastFolderCheck) >= FREngine.folderCheckEvery {
+                    lastFolderCheck = Date()
+                    try checkFolderStillThere(job, elvis, g, sent: n, total: totalFiles)
+                }
+                // alpha.164: the file as it was checked (not moved, deleted or changed since)
+                guard try sourceStillGood(job, f) else { g.failed! += 1; continue }
                 try paceBefore(job, clock)
                 n += 1
                 job.current = ["name": f.name, "index": n, "count": totalFiles, "sent": 0, "size": f.size]
@@ -1446,57 +1513,278 @@ final class FREngine {
                     if Date().timeIntervalSince(last) > 0.4 { last = Date(); self.emit(job) }
                 }
                 var attempt = 0
-                while true {
+                var rename = existing != nil
+                var hit: String?
+                // 1. the upload (only this is ever tried again: a file Elvis took is never sent twice)
+                while hit == nil {
                     do {
-                        let hit: String
-                        if let ex = existing, job.dupPolicy == "replace" {
+                        if let ex = existing, job.dupPolicy == "replace", !job.noReplace {
                             hit = try elvis.upload(f.path, folder: g.folder, autoRename: false, replaceID: ex, progress: { s, _ in sent.value = s },
                                                    cancelled: { job.cancelled }, tick: tick)
                             g.replaced! += 1
                         } else {
-                            hit = try elvis.upload(f.path, folder: g.folder, autoRename: existing != nil, replaceID: nil, progress: { s, _ in sent.value = s },
+                            hit = try elvis.upload(f.path, folder: g.folder, autoRename: rename, replaceID: nil, progress: { s, _ in sent.value = s },
                                                    cancelled: { job.cancelled }, tick: tick)
-                            if existing != nil { g.copies! += 1 }
+                            if rename { g.copies! += 1 }
                         }
-                        if let cid = g.collectionID {
-                            if let sub = job.subCollections.first(where: { f.path.hasPrefix($0.path + "/") }) {
-                                try elvis.relate(try subCollection(job, elvis, g, sub.name, parent: cid), hit)
-                            } else {
-                                try elvis.relate(cid, hit)
-                            }
-                        } else if !job.subCollections.isEmpty && !subWarned {
-                            subWarned = true
-                            services.log("W-FROUTER-7 sub-collections asked for, but this zone makes no collection: files uploaded without", warn: true)
-                        }
-                        if FR.truthy(job.zone["pace_wait"]) && n < totalFiles { try waitForPreview(job, elvis, hit, clock) }
-                        clock.fileEnded()
-                        g.uploaded! += 1
-                        job.bytesDone = base + f.size
-                        break
                     } catch let e as FRElvisError {
                         if e.kind == "cancelled" { throw FRStop() }
                         attempt += 1
                         services.log("W-FROUTER-3 an upload failed (attempt \(attempt), \(e.kind ?? "error")\(e.code.map { " \($0)" } ?? ""))", warn: true)
-                        if (e.kind == "network" || e.kind == "server") && attempt <= retries {
-                            let wait = [2, 5, 10, 20, 30][min(attempt - 1, 4)]
-                            say(job, "Problem with \(f.name) (\(e.message)). Retrying in \(wait) s…")
-                            for _ in 0..<(wait * 5) { try checkCancel(job); usleep(200_000) }
-                            freshSession()
-                            continue
-                        }
                         job.bytesDone = base
-                        let c = try ask(job, "upload_failed", "Couldn't upload \(f.name)", e.message,
-                                        [["id": "retry", "label": "Retry", "primary": true], ["id": "skip", "label": "Skip this file"], ["id": "cancel", "label": "Stop here"]])
-                        job.stage = "uploading"
-                        if c == "retry" { freshSession() }
-                        if c == "skip" { g.failed! += 1; clock.fileEnded(counted: false); break }
-                        attempt = 0
+                        switch try uploadProblem(job, elvis, g, f, e, attempt: attempt, retries: retries, sent: n, total: totalFiles) {
+                        case .retry: continue
+                        case .copy: rename = true; continue
+                        case .skip: g.failed! += 1; clock.fileEnded(counted: false)
+                        case .skipTaken: g.skipped! += 1; clock.fileEnded(counted: false)
+                        }
+                        break
                     }
                 }
+                guard let id = hit else { emit(job); continue }
+                g.ids.append(id)
+                // 2. into the job's collection (a collection deleted meanwhile is asked about, once)
+                try relateUploaded(job, elvis, g, f, id)
+                if FR.truthy(job.zone["pace_wait"]) && n < totalFiles { try waitForPreview(job, elvis, id, clock) }
+                clock.fileEnded()
+                g.uploaded! += 1
+                job.bytesDone = base + f.size
+                writeRunRecord(job, done: n, total: totalFiles)
                 emit(job)
             }
         }
         job.current = nil
+        writeRunRecord(job, done: n, total: totalFiles, force: true)
+        try countAtTheEnd(job, elvis)
+    }
+
+    // MARK: alpha.164 (user): safeties during the upload
+
+    static var folderCheckEvery: TimeInterval = 60
+    static var stillWrittenAge: TimeInterval = 120
+    enum Next { case retry, copy, skip, skipTaken }
+
+    /// What to do after a failed upload: wait and retry (network, server), sign in again (expired session or
+    /// password - Elvis's own words shown), stop (no permission), pause (Elvis full or down), ask (taken meanwhile).
+    private func uploadProblem(_ job: FRJob, _ elvis: FRElvisAPI, _ g: FRGroup, _ f: FRFile, _ e: FRElvisError,
+                               attempt: Int, retries: Int, sent: Int, total: Int) throws -> Next {
+        let low = e.message.lowercased()
+        // someone else (another station) uploaded this name since the check
+        if e.kind == "exists" || low.contains("already exists") {
+            if let p = job.takenPolicy { return p == "copy" ? .copy : .skipTaken }
+            let c = try ask(job, "taken", "\(f.name) was just put into Elvis by someone else",
+                            "When the job was checked, \(g.folder) had no \(f.name); now it has. Someone else (another station) is probably uploading the same files. "
+                            + "Skip it (the one in Elvis stays), upload yours as a numbered copy, or stop. Your answer is used for any more of these in this job.",
+                            [["id": "skip", "label": "Skip", "primary": true], ["id": "copy", "label": "Upload as numbered copy"], ["id": "cancel", "label": "Stop here"]])
+            job.stage = "uploading"
+            job.takenPolicy = c
+            services.log("W-FROUTER-11 a file name appeared in Elvis during the upload (someone else uploading)", warn: true)
+            return c == "copy" ? .copy : .skipTaken
+        }
+        // Elvis full, or down for maintenance: wait for the user, without counting tries
+        if e.code == 503 || e.code == 507 || low.contains("maintenance") || low.contains("disk") || low.contains("no space") || low.contains("quota") {
+            services.log("W-FROUTER-12 Elvis isn't accepting files (\(e.code.map { String($0) } ?? "no code"))", warn: true)
+            try ask(job, "elvis_busy", "Elvis isn\u{2019}t accepting files right now",
+                    "Elvis says: \u{201C}\(e.message)\u{201D}. It may be full or under maintenance. \(sent - 1) of \(total) file(s) are in Elvis. Retry when it\u{2019}s back, or stop (run the drop again later to continue).",
+                    [["id": "retry", "label": "Retry", "primary": true], ["id": "cancel", "label": "Stop here"]])
+            job.stage = "uploading"
+            freshSession()
+            return .retry
+        }
+        if e.kind == "auth" {
+            // the session ran out, the password expired, or no permission for this folder
+            var reloginError: FRElvisError?
+            do { try elvis.relogin() } catch let r as FRElvisError { reloginError = r } catch { reloginError = FRElvisError("\(error)", nil, "auth") }
+            if let r = reloginError, r.kind == "auth" {
+                let expired = r.message.lowercased().contains("expir") || r.message.lowercased().contains("password")
+                services.log("W-FROUTER-13 Elvis no longer accepts the saved login\(expired ? " (password expired?)" : "")", warn: true)
+                let c = try ask(job, "login_expired", expired ? "Your Elvis password has expired" : "Elvis no longer accepts your login",
+                                "Elvis says: \u{201C}\(r.message)\u{201D}. " + (expired ? "Change your password in Elvis (in its web page), then enter the new one here. " : "Enter your login again. ")
+                                + "\(sent - 1) of \(total) file(s) are in Elvis; the upload goes on from here.",
+                                [["id": "login", "label": "Enter login", "primary": true], ["id": "cancel", "label": "Stop here"]])
+                job.stage = "uploading"
+                if c == "login" { try connect(job, forceReenter: true, why: "Elvis said: \u{201C}\(r.message)\u{201D}") }
+                return .retry
+            }
+            if reloginError == nil && (e.code == 403 || low.contains("permission") || low.contains("not allowed") || low.contains("denied")) && attempt >= 2 {
+                services.log("E-FROUTER-3 Elvis refuses files in the destination folder (no permission)", warn: true)
+                try ask(job, "denied", "Elvis won\u{2019}t take files in \(g.folder)",
+                        "Elvis says: \u{201C}\(e.message)\u{201D}. Your login can\u{2019}t add files there (no permission). Nothing more is sent: \(sent - 1) of \(total) file(s) are in Elvis.",
+                        closeChoice())
+            }
+            if attempt <= 2 { return .retry }
+        }
+        if (e.kind == "network" || e.kind == "server") && attempt <= retries {
+            let wait = [2, 5, 10, 20, 30][min(attempt - 1, 4)]
+            say(job, "Problem with \(f.name) (\(e.message)). Retrying in \(wait) s\u{2026}")
+            for _ in 0..<(wait * 5) { try checkCancel(job); usleep(200_000) }
+            freshSession()
+            return .retry
+        }
+        let c = try ask(job, "upload_failed", "Couldn't upload \(f.name)", e.message,
+                        [["id": "retry", "label": "Retry", "primary": true], ["id": "skip", "label": "Skip this file"], ["id": "cancel", "label": "Stop here"]])
+        job.stage = "uploading"
+        if c == "retry" { freshSession(); return .retry }
+        return .skip
+    }
+
+    /// The uploaded file into the job's collection (or its sub-collection). A collection deleted in Elvis meanwhile:
+    /// made again (with what this run already put in it), the job going on without it, or a stop - asked once.
+    private func relateUploaded(_ job: FRJob, _ elvis: FRElvisAPI, _ g: FRGroup, _ f: FRFile, _ id: String) throws {
+        guard let cid = g.collectionID else {
+            if !job.subCollections.isEmpty && !subWarned {
+                subWarned = true
+                services.log("W-FROUTER-7 sub-collections asked for, but this zone makes no collection: files uploaded without", warn: true)
+            }
+            return
+        }
+        let sub = job.subCollections.first(where: { f.path.hasPrefix($0.path + "/") })
+        var tries = 0
+        while true {
+            tries += 1
+            do {
+                if let s = sub { try elvis.relate(try subCollection(job, elvis, g, s.name, parent: g.collectionID ?? cid), id) }
+                else { try elvis.relate(g.collectionID ?? cid, id) }
+                return
+            } catch let e as FRElvisError where e.kind == "notfound" && tries <= 2 {
+                if sub != nil && tries == 1 {
+                    // the sub-collection went: find or make it again
+                    job.subIDs = job.subIDs.filter { !$0.key.hasPrefix(g.folder + "/" + g.collection + ".collection|") }
+                    continue
+                }
+                services.log("W-FROUTER-14 the job's collection was deleted in Elvis during the upload", warn: true)
+                let c = try ask(job, "collection_gone", "The collection \(g.collection) isn\u{2019}t in Elvis any more",
+                                "It was deleted (or emptied away) in Elvis while this job was uploading. Make it again - with the \(g.ids.count) file(s) this run already uploaded - and go on, go on without a collection, or stop.",
+                                [["id": "recreate", "label": "Make it again and go on", "primary": true], ["id": "without", "label": "Go on without it"], ["id": "cancel", "label": "Stop here"]])
+                job.stage = "uploading"
+                if c == "without" { g.collectionID = nil; return }
+                let nid = try elvis.createCollection(g.folder, g.collection)
+                g.collectionID = nid
+                g.collectionNew = true
+                job.subIDs = [:]
+                for old in g.ids where old != id { try? elvis.relate(nid, old) }
+            }
+        }
+    }
+
+    /// The destination folder moved, renamed or deleted in Elvis: sending more would quietly make a new folder at
+    /// the old place and split the job. Asked: make it again there, or stop.
+    private func checkFolderStillThere(_ job: FRJob, _ elvis: FRElvisAPI, _ g: FRGroup, sent: Int, total: Int) throws {
+        guard let there = try? elvis.folderExists(g.folder), !there else { return }
+        services.log("W-FROUTER-15 the destination folder was moved or deleted in Elvis during the upload", warn: true)
+        let c = try ask(job, "folder_gone", "The Elvis folder isn\u{2019}t where it was",
+                        "\u{201C}\(g.folder)\u{201D} was moved, renamed or deleted in Elvis while this job was uploading (\(sent) of \(total) sent; those stay where they are now). "
+                        + "Sending more would make a new folder at the old place, splitting the job.",
+                        [["id": "cancel", "label": "Stop here", "primary": true], ["id": "recreate", "label": "Make it again there and go on"]])
+        job.stage = "uploading"
+        if c == "recreate" {
+            do { try elvis.createFolder(g.folder) } catch let e as FRElvisError { if !e.message.lowercased().contains("exist") { throw e } }
+        }
+    }
+
+    /// The file still as it was checked: gone (moved, deleted, share disconnected) -> Retry / Skip / Stop;
+    /// changed size -> upload it as it is now / skip / stop. false = skip it.
+    private func sourceStillGood(_ job: FRJob, _ f: FRFile) throws -> Bool {
+        while true {
+            let attrs = try? FileManager.default.attributesOfItem(atPath: f.path)
+            guard let a = attrs else {
+                services.log("W-FROUTER-16 a file of the job can't be read any more (moved, deleted or the share disconnected)", warn: true)
+                let c = try ask(job, "source_missing", "\(f.name) can\u{2019}t be read any more",
+                                "It was moved or deleted, or the share it\u{2019}s on was disconnected, after the job was checked. Reconnect it and click Retry, skip this file, or stop.",
+                                [["id": "retry", "label": "Retry", "primary": true], ["id": "skip", "label": "Skip this file"], ["id": "cancel", "label": "Stop here"]])
+                job.stage = "uploading"
+                if c == "skip" { return false }
+                continue
+            }
+            let size = (a[.size] as? NSNumber)?.int64Value ?? f.size
+            if size == f.size { return true }
+            services.log("W-FROUTER-17 a file of the job changed after it was checked", warn: true)
+            let c = try ask(job, "source_changed", "\(f.name) changed after the job was checked",
+                            "Its size went from \(FRElvis.mb(f.size)) to \(FRElvis.mb(size)) - someone may be saving or copying it right now. Upload it as it is now, skip it, or stop.",
+                            [["id": "upload", "label": "Upload it as it is now", "primary": true], ["id": "skip", "label": "Skip this file"], ["id": "cancel", "label": "Stop here"]])
+            job.stage = "uploading"
+            return c == "upload"
+        }
+    }
+
+    /// Files still being copied into the job: any changed in the last 2 minutes is looked at twice, 3 s apart.
+    private func waitWhileStillWritten(_ job: FRJob) throws {
+        let fm = FileManager.default
+        func sizes(_ files: [FRFile]) -> [String: Int64] {
+            var o: [String: Int64] = [:]
+            for f in files { o[f.path] = ((try? fm.attributesOfItem(atPath: f.path))?[.size] as? NSNumber)?.int64Value ?? -1 }
+            return o
+        }
+        let recent = job.groups.flatMap { $0.files }.filter { f in
+            guard let d = (try? fm.attributesOfItem(atPath: f.path))?[.modificationDate] as? Date else { return false }
+            return Date().timeIntervalSince(d) < FREngine.stillWrittenAge
+        }
+        if recent.isEmpty { return }
+        while true {
+            let a = sizes(recent)
+            for _ in 0..<15 { try checkCancel(job); usleep(200_000) }
+            let b = sizes(recent)
+            let moving = recent.filter { a[$0.path] != b[$0.path] }
+            if moving.isEmpty { return }
+            let c = try ask(job, "still_copying", "\(moving.count) file(s) are still being written",
+                            "Their size is still changing - a copy into the job may still be running. Wait for it (checked again), upload as they are, or cancel.",
+                            [["id": "wait", "label": "Wait and check again", "primary": true], ["id": "upload", "label": "Upload as they are"], ["id": "cancel", "label": "Cancel"]],
+                            moving.prefix(50).map { ["name": $0.name] as J })
+            job.stage = "uploading"
+            if c == "upload" { return }
+        }
+    }
+
+    /// The light end-of-job check: how many of the ids this run put in Elvis Elvis has (100 a request, wherever
+    /// they were moved to). Missing ones count as failed, so the job doesn't count as complete.
+    private func countAtTheEnd(_ job: FRJob, _ elvis: FRElvisAPI) throws {
+        let ids = Array(Set(job.groups.flatMap { $0.ids }))
+        if ids.isEmpty { return }
+        say(job, "Checking that Elvis has the \(ids.count) file(s)")
+        guard let found = (try? elvis.countIDs(ids)) ?? nil else { return }
+        if found >= ids.count { return }
+        let missing = ids.count - found
+        services.log("W-FROUTER-10 \(missing) uploaded file(s) are not in Elvis at the end of the job", warn: true)
+        if let g = job.groups.first(where: { !$0.ids.isEmpty }) { g.failed = (g.failed ?? 0) + missing }
+        say(job, "\(missing) of the uploaded file(s) aren\u{2019}t in Elvis any more (deleted meanwhile?)")
+    }
+
+    // MARK: The run record (alpha.164): a drop that stopped can go on where it was
+
+    static var runRecordPath: String { return FR.join(FRConfig.dataDir, "running.json") }
+
+    private var recordWritten = Date.distantPast
+
+    /// Kept while a drop uploads (every 10 files or 15 s): the drop, how far it got, the ids it put in Elvis.
+    private func writeRunRecord(_ job: FRJob, done: Int, total: Int, force: Bool = false) {
+        if job.dryRun { return }
+        if !force && done % 10 != 0 && Date().timeIntervalSince(recordWritten) < 15 { return }
+        recordWritten = Date()
+        let ids = Array(Set(job.groups.flatMap { $0.ids }).union(job.resumeIDs))
+        let rec: J = ["zone": FR.str(job.zone["id"]), "zone_name": FR.str(job.zone["name"]), "paths": job.paths, "options": job.options,
+                      "done": done + job.resumeSkip.count, "total": total + job.resumeSkip.count, "ids": ids, "when": FR.now("yyyy-MM-dd HH:mm")]
+        _ = services.writeShared(FREngine.runRecordPath, FR.json(rec))
+    }
+
+    func clearRunRecord() { _ = services.writeShared(FREngine.runRecordPath, "{}") }
+
+    /// The record of a drop that didn't finish, if there is one.
+    static func runRecord() -> J? {
+        guard let d = FRConfig.read(runRecordPath), let o = (try? JSONSerialization.jsonObject(with: d)) as? J, !FR.str(o["zone"]).isEmpty else { return nil }
+        return o
+    }
+
+    static func whenText(_ v: Any?) -> String {
+        var date: Date?
+        if let n = v as? NSNumber { date = Date(timeIntervalSince1970: n.doubleValue > 1e11 ? n.doubleValue / 1000 : n.doubleValue) }
+        else if let t = v as? String {
+            let f = ISO8601DateFormatter()
+            date = f.date(from: t) ?? Double(t).map { Date(timeIntervalSince1970: $0 > 1e11 ? $0 / 1000 : $0) }
+        }
+        guard let d = date else { return "" }
+        let fmt = DateFormatter()
+        fmt.dateFormat = Calendar.current.isDateInToday(d) ? "'today at' h:mm a" : "'on' MMM d 'at' h:mm a"
+        return fmt.string(from: d)
     }
 
     private func freshSession() {
@@ -1534,6 +1822,7 @@ final class FREngine {
         job.summary = ["title": "Done", "text": lines.joined(separator: "\n"), "uploaded": up, "skipped": skipped, "failed": failed,
                        "opened": opened.isEmpty ? NSNull() : opened.joined(separator: ", ") as Any, "conforming": conforming]
         record(job, "done")
+        if failed == 0 { clearRunRecord() }          // alpha.164: kept when files failed - dropping again goes on
         job.stage = "done"
         services.log("FROUTER-2 Elvis drop done: \(up) uploaded, \(skipped) skipped, \(failed) failed", warn: failed > 0)
         say(job, "Done: \(up) uploaded\(failed > 0 ? ", \(failed) failed" : "")")

@@ -450,8 +450,8 @@ if [ "$WITH_SELFTEST" = 1 ]; then
   printf x > "$FIX/01 Raws/DSC_0003.NEF"; printf x > "$FIX/01 Raws/DSC_0009.JPG"; printf x > "$FIX/02 Selects/Best shot!.jpg"
   # File Router's made-up drops (its self-test uses a stand-in Elvis and stand-in PhotoLab: nothing is sent or copied)
   FRF="$BUILD/fr-fixture"; rm -rf "$FRF"
-  mkdir -p "$FRF/drop" "$FRF/folders/Dirty" "$FRF/folders/Clean/Sub" "$FRF/shortcut/src/Dir/Inner" "$FRF/shortcut/dest/Dir/Inner"
-  for x in drop/A_0001.jpg drop/A_0002.jpg drop/B_0001.dng drop/notes.txt folders/Dirty/y.jpg folders/Dirty/y.xmp folders/Clean/Sub/x.jpg \
+  mkdir -p "$FRF/drop" "$FRF/dupe" "$FRF/folders/Dirty" "$FRF/folders/Clean/Sub" "$FRF/shortcut/src/Dir/Inner" "$FRF/shortcut/dest/Dir/Inner"
+  for x in drop/A_0001.jpg drop/A_0002.jpg dupe/A_0001.jpg drop/B_0001.dng drop/notes.txt folders/Dirty/y.jpg folders/Dirty/y.xmp folders/Clean/Sub/x.jpg \
            shortcut/src/one.txt shortcut/src/Dir/two.txt shortcut/src/Dir/Inner/three.txt shortcut/dest/one.txt shortcut/dest/Dir/Inner/three.txt; do
     printf x > "$FRF/$x"
   done

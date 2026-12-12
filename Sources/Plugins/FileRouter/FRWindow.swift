@@ -298,6 +298,19 @@ final class FRWindow: NSObject, WKScriptMessageHandler, WKUIDelegate, WKNavigati
         case "resolve":
             return try e.resolve(FR.str(p["job"]), FR.str(p["choice"]))
         case "cancel":
+            // alpha.164 (user): Stop by accident - asked first while files are being uploaded
+            if let c = e.current(), FR.str(c["stage"]) == "uploading", let cur = c["current"] as? J, (FR.int(cur["index"]) ?? 0) > 1 {
+                let n = (FR.int(cur["index"]) ?? 1) - 1, total = FR.int(cur["count"]) ?? 0
+                let stop: Bool = DispatchQueue.main.sync { () -> Bool in
+                    let a = PluginAlert()
+                    a.messageText = "Stop the upload?"
+                    a.informativeText = "\(n) of \(total) file(s) are already in Elvis and stay there. Dropping the same files again later goes on from where it stopped."
+                    a.addButton(withTitle: "Keep Uploading")
+                    a.addButton(withTitle: "Stop")
+                    return a.runModal() == .alertSecondButtonReturn
+                }
+                if !stop { return ["ok": false, "kept": true] as J }
+            }
             return e.cancel(FR.str(p["job"]))
         case "clear_queue":
             return e.clearQueue()
@@ -378,6 +391,9 @@ final class FRWindow: NSObject, WKScriptMessageHandler, WKUIDelegate, WKNavigati
     private var hiddenJob: String?
     private var topJob: String?
     private var lastBusy = false
+    private var lastBusyText = ""
+    private var sleepToken: NSObjectProtocol?
+    private var offered = false
     private var hideWhenRunning = false      // hidden job came back for a question: hide again once answered
 
     /// Every snapshot of a job, on the main thread: asks once per job, when it starts, whether to hide File
@@ -386,9 +402,25 @@ final class FRWindow: NSObject, WKScriptMessageHandler, WKUIDelegate, WKNavigati
         let id = FR.str(job["job"]), stage = FR.str(job["stage"])
         let ended = ["done", "error", "cancelled"].contains(stage)
         let b = engine?.busy ?? false
-        if b != lastBusy {
+        // alpha.164: PhotoLab is told how far it is (its Quit asks first), and the Mac doesn't sleep meanwhile
+        var text = ""
+        if b {
+            if stage == "uploading", let c = job["current"] as? J {
+                text = "uploading \(FR.int(c["index"]) ?? 0) of \(FR.int(c["count"]) ?? 0) file(s) to Elvis"
+            } else {
+                text = "routing a drop"
+            }
+        }
+        if b != lastBusy || text != lastBusyText {
             lastBusy = b
-            PluginKit.shared.setBusy(b ? "routing a drop (File Router)" : nil)
+            lastBusyText = text
+            PluginKit.shared.setBusy(b ? text : nil)
+        }
+        if b && sleepToken == nil {
+            sleepToken = ProcessInfo.processInfo.beginActivity(options: [.idleSystemSleepDisabled, .userInitiated], reason: "File Router is routing a drop")
+        } else if !b, let t = sleepToken {
+            ProcessInfo.processInfo.endActivity(t)
+            sleepToken = nil
         }
         guard !id.isEmpty else { return }
         if ended {
@@ -471,6 +503,35 @@ final class FRWindow: NSObject, WKScriptMessageHandler, WKUIDelegate, WKNavigati
         a.informativeText = String((text.isEmpty ? FR.str(job["step"]) : text).prefix(600))
         a.addButton(withTitle: "OK")
         DispatchQueue.main.async { _ = a.runModal() }
+    }
+
+    /// alpha.164: the run record of a drop that didn't finish - offered once when File Router opens.
+    func offerToContinue() {
+        guard !offered, let r = FREngine.runRecord(), !(engine?.busy ?? false) else { return }
+        offered = true
+        let zoneName = FR.str(r["zone_name"]), done = FR.int(r["done"]) ?? 0, total = FR.int(r["total"]) ?? 0
+        let paths = (r["paths"] as? [Any] ?? []).map { FR.str($0) }
+        let a = PluginAlert()
+        a.messageText = "A drop to \u{201C}\(zoneName)\u{201D} didn\u{2019}t finish"
+        a.informativeText = "It stopped \(FR.str(r["when"]).isEmpty ? "" : "(" + FR.str(r["when"]) + ") ")after \(done) of \(total) file(s). Continue sends the rest; what is already in Elvis is skipped without questions."
+        a.addButton(withTitle: "Continue")
+        a.addButton(withTitle: "Later")
+        a.addButton(withTitle: "Forget It")
+        let c = a.runModal()
+        if c == .alertThirdButtonReturn { engine.clearRunRecord(); PluginKit.shared.log("FROUTER-24 an unfinished drop was forgotten"); return }
+        guard c == .alertFirstButtonReturn else { return }
+        reload()
+        let s = engine.settings
+        guard let zone = (s["zones"] as? [J] ?? []).first(where: { FR.str($0["id"]) == FR.str(r["zone"]) }) else {
+            let b = PluginAlert(); b.messageText = "That drop zone isn\u{2019}t here any more"; b.informativeText = "Drop the files again on the zone you want."; b.addButton(withTitle: "OK"); b.runModal()
+            return
+        }
+        do {
+            _ = try engine.start(FR.str(zone["id"]), paths, options: r["options"] as? J ?? [:])
+            PluginKit.shared.log("FROUTER-25 an unfinished drop continued")
+        } catch {
+            let b = PluginAlert(); b.messageText = "It couldn\u{2019}t start"; b.informativeText = (error as? FRSettingsError)?.message ?? "\(error)"; b.addButton(withTitle: "OK"); b.runModal()
+        }
     }
 
     // MARK: Export / import routes (alpha.156, user)
