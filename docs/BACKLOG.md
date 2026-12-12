@@ -22,9 +22,15 @@ early even if its feature comes late, so nothing has to be rebuilt.
     Router does ("about 42 min left", "about 1 h 10 min left"); finished/stopped rows show none.
   - File Router already does this for its own routes (`FRPaceClock` / `FRPace.estimate` in
     `Sources/Plugins/FileRouter/FREngine.swift`, alpha.157) - same wording; the logic can move to Core if both use it.
+  - **Remember the speed settings** (user 2026-12-12, same release): the gear button's pause and Mbps limit are
+    today for one upload only (alpha.146: "no limit at first"). Add an option in that dialog, e.g. a checkbox
+    "Use these for the next uploads too" (off by default): when on, the values are saved (Settings, per Mac) and
+    every new Elvis upload starts with them, shown on its row as now; when off, new uploads start with no limit as
+    today. The same dialog changes or clears them (0 = no limit), and unticking stops applying them.
   - A check in `--elvistest` for the arithmetic (pause and limit both counted, limit changed mid-run).
-  - CHANGES entry with a test step: an upload with a pause and a Mbps limit shows a time that follows the gear
-    settings when they change.
+  - CHANGES entry with test steps: an upload with a pause and a Mbps limit shows a time that follows the gear
+    settings when they change; with "Use these for the next uploads too" ticked, the next upload starts with the
+    same pause and limit, and with it unticked it starts with none.
 
 - **TODO: one version number** (user 2026-12-06). The build writes `App.version` from `VERSION` itself, so a release
   bumps one file (today both, checked by E-BUILD-14; forgotten twice). Next release that touches the build.
