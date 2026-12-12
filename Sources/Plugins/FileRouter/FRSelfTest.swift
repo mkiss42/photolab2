@@ -353,6 +353,24 @@ enum FRSelfTest {
                 usleep(20_000)
             }
         }
+        // alpha.162: a "whole folders" zone puts the dropped folder into a folder chosen instead
+        let el5 = FRFakeElvis(folders: ["/Drop", "/Drop/Folders", "/Picked", "/Picked/Folder"])
+        sv.elvis = el5
+        sv.halts.removeAll()
+        let ef = FREngine(services: sv, settings: settings(fixture))
+        sv.engine = ef
+        var jf: J = ["stage": "not started"]
+        if let first = try? ef.start("f1", [FR.join(fixture, "folders/Clean")], options: ["folder": "/Picked/Folder"]) {
+            let id = FR.str(first["job"]), end = Date().addingTimeInterval(20)
+            while Date() < end {
+                if let c = ef.current(), FR.str(c["job"]) == id, ["done", "error", "cancelled"].contains(FR.str(c["stage"])) { jf = c; break }
+                usleep(20_000)
+            }
+        }
+        lastHalts = sv_halts(); lastLog = sv_log()
+        check("T-FR-23", FR.str(jf["stage"]) == "done" && el5.log.contains("upload /Picked/Folder/Clean/Sub/x.jpg") && !el5.log.contains(where: { $0.contains("/Drop/Folders/Clean") }),
+              "whole-folders zone: the dropped folder goes into a folder chosen instead")
+        sv.elvis = el4
         let shortcutOK = FR.str(jo2["stage"]) == "done" && sv.copies.count == 1 && sv.copies.first?.into == altDir
         sv.engine = e4
         check("T-FR-22", shortcutOK && pv.count == 1 && pv.first?.folder == "/Root/Events/2026" && pv.first?.collection == "20260101_Event_Gala" && pv.first?.files == 2

@@ -1173,6 +1173,9 @@ final class FREngine {
         var bases: [(String, String?, Int)] = []
         var bad: [J] = []
         for u in job.units {
+            // alpha.162 (user: Turnover's archive goes to Elvis): a folder chosen in Turnover is where the dropped
+            // folders go, whatever their metadata says
+            if let o = job.folderOverride { bases.append((o, nil, 0)); continue }
             let (b, why) = unitBase(u, metas, zone)
             if let b = b { bases.append(b) } else { bad.append(["name": u.name + (u.kind == "folder" ? "/" : ""), "detail": why.joined(separator: " · ")]); bases.append(("", nil, 0)) }
         }

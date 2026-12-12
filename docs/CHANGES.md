@@ -1,5 +1,20 @@
 # Changes
 
+## 1.0.0-alpha.162 — Turnover: the archive goes to Elvis only; its Confirm Destination chooses in Elvis
+
+- **Archive Job's Confirm Destination is Elvis only** (user: the archive is a folder in Elvis): the dialog shows the
+  Elvis path the job folder gets (for a "whole folders" route: <folder>/<job folder>), and **No** opens PhotoLab's
+  Elvis window, as for Route to Elvis. A folder route set as Turnover's archive zone is refused with a message.
+- **File Router:** a "whole folders" route puts the dropped folder into a folder chosen in Turnover (it used to keep
+  the planned one in that mode).
+- Self-test T-FR-23.
+
+**Test (5 minutes):**
+1. Archive Job on a test job: the dialog shows the Elvis path with the job folder. No: PhotoLab's Elvis window;
+   choose a test folder, Confirm: Prepare, then the job folder goes into that Elvis folder.
+2. Yes on another test job: it goes where the dialog said.
+3. Intel Mac (10.13): step 1.
+
 ## 1.0.0-alpha.161 — Turnover: Confirm Destination for Archive Job too; "hide" means behind PhotoLab; Elvis chooser draws its names
 
 - **Archive Job now shows where the job goes first**, like Route to Elvis: for a folder route (the archive share)

@@ -1802,10 +1802,13 @@ extension TurnoverQCWindow {
                     if let m = try? FRMacServices().readMeta(sample) { metas = Array(m.values) }
                 }
                 let preview = FREngine.preview(zone: z, settings: settings, metas: metas)
+                // alpha.162: a "whole folders" zone puts the dropped folder itself into the folder
+                let wholeFolders = FRConfig.uploadKind(z) == "folders"
+                let dropped = paths.map { Paths.lastComponent($0) }.joined(separator: ", ")
                 if let top = preview.first {
                     start = top.folder
                     for (i, p) in preview.prefix(4).enumerated() {
-                        let place = p.collection.isEmpty ? p.folder : p.folder + "/" + p.collection
+                        let place = wholeFolders ? p.folder + "/" + dropped : (p.collection.isEmpty ? p.folder : p.folder + "/" + p.collection)
                         lines.append(place + (preview.count > 1 ? "   (\(p.files) of \(sampled) files looked at)" : ""))
                         if i == 0 { for sub in subs { lines.append("      \u{2514} " + sub) } }
                     }
@@ -1836,7 +1839,7 @@ extension TurnoverQCWindow {
                                                   "message": "The folder \u{201C}\(job)\u{201D} is copied into."]).first
             } else {
                 let r = PluginKit.shared.callAndWait("host.elvis.chooseFolder", ["start": start, "title": "Turnover \u{2014} \(what)",
-                    "message": "Where \u{201C}\(job)\u{201D} goes in Elvis. Its collection is made in the folder you choose (with the same name). Select a folder and click Confirm."],
+                    "message": "Where \u{201C}\(job)\u{201D} goes in Elvis (names stay as they are). Select a folder and click Confirm."],
                     timeout: 3600)
                 folder = r.result?["path"] as? String
                 if r.result == nil { failure = r.message ?? "PhotoLab could not show Elvis." }
@@ -2231,7 +2234,14 @@ extension TurnoverQCWindow {
                 s.inform("File Router", "File Router on this Mac has no drop zone called \u{201C}\(zoneName)\u{201D}. Set the archive zone\u{2019}s name in Turnover\u{2019}s Settings. Nothing was changed.")
                 return
             }
-            s.flowDestShortcut = shortcut
+            // alpha.162 (user): the archive goes to Elvis - a folder route is not offered for it
+            if shortcut {
+                s.flowStep = .archiveReady
+                s.renderFlow()
+                s.inform("Archive Job", "Turnover\u{2019}s archive zone \u{201C}\(zoneName)\u{201D} copies into a folder, but the archive goes to Elvis. Choose File Router\u{2019}s Elvis archive route as the archive zone in Turnover\u{2019}s Settings. Nothing was changed.")
+                return
+            }
+            s.flowDestShortcut = false
             s.flowDestStart = start
             s.flowDestText = lines.joined(separator: "\n")
             App.log.info("TQC-34 workflow: archive destination previewed")
@@ -2246,7 +2256,7 @@ extension TurnoverQCWindow {
 
     @objc fileprivate func flowArchiveNo(_ sender: Any?) {
         guard flowStep == .confirmArchive, !flowDestBusy else { return }
-        flowChooseDestination(shortcut: flowDestShortcut, start: flowDestStart, what: "Choose the Archive Folder") { [weak self] folder in
+        flowChooseDestination(shortcut: false, start: flowDestStart, what: "Choose the Archive Folder in Elvis") { [weak self] folder in
             guard let s = self, s.flowStep == .confirmArchive, let f = folder else { return }
             App.log.info("TQC-35 workflow: archive folder chosen by hand")
             s.flowArchiveFolder = f
