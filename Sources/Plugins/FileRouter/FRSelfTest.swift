@@ -370,6 +370,33 @@ enum FRSelfTest {
         lastHalts = sv_halts(); lastLog = sv_log()
         check("T-FR-23", FR.str(jf["stage"]) == "done" && el5.log.contains("upload /Picked/Folder/Clean/Sub/x.jpg") && !el5.log.contains(where: { $0.contains("/Drop/Folders/Clean") }),
               "whole-folders zone: the dropped folder goes into a folder chosen instead")
+        // alpha.163: files in the selects folder without the required metadata, confirmed as intentional
+        let el6 = FRFakeElvis(folders: ["/Drop", "/Drop/Here"])
+        sv.elvis = el6
+        sv.halts.removeAll()
+        sv.metas["x.jpg"] = [:]
+        sv.answers["metadata"] = "intentional"
+        let ei = FREngine(services: sv, settings: settings(fixture))
+        sv.engine = ei
+        func runTo(_ en: FREngine, _ zone: String, _ paths: [String], _ opts: J) -> J {
+            guard let first = try? en.start(zone, paths, options: opts) else { return ["stage": "not started"] }
+            let id = FR.str(first["job"]), end = Date().addingTimeInterval(20)
+            while Date() < end {
+                if let c = en.current(), FR.str(c["job"]) == id, ["done", "error", "cancelled"].contains(FR.str(c["stage"])) { return c }
+                usleep(20_000)
+            }
+            return ["stage": "timeout"]
+        }
+        let ji = runTo(ei, "p1", [FR.join(fixture, "folders/Clean")], ["selects_name": "Clean"])
+        let askedIntent = sv_halts().contains("metadata")
+        sv.halts.removeAll()
+        let jn = runTo(ei, "p1", [FR.join(fixture, "folders/Clean")], [:])          // not in the selects folder: blocked
+        lastHalts = sv_halts(); lastLog = sv_log()
+        check("T-FR-24", FR.str(ji["stage"]) == "done" && askedIntent && el6.log.contains("upload /Drop/Here/x.jpg")
+              && FR.str(jn["stage"]) != "done" && FREngine.inSelects("/J/02 Selects/a/x.jpg", "02 selects") && !FREngine.inSelects("/J/02 Selects", "02 Selects"),
+              "selects-folder files without the required metadata: Confirm as intentional lets the job through; elsewhere they still stop it")
+        sv.answers.removeValue(forKey: "metadata")
+        sv.metas["x.jpg"] = meta(cat1: "Event", cat2: "Gala")
         sv.elvis = el4
         let shortcutOK = FR.str(jo2["stage"]) == "done" && sv.copies.count == 1 && sv.copies.first?.into == altDir
         sv.engine = e4

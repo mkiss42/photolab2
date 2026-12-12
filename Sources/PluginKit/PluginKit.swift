@@ -407,11 +407,16 @@ extension PluginKit {
     /// in front, and go back to the normal level when another app is - so they never cover Photoshop.
     /// alpha.115: a plugin may set its own windows' level (InstaBinder's Stay on top); nil = as below.
     static var levelFor: ((NSWindow) -> NSWindow.Level?)?
+    /// alpha.163 (user): while a job runs "in the background", the plugin's windows don't float - they go behind
+    /// PhotoLab's and come back to the front with a click, the Dock or Command-Tab. Back to floating afterwards.
+    static var keepBehind = false {
+        didSet { if keepBehind != oldValue { applyLevels() } }
+    }
 
     static func applyLevels() {
         let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
         let host = getppid(), me = ProcessInfo.processInfo.processIdentifier
-        let target: NSWindow.Level = (front == host || front == me) ? .floating : .normal
+        let target: NSWindow.Level = keepBehind ? .normal : ((front == host || front == me) ? .floating : .normal)
         for w in NSApp.windows where w.isVisible && w.sheetParent == nil && w.styleMask.contains(.titled)
             && (w.level == .normal || w.level == .floating) {
             let want = levelFor?(w) ?? target

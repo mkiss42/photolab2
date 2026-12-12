@@ -1896,7 +1896,7 @@ extension TurnoverQCWindow {
         flowStep = .turningOver
         renderFlow()
         App.log.info("TQC-21 workflow: turnover started (Elvis zone, \(paths.count) item(s), \(subCollections.count) sub-collection(s)\(folder == nil ? "" : ", folder chosen"))")
-        var options: [String: Any] = [:]
+        var options: [String: Any] = ["selects_name": TQCConfig.selectsFolder]      // alpha.163: "Confirm as intentional"
         if !subCollections.isEmpty { options["sub_collections"] = subCollections }
         if let f = folder { options["folder"] = f }
         flowRoute(set.elvisZone, paths, options: options, next: .askIngest, back: .choose, what: "Turnover")
@@ -2293,7 +2293,7 @@ extension TurnoverQCWindow {
     fileprivate func flowArchiveRoute() {
         let set = TQCFlowSettings.load()
         renderFlow()
-        flowRoute(set.archiveZone, [root], options: flowArchiveFolder.map { ["folder": $0] as [String: Any] } ?? [:], next: .archivedDone, back: .archiveReady, what: "Archive")
+        flowRoute(set.archiveZone, [root], options: flowArchiveFolder.map { ["folder": $0, "selects_name": TQCConfig.selectsFolder] as [String: Any] } ?? ["selects_name": TQCConfig.selectsFolder], next: .archivedDone, back: .archiveReady, what: "Archive")
     }
 
     /// Done: the job folder in its original place gets "_LTO" at the end of its name.

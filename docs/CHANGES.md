@@ -1,5 +1,25 @@
 # Changes
 
+## 1.0.0-alpha.163 — "In the background" really goes behind PhotoLab; Confirm as intentional for 02 Selects files without metadata
+
+- **OK on "Hide process in background"** now turns the plugins' "always on top of PhotoLab" rule off for the job:
+  File Router's and Turnover's windows go behind PhotoLab's and stay there (click them, the Dock or Command-Tab to
+  look in). The rule comes back when they come to the front for a question, and when the job is done.
+- **02 Selects files without (or with incomplete) metadata:** File Router still stops and lists them, but when every
+  file with a metadata problem is in the job's 02 Selects folder, the dialog has **Confirm as intentional**: the job
+  goes through, and those files go with the rest of the job (same folder / collection). Files outside 02 Selects,
+  or XMP files, still stop the job as before. Turnover tells File Router its selects folder's name. Log FROUTER-23.
+- Self-test T-FR-24.
+
+**Test (5 minutes):**
+1. A drop with "Hide process in background": OK - PhotoLab is in front and File Router / Turnover stay behind its
+   windows until the job ends (then they come to the front with the message).
+2. A test job with one picture in 02 Selects whose Supp Cats / caption are empty: Route to Elvis - File Router
+   stops and lists it with Confirm as intentional; click it: the job uploads, that picture with the others.
+3. Same picture outside 02 Selects (e.g. a job dropped on File Router directly with it in another folder): no
+   Confirm as intentional, the job stops as before.
+4. Intel Mac (10.13): steps 1 and 2.
+
 ## 1.0.0-alpha.162 — Turnover: the archive goes to Elvis only; its Confirm Destination chooses in Elvis
 
 - **Archive Job's Confirm Destination is Elvis only** (user: the archive is a folder in Elvis): the dialog shows the

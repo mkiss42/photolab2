@@ -173,6 +173,7 @@ final class FRWindow: NSObject, WKScriptMessageHandler, WKUIDelegate, WKNavigati
     }
 
     func reveal() {
+        PluginKit.keepBehind = false               // alpha.163: in front again - the "on top" rule is back
         if NSApp.isHidden { NSApp.unhide(nil) }
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
@@ -395,6 +396,7 @@ final class FRWindow: NSObject, WKScriptMessageHandler, WKUIDelegate, WKNavigati
             if hiddenJob == id {
                 hiddenJob = nil
                 hideWhenRunning = false
+                PluginKit.keepBehind = false
                 finishedWhileHidden(job)
             }
             promptedJobs.insert(id)
@@ -446,6 +448,7 @@ final class FRWindow: NSObject, WKScriptMessageHandler, WKUIDelegate, WKNavigati
     /// this plugin) comes to the front; File Router's windows stay open behind it (Dock, Command-Tab or a click bring
     /// them back).
     private func sendBehind() {
+        PluginKit.keepBehind = true                // alpha.163 (user): the "on top" rule is off while the job runs
         window.level = .normal
         let parent = getppid()
         if parent > 1, let app = NSRunningApplication(processIdentifier: parent) {

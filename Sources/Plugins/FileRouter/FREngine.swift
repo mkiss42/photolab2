@@ -138,6 +138,10 @@ final class FRJob {
     var subIDs: [String: String] = [:]
     /// alpha.160 (Turnover): an Elvis folder the user chose instead of the planned one (collections keep their names).
     var folderOverride: String?
+    /// alpha.163 (user): the job's selects folder ("02 Selects"; Turnover passes its own name) - files in it may lack
+    /// metadata when the user confirms it as intentional; those files then go with the rest of the drop.
+    var selectsName = "02 Selects"
+    var intentional = Set<String>()
 
     // shared with other threads (the window's commands)
     private let lock = NSLock()
@@ -220,6 +224,8 @@ final class FREngine {
         }.sorted { $0.path.count > $1.path.count }          // the deepest first: a file belongs to the closest one
         let o = FRConfig.normPath(options["folder"])
         job.folderOverride = o.isEmpty ? nil : o
+        let sn = FR.strip(FR.str(options["selects_name"]))
+        if !sn.isEmpty { job.selectsName = sn }
     }
 
     private func launch(_ job: FRJob) -> J {
@@ -920,11 +926,15 @@ final class FREngine {
             problems.append(["name": shown(job, f), "detail": "XMP sidecar file: not allowed. Embed its metadata in the image, then delete the XMP."])
         }
         var exempt: [String: Int] = [:]
+        var inSelects: [String] = []                       // alpha.163: problem files in the job's selects folder
         for f in job.images {
             let reason = FRConfig.exemptReason(job.zone, f)
             if let r = reason { exempt[r, default: 0] += 1 }
             guard let meta = metas[f.path] else {
-                if reason == nil { problems.append(["name": shown(job, f), "detail": "Metadata couldn't be read."]) }
+                if reason == nil {
+                    problems.append(["name": shown(job, f), "detail": "Metadata couldn't be read."])
+                    if FREngine.inSelects(f.path, job.selectsName) { inSelects.append(f.path) }
+                }
                 continue
             }
             let req = reason != nil ? [] : (job.zone["required_fields"] as? [Any] ?? []).map { FR.str($0) }
@@ -932,7 +942,24 @@ final class FREngine {
             var parts: [String] = []
             if !missing.isEmpty { parts.append("Missing: " + missing.joined(separator: ", ")) }
             if !fill.isEmpty { parts.append("#####FILL##### left in: " + fill.joined(separator: ", ")) }
-            if !parts.isEmpty { problems.append(["name": shown(job, f), "detail": parts.joined(separator: " · ")]) }
+            if !parts.isEmpty {
+                problems.append(["name": shown(job, f), "detail": parts.joined(separator: " · ")])
+                if FREngine.inSelects(f.path, job.selectsName) { inSelects.append(f.path) }
+            }
+        }
+        // alpha.163 (user): every metadata problem is in the selects folder (and no XMP files) - the user may confirm
+        // it as intentional and the job goes through
+        if !problems.isEmpty && xmps.isEmpty && inSelects.count == problems.count {
+            let c = try ask(job, "metadata", "Files in \(job.selectsName) have no (or incomplete) metadata",
+                            "\(inSelects.count) of \(job.images.count) file(s) in \(job.selectsName) are missing fields that \u{201C}\(FR.str(job.zone["name"]))\u{201D} requires. "
+                            + "If that is intentional, confirm it and they go up as they are, with the rest of the job. Otherwise fix them in Photo Mechanic and drop again; nothing was uploaded.",
+                            [["id": "intentional", "label": "Confirm as intentional", "primary": true], ["id": "cancel", "label": "Cancel"]], problems)
+            if c == "intentional" {
+                job.intentional = Set(inSelects)
+                services.log("FROUTER-23 \(inSelects.count) file(s) without the required metadata confirmed as intentional", warn: false)
+                say(job, "Confirmed as intentional: \(inSelects.count) file(s) in \(job.selectsName) without the required metadata")
+                return
+            }
         }
         if !exempt.isEmpty {
             say(job, "Skipped the metadata check for \(exempt.values.reduce(0, +)) image(s): " + exempt.keys.sorted().map { "\(exempt[$0]!) \($0)" }.joined(separator: "; "))
@@ -994,6 +1021,12 @@ final class FREngine {
         let name = collection ? ([d, FR.str(cc["cat"]), cat2] + (cat3.isEmpty ? [] : [cat3])).joined(separator: "_").replacingOccurrences(of: "/", with: "-") : ""
         let usesDate = collection || !need.isDisjoint(with: ["year", "month", "day", "date"])
         return ((folder, name, catFolder, sub(0, 4), byFile && usesDate), [])
+    }
+
+    /// alpha.163: whether a file is somewhere under a folder with the selects folder's name (case and spaces ignored).
+    static func inSelects(_ path: String, _ name: String) -> Bool {
+        let want = FR.strip(name).lowercased()
+        return path.components(separatedBy: "/").dropLast().contains { FR.strip($0).lowercased() == want }
     }
 
     /// alpha.160 (Turnover's "Confirm Destination"): where a drop's files would go, from some of their metadata -
@@ -1071,7 +1104,7 @@ final class FREngine {
         for f in job.files {
             let (p, why) = route(f, metas, zone, collect)
             guard let plan = p else {
-                if FRConfig.exemptReason(zone, f) != nil || dateOnly(f, metas, zone, collect) { followers.append((f, why)) }
+                if FRConfig.exemptReason(zone, f) != nil || job.intentional.contains(f.path) || dateOnly(f, metas, zone, collect) { followers.append((f, why)) }
                 else { bad.append(["name": shown(job, f), "detail": why.joined(separator: "; ")]) }
                 continue
             }
@@ -1138,9 +1171,9 @@ final class FREngine {
         say(job, "Destination: " + job.groups.map { $0.collection.isEmpty ? $0.folder : $0.collection }.joined(separator: ", "))
     }
 
-    private func unitBase(_ u: FRUnit, _ metas: [String: J], _ zone: J) -> ((String, String?, Int)?, [String]) {
+    private func unitBase(_ u: FRUnit, _ metas: [String: J], _ zone: J, skip: Set<String> = []) -> ((String, String?, Int)?, [String]) {
         if FR.str(zone["mode"]) == "preset" { return ((FR.str(zone["folder"]), nil, 0), []) }
-        let media = u.files.filter { $0.image || $0.video }
+        let media = u.files.filter { ($0.image || $0.video) && !skip.contains($0.path) }      // alpha.163: confirmed files don't vote
         let strict = media.filter { $0.image && FRConfig.exemptReason(zone, $0) == nil && !dateOnly($0, metas, zone, false) }
         var dests: [String: (String, String?, [Bool])] = [:]
         var order: [String] = []
@@ -1176,7 +1209,7 @@ final class FREngine {
             // alpha.162 (user: Turnover's archive goes to Elvis): a folder chosen in Turnover is where the dropped
             // folders go, whatever their metadata says
             if let o = job.folderOverride { bases.append((o, nil, 0)); continue }
-            let (b, why) = unitBase(u, metas, zone)
+            let (b, why) = unitBase(u, metas, zone, skip: job.intentional)
             if let b = b { bases.append(b) } else { bad.append(["name": u.name + (u.kind == "folder" ? "/" : ""), "detail": why.joined(separator: " · ")]); bases.append(("", nil, 0)) }
         }
         if !bad.isEmpty {
