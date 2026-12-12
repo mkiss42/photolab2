@@ -10,6 +10,22 @@ early even if its feature comes late, so nothing has to be rebuilt.
 
 ## Open
 
+- **TODO (for the Find author's side, next release): time left on Elvis transfers** (user 2026-12-12). Left here
+  for the other Claude, which is working on Elvis now, to put in its next release; the PhotoLab owner's side is not
+  doing it. PhotoLab's own Elvis transfers (`Sources/App/ElvisTransfer.swift`: the transfer rows' status line,
+  `refresh()`) show "N of M", bytes and the pace, but no estimate. Add "about X left" to uploads and downloads:
+  - Measured from this transfer: bytes still to send / average speed so far, plus the files still to go x
+    `pauseMs` when a pause between files is set. When `bytesPerSecond` is set, the speed counted is at most that
+    limit (a limit raised or lowered mid-run with the gear button counts at once: recompute from the new values,
+    don't wait for a new average). Downloads have no pace: just the measured speed.
+  - Nothing shown until the first file (or first few MB) is done, and not for a single small file; round like File
+    Router does ("about 42 min left", "about 1 h 10 min left"); finished/stopped rows show none.
+  - File Router already does this for its own routes (`FRPaceClock` / `FRPace.estimate` in
+    `Sources/Plugins/FileRouter/FREngine.swift`, alpha.157) - same wording; the logic can move to Core if both use it.
+  - A check in `--elvistest` for the arithmetic (pause and limit both counted, limit changed mid-run).
+  - CHANGES entry with a test step: an upload with a pause and a Mbps limit shows a time that follows the gear
+    settings when they change.
+
 - **TODO: one version number** (user 2026-12-06). The build writes `App.version` from `VERSION` itself, so a release
   bumps one file (today both, checked by E-BUILD-14; forgotten twice). Next release that touches the build.
 
