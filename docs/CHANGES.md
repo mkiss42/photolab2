@@ -1,5 +1,60 @@
 # Changes
 
+## 1.0.0-alpha.165 — Caption presets, variables in Rename and Find and Replace, dates, columns, Dirs Only
+
+- **Dates read year-month-day everywhere** (list columns, Info panel, contact sheet tiles, FTP, Copy Queue, Ingest
+  Status, Archives, Elvis LTO, print header, Comm): 2026-12-13, 2026-12-13 15:40, 2026-12-13 15:40:07 as the column
+  widens. Date taken on tiles shows 2026-12-13 14:05:09 (not 2026:12:13).
+- **InstaBinder: caption presets.** A dropdown beside Variables above the Global Caption. Built in: File Name, File
+  Name without extension, File Name Without Datesort and Elvis ID. **Manage Presets...** at the bottom of the dropdown
+  makes your own: a start text with variables, then steps in order - each a Find / Replace with (variables allowed in
+  both, worked out for each page), Regex, Match case - and Try on Selected Page. They are the same on every Mac of the
+  lab network (a change shows on the others within seconds; a Mac that was off catches up within a minute) and travel
+  with Export PhotoLab Data. A binder keeps a copy of its preset; editing the caption keeps the steps ("(edited)");
+  No Preset drops them; an overridden page caption gets no steps.
+- **InstaBinder: PDF presets stay on their Mac.** The list InstaBinder remembers is no longer used on another Mac
+  after Import PhotoLab Data. Exporting a binder whose PDF / View PDF preset this Mac doesn't have asks first (Use This
+  Mac's Defaults / Export Anyway / Cancel) instead of failing with an engine error; Live Binder uses the defaults.
+  **Export PhotoLab Data** has a new box, "PDF presets of this Mac": the .joboptions go along, and **Import** lists
+  each one - take it, keep yours, or keep both.
+- **Rename: variables in every field** - Find, Replace with, Text (Add Text), Name (Format) - each with a Variables
+  button, worked out for each file (e.g. Add Text "_{suppcat1}"). "/" and ":" become "-". New right-click item
+  **Rename with Options...** opens the rename box for a single item too.
+- **Find and Replace: variables in Find and Replace with**, worked out for each file ({ } button beside the steps
+  types one into the step being edited). In a Regex step a variable's value is matched as it is (a "." in a folder
+  name is a dot; a "$1" in a caption stays "$1"). A step whose Find is empty for a file (no {suppcat2}) does nothing
+  there. With variables, names mode reads the files' details once (a moment longer on a share).
+- **Metadata editor and Metadata Template: caption, keywords and persons scroll** when the text is longer than the
+  field (scroll bar, wheel, and the caret stays in sight while typing).
+- **The writing progress sheet** (template, Find and Replace, Edit Metadata) lists the files each worker is writing
+  right now, updated 10 times a second from what the workers note (no message per file).
+- **AI Search** is the new name of Find by Description (File menu, Cmd-Option-Shift-F).
+- **Find Similar Pictures in the list view**: a RAW + JPEG row counted as two pictures, so the item was missing (and
+  "Compare 2 Pictures" showed instead).
+- **Dirs Only in search results** showed nothing (results never open in place, so no row counted as a folder).
+- **Dirs Only per window**: kept with each pane when PhotoLab quits and given back to that pane; a new pane starts off
+  (before: the last click anywhere came back in every window).
+- **List column widths**: Modified / Size / Kind... always keep the width you dragged them to; only Name grows and
+  shrinks. Before, a narrow split pane or a search shrank them and that shrink was remembered for every pane. A pane
+  narrower than its columns scrolls sideways. Date columns are at least wide enough for 2026-12-13.
+- Self-tests T-PHOTO-121..123, T-IB-38.
+
+**Test (5 minutes, test folders only):**
+1. List view: Modified shows 2026-12-13 ...; widen it: time, then seconds. Split the window three ways and search in one
+   pane: Modified / Size keep their widths everywhere, only Name changes. Drag Size wider: the other panes follow.
+2. Tick Dirs Only in one window only, Quit, reopen: only that window has it. Search with Dirs Only: folders show.
+3. List view, right-click one RAW + JPEG row: Find Similar Pictures is there and works. File menu: AI Search.
+4. Rename 3 test files, Add Text "_{model}": the preview shows each camera's model. Right-click one file > Rename with
+   Options...: the box opens.
+5. Find and Replace on test pictures, metadata, step Find "{folder}" Replace "X": the preview shows each picture's own
+   folder replaced. Replace: the progress sheet lists the files being written.
+6. Edit Metadata: paste a long caption: the field scrolls.
+7. InstaBinder: Caption Preset > File Name Without Datesort and Elvis ID: captions lose their leading date. Manage
+   Presets: New, step Find "Goss" (Regex, no Match case) Replace "For Press", Try. On a second Mac (lab network on) the
+   preset is in the dropdown within a few seconds.
+8. Export PhotoLab Data: "PDF presets of this Mac" ticked; Import on another Mac: each .joboptions listed.
+9. Intel Mac (10.13): steps 1, 2, 7.
+
 ## 1.0.0-alpha.164 — Safeties for uploads to Elvis (File Router, Turnover's turnover and archive)
 
 What File Router now catches, and what it does (each one pauses with a clear question, logged without file names):

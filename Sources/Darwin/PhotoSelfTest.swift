@@ -578,6 +578,62 @@ final class PhotoSelfTest {
                     && FindReplaceRecipes.uniqueName("Tidy spaces and underscores", in: own) == "Tidy spaces and underscores 2",
                   "\(back.map { $0.name }) | \(merged.map { $0.name }) | \(replaced.count)")
         }
+
+        // 121-122 alpha.165 (user): variables in Find and Replace steps and in every rename mode, per file.
+        do {
+            let rf: (String, [String: Any]) -> FindReplaceRender = { p, rec in { t, w in MetaTemplate().render(t, rec: rec, path: p, seq: 1, wrap: w) } }
+            var vq = FindReplaceQuery()
+            vq.steps = [FindReplaceStep(find: "{make}", replaceWith: "{make:0,3:UC}"),
+                        FindReplaceStep(find: "^{folder}_", replaceWith: "", regex: true),       // "Job.A": the dot is a dot
+                        FindReplaceStep(find: "x$", replaceWith: "{model}", regex: true),         // "$1 Z9" goes in as it is
+                        FindReplaceStep(find: "{city}", replaceWith: "never")]                    // empty for this file: skipped
+            vq.fields = [.caption]
+            let vimg = "/V/Job.A/JobxA_DSC1.NEF"
+            let vrecs: [String: [String: Any]] = [vimg: ["EXIF:Make": "Nikon", "EXIF:Model": "$1 Z9", "XMP-dc:Description": "JobxA_Nikon x"]]
+            let vp = FindReplace.metadataPlan(records: vrecs, order: [vimg], query: vq, render: rf)
+            let vcap = vp.first?.change.set[.caption] ?? "-"
+            var nq = FindReplaceQuery()
+            nq.steps = [FindReplaceStep(find: "{folder}_", replaceWith: "{make:0,1}")]
+            let nimg = "/V/Job.A/Job.A_DSC1.NEF"
+            let np = FindReplace.namesPlan(groups: [[nimg]], isFolder: { _ in false }, query: nq, existing: { _ in ["Job.A_DSC1.NEF"] },
+                                           render: { p in rf(p, ["EXIF:Make": "Nikon"]) })
+            check("T-PHOTO-121", "Find and Replace with variables: worked out per file, values taken literally in a regular expression ({folder} \"Job.A\", \"$1\"), a step whose Find is empty for that file skipped; names too; a regex with a variable checks as valid",
+                  vcap == "JobxA_NIK $1 Z9" && np.items.first?.newName == "NDSC1.NEF" && vq.problem == nil && vq.hasVariables,
+                  "\(vcap) | \(np.items.first?.newName ?? "-") | \(vq.problem ?? "nil")")
+            var rr = RenameRule()
+            rr.mode = .addText
+            rr.addText = "_{make:0,3:UC}/{model}"
+            rr.vars = { t, p, i in MetaTemplate().render(t, rec: ["EXIF:Make": "Nikon", "EXIF:Model": "Z9"], path: p, seq: i + 1) }
+            let r1 = rr.apply(to: "DSC1.NEF", index: 0, isFolder: false, path: "/V/DSC1.NEF")
+            rr.mode = .replace
+            rr.find = "DSC"
+            rr.replaceWith = "{make}_"
+            let r2 = rr.apply(to: "DSC1.NEF", index: 0, isFolder: false, path: "/V/DSC1.NEF")
+            rr.vars = { _, _, _ in nil }        // details still being read: the name stays for now
+            let r3 = rr.apply(to: "DSC1.NEF", index: 0, isFolder: false, path: "/V/DSC1.NEF")
+            check("T-PHOTO-122", "Rename with variables in Add Text and Replace (per file; \"/\" becomes \"-\"); while the details are read the name stays",
+                  r1 == "DSC1_NIK-Z9.NEF" && r2 == "Nikon_1.NEF" && r3 == "DSC1.NEF", "\(r1) | \(r2) | \(r3)")
+        }
+
+        // 123 alpha.165: the lab's shared lists (caption presets) - newest change wins, the same on every Mac whatever
+        // order the changes arrive in; a deletion travels; a change made here is stamped after what it replaces.
+        do {
+            let a1 = LabShared.Record(id: "p1", at: 1000, by: "macA", deleted: false, json: "{\"name\":\"A\"}")
+            let b1 = LabShared.Record(id: "p1", at: 2000, by: "macB", deleted: false, json: "{\"name\":\"B\"}")
+            let tie = LabShared.Record(id: "p1", at: 2000, by: "macC", deleted: false, json: "{\"name\":\"C\"}")
+            let del = LabShared.Record(id: "p2", at: 3000, by: "macA", deleted: true, json: "")
+            let p2 = LabShared.Record(id: "p2", at: 1500, by: "macB", deleted: false, json: "{\"name\":\"Two\"}")
+            let x = LabShared.merge(LabShared.merge([a1, p2], [b1]).merged, [tie, del]).merged
+            let y = LabShared.merge(LabShared.merge([del, tie], [a1]).merged, [b1, p2]).merged
+            let same = Set(x.map { "\($0.id)|\($0.json)|\($0.deleted)" }) == Set(y.map { "\($0.id)|\($0.json)|\($0.deleted)" })
+            let won = x.first { $0.id == "p1" }?.json == tie.json && x.first { $0.id == "p2" }?.deleted == true
+            let again = LabShared.merge(x, x).changed
+            let st = LabShared.stamp("p1", json: "{}", by: "macA", now: 500, existing: tie)
+            let bad = LabShared.decode([["id": "", "at": 1], ["id": "q", "at": 1, "json": ""], ["id": "ok", "at": 5, "json": "{}"]])
+            check("T-PHOTO-123", "lab shared lists: newest change wins (ties by Mac), any order gives the same list, deletions travel, merging again changes nothing, a change here is stamped later, bad records refused",
+                  same && won && !again && st.at == 2001 && bad.count == 1 && LabShared.Record(LabShared.Record(id: "z", at: 9, by: "m", deleted: false, json: "{}").dict) != nil,
+                  "\(same) \(won) \(again) \(st.at) \(bad.count)")
+        }
         let j1 = tt.value(.keywords, template: "boat, Dock", mode: .append, rec: trec, path: tpath, seq: 1)
         let j2 = tt.value(.city, template: "", mode: .append, rec: trec, path: tpath, seq: 1)
         let j3 = tt.value(.city, template: "", mode: .replace, rec: trec, path: tpath, seq: 1)

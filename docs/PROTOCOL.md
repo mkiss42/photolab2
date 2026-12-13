@@ -84,6 +84,13 @@ sent it taken from the proven connection; refused (ok false) from a Mac not in t
 room with members takes a `since` after theirs, whatever its clock says. An older PhotoLab answers "unknown
 method": it is simply not in any room.
 
+`shared.get` / `shared.notify` (alpha.165, lab shared lists - Core/LabShared.swift, App/LabSharedStore.swift): small lists
+kept the same on every Mac (first `instabinder.captions`, InstaBinder's caption presets). `shared.get` {collection} ->
+{records [{id, at (ms), by (Mac id), deleted, json}]} - every record, deletions too. `shared.notify` {collection} -> {}:
+the receiver asks the sender `shared.get` and merges (newest `at` wins, ties by the larger `by`). Every Mac also asks
+each answering Mac once a minute. Only the listed collections are answered or kept; at most 2000 records, 256 KB of JSON
+each. An older PhotoLab answers "unknown method": nothing is merged.
+
 `comm.clear` (alpha.95, Comm): no params -> {ok}. Typing `/clear` in Comm and sending it clears the history on
 the sending Mac and sends this to every Mac answering; each clears its own Comm history (nothing else). An
 older PhotoLab answers "unknown method" and keeps its history.
@@ -228,3 +235,14 @@ plugin.
 alpha.132: PhotoLab's metadata writer also writes PDFs (XMP only: Special Instructions, rating, the other XMP fields).
 ExifTool writes a PDF as an incremental update; PhotoLab checks that the original is an unchanged prefix of the new file
 (PDFUpdateCheck) before the new version takes its place.
+
+### alpha.165 additions (no new protocol number: plugins see "unknown method" from an older PhotoLab)
+
+| Request | Params | Result | Notes |
+|---|---|---|---|
+| `host.template.render` | items [{path, text, seq, steps?}] | texts | `steps` (FindReplaceStep JSON: find, replace, regex, case): run in order on the text after its variables; Find and Replace with may hold variables, worked out for that picture (in a regex taken literally). InstaBinder's caption presets |
+| `host.lab.shared.get` | collection | records [{id, at, by, deleted, json}], lab (on/off) | a lab shared list as this Mac holds it |
+| `host.lab.shared.put` | collection, id, json (absent = delete) | ok, record | kept now and told to the other Macs at once |
+
+Notice `lab.shared.changed` {collection}: another Mac's change was merged here (sent to every running plugin).
+

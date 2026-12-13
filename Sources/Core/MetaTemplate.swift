@@ -176,7 +176,10 @@ struct MetaTemplate {
     }
 
     /// `text` with its variables worked out for one picture. `seq`: this picture's {seqn}.
-    func render(_ text: String, rec: [String: Any], path: String, seq: Int, visiting: Set<MetaField> = []) -> String {
+    /// alpha.165: `wrap` changes each variable's value as it goes in (Find and Replace: a value in a regular
+    /// expression is taken literally) - not the text around it, and not variables inside variables.
+    func render(_ text: String, rec: [String: Any], path: String, seq: Int, visiting: Set<MetaField> = [],
+                wrap: ((String) -> String)? = nil) -> String {
         guard MetaTemplate.hasToken(text) else { return text }
         let chars = Array(text)
         var out = ""
@@ -191,7 +194,11 @@ struct MetaTemplate {
                 }
                 if j >= chars.count { out += String(chars[i...]); break }
                 let inner = render(String(chars[(i + 1)..<j]), rec: rec, path: path, seq: seq, visiting: visiting)
-                out += token(inner, rec: rec, path: path, seq: seq, visiting: visiting) ?? "{" + inner + "}"
+                if let v = token(inner, rec: rec, path: path, seq: seq, visiting: visiting) {
+                    out += wrap.map { $0(v) } ?? v
+                } else {
+                    out += "{" + inner + "}"
+                }
                 i = j + 1
             } else {
                 out.append(chars[i])

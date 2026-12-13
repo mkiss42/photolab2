@@ -18,12 +18,20 @@ final class QuickProgress: NSObject {
     private var stopped = false
     private let title: String
     private var asSheet = false
+    /// alpha.165 (user): what each worker is writing right now (worker -> file names), shown under the bar.
+    /// Set from the workers' threads; read by the same 10-a-second look as the counter (no message per file).
+    private var working: [Int: [String]] = [:]
+    private let filesLabel = NSTextField(labelWithString: "")
+    private let showsFiles: Bool
+    private var shownFiles = ""
 
-    init(title: String, total: Int, parent: NSWindow?) {
+    init(title: String, total: Int, parent: NSWindow?, showsFiles: Bool = false) {
         self.title = title
         self.total = total
         self.parent = parent
-        panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 420, height: 96), styleMask: [.titled], backing: .buffered, defer: false)
+        self.showsFiles = showsFiles
+        panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: showsFiles ? 560 : 420, height: showsFiles ? 196 : 96),
+                        styleMask: [.titled], backing: .buffered, defer: false)
         stopButton = NSButton(title: "Stop", target: nil, action: nil)
         super.init()
         panel.title = title
@@ -51,6 +59,20 @@ final class QuickProgress: NSObject {
             stopButton.centerYAnchor.constraint(equalTo: bar.centerYAnchor),
             stopButton.trailingAnchor.constraint(equalTo: v.trailingAnchor, constant: -20),
         ])
+        if showsFiles {
+            filesLabel.translatesAutoresizingMaskIntoConstraints = false
+            filesLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+            filesLabel.textColor = NSColor.secondaryLabelColor
+            filesLabel.lineBreakMode = .byTruncatingTail
+            filesLabel.maximumNumberOfLines = 6
+            filesLabel.cell?.truncatesLastVisibleLine = true
+            v.addSubview(filesLabel)
+            NSLayoutConstraint.activate([
+                filesLabel.topAnchor.constraint(equalTo: bar.bottomAnchor, constant: 12),
+                filesLabel.leadingAnchor.constraint(equalTo: v.leadingAnchor, constant: 20),
+                filesLabel.trailingAnchor.constraint(equalTo: v.trailingAnchor, constant: -20),
+            ])
+        }
         updateUI()
     }
 
@@ -72,6 +94,11 @@ final class QuickProgress: NSObject {
         lock.lock(); done = d; total = t; lock.unlock()
     }
 
+    /// From any thread: worker `worker` starts on `files` ([] = it finished them).
+    func setWorking(worker: Int, files: [String]) {
+        lock.lock(); working[worker] = files.isEmpty ? nil : files; lock.unlock()
+    }
+
     var isCancelled: Bool {
         lock.lock(); defer { lock.unlock() }
         return stopped
@@ -84,7 +111,16 @@ final class QuickProgress: NSObject {
     }
 
     private func updateUI() {
-        lock.lock(); let d = done, t = total, s = stopped; lock.unlock()
+        lock.lock(); let d = done, t = total, s = stopped, w = working; lock.unlock()
+        if showsFiles {
+            // One line per worker: the files it is writing at this moment (ExifTool takes them a group at a time).
+            let lines = w.keys.sorted().map { k -> String in
+                let names = w[k] ?? []
+                return "\(k + 1): " + names.joined(separator: ", ")
+            }
+            let text = lines.isEmpty ? (d == 0 ? "Reading the pictures\u{2019} current values\u{2026}" : "") : "Writing now:\n" + lines.joined(separator: "\n")
+            if text != shownFiles { shownFiles = text; filesLabel.stringValue = text }
+        }
         if s { return }
         bar.maxValue = Double(max(1, t))
         bar.doubleValue = Double(min(d, t))

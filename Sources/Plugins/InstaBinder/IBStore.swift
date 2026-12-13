@@ -16,8 +16,22 @@ final class IBStore {
     var defaults = IBSettings()
     /// Name -> settings.
     var presets: [String: IBSettings] = [:]
-    /// InDesign's PDF presets as it last listed them (empty: not asked yet).
+    /// InDesign's PDF presets as it last listed them on THIS Mac (empty: not asked yet). alpha.165 (user): PDF presets
+    /// are a Mac's own - InDesign can't use another Mac's (an engine error) - so a list brought from another Mac with
+    /// Export PhotoLab Data is not used (`pdfPresetsMac` says whose it is); that Mac's .joboptions files can be
+    /// imported with it instead (PhotoLab Data's "PDF presets").
     var pdfPresets: [String] = []
+
+    /// This Mac's hardware id (gethostuuid), to know whose PDF preset list settings.json holds.
+    static let macID: String = {
+        var u = [UInt8](repeating: 0, count: 16)
+        var wait = timespec(tv_sec: 1, tv_nsec: 0)
+        guard gethostuuid(&u, &wait) == 0 else { return Host.current().localizedName ?? "" }
+        return u.map { String(format: "%02x", $0) }.joined()
+    }()
+
+    /// Is this preset on this Mac (InDesign's list, or before it was asked, its own and the .joboptions found)?
+    func pdfPresetHere(_ name: String) -> Bool { return knownPDFPresets.contains(name) }
     /// The InDesign to use (its .app path; "" = the newest on this Mac).
     var indesignPath = ""
     /// alpha.115: Stay on top (footer), the tools' open sections, words learned by the spelling checker.
@@ -66,6 +80,9 @@ final class IBStore {
             if let v = ibNumber(j["outsThumb"]), v >= 60, v <= 400 { outsThumb = v }
             if let s = j["defaults"] as? [String: Any] { defaults = IBSettings(json: s) }
             pdfPresets = j["pdfPresets"] as? [String] ?? []
+            // alpha.165: a list made on another Mac (brought by Import PhotoLab Data) is not this Mac's
+            if let mac = j["pdfPresetsMac"] as? String, mac != IBStore.macID { pdfPresets = [] }
+            if j["pdfPresetsMac"] == nil { pdfPresets = [] }        // before alpha.165: can't tell whose; asked again
             indesignPath = j["indesign"] as? String ?? ""
             stayOnTop = ibBool(j["stayOnTop"], false)
             for (k, v) in j["sections"] as? [String: Any] ?? [:] { openSections[k] = ibBool(v, false) }
@@ -96,6 +113,7 @@ final class IBStore {
 
     func saveSettings() {
         write(["thumb": Double(thumb), "outsThumb": Double(outsThumb), "defaults": defaults.json, "pdfPresets": pdfPresets,
+               "pdfPresetsMac": IBStore.macID,
                "indesign": indesignPath, "stayOnTop": stayOnTop, "sections": openSections, "learnedWords": learnedWords,
                "highlightText": highlightText, "highlightColor": highlightColor, "markText": markText, "markColor": markColor,
                "markVertical": markVertical, "secondsPerPage": secondsPerPage, "live": liveDefaults, "liveClose": liveCloseOutputs], to: IBStore.settingsPath)

@@ -413,6 +413,13 @@ extension BrowserPane {
         beginInlineRename(e)
     }
 
+    /// alpha.165: the batch rename box for the selection, even a single item (variables, formats).
+    @objc func renameWithOptions(_ sender: Any?) {
+        if Lockdown.refuses(.rename) { return }
+        guard !isFTP, !selection.isEmpty else { NSSound.beep(); return }
+        BatchRenameSheet.show(selection, from: self)
+    }
+
     /// Option-click on a folder (list or grid): open it in a new pane.
     func openInNewPane(_ e: FileEntry) {
         guard isPlainFolder(e) else { return }
@@ -1451,8 +1458,10 @@ extension BrowserPane {
         m.addItem(di)
         m.addItem(NSMenuItem.separator())
         m.addItem(menuItem("Get Info", #selector(getInfo(_:))))
-        if one != nil {
+        if one != nil || list.selectedRowEntries().count == 1 {
             m.addItem(menuItem("Rename", #selector(renameSelected(_:))))
+            // alpha.165 (user): the rename box (with its variables) for one item too
+            if !isFTP && !VirtualPlaces.isVirtual(currentPath) { m.addItem(menuItem("Rename with Options\u{2026}", #selector(renameWithOptions(_:)))) }
         } else if sel.count > 1 {
             m.addItem(menuItem("Rename \(sel.count) Items", #selector(renameSelected(_:))))
         }
@@ -1464,7 +1473,9 @@ extension BrowserPane {
         m.addItem(menuItem("Make Alias", #selector(makeAliasOfSelected(_:))))
         m.addItem(menuItem("Preview", #selector(fastPreview(_:))))
         m.addItem(menuItem("Quick Look", #selector(quickLook(_:))))
-        let pics = sel.filter { $0.kind == .file && PhotoFormats.isImage($0.name) }.count
+        // alpha.165 (user: Find Similar Pictures missing in the list): counted by rows - in the list a RAW + JPEG
+        // set is one row but two entries, which made one picture count as two.
+        let pics = list.selectedRowEntries().filter { $0.kind == .file && PhotoFormats.isImage($0.name) && !PhotoFormats.isSidecar($0.name) }.count
         if pics >= 2 && pics <= 4 { m.addItem(menuItem("Compare \(pics) Pictures", #selector(compareSelected(_:)))) }
         if pics >= 1 && !isFTP && !VirtualPlaces.isVirtual(currentPath) {      // PhotoLab P22
             // alpha.97 (user): the face tools and the Goodbye Drill in one Faces submenu.

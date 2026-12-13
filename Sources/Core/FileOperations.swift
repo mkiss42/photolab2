@@ -1399,8 +1399,11 @@ final class FileOperations {
     /// thumbnails are out of date even where the picture file itself did not change (a RAW's sidecar).
     static var pictureTurned: ((String) -> Void)?
 
+    /// alpha.165 (user): `working(worker, files)` - the files a worker starts on (their names; [] when it is done
+    /// with them), for the progress sheet's list. Called from the workers' threads.
     func writeMetadata(_ items: [(image: String, change: MetaChange)], progress: ((Int, Int) -> Void)? = nil,
-                       transfer: TransferProgress? = nil, isCancelled: () -> Bool = { false }) -> BatchReport {
+                       transfer: TransferProgress? = nil, isCancelled: () -> Bool = { false },
+                       working: ((Int, [String]) -> Void)? = nil) -> BatchReport {
         Activity.shared.begin(.fileOperation)
         defer { Activity.shared.end(.fileOperation) }
         var report = BatchReport()
@@ -1997,7 +2000,9 @@ final class FileOperations {
                             shared.unlock()
                             return
                         }
+                        working?(worker, job.map { Paths.lastComponent(list[$0].t.file) })
                         let r = runGroup(job.map { list[$0] })
+                        working?(worker, [])
                         shared.lock()
                         report.done += r.report.done; report.unchanged += r.report.unchanged; report.skipped += r.report.skipped
                         report.failed += r.report.failed; report.notes += r.report.notes

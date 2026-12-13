@@ -373,7 +373,7 @@ final class InspectorController: NSObject, NSTextViewDelegate {
         let attrs = try? FileManager.default.attributesOfItem(atPath: path)
         let owner = [attrs?[.ownerAccountName] as? String, attrs?[.groupOwnerAccountName] as? String].compactMap { $0 }
         let added = e.added > 0 ? 0 : DateAdded.get(path)
-        if added > 0 { general.append(("Added", dateFormatter.string(from: Date(timeIntervalSince1970: added)))) }
+        if added > 0 { general.append(("Added", DisplayDate.second(added))) }
         if !owner.isEmpty { general.append(("Owner", owner.joined(separator: " / "))) }
         let tags = App.ops.tagNames(path)
         if !tags.isEmpty { general.append(("Tags", tags.joined(separator: ", "))) }
@@ -472,16 +472,9 @@ final class InspectorController: NSObject, NSTextViewDelegate {
         return s
     }
 
-    static let dateFormatter: DateFormatter = {
-        let f = DateFormatter()
-        f.dateStyle = .medium
-        f.timeStyle = .medium
-        return f
-    }()
-
     static func dateText(_ t: Double) -> String {
         if t <= 0 { return "--" }
-        return InspectorController.dateFormatter.string(from: Date(timeIntervalSince1970: t))
+        return DisplayDate.second(t)
     }
 
     // MARK: Drawing

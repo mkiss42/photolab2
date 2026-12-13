@@ -29,7 +29,7 @@ enum AIModels {
                       File(name: "genderage.onnx", required: false, note: "gender and age")]),
         Group(title: "CLIP, pictures", usedFor: "Find Similar Pictures, the Goodbye Drill's unusual expressions",
               files: [File(name: ClipEngine.fileName, required: true, note: "what a picture looks like")]),
-        Group(title: "CLIP, text", usedFor: "Find by Description",
+        Group(title: "CLIP, text", usedFor: "AI Search",
               files: [File(name: ClipEngine.textFileName, required: true, note: "what words mean"),
                       File(name: ClipEngine.mergesFileName, required: true, note: "how words are split")]),
     ]

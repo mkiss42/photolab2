@@ -15,6 +15,8 @@ final class PhotoLabData: NSObject {
     private let queue = DispatchQueue(label: "photolab.data", qos: .userInitiated)
 
     private var bundleID: String { return Bundle.main.bundleIdentifier ?? "com.smp.photolab" }
+    /// alpha.165: where InDesign, Acrobat and Distiller keep the user's own PDF presets (shared by Adobe's apps).
+    static var pdfPresetsDir: String { return Paths.join(NSHomeDirectory(), "Library/Application Support/Adobe/Adobe PDF/Settings") }
     private var workspacesDir: String { return Paths.join(App.files.supportDir, "Workspaces") }
     private var modelsLocal: [String] {
         var out: [String] = []
@@ -58,7 +60,8 @@ final class PhotoLabData: NSObject {
         let boxes = [("Settings and presets (ingest, metadata templates, variables, File Info presets, Find and Replace recipes, Goodbye Drill, ...)", true),
                      ("Workspaces (window setups)", true), ("Face databases", true), ("Goodbye Drill trainings", true),
                      ("AI models: face models and CLIP (adds \(mb(modelsLocal.reduce(0) { $0 + size($1) })))", false),
-                     ("Plugins added on this Mac, and their settings (shared with their apps)", true)]
+                     ("Plugins added on this Mac, and their settings (shared with their apps)", true),
+                     ("PDF presets of this Mac (.joboptions for InDesign and Acrobat: the other Mac can import them)", true)]
         let stack = NSStackView()
         stack.orientation = .vertical
         stack.alignment = .leading
@@ -69,7 +72,7 @@ final class PhotoLabData: NSObject {
             buttons.append(b)
             stack.addArrangedSubview(b)
         }
-        stack.frame = NSRect(x: 0, y: 0, width: 470, height: CGFloat(boxes.count) * 24)
+        stack.frame = NSRect(x: 0, y: 0, width: 520, height: CGFloat(boxes.count) * 24)
         let a = NSAlert()
         a.messageText = "Export PhotoLab Data"
         a.informativeText = "One file with what you set up on this Mac, to open on another one (File > Import PhotoLab Data). Passwords stay in this Mac's Keychain."
@@ -161,6 +164,22 @@ final class PhotoLabData: NSObject {
                 let id = try JSONSerialization.data(withJSONObject: index)
                 guard files.writeData(id, to: Paths.join(dd, "index.json")) else { throw FileOpError.refused("plugin data") }
                 parts.append("\(n) plugin\(n == 1 ? "" : "s") and \(index.count) plugin settings file\(index.count == 1 ? "" : "s")")
+            }
+            if pick.count > 6, pick[6] {
+                // alpha.165 (user): this Mac's own PDF presets, as files - InDesign and Acrobat can only use presets
+                // installed on the Mac that exports; the other Mac chooses at import which to bring in.
+                let src = PhotoLabData.pdfPresetsDir
+                let names = files.list(src).filter { $0.lowercased().hasSuffix(".joboptions") && !$0.hasPrefix(".") }.sorted()
+                if !names.isEmpty {
+                    let pd = Paths.join(root, "PDFPresets")
+                    _ = files.makeDir(pd)
+                    for n in names {
+                        var e: Int32 = 0
+                        guard let st = Sys.lstatInfo(Paths.join(src, n), &e), st.isRegular else { continue }
+                        _ = try App.ops.copyVerified(Paths.join(src, n), to: Paths.join(pd, n))
+                    }
+                    parts.append("\(names.count) PDF preset\(names.count == 1 ? "" : "s")")
+                }
             }
             if pick[4], !models.isEmpty {
                 let md = Paths.join(root, "Models")
@@ -263,7 +282,8 @@ final class PhotoLabData: NSObject {
            let imp = (try? PropertyListSerialization.propertyList(from: d, options: [], format: nil)) as? [String: Any] {
             let local = UserDefaults.standard.persistentDomain(forName: bundleID) ?? [:]
             var backedUp = false
-            for (k, st) in DataTransfer.compare(local: local, imported: imp) where st != .same && k != InfoPresets.key && k != FindReplaceRecipes.key {
+            for (k, st) in DataTransfer.compare(local: local, imported: imp) where st != .same && k != InfoPresets.key && k != FindReplaceRecipes.key
+                && !k.hasPrefix("labShared.") {
                 let v = imp[k]
                 items.append(Item(kind: DataTransfer.group(k), name: k, status: st, here: DataTransfer.describe(local[k]), imported: DataTransfer.describe(v)) { ch in
                     guard ch == .take else { return nil }
@@ -343,6 +363,35 @@ final class PhotoLabData: NSObject {
                     }
                     return "Find and Replace recipe"
                 })
+            }
+        }
+        // alpha.165: the lab's shared lists (InstaBinder's caption presets) one by one; what is brought in is a change
+        // made here, so it goes to the other Macs of the lab network too.
+        if let d = FileManager.default.contents(atPath: Paths.join(root, "settings.plist")),
+           let imp = (try? PropertyListSerialization.propertyList(from: d, options: [], format: nil)) as? [String: Any] {
+            for c in LabShared.collections.sorted() {
+                let mine = LabSharedStore.shared.records(c)
+                for r in LabShared.decode(imp[LabSharedStore.key(c)]) where !r.deleted {
+                    let here = mine.first { $0.id == r.id && !$0.deleted }
+                    if here?.json == r.json { continue }
+                    let name = (r.object?["name"] as? String) ?? r.id
+                    let kind = c == "instabinder.captions" ? "InstaBinder caption preset" : "Shared list item"
+                    items.append(Item(kind: kind, name: name, status: here == nil ? .new : .different,
+                                      here: here.map { DataTransfer.describe($0.json) } ?? "-", imported: DataTransfer.describe(r.json), canKeepBoth: true) { ch in
+                        switch ch {
+                        case .keep: return nil
+                        case .take: LabSharedStore.shared.put(c, id: r.id, json: r.json)
+                        case .both:
+                            var o = r.object ?? [:]
+                            let names = Set(LabSharedStore.shared.records(c).compactMap { ($0.object?["name"] as? String)?.lowercased() })
+                            o["name"] = DataTransfer.importedName(name, taken: names)
+                            guard let jd = try? JSONSerialization.data(withJSONObject: o, options: [.sortedKeys]),
+                                  let js = String(data: jd, encoding: .utf8) else { throw FileOpError.refused("caption preset") }
+                            LabSharedStore.shared.put(c, id: "p" + UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(12).lowercased(), json: js)
+                        }
+                        return kind
+                    })
+                }
             }
         }
         // Face databases: merged.
@@ -458,6 +507,35 @@ final class PhotoLabData: NSObject {
                     return "plugin settings file"
                 })
             }
+        }
+        // alpha.165 (user): PDF presets (.joboptions) of the other Mac - each one: bring it in, keep this Mac's, or both
+        // (the imported one under "<name> (imported)"). What a "take" replaces goes to the Trash after a backup.
+        let ppdir = Paths.join(root, "PDFPresets")
+        let adobe = PhotoLabData.pdfPresetsDir
+        for f in files.list(ppdir) where f.lowercased().hasSuffix(".joboptions") && !f.hasPrefix(".") && !f.contains("/") {
+            let src = Paths.join(ppdir, f), here = Paths.join(adobe, f)
+            let exists = Sys.exists(here)
+            if exists && same(src, here) { continue }
+            let name = String(f.dropLast(".joboptions".count))
+            items.append(Item(kind: "PDF preset", name: name, status: exists ? .different : .new,
+                              here: exists ? "this Mac's" : "-", imported: mb(size(src)), canKeepBoth: true) { ch in
+                switch ch {
+                case .keep: return nil
+                case .take:
+                    if exists {
+                        try self.backup(here, as: "PDF presets/" + f)
+                        let t = App.ops.trash([here])
+                        if let fail = t.failed.first { throw fail.error }
+                    }
+                    try App.ops.ensureFolders(adobe)
+                    _ = try App.ops.copyVerified(src, to: here)
+                case .both:
+                    let taken = Set(files.list(adobe).map { ($0 as NSString).deletingPathExtension.lowercased() })
+                    try App.ops.ensureFolders(adobe)
+                    _ = try App.ops.copyVerified(src, to: Paths.join(adobe, DataTransfer.importedName(name, taken: taken) + ".joboptions"))
+                }
+                return "PDF preset"
+            })
         }
         // AI models: into PhotoLab's own folders when this Mac has none (or the user takes them).
         let mdir = Paths.join(root, "Models")

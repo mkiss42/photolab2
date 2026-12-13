@@ -386,10 +386,7 @@ final class ArchiveCatalog {
 
     static func dateText(_ t: Double?) -> String {
         guard let t = t, t > 0 else { return "not yet" }
-        let f = DateFormatter()
-        f.dateStyle = .medium
-        f.timeStyle = .short
-        return f.string(from: Date(timeIntervalSince1970: t))
+        return DisplayDate.minute(t)
     }
 
     /// The contents of a virtual folder, and a status line for it. nil = not an archive folder.

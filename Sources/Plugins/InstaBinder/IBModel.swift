@@ -44,6 +44,10 @@ func ibNewID() -> String {
 /// A binder's settings (saved with it; presets hold them too). Points.
 struct IBSettings: Equatable {
     var globalCaption = "{filename}"
+    /// alpha.165 (user): the caption preset chosen ("" = the caption as typed) and a copy of its steps, worked out
+    /// per page after the global caption's variables (IBCaptionPresets.swift).
+    var captionPreset = ""
+    var captionSteps: [IBCaptionStep] = []
     var fontFamily = "Minion Pro"
     var fontSize: CGFloat = 12
     var fontStyle = IBStyle.regular
@@ -63,7 +67,8 @@ struct IBSettings: Equatable {
     var makeView = true
 
     var json: [String: Any] {
-        return ["globalCaption": globalCaption, "fontFamily": fontFamily, "fontSize": Double(fontSize), "fontStyle": fontStyle.rawValue,
+        return ["globalCaption": globalCaption, "captionPreset": captionPreset, "captionSteps": IBCaptionStep.encode(captionSteps),
+                "fontFamily": fontFamily, "fontSize": Double(fontSize), "fontStyle": fontStyle.rawValue,
                 "gap": Double(gap), "margin": Double(margin), "captionDepth": Double(captionDepth), "holePunch": holePunch,
                 "rotateVerticals": rotateVerticals, "singleFill": singleFill, "multiFill": multiFill,
                 "pdfPreset": pdfPreset, "viewPreset": viewPreset, "makeIndd": makeIndd, "makeIdml": makeIdml, "makePdf": makePdf, "makeView": makeView]
@@ -73,6 +78,8 @@ struct IBSettings: Equatable {
 
     init(json j: [String: Any]) {
         if let v = j["globalCaption"] as? String { globalCaption = v }
+        captionPreset = j["captionPreset"] as? String ?? ""
+        captionSteps = IBCaptionStep.decode(j["captionSteps"])
         if let v = j["fontFamily"] as? String, !v.isEmpty { fontFamily = v }
         if let v = ibNumber(j["fontSize"]), v >= 4, v <= 72 { fontSize = v }
         if let v = (j["fontStyle"] as? String).flatMap(IBStyle.init(rawValue:)) { fontStyle = v }
@@ -677,7 +684,8 @@ enum IBCaptions {
     /// InstaBinder's own variables, worked out for a page: {filename} {filenamebase} {shot} {jobname} {page}
     /// {pages}. A page with several pictures: the name is the part their names share, without the shots.
     /// Everything else ({headline}, {datesort}...) is left for PhotoLab (host.template.render).
-    static func own(_ template: String, page: IBPage, number: Int, total: Int) -> String {
+    /// alpha.165: `wrap` changes each value as it goes in (a caption step's regular expression takes it literally).
+    static func own(_ template: String, page: IBPage, number: Int, total: Int, wrap: ((String) -> String)? = nil) -> String {
         if !template.contains("{") { return template }
         let names = page.images.map { IBPlaceholder.displayName($0) }     // a placeholder: its text
         let multi = names.count > 1
@@ -692,8 +700,30 @@ enum IBCaptions {
             ("{page}", String(number)),
         ]
         var t = template
-        for (k, v) in values { t = t.replacingOccurrences(of: k, with: v, options: [.caseInsensitive]) }
+        for (k, v) in values { t = t.replacingOccurrences(of: k, with: wrap.map { $0(v) } ?? v, options: [.caseInsensitive]) }
         return t
+    }
+
+    /// alpha.165: the binder's caption steps for a page - InstaBinder's own variables worked out in them (taken
+    /// literally in a regular expression); PhotoLab's are worked out by PhotoLab. A page with its own global caption
+    /// (Override) has none: its text is exactly as typed.
+    static func steps(_ page: IBPage, _ s: IBSettings, number: Int, total: Int) -> [IBCaptionStep] {
+        if page.overrideGlobal || s.captionSteps.isEmpty { return [] }
+        return s.captionSteps.map { st in
+            var o = st
+            o.find = own(st.find, page: page, number: number, total: total,
+                         wrap: st.regex ? { NSRegularExpression.escapedPattern(for: $0) } : nil)
+            o.replace = own(st.replace, page: page, number: number, total: total,
+                            wrap: st.regex ? { NSRegularExpression.escapedTemplate(for: $0) } : nil)
+            return o
+        }
+    }
+
+    /// The steps as text (a cache key).
+    static func stepsKey(_ steps: [IBCaptionStep]) -> String {
+        if steps.isEmpty { return "" }
+        guard let d = try? JSONSerialization.data(withJSONObject: IBCaptionStep.encode(steps), options: [.sortedKeys]) else { return "" }
+        return String(data: d, encoding: .utf8) ?? ""
     }
 
     /// The template a page uses for its global caption.

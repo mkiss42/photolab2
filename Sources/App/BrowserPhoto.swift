@@ -896,7 +896,9 @@ extension BrowserPane {
         }
         let count = items.count
         // 0.18.7: a small sheet with one bar, at once; it goes away the moment the work ends.
-        let qp = QuickProgress(title: title == "Rating" || title == "Colour class" ? "Writing" : title, total: count, parent: view.window)
+        // alpha.165 (user): the bigger batches (template, Find and Replace, editor) list the files being written.
+        let qp = QuickProgress(title: title == "Rating" || title == "Colour class" ? "Writing" : title, total: count, parent: view.window,
+                               showsFiles: count > 1)
         qp.show()
         let started = Date()
         // alpha.125 (user): while the progress sheet is up, the panes leave these folders alone (no re-reading
@@ -908,7 +910,7 @@ extension BrowserPane {
             let r = App.ops.writeMetadata(items, progress: { n, total in
                 qp.set(done: n, total: total)
                 if let p = progress { DispatchQueue.main.async { p(n, total) } }
-            }, isCancelled: { qp.isCancelled })
+            }, isCancelled: { qp.isCancelled }, working: { w, files in qp.setWorking(worker: w, files: files) })
             DispatchQueue.main.async {
                 let held = BusyFolders.end(busy)
                 if held > 0 { App.log.info("\(title): \(held) folder reload(s) / detail read(s) waited for the writing") }

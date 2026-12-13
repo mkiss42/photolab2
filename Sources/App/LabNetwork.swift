@@ -381,6 +381,31 @@ final class LabNetwork: NSObject, NetServiceDelegate, NetServiceBrowserDelegate 
         for (k, _) in usable() { pull(k) }
     }
 
+    // MARK: Shared lists (alpha.165: InstaBinder's caption presets - LabSharedStore)
+
+    /// A list changed here (any thread): every Mac answering is told, and asks for it.
+    func sharedChanged(_ c: String) {
+        guard isOn else { return }
+        DispatchQueue.main.async {
+            let me = self.identity
+            for (_, p) in self.usable() where p.state == "ok" {
+                DispatchQueue.global(qos: .utility).async {
+                    _ = LabClient.call(host: p.host, port: p.port, me: me, method: "shared.notify", params: ["collection": c], timeout: 3)
+                }
+            }
+        }
+    }
+
+    /// Asks one Mac for its shared lists and merges them (off the main thread). An older PhotoLab answers
+    /// "unknown method": nothing to merge.
+    private func pullShared(host: String, port: Int, me: LabIdentity, only: String? = nil) {
+        for c in LabShared.collections.sorted() where only == nil || only == c {
+            if case .ok(let r, _, _) = LabClient.call(host: host, port: port, me: me, method: "shared.get", params: ["collection": c], timeout: 5) {
+                LabSharedStore.shared.merge(c, LabShared.decode(r["records"]))
+            }
+        }
+    }
+
     /// Ask one Mac for the face records not seen here (main thread).
     private func pull(_ key: String) {
         guard isOn, let p = peers[key] else { return }
@@ -394,6 +419,7 @@ final class LabNetwork: NSObject, NetServiceDelegate, NetServiceBrowserDelegate 
             }
             if busy { return }
             defer { self.queue.sync { _ = self.pulling.remove(key) } }
+            if p.state == "ok" { self.pullShared(host: p.host, port: p.port, me: me) }      // alpha.165
             guard let db = self.sharedDB else {
                 // Faces not shared on this Mac now: still see whether that Mac answers (thumbnails, notices).
                 switch LabClient.call(host: p.host, port: p.port, me: me, method: "ping", timeout: 5) {
@@ -540,6 +566,18 @@ final class LabNetwork: NSObject, NetServiceDelegate, NetServiceBrowserDelegate 
             }
             return ["files": files.count, "folders": folders.count]
         case "ping":
+            return [:]
+        case "shared.get":
+            // alpha.165: a shared list, every record (deletions too)
+            guard let c = params["collection"] as? String, LabShared.collections.contains(c) else { return ["records": []] }
+            return ["records": LabShared.encode(LabSharedStore.shared.records(c))]
+        case "shared.notify":
+            guard let c = params["collection"] as? String, LabShared.collections.contains(c) else { return [:] }
+            DispatchQueue.main.async {
+                guard let p = self.peers.first(where: { $0.value.id == peerID })?.value else { return }
+                let me = self.identity
+                DispatchQueue.global(qos: .utility).async { self.pullShared(host: p.host, port: p.port, me: me, only: c) }
+            }
             return [:]
         case "comm.send":
             return CommCenter.received(params, peerID: peerID, peerName: peerName)

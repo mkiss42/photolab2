@@ -90,7 +90,7 @@ enum ContactSheetMaker {
         var box = CGRect(x: 0, y: 0, width: o.pageWidth, height: o.pageHeight)
         guard let ctx = CGContext(consumer: consumer, mediaBox: &box, nil) else { return nil }
         let px = Int(min(1600, max(300, max(layout.cellWidth, layout.cellHeight) * 2.5)))
-        let date = DateFormatter.localizedString(from: Date(), dateStyle: .medium, timeStyle: .short)
+        let date = DisplayDate.minute(Date())
         let black = CGColor(red: 0, green: 0, blue: 0, alpha: 1)
         let grey = CGColor(red: 0.35, green: 0.35, blue: 0.35, alpha: 1)
         let frameGrey = CGColor(red: 0.85, green: 0.85, blue: 0.85, alpha: 1)

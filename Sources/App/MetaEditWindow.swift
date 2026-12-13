@@ -137,25 +137,26 @@ final class MetaEditWindow: NSWindowController, NSWindowDelegate, NSTextFieldDel
         return s
     }
 
-    private func textField(_ f: MetaField) -> NSTextField {
-        let t = NSTextField(string: "")
+    /// The field, and the view that goes into its row (a tall field's scroll view).
+    private func textField(_ f: MetaField) -> (field: NSTextField, view: NSView) {
+        let tall = f == .caption || f == .keywords || f == .personsShown
+        let t: NSTextField = tall ? ScrollingTextField(string: "") : NSTextField(string: "")
+        var shown: NSView = t
         t.translatesAutoresizingMaskIntoConstraints = false
-        t.widthAnchor.constraint(equalToConstant: 330).isActive = true
         t.delegate = self
-        if f == .caption || f == .keywords || f == .personsShown {
+        if let s = t as? ScrollingTextField {
             // Caption, keywords and persons taller, wrapping; Return = a new line in the caption.
-            t.heightAnchor.constraint(equalToConstant: f == .caption ? 66 : 44).isActive = true
-            t.usesSingleLineMode = false
-            t.cell?.wraps = true
-            t.cell?.isScrollable = false
-            t.lineBreakMode = .byWordWrapping
+            // alpha.165 (user): they scroll when the text is longer than the field.
+            shown = s.embedded(width: 330, height: f == .caption ? 66 : 44)
+        } else {
+            t.widthAnchor.constraint(equalToConstant: 330).isActive = true
         }
         if f.isList { t.toolTip = "Several values: separate them with commas or semicolons" }
         if f == .dateCreated { t.placeholderString = "YYYY-MM-DD"; t.toolTip = "The date the picture was taken, e.g. 2026-11-26 (a time may follow: 2026-11-26 14:30:00)" }
         if f == .copyrightMarked { t.placeholderString = "True or False"; t.toolTip = "True = copyrighted, False = public domain, empty = not stated" }
         if f == .category || f == .countryCode { t.toolTip = "The IPTC field holds 3 characters (the XMP field the whole text)" }
         formViews.append(t)
-        return t
+        return (t, shown)
     }
 
     private func build() {
@@ -195,9 +196,9 @@ final class MetaEditWindow: NSWindowController, NSWindowDelegate, NSTextFieldDel
                     }
                     continue
                 }
-                let t = textField(f)
+                let (t, shown) = textField(f)
                 fields[f] = t
-                rows.append(row(carryTick(f), f.label, t, f == .dateCreated || f == .copyrightMarked ? nil : modePopup(f)))
+                rows.append(row(carryTick(f), f.label, shown, f == .dateCreated || f == .copyrightMarked ? nil : modePopup(f)))
             }
         }
         let form = NSStackView(views: rows)

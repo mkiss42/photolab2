@@ -190,8 +190,8 @@ final class ThumbnailGrid: NSView {
         case "lens": return f?.lens ?? ""
         case "dimensions": return (f?.width ?? 0) > 0 ? "\(f!.width) \u{00D7} \(f!.height)" : ""
         case "size": return Listing.sizeText(e.size)
-        case "date": return f?.dateTaken ?? ""
-        case "modified": return ThumbnailGrid.dateFormat.string(from: Date(timeIntervalSince1970: e.modified))
+        case "date": return f?.dateTaken.map(DisplayDate.exif) ?? ""
+        case "modified": return DisplayDate.minute(e.modified)
         case "exposure":
             var p: [String] = []
             if let t = f?.exposure, t > 0 { p.append(t >= 1 ? String(format: "%.1f s", t) : "1/\(Int((1 / t).rounded())) s") }
@@ -201,13 +201,6 @@ final class ThumbnailGrid: NSView {
         default: return ""
         }
     }
-
-    private static let dateFormat: DateFormatter = {
-        let d = DateFormatter()
-        d.dateStyle = .short
-        d.timeStyle = .short
-        return d
-    }()
 
     /// The star row of a cell (Photography mode): five stars on the colour-class band.
     private func starRect(cell r: NSRect) -> NSRect {

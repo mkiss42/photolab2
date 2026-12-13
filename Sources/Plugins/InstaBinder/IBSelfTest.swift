@@ -626,6 +626,39 @@ enum IBSelfTest {
                   arrived == ["/S/c.jpg", "/S/b.jpg"] && none.isEmpty && IBLive.combinedQuiet == 20, "\(arrived)")
         }
 
+        // T-IB-38 (alpha.165): caption presets - the binder keeps its preset's steps; InstaBinder's own variables in a
+        // regex step go in literally; a page with its own caption gets none; the built-ins are valid regexes and do
+        // what their names say (checked here with the same regexes, NSRegularExpression as PhotoLab runs them).
+        do {
+            var cs = IBSettings()
+            cs.captionPreset = "Mine"
+            cs.captionSteps = [IBCaptionStep(find: "{jobname}.", replace: "", regex: true), IBCaptionStep(find: "Goss", replace: "For Press")]
+            let back = IBSettings(json: cs.json)
+            var cp = IBPage(image: "/Volumes/Share/Job/20261204_Cat.Sub_DSC1234.psd")
+            let st = IBCaptions.steps(cp, cs, number: 1, total: 1)
+            cp.overrideGlobal = true
+            let none = IBCaptions.steps(cp, cs, number: 1, total: 1)
+            var built = IBCaptionPresets.builtIn[2].steps.map { $0.problem }.compactMap { $0 }
+            func run(_ s: String, _ steps: [IBCaptionStep]) -> String {
+                var t = s
+                for x in steps where x.regex {
+                    guard let re = try? NSRegularExpression(pattern: x.find, options: x.caseSensitive ? [] : [.caseInsensitive]) else { built.append("bad"); continue }
+                    t = re.stringByReplacingMatches(in: t, options: [], range: NSRange(location: 0, length: (t as NSString).length), withTemplate: x.replace)
+                }
+                return t
+            }
+            let b = IBCaptionPresets.builtIn[2].steps
+            let r1 = run("20261204_Event_Gala_DSC1234_1GHzGBeK4C6Bx7FxQ9vFm2", b)
+            let r2 = run("2026-12-04 Portrait_Smith_ABCDEFGHIJKLMNOPQRSTUV", b)
+            let r3 = run("Foo_Abcdefgh_Ijklm_DSC1234", b)
+            let problem = IBCaptionStep(find: "^{filename}(", regex: true).problem
+            check("T-IB-38", "caption presets: steps kept with the binder; own variables literal in a regex step; none on an overridden page; built-in Datesort/Elvis ID preset",
+                  back == cs && st.first?.find == "20261204_Cat\\.Sub." && st.last?.find == "Goss" && none.isEmpty && built.isEmpty
+                    && r1 == "Event_Gala_DSC1234" && r2 == "Portrait_Smith_ABCDEFGHIJKLMNOPQRSTUV" && r3 == "Foo_Abcdefgh_Ijklm_DSC1234"
+                    && problem != nil && IBCaptionStep(find: "^{filename}_\\d{3}", regex: true).problem == nil,
+                  "\(back == cs) | \(st.first?.find ?? "-") | \(none.count) | \(built) | \(r1) | \(r2) | \(r3) | \(problem ?? "nil")")
+        }
+
         // T-IB-32..34 (alpha.135): the progress bar, the top bar's buttons and the tabs' X, drawn off screen
         for r in IBUICheck.run() { check(r.code, r.what, r.ok, r.detail) }
 

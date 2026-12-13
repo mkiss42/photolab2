@@ -541,7 +541,7 @@ final class ElvisLTOTool: NSObject, ElvisTool, NSTableViewDataSource, NSTableVie
         case "user": t.stringValue = e.user
         default:
             let secs = e.modified > 1e11 ? e.modified / 1000 : e.modified
-            t.stringValue = secs > 0 ? DateFormatter.localizedString(from: Date(timeIntervalSince1970: secs), dateStyle: .short, timeStyle: .short) : ""
+            t.stringValue = secs > 0 ? DisplayDate.minute(secs) : ""
         }
         return t
     }

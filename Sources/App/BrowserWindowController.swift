@@ -854,6 +854,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSSpl
             let sp = s.panes[i]
             p.restoreTabs(ps, active: max(0, min(sp.active, ps.count - 1)))
             p.restoreViewMode(sp.viewMode)
+            p.restoreDirsOnly(sp.dirsOnly == true)      // alpha.165: per pane, not the last click anywhere
             // alpha.100: a docked Contact Sheet's tabs get their Subfolders back.
             if sp.tabs.count == ps.count { p.restoreRecursive(sp.tabs.map { $0.recursive == true }) }   // alpha.105: every pane
         }

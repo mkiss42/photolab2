@@ -134,6 +134,11 @@ final class PluginStore {
 
     func quitAll() { for (_, r) in running { r.shutdown() } }
 
+    /// alpha.165: a notice to every running plugin (main thread) - lab.shared.changed.
+    func noticeAll(_ method: String, _ params: [String: Any]) {
+        for p in running.values where p.isRunning { p.notice(method, params) }
+    }
+
     /// alpha.118 (user): files a plugin opens (its manifest's "opens", e.g. InstaBinder's .instabinder) go to it -
     /// started if needed - instead of their default application. Returns the paths no installed plugin opens.
     @discardableResult
@@ -1128,26 +1133,40 @@ final class PluginProcess {
             // per picture: {items: [{path, text, seq}]} -> {texts: [String]} in the same order. The metadata is
             // read only when a text has a variable PhotoLab has to read for.
             guard let items = params["items"] as? [[String: Any]], items.count <= 5000 else { fail(id, PluginProtocol.Code.badParams, "items (at most 5000)"); return }
+            // alpha.165: an item may carry "steps" (Find and Replace steps, FindReplaceStep's JSON; variables allowed
+            // in them), run on the text after its variables: InstaBinder's caption presets.
             var paths: [String] = []
             var seen = Set<String>()
             var texts: [String] = []
+            var stepsOf: [FindReplaceQuery?] = []
             for it in items {
                 guard let p = it["path"] as? String, p.hasPrefix("/"), !VirtualPlaces.isVirtual(p) else { fail(id, PluginProtocol.Code.badParams, "path"); return }
                 if seen.insert(p).inserted { paths.append(p) }
                 texts.append(it["text"] as? String ?? "")
+                let st = FindReplaceRecipes.decodeSteps(it["steps"])
+                if st.isEmpty { stepsOf.append(nil) } else {
+                    var q = FindReplaceQuery()
+                    q.steps = Array(st.prefix(100))
+                    stepsOf.append(q.problem == nil ? q : nil)
+                }
             }
-            let needed = texts.filter { MetaTemplate.hasToken($0) }
+            let needed = texts.filter { MetaTemplate.hasToken($0) } + stepsOf.flatMap { $0?.variableTexts ?? [] }
             let recs = needed.isEmpty ? [:] : TemplateReads.records(paths, texts: needed)
             var tmpl = MetaTemplate()
             tmpl.colorNames = Prefs.colorClassNames
             tmpl.total = items.count
             var out: [String] = []
             for (i, it) in items.enumerated() {
-                let t = texts[i]
-                if !MetaTemplate.hasToken(t) { out.append(t); continue }
+                var t = texts[i]
                 let p = it["path"] as? String ?? ""
                 let seq = (it["seq"] as? NSNumber)?.intValue ?? (i + 1)
-                out.append(tmpl.render(t, rec: recs[p] ?? [:], path: p, seq: seq))
+                let rec = recs[p] ?? [:]
+                if MetaTemplate.hasToken(t) { t = tmpl.render(t, rec: rec, path: p, seq: seq) }
+                if let q = stepsOf[i] {
+                    let runner = FindReplaceRunner(q, render: { text, wrap in tmpl.render(text, rec: rec, path: p, seq: seq, wrap: wrap) })
+                    t = runner.traceText(t).last ?? t
+                }
+                out.append(t)
             }
             reply(id, ["texts": out])
 
@@ -1187,6 +1206,20 @@ final class PluginProcess {
                 guard let items = params["items"] as? [Any], items.count <= 100000 else { fail(id, PluginProtocol.Code.badParams, "items"); return }
                 reply(id, ["paths": items.map { ($0 as? [String: Any]).flatMap(LabSharePath.init).flatMap(PluginRooms.localPath) ?? "" }])
             }
+
+        case "host.lab.shared.get":
+            // alpha.165: a list kept the same on every PhotoLab of the lab network (LabSharedStore): {collection} ->
+            // {records: [{id, at, by, deleted, json}], lab: on/off}
+            guard let c = params["collection"] as? String, LabShared.collections.contains(c) else { fail(id, PluginProtocol.Code.badParams, "collection"); return }
+            reply(id, ["records": LabShared.encode(LabSharedStore.shared.records(c)), "lab": LabNetwork.shared.isOn])
+
+        case "host.lab.shared.put":
+            // {collection, id, json (absent or null = delete)} -> {ok, record}; the other Macs are told at once
+            guard let c = params["collection"] as? String, LabShared.collections.contains(c),
+                  let rid = params["id"] as? String, !rid.isEmpty, rid.count <= 100 else { fail(id, PluginProtocol.Code.badParams, "collection, id"); return }
+            let json = params["json"] as? String
+            guard let r = LabSharedStore.shared.put(c, id: rid, json: json) else { fail(id, PluginProtocol.Code.failed, "not kept (too large or too many)"); return }
+            reply(id, ["ok": true, "record": r.dict])
 
         case "host.template.menu":
             // The Variables menu's groups, as PhotoLab's own windows show them.

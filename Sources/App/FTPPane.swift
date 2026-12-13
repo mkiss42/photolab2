@@ -118,13 +118,6 @@ final class FTPBrowser: NSObject, NSTableViewDataSource, NSTableViewDelegate {
     var otherPaneFolder: (() -> String?)?
     weak var pane: BrowserPane?
 
-    private let dateFormatter: DateFormatter = {
-        let f = DateFormatter()
-        f.dateStyle = .medium
-        f.timeStyle = .short
-        return f
-    }()
-
     init(server: FTPServer, name: String) {
         client = FTPClient(server: server)
         serverName = name
@@ -370,7 +363,7 @@ final class FTPBrowser: NSObject, NSTableViewDataSource, NSTableViewDelegate {
             cell.imageView?.image = e.isDir ? CustomIcons.shared.folderIcon : NSWorkspace.shared.icon(forFileType: ext.isEmpty ? "public.data" : ext)
             cell.secondary = false
         case "date":
-            cell.textField?.stringValue = e.modified.map { dateFormatter.string(from: $0) } ?? "--"
+            cell.textField?.stringValue = e.modified.map { DisplayDate.minute($0) } ?? "--"
             cell.secondary = true
         default:
             cell.textField?.stringValue = e.isDir ? "--" : (e.size.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "--")
@@ -1159,7 +1152,7 @@ extension BrowserPane {
                                               "copyTo:", "copyToOtherPane:", "deleteImmediatelySelected:", "duplicateSelected:",
                                               "editMetadata:", "findAndReplace:", "findDuplicates:", "getInfo:", "makeAliasOfSelected:",
                                               "makeContactSheet:", "metadataTemplate:", "moveHere:", "moveTo:", "moveToOtherPane:",
-                                              "newFolder:", "newFolderWithSelection:", "openInTerminal:", "paste:", "renameSelected:",
+                                              "newFolder:", "newFolderWithSelection:", "openInTerminal:", "paste:", "renameSelected:", "renameWithOptions:",
                                               "showPackageContents:", "trashSelected:", "quickLook:", "addToSidebar:",
                                               "openInContactSheet:", "openInContactSheetRecursive:", "copyInfoAsText:",
                                               "identifyFacesInSelection:", "goodbyeDrillSelection:", "teachGoodbyeDrill:", "reviewUnknownFaces:",

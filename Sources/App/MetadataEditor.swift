@@ -146,16 +146,16 @@ final class MetadataEditorWindow: NSWindowController, NSWindowDelegate, NSTextFi
             hs.edgeInsets = NSEdgeInsets(top: 6, left: 0, bottom: 0, right: 0)
             columns[g.column].append(hs)
             for f in g.fields where f != .suppCategories {
-                let t = NSTextField(string: "")
+                let tall = f == .caption || f == .keywords || f == .personsShown
+                let t: NSTextField = tall ? ScrollingTextField(string: "") : NSTextField(string: "")
+                var shown: NSView = t
                 t.translatesAutoresizingMaskIntoConstraints = false
-                t.widthAnchor.constraint(equalToConstant: 330).isActive = true
-                if f == .caption || f == .keywords || f == .personsShown {
+                if let s = t as? ScrollingTextField {
                     // PhotoLab: caption, keywords and persons taller, wrapping (Return = a new line in the caption).
-                    t.heightAnchor.constraint(equalToConstant: f == .caption ? 66 : 44).isActive = true
-                    t.usesSingleLineMode = false
-                    t.cell?.wraps = true
-                    t.cell?.isScrollable = false
-                    t.lineBreakMode = .byWordWrapping
+                    // alpha.165 (user): they scroll when the text is longer than the field.
+                    shown = s.embedded(width: 330, height: f == .caption ? 66 : 44)
+                } else {
+                    t.widthAnchor.constraint(equalToConstant: 330).isActive = true
                 }
                 if f.isList { t.toolTip = "Several values: separate them with commas or semicolons" }
                 if f == .dateCreated { t.placeholderString = "YYYY-MM-DD"; t.toolTip = "The date the picture was taken, e.g. 2026-11-26 (a time may follow: 2026-11-26 14:30:00)" }
@@ -170,13 +170,13 @@ final class MetadataEditorWindow: NSWindowController, NSWindowDelegate, NSTextFi
                     tick.toolTip = "Ticked: this field is written to the pictures (empty: the field is cleared). Unticked: left as it is."
                     ticks[f] = tick
                     t.delegate = self
-                    let pair = NSStackView(views: [tick, t] + (f == .dateCreated || f == .copyrightMarked ? [] : [modePopup(f)]))
+                    let pair = NSStackView(views: [tick, shown] + (f == .dateCreated || f == .copyrightMarked ? [] : [modePopup(f)]))
                     pair.orientation = .horizontal
                     pair.spacing = 4
                     pair.alignment = .firstBaseline
                     columns[g.column].append(row(f.label, pair))
                 } else {
-                    columns[g.column].append(row(f.label, t))
+                    columns[g.column].append(row(f.label, shown))
                 }
                 if f == .keywords && mode != .template { columns[g.column].append(row("", addKeywords)) }
             }

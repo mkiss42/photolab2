@@ -153,6 +153,11 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
     private var customText: NSTextView!
     private weak var lastText: NSTextView?
     private let variables = NSPopUpButton(frame: .zero, pullsDown: true)
+    /// alpha.165 (user): caption presets (IBCaptionPresets.swift) - the lab's own, as PhotoLab last said.
+    private let captionPresetPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    private var ownCaptionPresets: [IBCaptionPreset] = []
+    private static let managePresetsItem = "ib.manageCaptionPresets"
+    private static let noPresetItem = "ib.noCaptionPreset"
     private let fontPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     private let sizeField = NSTextField(string: "12")
     private let stylePopup = NSPopUpButton(frame: .zero, pullsDown: false)
@@ -212,7 +217,7 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
     private var menuPicture: String?
 
     private var renderCache: [String: String] = [:]
-    private var renderPending: [String: (path: String, text: String, seq: Int)] = [:]
+    private var renderPending: [String: (path: String, text: String, seq: Int, steps: [IBCaptionStep])] = [:]
     private var renderScheduled = false
     private var editRegistered = false
     /// alpha.120: what a running text edit's Undo goes back from (updated as the edit goes on).
@@ -448,6 +453,7 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
         PluginKit.shared.onNotice = { [weak self] method, params in
             if method == "files.changed" { self?.filesChanged(params["files"] as? [String] ?? [], checked: false) }
             if method == "room.members" || method == "room.msg" { self?.shareNotice(method, params) }
+            if method == "lab.shared.changed", (params["collection"] as? String) == IBCaptionPresets.collection { self?.loadCaptionPresets() }
         }
         let binderMenu = NSMenu(title: "Binder")
         let check = NSMenuItem(title: "Check Links", action: #selector(checkLinks(_:)), keyEquivalent: "r")
@@ -506,6 +512,7 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
             }
             let groups = PluginKit.shared.callAndWait("host.template.menu", [:], timeout: 10).result?["groups"] as? [[String: Any]] ?? []
             DispatchQueue.main.async { self?.fillVariables(groups) }
+            DispatchQueue.main.async { self?.loadCaptionPresets() }
         }
     }
 
@@ -630,6 +637,13 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
         let (csv, ctv) = textBox(44)
         customText = ctv
 
+        captionPresetPopup.target = self
+        captionPresetPopup.action = #selector(captionPresetChosen(_:))
+        captionPresetPopup.toolTip = "Caption presets: pick one to fill the global caption. Manage Presets\u{2026} makes your own (a text with variables, then find and replace steps); they are the same on every Mac of the lab network."
+        captionPresetPopup.translatesAutoresizingMaskIntoConstraints = false
+        captionPresetPopup.widthAnchor.constraint(lessThanOrEqualToConstant: 190).isActive = true
+        captionPresetPopup.setContentCompressionResistancePriority(NSLayoutConstraint.Priority(rawValue: 250), for: .horizontal)
+        fillCaptionPresets()
         variables.addItem(withTitle: "Variables")
         variables.toolTip = "Puts a variable where the cursor is in the caption being edited. {filename} on a page with several pictures is the part their names share, without the shots."
         fillVariables([])
@@ -712,7 +726,7 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
         markerTile.payload = { [weak self] in self?.newMark("marker") }
         refreshMarkTiles()
         let captions = section("Captions", [
-            row([label("Global Caption", bold: true), variables]),
+            row([label("Global Caption", bold: true), captionPresetPopup, variables]),
             gsv,
             row([fontPopup, sizeField, label("pt"), stylePopup], spacing: 6),
             row([label("Page", bold: true), pageLabel]),
@@ -814,7 +828,11 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
         fontPopup.toolTip = IBFonts.has(want) ? nil : "\(want) is not on this Mac: the grid draws Times instead. InDesign uses \(want) if it has it."
     }
 
+    /// PhotoLab's Variables menu groups (as host.template.menu gave them), for the caption presets window too.
+    private(set) var variableGroups: [[String: Any]] = []
+
     private func fillVariables(_ groups: [[String: Any]]) {
+        if !groups.isEmpty { variableGroups = groups }
         guard let menu = variables.menu else { return }
         menu.removeAllItems()
         menu.addItem(withTitle: "Variables", action: nil, keyEquivalent: "")
@@ -836,6 +854,102 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
             guard let title = g["group"] as? String else { continue }
             let items = (g["items"] as? [[String]] ?? []).compactMap { $0.count == 2 ? ($0[0], $0[1]) : nil }
             add(title, items)
+        }
+    }
+
+    // MARK: Caption presets (alpha.165, user)
+
+    /// The lab's presets from PhotoLab (off the main thread), then the dropdown and an open Manage window.
+    func loadCaptionPresets() {
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            guard let own = IBCaptionPresets.fetchOwn() else { return }
+            DispatchQueue.main.async {
+                guard let s = self else { return }
+                s.ownCaptionPresets = own
+                s.fillCaptionPresets()
+                IBCaptionPresetsWindow.current?.reload(own)
+            }
+        }
+    }
+
+    private func fillCaptionPresets() {
+        let p = captionPresetPopup
+        p.removeAllItems()
+        let s = docs.isEmpty ? IBSettings() : doc.settings
+        let all = IBCaptionPresets.builtIn + ownCaptionPresets
+        let current = all.first { $0.name == s.captionPreset }
+        let edited = current.map { $0.start != s.globalCaption || $0.steps != s.captionSteps } ?? !s.captionPreset.isEmpty
+        func add(_ title: String, _ obj: Any?) {
+            p.addItem(withTitle: title)
+            p.lastItem?.representedObject = obj
+        }
+        // The top item names what the binder uses now.
+        if s.captionPreset.isEmpty {
+            add(s.captionSteps.isEmpty ? "Caption Preset\u{2026}" : "Custom (\(s.captionSteps.count) steps)", nil)
+        } else {
+            add(s.captionPreset + (edited ? " (edited)" : ""), nil)
+        }
+        p.menu?.addItem(NSMenuItem.separator())
+        for x in IBCaptionPresets.builtIn { add(x.name, x.id) }
+        if !ownCaptionPresets.isEmpty {
+            p.menu?.addItem(NSMenuItem.separator())
+            for x in ownCaptionPresets { add(x.name, x.id) }
+        }
+        p.menu?.addItem(NSMenuItem.separator())
+        if !s.captionSteps.isEmpty { add("No Preset (the caption as typed)", IBWindowController.noPresetItem) }
+        add("Manage Presets\u{2026}", IBWindowController.managePresetsItem)
+        for it in p.itemArray { it.toolTip = (all.first { $0.id == it.representedObject as? String })?.summary }
+        p.selectItem(at: 0)
+        p.toolTip = s.captionSteps.isEmpty ? "Caption presets: pick one to fill the global caption. Manage Presets\u{2026} makes your own."
+            : "After the caption's variables, every page runs \(s.captionSteps.count) step\(s.captionSteps.count == 1 ? "" : "s"): "
+              + s.captionSteps.map { ($0.regex ? "re " : "") + "\u{201C}\($0.find)\u{201D} \u{2192} \u{201C}\($0.replace)\u{201D}" }.joined(separator: "; ")
+    }
+
+    @objc private func captionPresetChosen(_ sender: NSPopUpButton) {
+        let obj = sender.selectedItem?.representedObject as? String
+        defer { fillCaptionPresets() }
+        guard let id = obj, !docs.isEmpty else { return }
+        if id == IBWindowController.managePresetsItem { IBCaptionPresetsWindow.show(owner: self, own: ownCaptionPresets); return }
+        if id == IBWindowController.noPresetItem {
+            change("No Caption Preset") { d in d.settings.captionPreset = ""; d.settings.captionSteps = [] }
+            return
+        }
+        guard let p = (IBCaptionPresets.builtIn + ownCaptionPresets).first(where: { $0.id == id }) else { return }
+        window.makeFirstResponder(nil)
+        change("Caption Preset") { d in
+            d.settings.globalCaption = p.start
+            d.settings.captionPreset = p.name
+            d.settings.captionSteps = p.steps
+        }
+    }
+
+    /// The Manage window changed the lab's presets (already kept by PhotoLab).
+    func captionPresetsChanged(_ own: [IBCaptionPreset]) {
+        ownCaptionPresets = own
+        fillCaptionPresets()
+    }
+
+    /// For the Manage window's Try: the selected page (or the first page) worked out with `preset`.
+    func tryCaptionPreset(_ preset: IBCaptionPreset, done: @escaping (String) -> Void) {
+        guard !docs.isEmpty else { done("Open a binder with pages to try it."); return }
+        let d = doc
+        let sel = mainGrid.selection
+        guard let page = d.state.pages.first(where: { sel.contains($0.id) && !$0.isMarker }) ?? d.state.pages.first(where: { !$0.isMarker }),
+              let path = page.images.first(where: { !IBPlaceholder.isPlaceholder($0) }) else { done("The binder has no picture to try it on."); return }
+        let n = d.state.pageNumber(page.id), total = d.state.pageCount
+        var s = d.settings
+        s.captionSteps = preset.steps
+        var p0 = page
+        p0.overrideGlobal = false
+        let text = IBCaptions.own(preset.start, page: p0, number: n, total: total)
+        let steps = IBCaptions.steps(p0, s, number: n, total: total)
+        let name = (path as NSString).lastPathComponent
+        DispatchQueue.global(qos: .userInitiated).async {
+            var it: [String: Any] = ["path": path, "text": text, "seq": n]
+            if !steps.isEmpty { it["steps"] = IBCaptionStep.encode(steps) }
+            let r = PluginKit.shared.callAndWait("host.template.render", ["items": [it]], timeout: 60)
+            let out = (r.result?["texts"] as? [String])?.first ?? ("PhotoLab did not answer: " + (r.message ?? ""))
+            DispatchQueue.main.async { done("Page \(n) (\(name)):\n" + out) }
         }
     }
 
@@ -905,6 +1019,7 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
     private func refreshTools() {
         let s = doc.settings
         set(globalText, s.globalCaption)
+        fillCaptionPresets()
         if fontPopup.titleOfSelectedItem != s.fontFamily {
             if fontPopup.item(withTitle: s.fontFamily) == nil { fillFonts() } else { fontPopup.selectItem(withTitle: s.fontFamily) }
         }
@@ -1240,6 +1355,7 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
             editAfter?.settings = d.settings
         }
         changed(d, tools: false)
+        if tv === globalText { fillCaptionPresets() }       // alpha.165: "(edited)" beside the preset's name
     }
 
     func textViewDidChangeSelection(_ notification: Notification) {
@@ -1530,7 +1646,7 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
         let d = doc
         let n = pageNumber(page), total = d.state.pageCount
         var global = IBCaptions.own(IBCaptions.globalTemplate(page, d.settings), page: page, number: n, total: total)
-        global = rendered(global, page: page, seq: n)
+        global = rendered(global, page: page, seq: n, steps: IBCaptions.steps(page, d.settings, number: n, total: total))
         var p = page
         if IBCaptions.hasToken(p.custom) { p.custom = rendered(IBCaptions.own(p.custom, page: page, number: n, total: total), page: page, seq: n) }
         if page.customRef?.customCaption != nil { p.custom = "" }      // a layout with its own custom caption box
@@ -1581,12 +1697,13 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
 
     /// PhotoLab's variables ({headline}, {datesort}...) worked out for the page's first picture; shown as typed
     /// until PhotoLab's answer arrives.
-    private func rendered(_ text: String, page: IBPage, seq: Int) -> String {
-        guard IBCaptions.hasToken(text), let path = page.images.first(where: { !IBPlaceholder.isPlaceholder($0) }) else { return text }
-        let key = "\(path)\u{1}\(text)\u{1}\(seq)"
+    /// alpha.165: `steps` - the caption preset's steps for this page, run by PhotoLab after the variables.
+    private func rendered(_ text: String, page: IBPage, seq: Int, steps: [IBCaptionStep] = []) -> String {
+        guard IBCaptions.hasToken(text) || !steps.isEmpty, let path = page.images.first(where: { !IBPlaceholder.isPlaceholder($0) }) else { return text }
+        let key = "\(path)\u{1}\(text)\u{1}\(seq)\u{1}\(IBCaptions.stepsKey(steps))"
         if let r = renderCache[key] { return r }
         if renderPending[key] == nil {
-            renderPending[key] = (path, text, seq)
+            renderPending[key] = (path, text, seq, steps)
             if !renderScheduled {
                 renderScheduled = true
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in self?.renderNow() }
@@ -1601,7 +1718,11 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
         renderPending.removeAll()
         if batch.isEmpty { return }
         let keys = Array(batch.keys)
-        let items: [[String: Any]] = keys.map { k in ["path": batch[k]!.path, "text": batch[k]!.text, "seq": batch[k]!.seq] }
+        let items: [[String: Any]] = keys.map { k in
+            var it: [String: Any] = ["path": batch[k]!.path, "text": batch[k]!.text, "seq": batch[k]!.seq]
+            if !batch[k]!.steps.isEmpty { it["steps"] = IBCaptionStep.encode(batch[k]!.steps) }
+            return it
+        }
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let r = PluginKit.shared.callAndWait("host.template.render", ["items": items], timeout: 120)
             let texts = r.result?["texts"] as? [String]
@@ -1990,6 +2111,9 @@ extension IBWindowController {
             var names = known
             if !names.contains(want) { names.insert(want, at: 0) }
             p.addItems(withTitles: names)
+            // alpha.165: a preset from another Mac's binder, not on this one
+            p.toolTip = known.contains(want) ? nil
+                : "\u{201C}\(want)\u{201D} is not on this Mac (set on another Mac): InDesign can't use it here. Choose one of this Mac's presets."
             p.menu?.addItem(NSMenuItem.separator())
             let r = NSMenuItem(title: "Refresh List from InDesign", action: nil, keyEquivalent: "")
             r.representedObject = IBWindowController.refreshItem
@@ -2106,6 +2230,36 @@ extension IBWindowController {
 
     fileprivate var templatePath: String {
         return ((Bundle.main.resourcePath ?? "") as NSString).appendingPathComponent("InstaBinderPage_base.idml")
+    }
+
+    /// alpha.165 (user): a binder (or InstaBinder preset) set up on another Mac may name a PDF preset this Mac doesn't
+    /// have - InDesign then stops with an engine error. Asked first: use this Mac's default, export anyway, or cancel.
+    fileprivate func pdfPresetsHere(_ d: IBDoc, _ o: IBOutputs) -> Bool {
+        let st = IBStore.shared
+        var missing: [(String, String)] = []
+        if o.pdf && !st.pdfPresetHere(d.settings.pdfPreset) { missing.append(("PDF", d.settings.pdfPreset)) }
+        if o.view && !st.pdfPresetHere(d.settings.viewPreset) { missing.append(("View PDF", d.settings.viewPreset)) }
+        if missing.isEmpty { return true }
+        let def = IBSettings()
+        let a = PluginAlert()
+        a.messageText = missing.count == 1 ? "The \(missing[0].0) preset \u{201C}\(missing[0].1)\u{201D} is not on this Mac"
+            : "The PDF presets \u{201C}\(missing[0].1)\u{201D} and \u{201C}\(missing[1].1)\u{201D} are not on this Mac"
+        a.informativeText = "This binder's export settings were made on another Mac. InDesign can only use the PDF presets installed on the Mac that exports.\n\nUse this Mac's \(def.pdfPreset) / \(def.viewPreset), or choose presets in the Export section. To bring that Mac's presets here: on that Mac, File > Export PhotoLab Data (with \u{201C}PDF presets\u{201D}), then File > Import PhotoLab Data on this one.\n\n(Refresh List from InDesign in the preset menu if you just added one.)"
+        a.alertStyle = .warning
+        a.addButton(withTitle: "Use This Mac\u{2019}s Defaults")
+        a.addButton(withTitle: "Export Anyway")
+        a.addButton(withTitle: "Cancel")
+        switch a.runModal().rawValue {
+        case 1000:
+            change("Choose PDF Preset") { d in
+                if !st.pdfPresetHere(d.settings.pdfPreset) { d.settings.pdfPreset = def.pdfPreset }
+                if !st.pdfPresetHere(d.settings.viewPreset) { d.settings.viewPreset = def.viewPreset }
+            }
+            fillPresetPopups()
+            return true
+        case 1001: return true
+        default: return false
+        }
     }
 
     fileprivate func needInDesign() -> Bool {
@@ -2278,6 +2432,7 @@ extension IBWindowController {
         let outputs = IBOutputs(d.settings)
         if !outputs.any { exportStatus.stringValue = "Tick at least one of Indd, IDML, PDF, View PDF."; return }
         guard needInDesign() else { return }
+        guard pdfPresetsHere(d, outputs) else { return }
         if !preflighted {
             // alpha.117 (user): the preflight first - highlights, placeholders, typos, missing links
             preflight(pages, d) { [weak self] go in if go { self?.startExport(kind, preflighted: true) } }
@@ -2328,9 +2483,12 @@ extension IBWindowController {
         var numberedCaps: [String: [String]] = [:]
         var shotCaps: [String: [String]] = [:]
         var numbers: [String: Int] = [:]
+        var globalSteps: [String: [IBCaptionStep]] = [:]          // alpha.165: the caption preset's steps per page
         for p in pages where !p.isMarker {
             let n = d.state.pageNumber(p.id)
             numbers[p.id] = n
+            let gs = IBCaptions.steps(p, d.settings, number: n, total: total)
+            if !gs.isEmpty { globalSteps[p.id] = gs }
             captions[p.id] = (IBCaptions.own(IBCaptions.globalTemplate(p, d.settings), page: p, number: n, total: total),
                               IBCaptions.own(p.custom, page: p, number: n, total: total))
             if !p.customs.isEmpty { numberedCaps[p.id] = p.customs.map { IBCaptions.own($0.text, page: p, number: n, total: total) } }
@@ -2346,7 +2504,16 @@ extension IBWindowController {
         let highlightsNow = d.state.highlights
         var aspects: [String: CGFloat] = [:]
         for p in pages { for img in p.images { if let a = IBPictures.shared.aspect(img) { aspects[img] = a } } }
-        let settings = d.settings, template = templatePath, env = engine(), turnsNow = d.state.turns
+        var exportSettings = d.settings
+        let template = templatePath, env = engine(), turnsNow = d.state.turns
+        if live {
+            // alpha.165: Live Binder asks nothing - a PDF preset this Mac doesn't have (set on another Mac) gives way
+            // to this Mac's default instead of an InDesign engine error
+            let def = IBSettings()
+            if !IBStore.shared.pdfPresetHere(exportSettings.pdfPreset) { exportSettings.pdfPreset = def.pdfPreset }
+            if !IBStore.shared.pdfPresetHere(exportSettings.viewPreset) { exportSettings.viewPreset = def.viewPreset }
+        }
+        let settings = exportSettings
         let exportName = d.exportName, exportFolder = d.exportFolder, binderName = d.name.isEmpty ? name : d.name
         let job = IBExportJob(title: title)
         job.live = live
@@ -2371,7 +2538,9 @@ extension IBWindowController {
             for p in pages {
                 guard let c = caps[p.id], let first = p.images.first(where: { !IBPlaceholder.isPlaceholder($0) && !missing.contains($0) }) else { continue }
                 let seq = numbers[p.id] ?? 1
-                if IBCaptions.hasToken(c.global) { items.append(["path": first, "text": c.global, "seq": seq]); keys.append((p.id, -1)) }
+                if let gs = globalSteps[p.id] {
+                    items.append(["path": first, "text": c.global, "seq": seq, "steps": IBCaptionStep.encode(gs)]); keys.append((p.id, -1))
+                } else if IBCaptions.hasToken(c.global) { items.append(["path": first, "text": c.global, "seq": seq]); keys.append((p.id, -1)) }
                 if IBCaptions.hasToken(c.custom) { items.append(["path": first, "text": c.custom, "seq": seq]); keys.append((p.id, -2)) }
                 for (k, t) in (nums[p.id] ?? []).enumerated() where IBCaptions.hasToken(t) { items.append(["path": first, "text": t, "seq": seq]); keys.append((p.id, k)) }
                 for (k, t) in (shotTexts[p.id] ?? []).enumerated() where IBCaptions.hasToken(t) && k < p.images.count
@@ -3048,8 +3217,8 @@ extension IBWindowController {
         var when = ""
         if let at = (e["at"] as? NSNumber)?.doubleValue {
             let f = DateFormatter()
-            f.dateStyle = Calendar.current.isDateInToday(Date(timeIntervalSince1970: at)) ? .none : .medium
-            f.timeStyle = .short
+            f.locale = Locale(identifier: "en_US_POSIX")
+            f.dateFormat = Calendar.current.isDateInToday(Date(timeIntervalSince1970: at)) ? "HH:mm" : "yyyy-MM-dd HH:mm"
             when = " (last saved there " + f.string(from: Date(timeIntervalSince1970: at)) + ")"
         }
         let a = PluginAlert()

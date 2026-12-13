@@ -191,7 +191,7 @@ extension BrowserPane {
         if let m = SemanticSearch.missingModels(text: true) { semanticModelsMissing(m); return }
         guard let w = window else { return }
         let a = NSAlert()
-        a.messageText = "Find by Description"
+        a.messageText = "AI Search"
         a.informativeText = "Describe what is in the pictures (in English), e.g. \"bride and groom outdoors\" or \"close-up of hands\". The best matches in this folder are shown first."
         let field = NSTextField(frame: NSRect(x: 0, y: 30, width: 340, height: 24))
         field.placeholderString = "what is in the picture"
@@ -239,7 +239,9 @@ extension BrowserPane {
     }
 
     @objc func findSimilarPictures(_ sender: Any?) {
-        guard !isFTP, let e = selectedPictures.first, !VirtualPlaces.isVirtual(currentPath) else { NSSound.beep(); return }
+        // alpha.165: the row's own picture (a set's representative), so the list view works like the sheet.
+        let rowPic = list.selectedRowEntries().first { $0.kind == .file && PhotoFormats.isImage($0.name) && !PhotoFormats.isSidecar($0.name) }
+        guard !isFTP, let e = rowPic ?? selectedPictures.first, !VirtualPlaces.isVirtual(currentPath) else { NSSound.beep(); return }
         if let m = SemanticSearch.missingModels(text: false) { semanticModelsMissing(m); return }
         let subs = UserDefaults.standard.object(forKey: "semantic.subfolders") as? Bool ?? true
         runSemantic(.picture(e), title: "like \(e.name)", subfolders: subs, root: list.resultsMode ? Paths.parent(e.path) : nil)

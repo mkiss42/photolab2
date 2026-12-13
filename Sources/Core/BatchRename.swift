@@ -44,6 +44,17 @@ struct RenameRule {
     var render: ((String, Int) -> String?)? = nil
     // alpha.127: Find and Replace's steps (a recipe) for the name part; when set, Replace uses it instead of find.
     var transform: ((String) -> String)? = nil
+    // alpha.165: the same with the file's path (steps with variables, worked out per file).
+    var transformPath: ((String, String) -> String)? = nil
+    // alpha.165 (user): variables in every mode's text (Find, Replace with, Text, Name) - (text, path, index in
+    // the batch) -> the text for that file; nil = not known yet (the name stays as it is for now).
+    var vars: ((String, String, Int) -> String?)? = nil
+
+    /// A rendered text that goes into a name: no "/" or ":", no new lines.
+    static func nameSafe(_ s: String) -> String {
+        let n = s.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
+        return n.components(separatedBy: .newlines).joined(separator: " ")
+    }
 
     /// New name for `name`, the `index`-th item (0-based) of the batch. The extension is kept apart
     /// (folders have none), so rules change the name part only.
@@ -52,20 +63,31 @@ struct RenameRule {
         let extLen = isFolder ? 0 : Paths.fileExtension(name).count
         let ext = extLen == 0 ? "" : String(name.suffix(extLen))
         var base = isFolder || ext.isEmpty ? name : String(name.dropLast(ext.count + 1))
+        // alpha.165: a field's variables for this file (nil while the files' details are still being read).
+        func v(_ text: String) -> String? {
+            guard MetaTemplate.hasToken(text), let r = vars else { return text }
+            return r(text, path, index).map(RenameRule.nameSafe)
+        }
         switch mode {
         case .replace:
-            if let t = transform {
+            if let t = transformPath {
+                base = t(base, path)
+            } else if let t = transform {
                 base = t(base)
             } else if !find.isEmpty {
-                base = base.replacingOccurrences(of: find, with: replaceWith,
-                                                 options: caseSensitive ? [] : [.caseInsensitive])
+                guard let f = v(find), let rw = v(replaceWith) else { return name }
+                if !f.isEmpty {
+                    base = base.replacingOccurrences(of: f, with: rw, options: caseSensitive ? [] : [.caseInsensitive])
+                }
             }
         case .addText:
-            base = addAtStart ? addText + base : base + addText
+            guard let a = v(addText) else { return name }
+            base = addAtStart ? a + base : base + a
         case .format:
             var n = String(startAt + index)
             if n.count < digits { n = String(repeating: "0", count: digits - n.count) + n }
-            let b = baseName.isEmpty ? base : baseName
+            guard let bn = v(baseName) else { return name }
+            let b = bn.isEmpty ? base : bn
             base = numberFirst ? n + separator + b : b + separator + n
         case .variables:
             if !template.isEmpty, let r = render?(path, index) {

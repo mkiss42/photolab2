@@ -72,10 +72,7 @@ final class IndexSettingsController: NSObject {
 
     private func dateText(_ t: Double) -> String {
         if t <= 0 { return "--" }
-        let f = DateFormatter()
-        f.dateStyle = .medium
-        f.timeStyle = .short
-        return f.string(from: Date(timeIntervalSince1970: t))
+        return DisplayDate.minute(t)
     }
 
     func refresh() {

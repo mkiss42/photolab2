@@ -173,10 +173,7 @@ final class CopyQueueManager {
     }
 
     static func dateText(_ t: Double) -> String {
-        let f = DateFormatter()
-        f.dateStyle = .medium
-        f.timeStyle = .short
-        return f.string(from: Date(timeIntervalSince1970: t))
+        return DisplayDate.minute(t)
     }
 }
 

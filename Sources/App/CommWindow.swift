@@ -309,7 +309,7 @@ final class CommMessageView: CommBox {
     private func fillHeader() {
         let m = message
         let d = Date(timeIntervalSince1970: m.time)
-        let when = Calendar.current.isDateInToday(d) ? CommMessageView.timeFormat.string(from: d) : CommMessageView.dayFormat.string(from: d)
+        let when = DisplayDate.recent(d)
         let s = NSMutableAttributedString()
         let bold = NSFont.boldSystemFont(ofSize: 11), plain = NSFont.systemFont(ofSize: 11)
         let tm = ThemeManager.shared

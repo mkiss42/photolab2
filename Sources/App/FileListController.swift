@@ -42,9 +42,9 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
         ColumnDef(id: "name", title: "Name", width: 400, minWidth: 140, sortKey: .name),
         ColumnDef(id: "folder", title: "Folder", width: 180, minWidth: 60, sortKey: nil),
         ColumnDef(id: "match", title: "Match", width: 64, minWidth: 44, sortKey: .match),
-        ColumnDef(id: "modified", title: "Modified", width: 74, minWidth: 54, sortKey: .modified),
-        ColumnDef(id: "created", title: "Created", width: 74, minWidth: 54, sortKey: .created),
-        ColumnDef(id: "added", title: "Added", width: 74, minWidth: 54, sortKey: .added),
+        ColumnDef(id: "modified", title: "Modified", width: 84, minWidth: 64, sortKey: .modified),
+        ColumnDef(id: "created", title: "Created", width: 84, minWidth: 64, sortKey: .created),
+        ColumnDef(id: "added", title: "Added", width: 84, minWidth: 64, sortKey: .added),
         ColumnDef(id: "size", title: "Size", width: 64, minWidth: 44, sortKey: .size),
         ColumnDef(id: "kind", title: "Kind", width: 70, minWidth: 44, sortKey: .kind),
         // PhotoLab: "NEF+JPG+XMP" for a set, the extension for other files.
@@ -304,24 +304,6 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
         }
     }
 
-    private let longDate: DateFormatter = {
-        let f = DateFormatter()
-        f.dateStyle = .medium
-        f.timeStyle = .short
-        return f
-    }()
-    private let mediumDate: DateFormatter = {
-        let f = DateFormatter()
-        f.dateStyle = .short
-        f.timeStyle = .short
-        return f
-    }()
-    private let shortDate: DateFormatter = {
-        let f = DateFormatter()
-        f.dateStyle = .short
-        f.timeStyle = .none
-        return f
-    }()
 
     override init() {
         super.init()
@@ -335,9 +317,8 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
             table.addTableColumn(c)
         }
         table.outlineTableColumn = table.tableColumns.first
-        let widths = Prefs.columnWidths
         for c in table.tableColumns where c.identifier.rawValue != "name" {
-            if let w = widths[c.identifier.rawValue], w >= 40 { c.width = CGFloat(w) }
+            c.width = FileListController.chosenWidth(c.identifier.rawValue)
         }
         // The Name column absorbs all width changes, so the other columns stay on the right edge.
         // "First column only" is raw value 5; its Swift name differs between SDKs, the number does not.
@@ -411,10 +392,17 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
             return Set(s.watchers.keys).union(s.watchOpening).subtracting([s.path])
         }, apply: { [weak self] start, stop in self?.viewportApply(start: start, stop: stop) })
         scroll.hasVerticalScroller = true
-        scroll.hasHorizontalScroller = false
+        // alpha.165: a pane narrower than its columns scrolls sideways (the side columns keep their widths).
+        scroll.hasHorizontalScroller = true
         scroll.verticalScroller = ThemedScroller()
         scroll.autohidesScrollers = true
         scroll.borderType = .noBorder
+        // alpha.165: fitted whenever the visible width changes (splits, the Info panel, window size, search).
+        scroll.contentView.postsFrameChangedNotifications = true
+        NotificationCenter.default.addObserver(self, selector: #selector(clipResized(_:)),
+                                               name: NSView.frameDidChangeNotification, object: scroll.contentView)
+        NotificationCenter.default.addObserver(self, selector: #selector(widthsChangedElsewhere(_:)),
+                                               name: FileListController.columnWidthsChanged, object: nil)
         applyVisibleColumns()
         applyTheme()
     }
@@ -464,10 +452,48 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
         table.reloadData()
     }
 
-    /// Fit the columns to the current width (Name takes the rest).
-    func fitColumns() {
-        table.sizeToFit()
+    /// The width a side column should have: the user's last drag of it (any pane), else its default.
+    /// Date columns are at least wide enough for "2026-12-13" (alpha.165).
+    static func chosenWidth(_ id: String) -> CGFloat {
+        guard let def = columns.first(where: { $0.id == id }) else { return 80 }
+        var w = def.width
+        if let saved = Prefs.columnWidths[id], saved >= 40 { w = CGFloat(saved) }
+        if ["modified", "created", "added"].contains(id) { w = max(w, 80) }
+        return max(def.minWidth, w)
     }
+
+    /// Fit the columns to the current width (Name takes the rest).
+    /// alpha.165 (user: column widths "sometimes unpredictable" with splits, searches and window sizes): every
+    /// side column is put back to the width the user chose, and only Name changes. Before, AppKit's own fitting
+    /// shrank side columns in narrow panes, and that automatic shrink was saved as the user's width for every
+    /// pane opened later. Too narrow for all: Name stops at its minimum and the list scrolls sideways.
+    func fitColumns() {
+        guard let name = table.tableColumns.first(where: { $0.identifier.rawValue == "name" }) else { return }
+        fitting = true
+        defer { fitting = false }
+        var others: CGFloat = 0
+        for c in table.tableColumns where c.identifier.rawValue != "name" {
+            let w = FileListController.chosenWidth(c.identifier.rawValue)
+            if c.width != w { c.width = w }
+            if !c.isHidden { others += w + table.intercellSpacing.width }
+        }
+        let avail = scroll.contentView.bounds.width
+        guard avail > 50 else { return }        // not laid out yet: finishLayout fits again
+        let w = max(name.minWidth, floor(avail - others - table.intercellSpacing.width))
+        if abs(name.width - w) >= 1 { name.width = w }
+    }
+    @objc private func clipResized(_ n: Notification) {
+        if !fitting { fitColumns() }
+    }
+    static let columnWidthsChanged = Notification.Name("PhotoLabColumnWidthsChanged")
+    @objc private func announceWidths() {
+        NotificationCenter.default.post(name: FileListController.columnWidthsChanged, object: self)
+    }
+    @objc private func widthsChangedElsewhere(_ n: Notification) {
+        if (n.object as AnyObject?) !== self { fitColumns() }
+    }
+    /// True while fitColumns sets widths (those are not the user's).
+    private var fitting = false
 
     // MARK: Columns
 
@@ -1802,10 +1828,18 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
             return c.list
         }
         let list = all.filter {
-            (!foldersOnly || isExpandable($0)) && (filterText.isEmpty || matches($0) || ($0.children != nil && table.isItemExpanded($0)))
+            (!foldersOnly || isFolderRow($0)) && (filterText.isEmpty || matches($0) || ($0.children != nil && table.isItemExpanded($0)))
         }
         if let n = n { filterCache[ObjectIdentifier(n)] = (all.count, list) } else { rootFilterCache = (all.count, list) }
         return list
+    }
+
+    /// alpha.165 (user: Dirs Only showed nothing in search results): a folder row for Dirs Only. Not
+    /// isExpandable - search results never open in place, so every result counted as "not a folder".
+    private func isFolderRow(_ n: FileNode) -> Bool {
+        if !n.entry.isFolderLike { return false }
+        if n.entry.ext == "app" || KindCache.shared.isPackage(n.entry) { return false }
+        return true
     }
 
     /// The top level as shown (the filter applied) - the thumbnail views and photo tools follow it.
@@ -1823,9 +1857,10 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
     private func dateText(_ t: Double, width: CGFloat) -> String {
         if t <= 0 { return "--" }
         let d = Date(timeIntervalSince1970: t)
-        if width < 110 { return shortDate.string(from: d) }
-        if width < 170 { return mediumDate.string(from: d) }
-        return longDate.string(from: d)
+        // alpha.165 (user): year-month-day at every width.
+        if width < 110 { return DisplayDate.day(d) }
+        if width < 150 { return DisplayDate.minute(d) }
+        return DisplayDate.second(d)
     }
 
     func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
@@ -1920,9 +1955,19 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
     }
 
     func outlineViewColumnDidResize(_ notification: Notification) {
-        var w = Prefs.columnWidths
-        for c in table.tableColumns where c.identifier.rawValue != "name" { w[c.identifier.rawValue] = Double(c.width) }
-        Prefs.columnWidths = w
+        // alpha.165: only a column the user drags is remembered (AppKit also posts this for its own fitting).
+        if !fitting, let header = table.headerView, header.resizedColumn >= 0,
+           header.resizedColumn < table.tableColumns.count {
+            let c = table.tableColumns[header.resizedColumn]
+            if c.identifier.rawValue != "name" {
+                var w = Prefs.columnWidths
+                w[c.identifier.rawValue] = Double(c.width)
+                Prefs.columnWidths = w
+                // every other list takes the new width (once the drag pauses)
+                NSObject.cancelPreviousPerformRequests(withTarget: self, selector: #selector(announceWidths), object: nil)
+                perform(#selector(announceWidths), with: nil, afterDelay: 0.3)
+            }
+        }
         // Dates switch between short and long forms with the column width.
         if let col = notification.userInfo?["NSTableColumn"] as? NSTableColumn,
             ["modified", "created", "added"].contains(col.identifier.rawValue) {

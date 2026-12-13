@@ -31,11 +31,16 @@ struct FindReplaceStep: Equatable {
     }
 
     /// nil = fine; otherwise why the step can't run (a regular expression that doesn't parse).
+    /// alpha.165: variables in it are checked as a plain word (their values are taken literally).
     var problem: String? {
         guard regex, !find.isEmpty else { return nil }
-        do { _ = try NSRegularExpression(pattern: find, options: []) } catch { return "the regular expression \u{201C}\(find)\u{201D} is not valid" }
+        let pattern = hasVariables ? FindReplaceVars.sample(find) : find
+        do { _ = try NSRegularExpression(pattern: pattern, options: []) } catch { return "the regular expression \u{201C}\(find)\u{201D} is not valid" }
         return nil
     }
+
+    /// alpha.165 (user): {variables} in Find or Replace, worked out for each file.
+    var hasVariables: Bool { return MetaTemplate.hasToken(find) || MetaTemplate.hasToken(replaceWith) }
 
     var dictionary: [String: Any] {
         return ["find": find, "replace": replaceWith, "regex": regex, "case": caseSensitive]
@@ -57,6 +62,11 @@ struct FindReplaceQuery {
     var active: [FindReplaceStep] { return steps.filter { !$0.find.isEmpty } }
     var isEmpty: Bool { return active.isEmpty }
 
+    /// alpha.165: a step has variables, so every file gets its own steps (and its details are read).
+    var hasVariables: Bool { return active.contains { $0.hasVariables } }
+    /// The texts with variables (to know which details to read).
+    var variableTexts: [String] { return active.flatMap { [$0.find, $0.replaceWith] }.filter { MetaTemplate.hasToken($0) } }
+
     /// The first step that can't run: "Step 2: ...".
     var problem: String? {
         for (i, s) in steps.enumerated() { if let p = s.problem { return "Step \(i + 1): \(p)" } }
@@ -64,13 +74,43 @@ struct FindReplaceQuery {
     }
 }
 
+/// alpha.165 (user): variables in the steps. `render(text, wrap)` = the text with one file's variables worked out,
+/// each value passed through `wrap` (MetaTemplate.render with that file's details).
+typealias FindReplaceRender = (_ text: String, _ wrap: ((String) -> String)?) -> String
+
+enum FindReplaceVars {
+    /// A step with one file's values in it. In a regular expression a value is matched literally (a "." in a
+    /// name is a dot) and put in literally ("$1" in a caption stays "$1"); typed text keeps its meaning.
+    static func step(_ s: FindReplaceStep, _ render: FindReplaceRender) -> FindReplaceStep {
+        guard s.hasVariables else { return s }
+        var o = s
+        if s.regex {
+            o.find = render(s.find, { NSRegularExpression.escapedPattern(for: $0) })
+            o.replaceWith = render(s.replaceWith, { NSRegularExpression.escapedTemplate(for: $0) })
+        } else {
+            o.find = render(s.find, nil)
+            o.replaceWith = render(s.replaceWith, nil)
+        }
+        return o
+    }
+
+    /// A Find with every known variable as a plain word, for checking a regular expression before any file.
+    static func sample(_ text: String) -> String {
+        return MetaTemplate().render(text, rec: [:], path: "/a/b", seq: 1, wrap: { _ in "x" })
+    }
+}
+
 /// The steps made ready once (regular expressions compiled), then run on many texts.
 struct FindReplaceRunner {
     private let ops: [(String) -> String]
 
-    init(_ q: FindReplaceQuery) {
+    /// alpha.165: `render` - one file's variables (nil: the steps as typed). A step whose Find comes out empty
+    /// for this file ({suppcat2} with no value) does nothing.
+    init(_ q: FindReplaceQuery, render: FindReplaceRender? = nil) {
         var ops: [(String) -> String] = []
-        for s in q.active {
+        for raw in q.active {
+            let s = render.map { FindReplaceVars.step(raw, $0) } ?? raw
+            if s.find.isEmpty { continue }
             if s.regex {
                 guard let re = try? NSRegularExpression(pattern: s.find, options: s.caseSensitive ? [] : [.caseInsensitive]) else { continue }
                 let template = s.replaceWith
@@ -252,16 +292,21 @@ enum FindReplace {
 
     /// alpha.131: groups (owner first, PictureGroups) - the steps change the owner's name and every member
     /// follows it, so a RAW, its JPG and its sidecar keep one name.
+    /// alpha.165: `render(path)` - that file's variables, when the steps have any.
     static func namesPlan(groups: [[String]], isFolder: (String) -> Bool, query: FindReplaceQuery,
-                          existing: (String) -> [String]) -> RenamePlan {
+                          existing: (String) -> [String], render: ((String) -> FindReplaceRender)? = nil) -> RenamePlan {
         let runner = FindReplaceRunner(query)
         var rule = RenameRule()
         rule.mode = .replace
-        rule.transform = { base in runner.traceText(base).last ?? base }
+        if let r = render, query.hasVariables {
+            rule.transformPath = { base, path in FindReplaceRunner(query, render: r(path)).traceText(base).last ?? base }
+        } else {
+            rule.transform = { base in runner.traceText(base).last ?? base }
+        }
         let hits = groups.filter { g in
             guard let p = g.first else { return false }
             let n = Paths.lastComponent(p)
-            return rule.apply(to: n, index: 0, isFolder: isFolder(p)) != n
+            return rule.apply(to: n, index: 0, isFolder: isFolder(p), path: p) != n
         }
         return RenamePlan.make(groups: hits, isFolder: isFolder, rule: rule, existing: existing)
     }
@@ -269,12 +314,15 @@ enum FindReplace {
     /// The metadata changes: for each picture, every chosen field the steps change. Pictures whose end
     /// result is the same as now are left out (no write).
     /// `records` = each picture's current metadata (ExifTool record of its current set), by picture path.
-    static func metadataPlan(records: [String: [String: Any]], order: [String], query: FindReplaceQuery) -> [MetaReplaceItem] {
+    /// alpha.165: `render(path, rec)` - that picture's variables, when the steps have any.
+    static func metadataPlan(records: [String: [String: Any]], order: [String], query: FindReplaceQuery,
+                             render: ((String, [String: Any]) -> FindReplaceRender)? = nil) -> [MetaReplaceItem] {
         var out: [MetaReplaceItem] = []
-        let runner = FindReplaceRunner(query)
-        guard !runner.isEmpty else { return out }
+        let shared = FindReplaceRunner(query)
+        guard !query.isEmpty else { return out }
         for img in order {
             guard let rec = records[img] else { continue }
+            let runner = (render != nil && query.hasVariables) ? FindReplaceRunner(query, render: render!(img, rec)) : shared
             var c = MetaChange()
             var fs: [(field: MetaField, old: String, new: String, trace: [String])] = []
             for f in query.fields {

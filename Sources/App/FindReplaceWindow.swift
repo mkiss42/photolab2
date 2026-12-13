@@ -192,10 +192,14 @@ final class FindReplaceWindow: NSWindowController, NSWindowDelegate, NSTableView
             b.widthAnchor.constraint(equalToConstant: 34).isActive = true
             return b
         }
+        // alpha.165 (user): variables in Find and Replace with, worked out for each file - the button types one
+        // into the step being edited.
+        let vars = VariablesMenu.button(title: "{ }")
+        vars.toolTip = "Variables in a step's Find or Replace with are worked out for each file: {datesort}, {suppcat2}, {featuredorg:0,3:UC} (first 3 letters, uppercase)... In a regular expression a variable's value is matched literally. Click into Find or Replace with first."
         let stepButtons = NSStackView(views: [small("+", #selector(addStep(_:)), "Add a step after the chosen one"),
                                               small("\u{2212}", #selector(removeStep(_:)), "Remove the chosen step"),
                                               small("\u{2191}", #selector(moveStepUp(_:)), "Move the chosen step up"),
-                                              small("\u{2193}", #selector(moveStepDown(_:)), "Move the chosen step down")])
+                                              small("\u{2193}", #selector(moveStepDown(_:)), "Move the chosen step down"), vars])
         stepButtons.orientation = .vertical
         stepButtons.spacing = 4
         stepButtons.alignment = .leading
@@ -637,6 +641,12 @@ final class FindReplaceWindow: NSWindowController, NSWindowDelegate, NSTableView
                 (s.regex ? "regex " : "") + "\u{201C}\(s.find)\u{201D} \u{2192} " + (s.replaceWith.isEmpty ? "(removed)" : "\u{201C}\(s.replaceWith)\u{201D}")
             }
             let runner = FindReplaceRunner(q)
+            // alpha.165: steps with variables - every file gets its own steps (its details read once).
+            var tmpl = MetaTemplate()
+            tmpl.colorNames = Prefs.colorClassNames
+            let render: (String, [String: Any], Int) -> FindReplaceRender = { path, rec, seq in
+                { text, wrap in tmpl.render(text, rec: rec, path: path, seq: seq, wrap: wrap) }
+            }
             var parts: [String] = []
             if meta {
                 // Pictures only; each one's CURRENT set (its own metadata or its sidecar, whichever is newer).
@@ -655,7 +665,8 @@ final class FindReplaceWindow: NSWindowController, NSWindowDelegate, NSTableView
                     if !pics.contains(t.image) { pics.append(t.image) }
                 }
                 var recs: [String: [String: Any]] = [:]
-                let tags = MetaPlan.readTags(for: MetaTarget(image: "", file: "", kind: .embedded(iptc: true)))
+                var tags = MetaPlan.readTags(for: MetaTarget(image: "", file: "", kind: .embedded(iptc: true)))
+                for t in MetaTemplate.extraTags(q.variableTexts) where !tags.contains(t) { tags.append(t) }    // alpha.165
                 var start = 0
                 while start < pics.count {
                     if self?.previewToken != token { return }
@@ -670,7 +681,11 @@ final class FindReplaceWindow: NSWindowController, NSWindowDelegate, NSTableView
                         s.status.stringValue = "Reading metadata: \(n)/\(total)\u{2026}"
                     }
                 }
-                for it in FindReplace.metadataPlan(records: recs, order: pics, query: q) {
+                var seqOf: [String: Int] = [:]
+                for (i, p) in pics.enumerated() { seqOf[p] = i + 1 }
+                tmpl.total = pics.count
+                for it in FindReplace.metadataPlan(records: recs, order: pics, query: q,
+                                                   render: { img, rec in render(img, rec, seqOf[img] ?? 1) }) {
                     for f in it.fields {
                         plan.rows.append(Row(item: FindReplaceWindow.shortPath(it.image, under: dir), field: f.field.fullLabel, old: f.old, new: f.new,
                                              problem: nil, trace: f.trace))
@@ -684,11 +699,37 @@ final class FindReplaceWindow: NSWindowController, NSWindowDelegate, NSTableView
                 parts.append(t)
             }
             if names {
-                let np = FindReplace.namesPlan(groups: groups, isFolder: { g.folderSet.contains($0) }, query: q, existing: { d in listing(d) })
+                // alpha.165: the owners' details, read once, when a step has variables (folders: their path only).
+                var nameRecs: [String: [String: Any]] = [:]
+                var nameSeq: [String: Int] = [:]
+                var ownerOf: [String: String] = [:]      // a group's members follow its owner's values
+                for grp in groups { if let o = grp.first { for m in grp { ownerOf[m] = o } } }
+                if q.hasVariables {
+                    let owners = groups.compactMap { $0.first }
+                    for (i, p) in owners.enumerated() { nameSeq[p] = i + 1 }
+                    let files = owners.filter { !g.folderSet.contains($0) }
+                    DispatchQueue.main.async {
+                        guard let s = self, s.previewToken == token else { return }
+                        s.status.stringValue = "Reading the files\u{2019} details for the variables\u{2026}"
+                    }
+                    var start = 0
+                    while start < files.count {
+                        if self?.previewToken != token { return }
+                        let chunk = Array(files[start..<min(files.count, start + 96)])
+                        for (k, v) in TemplateReads.records(chunk, texts: q.variableTexts) { nameRecs[k] = v }
+                        start += 96
+                    }
+                    tmpl.total = owners.count
+                }
+                let nameRender: ((String) -> FindReplaceRender)? = q.hasVariables
+                    ? { p in let o = ownerOf[p] ?? p; return render(o, nameRecs[o] ?? [:], nameSeq[o] ?? 1) } : nil
+                let np = FindReplace.namesPlan(groups: groups, isFolder: { g.folderSet.contains($0) }, query: q, existing: { d in listing(d) },
+                                               render: nameRender)
                 for it in np.items where !it.unchanged || it.problem != nil {
                     let base = FindReplace.nameParts(it.oldName, isFolder: g.folderSet.contains(it.path)).base
+                    let r = nameRender.map { FindReplaceRunner(q, render: $0(it.path)) } ?? runner
                     plan.rows.append(Row(item: FindReplaceWindow.shortPath(it.path, under: dir), field: "Name", old: it.oldName,
-                                         new: it.newName, problem: it.problem, trace: runner.traceText(base)))
+                                         new: it.newName, problem: it.problem, trace: r.traceText(base)))
                     if it.problem == nil { plan.names.append((it.path, it.newName)) }
                 }
                 let problems = np.items.filter { $0.problem != nil }.count

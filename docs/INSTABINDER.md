@@ -525,3 +525,28 @@ database, no server.
   reopening a binder that was watching (lists the pictures that arrived meanwhile; "known" and "running" in its live
   block); Live exports show no dialogs; folders checked off the main thread.
 
+## 24. Caption presets, PDF presets (alpha.165, user)
+
+- **Caption presets**: a dropdown beside Variables above the Global Caption. Picking one fills the global caption with
+  the preset's start text and gives the binder a copy of its steps; every page then runs the steps on its caption after
+  the variables (PhotoLab works it out: `host.template.render` with `steps`). Steps are Find and Replace pairs as in
+  PhotoLab's Find and Replace: variables allowed in both (worked out per page; InstaBinder's own - {filename}, {shot},
+  {jobname}, {page}, {pages} - in the plugin, the rest by PhotoLab; in a regex a value is taken literally), Regex, Match
+  case. Editing the caption text keeps the steps (the dropdown shows "(edited)"); No Preset drops them. A page with
+  Override global caption gets no steps. The binder keeps its copy (a preset changed or deleted later does not change it
+  until it is picked again).
+- Built in (read-only, Duplicate to change): File Name ({filename}), File Name without extension ({filenamebase}), File
+  Name Without Datesort and Elvis ID ({filenamebase}, then: a leading 8-digit date with its separators; a trailing
+  22-character Elvis id - letters and digits with a capital, a small letter and a digit - after _ - or a space; the
+  separators left at either end).
+- **Manage Presets...** (the dropdown's last item): the list (built in, then the lab's), name, start text with a
+  Variables menu, steps with Regex / Match case / up / down / remove, Try on Selected Page. Changes are kept 0.8 s after
+  typing stops, through PhotoLab (`host.lab.shared.put`, collection `instabinder.captions`): the same presets on every
+  Mac of the lab network, carried by Export PhotoLab Data (imported one by one).
+- **PDF presets are each Mac's own** (InDesign and Acrobat can't use another Mac's: an engine error). The list
+  InstaBinder remembers is marked with the Mac it was made on and not used on another. Exporting a binder whose PDF or
+  View PDF preset is not on this Mac asks first: Use This Mac's Defaults / Export Anyway / Cancel (Live Binder uses the
+  defaults without asking). Export PhotoLab Data carries this Mac's .joboptions (~/Library/Application Support/Adobe/
+  Adobe PDF/Settings); Import offers each one: bring it in, keep this Mac's, or keep both.
+- Self-test T-IB-38.
+

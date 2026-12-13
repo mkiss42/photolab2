@@ -135,15 +135,23 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
     private let elvisSideHost = NSView()
     private var elvisSideWidth: NSLayoutConstraint!
     private(set) var elvisSide: ElvisPaneTools?
-    /// alpha.143 (user): the list view's "Dirs Only" (the last choice is where new panes start).
+    /// alpha.143 (user): the list view's "Dirs Only". alpha.165 (user): per pane - saved with its window, a new
+    /// pane starts off (it used to start with the last click anywhere).
     private let dirsOnlyBox = NSButton(checkboxWithTitle: "Dirs Only", target: nil, action: nil)
-    private(set) var dirsOnly = UserDefaults.standard.bool(forKey: "list.dirsOnly")
+    private(set) var dirsOnly = false
 
     @objc private func dirsOnlyClicked(_ sender: Any?) {
         dirsOnly = dirsOnlyBox.state == .on
-        UserDefaults.standard.set(dirsOnly, forKey: "list.dirsOnly")
         applyDirsOnly()
         App.log.info("Dirs Only " + (dirsOnly ? "on" : "off"))
+    }
+
+    /// alpha.165 (user): a reopened pane gets its own Dirs Only back (it used to take the last click
+    /// anywhere, so one window's Dirs Only came back in every window).
+    func restoreDirsOnly(_ on: Bool) {
+        dirsOnly = on
+        dirsOnlyBox.state = on ? .on : .off
+        applyDirsOnly()
     }
 
     /// Only in the list view: the Contact Sheet always shows what is there.
@@ -1054,7 +1062,7 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
     /// This pane as saved for the next start of Find.
     func savedState(size: Double) -> SavedPane {
         return SavedPane(tabs: tabs.map { SavedTab(path: $0.path, recursive: $0.recursive ? true : nil) },
-                         active: active, viewMode: viewMode, size: size)
+                         active: active, viewMode: viewMode, size: size, dirsOnly: dirsOnly ? true : nil)
     }
 
     /// Put back saved tabs. The pane was made showing the active tab's folder, so nothing is read twice.

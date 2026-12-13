@@ -18,6 +18,8 @@ struct SavedPane: Codable, Equatable {
     var viewMode: String
     /// Width (side by side) or height (stacked) of the pane, in points.
     var size: Double
+    /// alpha.165 (user): the list view's Dirs Only, kept per pane (nil = saved before: off).
+    var dirsOnly: Bool? = nil
 }
 
 struct SavedWindow: Codable, Equatable {

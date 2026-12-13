@@ -187,10 +187,7 @@ private final class JobRow: NSStackView {
     init(record: IngestRecord) {
         super.init(frame: .zero)
         setup()
-        let f = DateFormatter()
-        f.dateStyle = .short
-        f.timeStyle = .short
-        title.stringValue = (record.ok ? "\u{2713} " : "\u{26A0} ") + record.title + "   " + f.string(from: record.date)
+        title.stringValue = (record.ok ? "\u{2713} " : "\u{26A0} ") + record.title + "   " + DisplayDate.minute(record.date)
         detail.stringValue = record.detail
         detail.textColor = record.ok ? NSColor.labelColor : NSColor.systemRed
         notes.stringValue = record.notes.suffix(12).joined(separator: "\n")

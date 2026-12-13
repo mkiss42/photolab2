@@ -1077,7 +1077,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         file.addItem(item("Filter", #selector(BrowserPane.showFilter(_:)), "f"))
         file.addItem(item("Find", #selector(BrowserPane.focusSearch(_:)), "f", [.command, .shift]))
         file.addItem(item("Search in Selected Folder", #selector(BrowserPane.searchHere(_:)), ""))
-        file.addItem(item("Find by Description\u{2026}", #selector(BrowserPane.findByDescription(_:)), "f", [.command, .option, .shift]))   // P25
+        file.addItem(item("AI Search\u{2026}", #selector(BrowserPane.findByDescription(_:)), "f", [.command, .option, .shift]))   // P25
         addSubmenu(main, "File", file)
 
         // Edit
