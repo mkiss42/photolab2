@@ -60,6 +60,14 @@ final class FastPreview: NSObject, NSWindowDelegate {
     /// alpha.149 (user): over the picture while zoomed in Elvis - "waiting for the high res version", or (red) that the
     /// asset is archived and has no high-res preview.
     private let elvisNote = NSTextField(labelWithString: "")
+    /// alpha.168 (user): several items selected in the list - all of them at once (PreviewGrid.swift).
+    private let grid = PreviewGridView(frame: .zero)
+    /// One picture shown from the grid (Return / double-click): Escape goes back to the grid.
+    private var fromGrid = false
+    /// The Contact Sheet keeps alpha.93's range (several selected: the arrows move among them, one at a time).
+    var nextFromSheet = false
+    private var gridAllowed = true
+    var showsGrid: Bool { return isVisible && !grid.isHidden }
     private let latest = AtomicInt()
     /// Clear All Disposable Caches.
     func clearMemory() { cache.removeAllObjects() }
@@ -181,6 +189,8 @@ final class FastPreview: NSObject, NSWindowDelegate {
         if panel == nil { build() }
         owner = list
         ext = []
+        gridAllowed = !nextFromSheet
+        fromGrid = false
         applyTheme()
         if !isVisible {
             if let f = savedFrame() { panel.setFrame(f, display: false) } else { defaultFrame() }
@@ -228,6 +238,8 @@ final class FastPreview: NSObject, NSWindowDelegate {
         guard isVisible else { return }
         ext = []
         rangePaths = []
+        fromGrid = false
+        hideGrid()
         stopMedia()
         if normalFrame == nil && !shapedForPDF { saveFrame() }
         if shapedForPDF, let f = savedFrame() { shapedForPDF = false; panel.setFrame(f, display: false) }
@@ -271,6 +283,10 @@ final class FastPreview: NSObject, NSWindowDelegate {
         // alpha.93: a new selection ends the range (one picture: free movement through the sheet again;
         // several: they become the range)
         let sel = list.selectedPaths()
+        if fromGrid && Set(sel) != Set(rangePaths) {      // alpha.168: a new selection - the grid (or one picture) again
+            fromGrid = false
+            rangePaths = []
+        }
         if !rangePaths.isEmpty && Set(sel) != Set(rangePaths) {
             rangePaths = sel.count > 1 ? sel : []
             rangeIndex = 0
@@ -379,6 +395,16 @@ final class FastPreview: NSObject, NSWindowDelegate {
             note.centerYAnchor.constraint(equalTo: imageView.centerYAnchor),
             note.widthAnchor.constraint(lessThanOrEqualTo: content.widthAnchor, constant: -40),
         ])
+        grid.isHidden = true
+        grid.translatesAutoresizingMaskIntoConstraints = false
+        grid.onOpen = { [weak self] i in self?.openFromGrid(i) }
+        content.addSubview(grid, positioned: .above, relativeTo: faceOverlay)
+        NSLayoutConstraint.activate([
+            grid.topAnchor.constraint(equalTo: content.topAnchor, constant: 6),
+            grid.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 6),
+            grid.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -6),
+            grid.bottomAnchor.constraint(equalTo: caption.topAnchor, constant: -6),
+        ])
         elvisNote.isHidden = true
         elvisNote.alignment = .center
         elvisNote.font = NSFont.boldSystemFont(ofSize: 13)
@@ -403,6 +429,7 @@ final class FastPreview: NSObject, NSWindowDelegate {
         let tm = ThemeManager.shared
         panel.appearance = tm.appearance
         content.fillColor = tm.background
+        grid.applyTheme()
         caption.font = tm.smallFont
         caption.textColor = tm.secondaryText
         note.font = tm.font
@@ -466,6 +493,12 @@ final class FastPreview: NSObject, NSWindowDelegate {
         let list = owner
         if list == nil && ext.isEmpty { return }
         let entries = list.map { $0.selectedRowEntries() } ?? [ext[extIndex]]   // a set row: its RAW (or JPEG)
+        // alpha.168 (user): several items selected in the list - shown together in a grid
+        if list != nil, gridAllowed, rangePaths.isEmpty {
+            let items = entries.filter { !($0.kind == .directory || $0.isFolderLike) }
+            if items.count > 1 { showGrid(items); return }
+        }
+        hideGrid()
         guard let e = list.map({ rangeEntry($0, entries) }) ?? entries.first else { return }
         if !force && e.path == currentPath { return }
         currentPath = e.path
@@ -831,8 +864,80 @@ final class FastPreview: NSObject, NSWindowDelegate {
 
     var showsPicture: Bool { return isVisible && !canvas.isHidden && canvas.hasPicture }
 
+    // MARK: alpha.168 (user): the grid of several selected items
+
+    private func showGrid(_ items: [FileEntry]) {
+        stopMedia()
+        hideViewers()
+        generation += 1
+        latest.value = generation
+        queue.cancelAllOperations()
+        currentPath = nil
+        currentEntry = nil
+        canvas.isHidden = true
+        faceOverlay.isHidden = true
+        note.isHidden = true
+        elvisNote.isHidden = true
+        info.isHidden = true                    // File Info leaves the room to the pictures (the setting stays)
+        infoWidth.constant = 0
+        restoreWindowShape()
+        let wasHidden = grid.isHidden
+        grid.isHidden = false
+        grid.applyTheme()
+        grid.show(items)
+        if wasHidden { Log.shared?.info("Fast preview grid: \(items.count) item(s)") }
+        panel.title = "\(items.count) selected"
+        caption.stringValue = "\(items.count) selected  \u{00B7}  arrows move  \u{00B7}  Return or double-click shows one on its own"
+    }
+
+    private func hideGrid() {
+        guard panel != nil, !grid.isHidden else { return }
+        grid.isHidden = true
+        grid.stop()
+        canvas.isHidden = false
+        faceOverlay.isHidden = false
+        applyInfoShown()
+    }
+
+    /// One of the grid's items on its own; the arrows move through the grid's items, Escape goes back.
+    private func openFromGrid(_ i: Int) {
+        let paths = grid.entries.map { $0.path }
+        guard i >= 0, i < paths.count else { return }
+        fromGrid = true
+        rangePaths = paths
+        rangeIndex = i
+        show(force: true)
+    }
+
+    private func backToGrid() {
+        let i = rangeIndex
+        fromGrid = false
+        rangePaths = []
+        show(force: true)
+        grid.setHighlight(i)
+    }
+
     /// From the list / contact sheet's keyDown (the panel never takes the keys). true = handled.
     func handleKey(_ event: NSEvent) -> Bool {
+        let gflags = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        if showsGrid && gflags.isEmpty {
+            switch event.keyCode {
+            case 123: grid.step(dx: -1, dy: 0); return true
+            case 124: grid.step(dx: 1, dy: 0); return true
+            case 125: grid.step(dx: 0, dy: 1); return true
+            case 126: grid.step(dx: 0, dy: -1); return true
+            case 36, 76: openFromGrid(grid.highlighted); return true
+            default: return false
+            }
+        }
+        if isVisible && fromGrid && gflags.isEmpty {
+            switch event.keyCode {
+            case 53: backToGrid(); return true
+            case 123, 126: _ = stepRange(-1); return true
+            case 124, 125: _ = stepRange(1); return true
+            default: break
+            }
+        }
         guard showsPicture else { return false }
         let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
         let ch = event.charactersIgnoringModifiers?.lowercased() ?? ""

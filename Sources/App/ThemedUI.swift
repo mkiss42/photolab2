@@ -293,6 +293,11 @@ final class SectionList: FillView {
 
     override var isFlipped: Bool { return true }
 
+    /// alpha.168 (tutorial): where row `i` is drawn, in this view.
+    func rowRect(_ i: Int) -> NSRect {
+        return NSRect(x: 10, y: topInset + CGFloat(i) * rowHeight, width: bounds.width - 20, height: rowHeight - 4)
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         let tm = ThemeManager.shared
         fillColor = tm.sidebar

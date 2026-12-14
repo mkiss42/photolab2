@@ -610,7 +610,16 @@ final class ElvisClient {
         return !id.isEmpty && id.count <= 64 && id.unicodeScalars.allSatisfy { ok.contains($0) }
     }
 
+    /// alpha.168 (user): while PhotoLab's tutorial runs, nothing is added to or changed in Elvis (reading stays).
+    static var changesPaused: String? {
+        get { pauseLock.lock(); defer { pauseLock.unlock() }; return paused }
+        set { pauseLock.lock(); paused = newValue; pauseLock.unlock() }
+    }
+    private static var paused: String?
+    private static let pauseLock = NSLock()
+
     private static func checkWrite(_ service: String, _ params: [(String, String)], allowAutoRename: Bool = false) throws {
+        if let why = changesPaused { throw ElvisError(.blocked, why) }
         if changeServices.contains(service) { try checkChange(service, params); return }
         let low = service.lowercased()
         guard writeServices.contains(service), !writeForbiddenWords.contains(where: { low.contains($0) }) else {

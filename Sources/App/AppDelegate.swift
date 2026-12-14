@@ -6,6 +6,14 @@ import AppKit
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var controllers: [BrowserWindowController] = []
     private var settings: SettingsWindowController?
+    /// alpha.168 (tutorial): the browser windows, front first, and the Settings window if it was opened.
+    var browserControllers: [BrowserWindowController] {
+        let order = NSApp.orderedWindows
+        return controllers.sorted { a, b in
+            (order.firstIndex { $0 === a.window } ?? Int.max) < (order.firstIndex { $0 === b.window } ?? Int.max)
+        }
+    }
+    var settingsController: SettingsWindowController? { return settings }
     private var showHiddenItem: NSMenuItem?
     private var foldersFirstItem: NSMenuItem?
     private var folderSizesItem: NSMenuItem?
@@ -34,6 +42,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 if setrlimit(RLIMIT_NOFILE, &rl) != 0 { NSLog("W-FILES-1 open-file limit could not be raised") }
             }
         }
+        // alpha.168 (tutorial): someone new to PhotoLab on this Mac - nothing saved yet
+        let firstLaunch = (UserDefaults.standard.persistentDomain(forName: Bundle.main.bundleIdentifier ?? "") ?? [:]).count < 3
         Prefs.registerDefaults()
         App.start()
         StatusMenu.shared = StatusMenu()   // PhotoLab: the menu bar icon
@@ -95,6 +105,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         CopyQueueManager.shared.start()
         // alpha.142 (user): after an update, what is new (once)
         DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { WhatsNewWindow.showIfUpdated() }
+        // alpha.168 (user): the tutorial is offered once, at a new user's first launch
+        Tutorial.shared.cleanUpAtLaunch()
+        if firstLaunch {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { Tutorial.shared.offerToNewUser() }
+        } else {
+            Tutorial.shared.markOffered()
+        }
     }
 
     // MARK: Saved servers: connect at start
@@ -1255,6 +1272,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         // Help
         let help = NSMenu(title: "Help")
+        help.addItem(item("PhotoLab Tutorial\u{2026}", #selector(Tutorial.showLessonList(_:)), "", [], target: Tutorial.shared))   // alpha.168
         help.addItem(item("What's New\u{2026}", #selector(showWhatsNew(_:)), "", [], target: self))
         help.addItem(NSMenuItem.separator())
         help.addItem(item("Run Safety Self-Check", #selector(runSelfCheck(_:)), "", [], target: self))

@@ -34,7 +34,9 @@ extension BrowserPane {
             guard let s = self else { return }
             // alpha.93 (user): several pictures selected - the preview moves only among them
             let wasOpen = FastPreview.shared.isVisible
+            FastPreview.shared.nextFromSheet = true     // alpha.168: the grid is the list's; the sheet keeps its range
             s.list.previewSelection()
+            FastPreview.shared.nextFromSheet = false
             if !wasOpen && FastPreview.shared.isVisible { FastPreview.shared.startRange(s.grid.selectedPaths) }
         }
         grid.onPreviewStep = { d in FastPreview.shared.stepRange(d) }

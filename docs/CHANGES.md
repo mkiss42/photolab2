@@ -1,5 +1,41 @@
 # Changes
 
+## 1.0.0-alpha.168 — Several pictures in the preview at once; the PhotoLab Tutorial
+
+**Preview grid (user).** Several items selected in the list and Space: all of them together in the preview window -
+2 side by side, 3-4 as 2 x 2, 5-6 as 3 x 2, each as big as the window allows, the name under each. More than 6: the
+tiles keep the 6-up size and the grid scrolls. Arrow keys move the orange frame; Return (or a double-click) shows one
+on its own, the arrows then go through the selected ones, Escape goes back to the grid. Folders are left out; File Info
+makes room while the grid shows. The Contact Sheet keeps its one-at-a-time range (alpha.93).
+
+**PhotoLab Tutorial (user, Help > PhotoLab Tutorial).** 14 short lessons for someone new: finding your way, looking at
+files, file basics, RAW + JPEG pairs, stars and colour classes, captions, many files at once, finding things, ingest,
+faces, Archives and Elvis, plugins, Settings (simply), and a last job on your own.
+- A speech bubble grows out of the button, file or menu a step is about; an orange outline pulses where to click.
+  Each step is a small task PhotoLab checks (the file really renamed, the view really switched): "Nice!", next step.
+  Stuck for 20 seconds: Show Me gives a hint. Back, Skip, Pause (a small pill: Continue / End Tutorial), Lessons.
+- The lesson list ticks off what's done; Continue goes on where you left off; a lesson done before offers a fresh
+  practice folder first.
+- **Practice folder:** "PhotoLab Practice" in the home folder - a made-up share with a gala job (RAW + JPEG pairs, a
+  misnamed picture, a call sheet), portraits, a memory card and a backup drive. Pictures are drawn by PhotoLab (shapes
+  and a big name, no photos, no people). Reset Practice Folder puts it in the Trash and makes it again.
+- **While the tutorial runs PhotoLab changes files only in the practice folder** (anything else: "The PhotoLab tutorial
+  is running..." and nothing changed; E-FENCE-1) **and nothing in Elvis** (reading stays). End Tutorial lifts both.
+  Practice Share and Practice Card are in the sidebar during the tutorial and go when it ends.
+- Offered once at a new user's first launch on a Mac (nothing saved yet); existing users just have the Help item.
+- The Elvis and Archives lesson uses the real ones, read-only; the Faces lesson explains (practice drawings have no faces).
+- Self-check T-SAFE-114 (the fence: nothing made or renamed outside while on; everything as before when off).
+
+**Test (5 minutes):**
+1. In a folder (list view) select 5 pictures, press Space: a 3 x 2 grid with names. Arrows move the frame, Return shows
+   one big, Escape back, Space closes. Select 9: the grid scrolls. In the Contact Sheet, several selected + Space: one at
+   a time as before.
+2. Help > PhotoLab Tutorial > Start lesson 1: a window on Practice Share opens with a bubble. Do two steps (a pulse
+   shows where; "Nice!" after each). Click Pause, then Continue.
+3. While it runs, try renaming a file outside PhotoLab Practice: refused, nothing changed. End Tutorial: renaming works
+   again, the Practice shortcuts left the sidebar.
+4. Intel Mac (10.13): steps 1 and 2.
+
 ## 1.0.0-alpha.167 — Plugins use PhotoLab's Elvis; changes in Elvis checked and confirmed; the list pages per folder
 
 - **File Router and Approved now do everything in Elvis through PhotoLab**: PhotoLab's login (asked for when

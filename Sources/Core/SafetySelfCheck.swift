@@ -952,6 +952,29 @@ final class SafetySelfCheck {
                   "\(UndoTouch.blocker(0, list) as Any) \(UndoTouch.blocker(1, list) as Any) \(UndoTouch.blocker(0, undone) as Any)")
         }
 
+        // T-SAFE-114 (alpha.168): the tutorial's fence - while on, changes only inside its folder; off, as before
+        do {
+            let fenceDir = p("fence"), practice = p("fence/practice"), outside = p("fence/outside")
+            _ = files.makeDir(practice)
+            _ = files.makeDir(outside)
+            let saved = FileFence.shared.current()
+            FileFence.shared.set([practice], own: nil)
+            let inside = (try? ops.createFolder(in: practice, name: "made inside")) != nil
+            var refusedFolder = false, refusedFile = false, refusedRename = false
+            do { _ = try ops.createFolder(in: outside, name: "made outside") } catch FileOpError.refused { refusedFolder = true } catch {}
+            do { _ = try ops.writeNewFile(Data("x".utf8), in: outside, name: "new.txt") } catch FileOpError.refused { refusedFile = true } catch {}
+            makeFile("fence/outside/a.txt", "a")
+            do { _ = try ops.rename(Paths.join(outside, "a.txt"), to: "b.txt") } catch { refusedRename = true }
+            let stillA = Sys.exists(Paths.join(outside, "a.txt")) && !Sys.exists(Paths.join(outside, "b.txt"))
+            FileFence.shared.set([], own: nil)
+            let offWorks = (try? ops.createFolder(in: outside, name: "made after")) != nil
+            FileFence.shared.restore(saved)
+            check("T-SAFE-114", "tutorial fence: while on, nothing is made or renamed outside its folder (inside works); off, everything as before",
+                  inside && refusedFolder && refusedFile && refusedRename && stillA && offWorks && !Sys.exists(Paths.join(outside, "made outside")),
+                  "\(inside) \(refusedFolder) \(refusedFile) \(refusedRename) \(stillA) \(offWorks)")
+            _ = fenceDir
+        }
+
         // 25-26 Cleanup guard refuses paths outside Find's folders
         let outside = Paths.join(Paths.parent(files.cachesDir), "find-guard-test-should-not-exist")
         check("T-SAFE-25", "cleanup refuses a path outside PhotoLab's folders", files.removeOwned(outside) == false && files.isOwned(outside) == false)

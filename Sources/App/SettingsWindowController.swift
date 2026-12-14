@@ -1062,6 +1062,25 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         tabs.selectTabViewItem(withIdentifier: "elvis")
     }
 
+    // MARK: alpha.168 (tutorial)
+
+    /// The section shown ("general", "appearance", ...).
+    var currentSectionID: String { return tabs.selectedTabViewItem?.identifier as? String ?? "" }
+
+    /// Where a section's title is in the list on the left, on screen (nil: no such section, or not on screen).
+    func sectionRectOnScreen(_ id: String) -> NSRect? {
+        guard let w = window, w.isVisible else { return nil }
+        let i = tabs.indexOfTabViewItem(withIdentifier: id)
+        guard i != NSNotFound else { return nil }
+        return w.convertToScreen(sections.convert(sections.rowRect(i), to: nil))
+    }
+
+    /// The settings page area on screen.
+    var pageRectOnScreen: NSRect? {
+        guard let w = window, w.isVisible else { return nil }
+        return w.convertToScreen(tabs.convert(tabs.bounds, to: nil))
+    }
+
     // MARK: Lockdown (alpha.90)
 
     private func buildLockdown() -> NSView {

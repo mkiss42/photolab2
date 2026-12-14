@@ -117,6 +117,121 @@ extension FilePlatform {
     func setCreationDate(_ path: String, _ date: Date) throws { throw FileOpError.refused("not supported here") }
 }
 
+// MARK: - alpha.168 (user): the tutorial's fence
+
+/// While PhotoLab's tutorial runs, every change is refused outside its practice folder (plus PhotoLab's own
+/// folders and the Trash, where the practice files go and come back from). Off: nothing is checked.
+final class FileFence {
+    static let shared = FileFence()
+    private let lock = NSLock()
+    private var roots: [String] = []
+    private var own: ((String) -> Bool)?
+
+    static let refusal = "The PhotoLab tutorial is running: until you end it (Help > PhotoLab Tutorial), PhotoLab only changes files in its practice folder. Nothing was changed."
+
+    var isOn: Bool { lock.lock(); defer { lock.unlock() }; return !roots.isEmpty }
+
+    /// `roots`: the practice folders (empty = fence off). `own`: PhotoLab's own folders (AppFiles.touchesOwn).
+    func set(_ newRoots: [String], own: ((String) -> Bool)?) {
+        let real = newRoots.map { FileFence.resolved($0) }
+        lock.lock()
+        roots = real
+        self.own = own
+        lock.unlock()
+    }
+
+    /// The path with links resolved in the part of it that exists.
+    static func resolved(_ path: String) -> String {
+        var head = path
+        while head.count > 1 && head.hasSuffix("/") { head = String(head.dropLast()) }
+        var tail: [String] = []
+        while true {
+            if let r = Sys.realPath(head) {
+                var full = r
+                for t in tail { full = Paths.join(full, t) }
+                return full
+            }
+            if head == "/" || head.isEmpty { return path }
+            tail.insert(Paths.lastComponent(head), at: 0)
+            head = Paths.parent(head)
+        }
+    }
+
+    /// What is set now (the self-check puts it back after its own test).
+    func current() -> (roots: [String], own: ((String) -> Bool)?) {
+        lock.lock(); defer { lock.unlock() }
+        return (roots, own)
+    }
+
+    func restore(_ c: (roots: [String], own: ((String) -> Bool)?)) {
+        lock.lock()
+        roots = c.roots
+        own = c.own
+        lock.unlock()
+    }
+
+    func allows(_ path: String) -> Bool {
+        lock.lock()
+        let rs = roots, o = own
+        lock.unlock()
+        if rs.isEmpty { return true }
+        let full = FileFence.resolved(path)
+        for r in rs where full == r || Paths.isInside(full, root: r) { return true }
+        if full.contains("/.Trash/") || full.contains("/.Trashes/") { return true }
+        if let o = o, o(path) { return true }
+        return false
+    }
+
+    func check(_ paths: [String]) throws {
+        guard isOn else { return }
+        for p in paths where !allows(p) {
+            Log.shared?.warn("E-FENCE-1 the tutorial is running: a change outside its practice folder was refused")
+            throw FileOpError.refused(FileFence.refusal)
+        }
+    }
+}
+
+/// The platform FileOperations uses, behind the tutorial's fence (a pass-through while it is off).
+final class FencedPlatform: FilePlatform {
+    let inner: FilePlatform
+    init(_ inner: FilePlatform) { self.inner = inner }
+    private var fence: FileFence { return FileFence.shared }
+    func freeBytes(_ path: String) -> Int64? { return inner.freeBytes(path) }
+    func exclusiveRename(_ src: String, _ dst: String) throws { try fence.check([src, dst]); try inner.exclusiveRename(src, dst) }
+    func moveToTrash(_ path: String) throws -> String { try fence.check([path]); return try inner.moveToTrash(path) }
+    func copyItem(_ src: String, _ dst: String, onFile: ((String, String, Int64) -> Bool)?) throws {
+        try fence.check([dst])
+        try inner.copyItem(src, dst, onFile: onFile)
+    }
+    func carryAttributes(from: String, to: String) { if fence.allows(to) { inner.carryAttributes(from: from, to: to) } }
+    func patchFile(_ path: String, writes: [(offset: Int64, data: Data)]) throws { try fence.check([path]); try inner.patchFile(path, writes: writes) }
+    func truncateFile(_ path: String, to length: Int64) throws { try fence.check([path]); try inner.truncateFile(path, to: length) }
+    func makeAlias(target: String, at path: String) throws { try fence.check([path]); try inner.makeAlias(target: target, at: path) }
+    func removeReplacedOriginal(_ path: String) throws { try fence.check([path]); try inner.removeReplacedOriginal(path) }
+    func replaceWithVerified(_ temp: String, _ target: String) throws { try fence.check([temp, target]); try inner.replaceWithVerified(temp, target) }
+    func deletePermanently(_ path: String) throws { try fence.check([path]); try inner.deletePermanently(path) }
+    func hasTrash(_ path: String) -> Bool { return inner.hasTrash(path) }
+    func tagNames(_ path: String) -> [String] { return inner.tagNames(path) }
+    func setTagNames(_ path: String, _ names: [String]) throws { try fence.check([path]); try inner.setTagNames(path, names) }
+    func setCreationDate(_ path: String, _ date: Date) throws { try fence.check([path]); try inner.setCreationDate(path, date) }
+}
+
+/// ExifTool behind the tutorial's fence: it writes files itself (new versions beside the pictures).
+final class FencedMetadataTool: MetadataTool {
+    let inner: MetadataTool
+    init(_ inner: MetadataTool) { self.inner = inner }
+    func writeBeside(_ args: [String], files: [String], prefix: String) -> String? {
+        if (try? FileFence.shared.check(files)) == nil { return FileFence.refusal }
+        return inner.writeBeside(args, files: files, prefix: prefix)
+    }
+    func imageHashes(_ files: [String]) -> [String: String] { return inner.imageHashes(files) }
+    func write(_ args: [String], files: [String]) -> String? {
+        if (try? FileFence.shared.check(files)) == nil { return FileFence.refusal }
+        return inner.write(args, files: files)
+    }
+    func read(_ tags: [String], files: [String]) -> [String: [String: Any]] { return inner.read(tags, files: files) }
+}
+
 /// Finder's seven colour labels, in Finder's menu order, with Finder's colour numbers.
 enum ColorLabel {
     static let names = ["Red", "Orange", "Yellow", "Green", "Blue", "Purple", "Gray"]
@@ -245,14 +360,19 @@ final class FileOperations {
     /// Notes about temporary items in user folders while an operation runs (recovery after a crash).
     var journal: OperationJournal?
 
-    /// ExifTool, for ratings and metadata (set by the app; nil = not available).
-    var metadataTool: MetadataTool?
+    /// ExifTool, for ratings and metadata (set by the app; nil = not available). alpha.168: kept behind the
+    /// tutorial's fence (FencedMetadataTool), as the platform is.
+    var metadataTool: MetadataTool? {
+        get { return fencedTool }
+        set { fencedTool = newValue.map { ($0 as? FencedMetadataTool) ?? FencedMetadataTool($0) } }
+    }
+    private var fencedTool: MetadataTool?
 
     private func noteBegin(_ lines: [String]) -> String? { return journal?.begin(lines) }
     private func noteEnd(_ token: String?) { if let t = token { journal?.end(t) } }
 
     init(platform: FilePlatform) {
-        self.platform = platform
+        self.platform = (platform as? FencedPlatform) ?? FencedPlatform(platform)    // alpha.168: the tutorial's fence
     }
 
     private func log(_ s: String) { logger?(s) }
@@ -1247,6 +1367,7 @@ final class FileOperations {
         if let why = FileOperations.nameProblem(name) { throw FileOpError.invalidName(name, why) }
         var di: Int32 = 0
         guard let dinfo = Sys.statInfo(dir, &di), dinfo.isDirectory else { throw FileOpError.notFound(dir) }
+        try FileFence.shared.check([Paths.join(dir, name)])
         let temp = Paths.join(dir, ".find-partial-\(UUID().uuidString)-\(name)")
         let note = noteBegin(["PARTIAL " + temp])
         defer { noteEnd(note) }
@@ -1307,6 +1428,7 @@ final class FileOperations {
         var e: Int32 = 0
         guard let info = Sys.lstatInfo(path, &e) else { throw FileOpError.notFound(path) }
         guard info.isRegular else { throw FileOpError.refused("\"\(name)\" is not a plain file. Nothing was changed.") }
+        try FileFence.shared.check([path])
         let temp = Paths.join(dir, ".find-partial-\(UUID().uuidString)-\(name)")
         let note = noteBegin(["PARTIAL " + temp])
         defer { noteEnd(note) }
@@ -2093,6 +2215,7 @@ final class FileOperations {
     /// Write `data` as a new file at `path` (which must not exist), then flush it to the disk (the full
     /// flush if Settings ask). nil = done; else the error number (EEXIST: something was already there).
     private func writeExclusive(_ path: String, _ data: Data) -> Int32? {
+        if !FileFence.shared.allows(path) { return EACCES }      // alpha.168: the tutorial's fence
         let fd = open(path, O_WRONLY | O_CREAT | O_EXCL, 0o644)
         if fd < 0 { return errno }
         var written = 0
@@ -2313,6 +2436,7 @@ final class FileOperations {
 
     /// mkdir: fails with EEXIST if the name is taken; never replaces anything.
     static func makeDirectory(_ path: String, _ err: inout Int32) -> Bool {
+        if !FileFence.shared.allows(path) { err = EACCES; return false }    // alpha.168: the tutorial's fence
         if mkdir(path, 0o755) != 0 {
             err = errno
             return false
@@ -2322,6 +2446,7 @@ final class FileOperations {
 
     /// Plain rename(2). Only used for case-only renames, after confirming source and target are the same file.
     static func plainRename(_ src: String, _ dst: String, _ err: inout Int32) -> Bool {
+        if !FileFence.shared.allows(src) || !FileFence.shared.allows(dst) { err = EACCES; return false }
         #if os(Linux)
         let rc = Glibc.rename(src, dst)
         #else
