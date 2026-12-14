@@ -450,7 +450,8 @@ final class SidebarController: NSObject, NSTableViewDataSource, NSTableViewDeleg
                 v.applyTheme()
                 return v
             }
-            v.imageView?.image = IconCache.shared.icon(forPath: path)
+            // alpha.169 (tutorial): the practice backup folder looks like the drive it stands for
+            v.imageView?.image = IconCache.shared.icon(forPath: path == TutorialPractice.backup ? "/" : path)
             v.toolTip = Prefs.favoriteNames[path].map { "\($0) = \(path)" } ?? path
             v.applyTheme()
             // Dim places that aren't there. On a share: from the cached volume list only (a stat would

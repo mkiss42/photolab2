@@ -9,6 +9,8 @@
 // The lessons themselves are in TutorialLessons.swift.
 
 import AppKit
+import ApplicationServices
+import ImageIO
 
 // MARK: - Lessons and steps
 
@@ -36,8 +38,13 @@ enum TutorialAnchor {
     case settingsPage
 }
 
+/// Where a step's bubble would rather be, beside what it points at.
+enum TutorialSide { case right, left, below, above }
+
 struct TutorialStep {
     var text: String
+    /// alpha.169 (user): the side the bubble goes on when it fits (Settings: left, not over the page).
+    var side: TutorialSide? = nil
     var anchor: TutorialAnchor = .none
     /// More explicit instructions, offered after a while (Show me).
     var hint: String? = nil
@@ -48,9 +55,10 @@ struct TutorialStep {
     /// Run when the step starts (go to a folder, switch the view ...).
     var prepare: (() -> Void)? = nil
 
-    init(_ text: String, anchor: TutorialAnchor = .none, hint: String? = nil, optional: Bool = false,
+    init(_ text: String, anchor: TutorialAnchor = .none, side: TutorialSide? = nil, hint: String? = nil, optional: Bool = false,
          prepare: (() -> Void)? = nil, check: (() -> Bool)? = nil) {
         self.text = text
+        self.side = side
         self.anchor = anchor
         self.hint = hint
         self.optional = optional
@@ -65,6 +73,10 @@ struct TutorialLesson {
     let minutes: Int
     let blurb: String
     let steps: [TutorialStep]
+    /// alpha.169: run when the lesson starts and when it is left (done, another lesson, End, Pause is not
+    /// leaving) - a setting changed for the lesson is put back there.
+    var onEnter: (() -> Void)? = nil
+    var onLeave: (() -> Void)? = nil
 }
 
 // MARK: - The manager
@@ -120,6 +132,10 @@ final class Tutorial: NSObject {
         bubble.onHint = { [weak self] in self?.showHint() }
         bubble.onLessons = { [weak self] in self?.pause(); self?.showLessonList(nil) }
         pausePill.onContinue = { [weak self] in self?.resume() }
+        bubble.onReplace = { [weak self] in
+            guard let s = self, s.running, !s.paused else { return }
+            if s.succeeded { s.placeBubbleOnly(over: .none) } else { s.place(animated: true) }
+        }
         pausePill.onEnd = { [weak self] in self?.end() }
     }
 
@@ -158,6 +174,8 @@ final class Tutorial: NSObject {
 
     /// At launch: PhotoLab was quit during the tutorial - its sidebar shortcuts go (the fence was in memory only).
     func cleanUpAtLaunch() {
+        Tutorial.setsBack()                 // alpha.169: settings changed for a lesson, put back
+        if UserDefaults.standard.dictionary(forKey: "tutorial.templateAside") != nil { Tutorial.templateBack() }
         let added = addedFavorites
         guard !added.isEmpty else { return }
         Prefs.favorites = Prefs.favorites.filter { !added.contains($0) }
@@ -189,9 +207,26 @@ final class Tutorial: NSObject {
         begin(lesson: i, step: step)
     }
 
+    /// The lesson whose onEnter ran (its onLeave runs when it is left).
+    private var entered: Int?
+
+    private func enter(_ i: Int) {
+        if entered == i { return }
+        leaveLesson()
+        entered = i
+        lessons[i].onEnter?()
+    }
+
+    private func leaveLesson() {
+        guard let i = entered else { return }
+        entered = nil
+        lessons[i].onLeave?()
+    }
+
     private func begin(lesson i: Int, step: Int) {
         prepareSession { [weak self] ok in
             guard let s = self, ok else { return }
+            s.enter(i)
             s.lessonIndex = i
             s.stepIndex = max(0, min(step, s.lessons[i].steps.count - 1))
             s.running = true
@@ -217,16 +252,19 @@ final class Tutorial: NSObject {
         let fenceUp = {
             FileFence.shared.set([TutorialPractice.root], own: { p in AppFiles.shared?.isOwned(p) ?? false })
             ElvisClient.changesPaused = "The PhotoLab tutorial is running: nothing is added to or changed in Elvis until you end it (Help > PhotoLab Tutorial). Nothing was changed."
-            for p in [TutorialPractice.share, TutorialPractice.card] where !Prefs.favorites.contains(p) {
+            for p in [TutorialPractice.share, TutorialPractice.card, TutorialPractice.backup] where !Prefs.favorites.contains(p) {
                 Prefs.favorites = Prefs.favorites + [p]
                 self.addedFavorites.append(p)
             }
             self.ensureWindow()
             done(true)
         }
-        if TutorialPractice.exists { fenceUp(); return }
-        let wait = TutorialWaitPanel("Making the practice folder\u{2026}")
-        TutorialPractice.build { err in
+        if TutorialPractice.exists && TutorialPractice.isCurrent { fenceUp(); return }
+        // alpha.169: a practice folder made by an older tutorial goes to the Trash and is made again
+        let old = TutorialPractice.exists
+        let wait = TutorialWaitPanel(old ? "Making the practice folder new for this version\u{2026}" : "Making the practice folder\u{2026}")
+        let make: (@escaping (String?) -> Void) -> Void = old ? TutorialPractice.reset(done:) : TutorialPractice.build(done:)
+        make { err in
             wait.close()
             if let e = err {
                 let a = ThemedAlert()
@@ -271,6 +309,7 @@ final class Tutorial: NSObject {
 
     /// End the tutorial: the fence comes down, the sidebar shortcuts go, everything else stays as it is.
     func end() {
+        leaveLesson()
         running = false
         paused = false
         stopTimer()
@@ -305,6 +344,8 @@ final class Tutorial: NSObject {
         let needsNext = s.check == nil || s.optional
         bubble.configure(head: head, text: s.text, hint: nil, showNext: needsNext, nextTitle: stepIndex == lesson.steps.count - 1 ? "Finish" : "Next",
                          canBack: stepIndex > 0, offerHint: false)
+        bubble.resetPlacement()
+        lastTarget = nil
         place(animated: true)
         startTimer()
     }
@@ -318,7 +359,7 @@ final class Tutorial: NSObject {
 
     private func tick() {
         guard running, !paused, !succeeded else { return }
-        place(animated: false)
+        // alpha.169 (user): checked first - once done, the bubble stays where it is ("Nice!") until the next step
         if let c = step.check, c() {
             succeeded = true
             highlight.hide()
@@ -326,6 +367,7 @@ final class Tutorial: NSObject {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in self?.advance() }
             return
         }
+        place(animated: false)
         if step.hint != nil && !bubble.hintOffered && Date().timeIntervalSince(stepStarted) > 20 { bubble.offerHint() }
     }
 
@@ -351,6 +393,7 @@ final class Tutorial: NSObject {
         var c = completed
         c.insert(lesson.id)
         completed = c
+        leaveLesson()
         Log.shared?.info("TUTORIAL lesson \(lesson.id) done")
         stopTimer()
         highlight.hide()
@@ -360,7 +403,7 @@ final class Tutorial: NSObject {
             bubble.configureDone(text: "Lesson done! Next: \(lessons[nextIndex].title) (about \(lessons[nextIndex].minutes) min).",
                                  primary: "Next Lesson", secondary: "Lesson List") { [weak self] primary in
                 guard let s = self else { return }
-                if primary { s.lessonIndex = nextIndex; s.stepIndex = 0; s.showStep() } else { s.pause(); s.showLessonList(nil) }
+                if primary { s.enter(nextIndex); s.lessonIndex = nextIndex; s.stepIndex = 0; s.showStep() } else { s.pause(); s.showLessonList(nil) }
             }
         } else {
             position = nil
@@ -387,14 +430,48 @@ final class Tutorial: NSObject {
 
     // MARK: Where things are
 
+    /// What the step points at, as last found (alpha.169: kept when it disappears, so the bubble doesn't jump).
+    private var lastTarget: NSRect?
+
     private func place(animated: Bool) {
-        let target = rect(for: step.anchor)
-        if let r = target { highlight.show(around: r) } else { highlight.hide() }
-        bubble.show(pointingAt: target, fallback: fallbackRect(), animated: animated)
+        var target = rect(for: step.anchor)
+        if case .menu = step.anchor, let r = target {
+            target = highlight.showArrow(under: r)      // alpha.169 (user): an arrow, not a box, for the menu bar
+        } else if let r = target {
+            highlight.show(around: r)
+        } else {
+            highlight.hide()
+        }
+        if target == nil { target = lastTarget } else { lastTarget = target }
+        bubble.show(pointingAt: target, fallback: fallbackRect(), prefer: step.side, avoid: obstacles(), animated: animated)
     }
 
     private func placeBubbleOnly(over a: TutorialAnchor) {
-        bubble.show(pointingAt: nil, fallback: fallbackRect(), animated: true)
+        bubble.show(pointingAt: nil, fallback: fallbackRect(), prefer: nil, avoid: obstacles(), animated: true)
+    }
+
+    /// alpha.169 (user): windows the bubble must not cover - every window (PhotoLab's dialogs and popovers, a
+    /// plugin's windows, any app's) in front of the practice window. Read from the window list (frames only).
+    private func obstacles() -> [NSRect] {
+        guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]],
+            let screen0 = NSScreen.screens.first else { return [] }
+        let practice = window?.window?.windowNumber ?? -1
+        let ours = Set(bubble.windowNumbers + [highlight.windowNumber])
+        var out: [NSRect] = []
+        for w in list {
+            let num = (w[kCGWindowNumber as String] as? NSNumber)?.intValue ?? 0
+            if num == practice { break }                         // front to back: what is behind it doesn't matter
+            if ours.contains(num) { continue }
+            let layer = (w[kCGWindowLayer as String] as? NSNumber)?.intValue ?? 0
+            if layer < 0 || layer >= 20 { continue }            // the menu bar, the Dock, the desktop
+            if let alpha = (w[kCGWindowAlpha as String] as? NSNumber)?.doubleValue, alpha < 0.1 { continue }
+            guard let b = w[kCGWindowBounds as String] as? [String: Any],
+                let x = (b["X"] as? NSNumber)?.doubleValue, let y = (b["Y"] as? NSNumber)?.doubleValue,
+                let wd = (b["Width"] as? NSNumber)?.doubleValue, let ht = (b["Height"] as? NSNumber)?.doubleValue,
+                wd > 40, ht > 30 else { continue }
+            out.append(NSRect(x: x, y: Double(screen0.frame.height) - y - ht, width: wd, height: ht))
+        }
+        return out
     }
 
     private func fallbackRect() -> NSRect {
@@ -482,8 +559,53 @@ final class Tutorial: NSObject {
         return nil
     }
 
-    /// Where a menu's title is in the menu bar (worked out from the titles' widths: macOS doesn't say).
+    /// alpha.169 (user): where the menu titles really are, read once from the menu bar's accessibility
+    /// elements (PhotoLab's own, on a background queue with a short timeout); until then, or if macOS doesn't
+    /// tell, worked out from the titles' widths.
+    private static var menuRects: [String: NSRect] = [:]
+    private static var menuRectsAsked = false
+
+    static func readMenuRects() {
+        if menuRectsAsked { return }
+        menuRectsAsked = true
+        let pid = getpid()
+        DispatchQueue.global(qos: .userInitiated).async {
+            let app = AXUIElementCreateApplication(pid)
+            AXUIElementSetMessagingTimeout(app, 1.0)
+            var barRef: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(app, kAXMenuBarAttribute as CFString, &barRef) == .success, let barObj = barRef else {
+                Log.shared?.info("TUTORIAL menu bar positions not available (estimated)")
+                return
+            }
+            let bar = barObj as! AXUIElement
+            var kidsRef: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(bar, kAXChildrenAttribute as CFString, &kidsRef) == .success, let kids = kidsRef as? [AXUIElement] else { return }
+            var found: [String: NSRect] = [:]
+            for (i, k) in kids.enumerated() {
+                var tRef: CFTypeRef?, pRef: CFTypeRef?, sRef: CFTypeRef?
+                AXUIElementCopyAttributeValue(k, kAXTitleAttribute as CFString, &tRef)
+                guard AXUIElementCopyAttributeValue(k, kAXPositionAttribute as CFString, &pRef) == .success,
+                    AXUIElementCopyAttributeValue(k, kAXSizeAttribute as CFString, &sRef) == .success,
+                    let pv = pRef, let sv = sRef else { continue }
+                var pt = CGPoint.zero, sz = CGSize.zero
+                AXValueGetValue(pv as! AXValue, .cgPoint, &pt)
+                AXValueGetValue(sv as! AXValue, .cgSize, &sz)
+                let title = (tRef as? String) ?? ""
+                let key = i == 1 ? "PhotoLab" : title           // 0 = the Apple menu, 1 = the app's menu
+                if !key.isEmpty, sz.width > 0 { found[key] = NSRect(x: pt.x, y: pt.y, width: sz.width, height: sz.height) }
+            }
+            DispatchQueue.main.async {
+                guard let screen0 = NSScreen.screens.first else { return }
+                for (k, r) in found { menuRects[k] = NSRect(x: r.minX, y: screen0.frame.height - r.minY - r.height, width: r.width, height: r.height) }
+                Log.shared?.info("TUTORIAL menu bar positions read: \(found.count)")
+            }
+        }
+    }
+
+    /// Where a menu's title is in the menu bar.
     static func menuTitleRect(_ title: String) -> NSRect? {
+        if let r = menuRects[title] { return r }
+        readMenuRects()
         guard let screen = NSScreen.screens.first, let main = NSApp.mainMenu else { return nil }
         let barH = NSStatusBar.system.thickness
         var x: CGFloat = 46                                        // the Apple menu
@@ -528,6 +650,119 @@ extension Tutorial {
             if s { p.viewPhotography(nil) } else { p.viewAsList(nil) }
         }
     }
+    // MARK: alpha.169 helpers
+
+    /// The practice window's panes, in window coordinates.
+    var paneFrames: [NSRect] {
+        guard let c = window else { return [] }
+        return c.panes.map { $0.view.convert($0.view.bounds, to: nil) }
+    }
+    /// Two panes side by side (one left of the other, overlapping in height).
+    var hasSideBySide: Bool {
+        let f = paneFrames
+        for a in f { for b in f where a != b && a.maxX <= b.minX + 6 && a.maxY > b.minY + 20 && b.maxY > a.minY + 20 { return true } }
+        return false
+    }
+    /// Two panes stacked (one above the other, overlapping in width).
+    var hasStacked: Bool {
+        let f = paneFrames
+        for a in f { for b in f where a != b && a.maxY <= b.minY + 6 && a.maxX > b.minX + 20 && b.maxX > a.minX + 20 { return true } }
+        return false
+    }
+    func anyPane(at path: String) -> Bool {
+        return (window?.panes ?? []).contains { Tutorial.trimmed($0.currentPath) == Tutorial.trimmed(path) }
+    }
+
+    /// A window of another program whose name contains this (a plugin: Turnover, InstaBinder ...) is on screen.
+    func appWindowOpen(_ owner: String) -> Bool {
+        guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return false }
+        let me = Int(getpid())
+        return list.contains { w in
+            ((w[kCGWindowOwnerPID as String] as? NSNumber)?.intValue ?? me) != me
+                && ((w[kCGWindowOwnerName as String] as? String) ?? "").contains(owner)
+                && ((w[kCGWindowLayer as String] as? NSNumber)?.intValue ?? 1) == 0
+        }
+    }
+
+    /// A text field of the picture's embedded XMP (e.g. "photoshop:Headline"), "" if none. Read only.
+    static func xmpText(_ path: String, _ key: String) -> String {
+        guard let src = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil),
+            let meta = CGImageSourceCopyMetadataAtIndex(src, 0, nil) else { return "" }
+        if let v = CGImageMetadataCopyStringValueWithPath(meta, nil, key as CFString) { return (v as String).trimmingCharacters(in: .whitespaces) }
+        if let tag = CGImageMetadataCopyTagWithPath(meta, nil, key as CFString), let v = CGImageMetadataTagCopyValue(tag) {
+            if let s = v as? String { return s }
+            if let a = v as? [Any], let first = a.first as? String { return first }
+        }
+        return ""
+    }
+
+    /// alpha.169 (user): the RAW + JPEG lesson needs "one row" on in the list; turned on for the lesson, put back after.
+    /// (kept in the defaults, so a quit in between still puts it back at the next launch)
+    private static var setsWere: Bool? {
+        get { return UserDefaults.standard.object(forKey: "tutorial.setsWere") as? Bool }
+        set { UserDefaults.standard.set(newValue, forKey: "tutorial.setsWere") }
+    }
+    static func setsOnForLesson() {
+        guard !FileSets.enabled else { return }
+        setsWere = false
+        FileSets.enabled = true
+        for w in (NSApp.delegate as? AppDelegate)?.windowControllers ?? [] { for p in w.panes { p.applySetsSetting() } }
+        Log.shared?.info("TUTORIAL list sets on for the RAW + JPEG lesson")
+    }
+    static func setsBack() {
+        guard let was = setsWere else { return }
+        setsWere = nil
+        FileSets.enabled = was
+        for w in (NSApp.delegate as? AppDelegate)?.windowControllers ?? [] { for p in w.panes { p.applySetsSetting() } }
+        Log.shared?.info("TUTORIAL list sets put back")
+    }
+
+    /// alpha.169 (user): the Ingest lesson fills in the Metadata Template - the user's own template is kept aside
+    /// and put back when the lesson is left; the practice preset is there only meanwhile.
+    static let practicePreset = "Practice Gala (tutorial)"
+    private static let templateKeys = ["metadataTemplate", "metadataTemplateModes", "metadataTemplateSeq", "metadataTemplateSeqText"]
+    private static var savedTemplate: [String: Any]? {
+        get { return UserDefaults.standard.dictionary(forKey: "tutorial.templateAside") }
+        set { UserDefaults.standard.set(newValue, forKey: "tutorial.templateAside") }
+    }
+    static func templateAside() {
+        let d = UserDefaults.standard
+        if savedTemplate == nil {
+            var keep: [String: Any] = [:]
+            for k in templateKeys { if let v = d.object(forKey: k) { keep[k] = v } }
+            savedTemplate = keep
+        }
+        // the practice preset: the department's standard fields filled in, the job's own left for the user
+        let v: [String: String] = [
+            "captionWriter": "Practice Editor", "keywords": "gala, practice, event", "creator": "Practice Photographer",
+            "copyright": "Practice Studio", "usageTerms": "For practice use only", "title": "Practice Gala", "event": "Practice Gala",
+            "city": "Springfield", "state": "Oregon", "country": "United States", "countryCode": "US", "location": "Main Hall",
+            "lcSublocation": "Main Hall", "lcCity": "Springfield", "lcState": "Oregon", "lcCountry": "United States", "lcCountryCode": "US",
+            "lsSublocation": "Main Hall", "lsCity": "Springfield", "lsState": "Oregon", "lsCountry": "United States", "lsCountryCode": "US",
+            "contactAddress": "1 Main Street", "contactCity": "Springfield", "contactState": "Oregon", "contactZip": "97477",
+            "contactCountry": "United States", "contactPhone": "555 0100", "contactEmail": "studio@example.com",
+        ]
+        var presets = d.dictionary(forKey: "metadataPresets") ?? [:]
+        presets[practicePreset] = ["values": v, "ticked": Array(v.keys) + ["caption", "headline", "suppCategories"], "modes": [String: String](),
+                                   "rating": 0, "seq": 1] as [String: Any]
+        d.set(presets, forKey: "metadataPresets")
+        MetadataEditorWindow.template?.close()
+        MetadataEditorWindow.template = nil        // opened again, it reads the template afresh
+    }
+    static func templateBack() {
+        let d = UserDefaults.standard
+        MetadataEditorWindow.template?.close()     // (it saves itself on closing - put back after that)
+        MetadataEditorWindow.template = nil
+        if let keep = savedTemplate {
+            for k in templateKeys { if let v = keep[k] { d.set(v, forKey: k) } else { d.removeObject(forKey: k) } }
+            savedTemplate = nil
+        }
+        var presets = d.dictionary(forKey: "metadataPresets") ?? [:]
+        presets[practicePreset] = nil
+        d.set(presets, forKey: "metadataPresets")
+        Log.shared?.info("TUTORIAL Metadata Template put back")
+    }
+
     /// Files (not folders, not hidden) in a folder.
     func files(in dir: String) -> [String] {
         return ((try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? []).filter { !$0.hasPrefix(".") && !Tutorial.isDir(Paths.join(dir, $0)) }
@@ -559,6 +794,7 @@ final class TutorialBubble: NSObject {
     private let nextButton = NSButton(title: "Next", target: nil, action: nil)
     private let pauseButton = NSButton(title: "Pause", target: nil, action: nil)
     private let listButton = NSButton(title: "Lessons", target: nil, action: nil)
+    private let foldButton = NSButton(title: "Hide", target: nil, action: nil)
     private let stack = NSStackView()
     private var doneAction: ((Bool) -> Void)?
     private var doneMode = false
@@ -586,8 +822,10 @@ final class TutorialBubble: NSObject {
         p.isReleasedWhenClosed = false
         p.becomesKeyOnlyIfNeeded = true
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        p.isMovableByWindowBackground = true          // alpha.169 (user): drag it out of the way
         box.wantsLayer = true
         p.contentView = box
+        watchDrags(p)
         headLabel.font = NSFont.systemFont(ofSize: 11)
         headLabel.textColor = NSColor(white: 0.25, alpha: 1)
         textLabel.font = NSFont.systemFont(ofSize: 15)
@@ -598,7 +836,8 @@ final class TutorialBubble: NSObject {
         hintLabel.preferredMaxLayoutWidth = TutorialBubble.width - 32
         hintLabel.isHidden = true
         for (b, sel) in [(backButton, #selector(backTapped)), (skipButton, #selector(skipTapped)), (hintButton, #selector(hintTapped)),
-                         (nextButton, #selector(nextTapped)), (pauseButton, #selector(pauseTapped)), (listButton, #selector(listTapped))] {
+                         (nextButton, #selector(nextTapped)), (pauseButton, #selector(pauseTapped)), (listButton, #selector(listTapped)),
+                         (foldButton, #selector(foldTapped))] {
             b.target = self
             b.action = sel
             b.bezelStyle = .rounded
@@ -606,7 +845,8 @@ final class TutorialBubble: NSObject {
             b.font = NSFont.systemFont(ofSize: 11)
         }
         nextButton.keyEquivalent = ""
-        let row = NSStackView(views: [pauseButton, listButton, NSView(), backButton, skipButton, hintButton, nextButton])
+        foldButton.toolTip = "Fold the bubble away into a small tab at the edge of the screen (click the tab to see it again). You can also drag the bubble anywhere."
+        let row = NSStackView(views: [pauseButton, listButton, foldButton, NSView(), backButton, skipButton, hintButton, nextButton])
         row.orientation = .horizontal
         row.spacing = 4
         stack.orientation = .vertical
@@ -694,54 +934,83 @@ final class TutorialBubble: NSObject {
         lastTarget = nil
     }
 
-    func hide() { panel?.orderOut(nil) }
-
-    /// Beside the target (right, left, below or above - where it fits), the tail pointing at it; no target: the
-    /// middle of the top of `fallback`. `animated`: grows out of the tail's point.
-    func show(pointingAt target: NSRect?, fallback: NSRect, animated: Bool) {
+    /// alpha.169 (user): beside the target, on the side asked for if it fits, never over a window or popover the
+    /// user is working in (`avoid`) nor over the target; nowhere free: folded into a small tab at the screen edge.
+    /// Dragged by the user: it stays where it was put until the next step.
+    func show(pointingAt target: NSRect?, fallback: NSRect, prefer: TutorialSide?, avoid: [NSRect], animated: Bool) {
         guard let p = panel else { return }
+        if userFolded { p.orderOut(nil); tab.show(); return }
+        if pinned && p.isVisible && !animated { return }
         stack.layoutSubtreeIfNeeded()
         let content = stack.fittingSize
         let bw = content.width, bh = content.height
         let screen = NSScreen.screens.first { s in target.map { s.frame.intersects($0) } ?? s.frame.intersects(fallback) } ?? NSScreen.main
         let vis = screen?.visibleFrame ?? fallback
         let t = TutorialBubble.tail
-        var frame: NSRect
-        var edge: TutorialBubbleView.Edge = .none
-        var tip = NSPoint.zero
+        func clamp(_ f: NSRect) -> NSRect {
+            var f = f
+            f.origin.y = min(max(f.minY, vis.minY + 4), vis.maxY - f.height - 4)
+            f.origin.x = min(max(f.minX, vis.minX + 4), vis.maxX - f.width - 4)
+            return f.integral
+        }
+        typealias Option = (frame: NSRect, edge: TutorialBubbleView.Edge, tip: NSPoint)
+        var options: [Option] = []
         if let r = target {
             let cy = min(max(r.midY, vis.minY + 40), vis.maxY - 40)
-            if r.maxX + t + bw + 8 <= vis.maxX {
-                frame = NSRect(x: r.maxX + 4, y: cy - bh / 2, width: bw + t, height: bh); edge = .left
-                tip = NSPoint(x: r.maxX, y: cy)
-            } else if r.minX - t - bw - 8 >= vis.minX {
-                frame = NSRect(x: r.minX - 4 - bw - t, y: cy - bh / 2, width: bw + t, height: bh); edge = .right
-                tip = NSPoint(x: r.minX, y: cy)
-            } else if r.minY - t - bh - 8 >= vis.minY {
-                let cx = min(max(r.midX, vis.minX + bw / 2), vis.maxX - bw / 2)
-                frame = NSRect(x: cx - bw / 2, y: r.minY - 4 - bh - t, width: bw, height: bh + t); edge = .top
-                tip = NSPoint(x: min(max(r.midX, vis.minX + 20), vis.maxX - 20), y: r.minY)
-            } else {
-                let cx = min(max(r.midX, vis.minX + bw / 2), vis.maxX - bw / 2)
-                frame = NSRect(x: cx - bw / 2, y: min(r.maxY + 4, vis.maxY - bh - t), width: bw, height: bh + t); edge = .bottom
-                tip = NSPoint(x: r.midX, y: r.maxY)
+            let cx = min(max(r.midX, vis.minX + bw / 2), vis.maxX - bw / 2)
+            var order: [TutorialSide] = [.right, .left, .below, .above]
+            if let pf = prefer { order.removeAll { $0 == pf }; order.insert(pf, at: 0) }
+            for side in order {
+                switch side {
+                case .right where r.maxX + t + bw + 8 <= vis.maxX:
+                    options.append((clamp(NSRect(x: r.maxX + 4, y: cy - bh / 2, width: bw + t, height: bh)), .left, NSPoint(x: r.maxX, y: cy)))
+                case .left where r.minX - t - bw - 8 >= vis.minX:
+                    options.append((clamp(NSRect(x: r.minX - 4 - bw - t, y: cy - bh / 2, width: bw + t, height: bh)), .right, NSPoint(x: r.minX, y: cy)))
+                case .below where r.minY - t - bh - 8 >= vis.minY:
+                    options.append((clamp(NSRect(x: cx - bw / 2, y: r.minY - 4 - bh - t, width: bw, height: bh + t)), .top, NSPoint(x: r.midX, y: r.minY)))
+                case .above where r.maxY + t + bh + 8 <= vis.maxY:
+                    options.append((clamp(NSRect(x: cx - bw / 2, y: r.maxY + 4, width: bw, height: bh + t)), .bottom, NSPoint(x: r.midX, y: r.maxY)))
+                default: break
+                }
             }
-        } else {
-            frame = NSRect(x: fallback.midX - bw / 2, y: fallback.maxY - bh - 90, width: bw, height: bh)
-            tip = NSPoint(x: frame.midX, y: frame.maxY)
         }
-        frame.origin.y = min(max(frame.minY, vis.minY + 4), vis.maxY - frame.height - 4)
-        frame.origin.x = min(max(frame.minX, vis.minX + 4), vis.maxX - frame.width - 4)
-        frame = frame.integral
+        // no target (or no room beside it): over the practice window, then the screen's corners
+        for f in [NSRect(x: fallback.midX - bw / 2, y: fallback.maxY - bh - 90, width: bw, height: bh),
+                  NSRect(x: vis.maxX - bw - 20, y: vis.minY + 20, width: bw, height: bh),
+                  NSRect(x: vis.maxX - bw - 20, y: vis.maxY - bh - 20, width: bw, height: bh),
+                  NSRect(x: vis.minX + 20, y: vis.minY + 20, width: bw, height: bh)] {
+            options.append((clamp(f), .none, NSPoint(x: f.midX, y: f.maxY)))
+        }
+        func covered(_ f: NSRect) -> CGFloat {
+            var a: CGFloat = 0
+            for o in avoid { let i = f.intersection(o); if !i.isNull { a += i.width * i.height } }
+            if let r = target { let i = f.intersection(r); if !i.isNull { a += i.width * i.height } }
+            return a
+        }
+        var best = options[0], bestCover = covered(options[0].frame)
+        for o in options where bestCover > 0 {
+            let c = covered(o.frame)
+            if c < bestCover { best = o; bestCover = c }
+        }
+        // nowhere free enough: fold away into the tab (the user opens it when wanted)
+        if bestCover > best.frame.width * best.frame.height * 0.25 && !forcedOpen {
+            p.orderOut(nil)
+            tab.show()
+            return
+        }
+        tab.hide()
+        let frame = best.frame
         let moved = frame != lastFrame
         if !moved && p.isVisible && !animated { return }
         lastFrame = frame
         lastTarget = target
-        box.edge = edge
-        box.tipPoint = NSPoint(x: tip.x - frame.minX, y: tip.y - frame.minY)
+        box.edge = best.edge
+        box.tipPoint = NSPoint(x: best.tip.x - frame.minX, y: best.tip.y - frame.minY)
         // the stack sits in the box beside the tail
-        stack.frame = NSRect(x: edge == .left ? t : 0, y: edge == .bottom ? t : 0, width: bw, height: bh)
+        stack.frame = NSRect(x: best.edge == .left ? t : 0, y: best.edge == .bottom ? t : 0, width: bw, height: bh)
+        settingFrame = true
         p.setFrame(frame, display: true)
+        settingFrame = false
         box.needsDisplay = true
         if !p.isVisible { p.alphaValue = 1; p.orderFrontRegardless() }
         if animated, let layer = box.layer {
@@ -761,6 +1030,55 @@ final class TutorialBubble: NSObject {
             layer.add(grow, forKey: "grow")
             layer.add(fade, forKey: "fade")
         }
+    }
+
+    // MARK: alpha.169: dragged, folded away
+
+    /// Moved by the user (dragged): stays there until the next step.
+    private(set) var pinned = false
+    /// Folded into the tab by the Hide button: stays folded until the tab is clicked.
+    private var userFolded = false
+    /// Opened from the tab although windows are in the way: shown anyway (until the next step).
+    private var forcedOpen = false
+    private var settingFrame = false
+    private let tab = TutorialTab()
+
+    /// A new step: placed afresh.
+    func resetPlacement() {
+        pinned = false
+        forcedOpen = false
+    }
+
+    /// The bubble's and the tab's window numbers (not windows to keep clear of).
+    var windowNumbers: [Int] { return [panel?.windowNumber ?? -1, tab.windowNumber] }
+
+    private func watchDrags(_ p: NSPanel) {
+        NotificationCenter.default.addObserver(forName: NSWindow.didMoveNotification, object: p, queue: .main) { [weak self] _ in
+            guard let s = self, !s.settingFrame else { return }
+            s.pinned = true
+        }
+        tab.onOpen = { [weak self] in
+            guard let s = self else { return }
+            s.userFolded = false
+            s.forcedOpen = true
+            s.tab.hide()
+            s.lastFrame = .zero
+            s.onReplace?()
+        }
+    }
+
+    /// Asks the tutorial to place the bubble again (after the tab was clicked).
+    var onReplace: (() -> Void)?
+
+    @objc private func foldTapped() {
+        userFolded = true
+        panel?.orderOut(nil)
+        tab.show()
+    }
+
+    func hide() {
+        panel?.orderOut(nil)
+        tab.hide()
     }
 
     @objc private func nextTapped() {
@@ -830,9 +1148,24 @@ final class TutorialHighlight {
     private var panel: NSPanel?
     private let ring = TutorialRingView()
     private var shown = NSRect.zero
+    var windowNumber: Int { return panel?.windowNumber ?? -1 }
+
+    /// alpha.169 (user): a menu in the menu bar - an arrow under it, pointing up at its name (not a box).
+    /// Returns where the arrow is (the bubble points at it).
+    @discardableResult
+    func showArrow(under r: NSRect) -> NSRect {
+        let frame = NSRect(x: r.midX - 22, y: r.minY - 66, width: 44, height: 62).integral
+        ring.arrow = true
+        show(frame: frame)
+        return frame
+    }
 
     func show(around r: NSRect) {
-        let frame = r.insetBy(dx: -8, dy: -8).integral
+        ring.arrow = false
+        show(frame: r.insetBy(dx: -8, dy: -8).integral)
+    }
+
+    private func show(frame: NSRect) {
         if panel == nil {
             let p = NSPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
             p.isOpaque = false
@@ -851,6 +1184,7 @@ final class TutorialHighlight {
         if frame != shown || !p.isVisible {
             shown = frame
             p.setFrame(frame, display: true)
+            ring.needsDisplay = true
             if !p.isVisible {
                 p.orderFrontRegardless()
                 let pulse = CABasicAnimation(keyPath: "opacity")
@@ -872,7 +1206,27 @@ final class TutorialHighlight {
 }
 
 final class TutorialRingView: NSView {
+    var arrow = false
     override func draw(_ dirtyRect: NSRect) {
+        if arrow {
+            // an arrow pointing up: head at the top, shaft below
+            let w = bounds.width, h = bounds.height
+            let a = NSBezierPath()
+            a.move(to: NSPoint(x: w / 2, y: h - 2))
+            a.line(to: NSPoint(x: w - 4, y: h - 24))
+            a.line(to: NSPoint(x: w / 2 + 8, y: h - 24))
+            a.line(to: NSPoint(x: w / 2 + 8, y: 4))
+            a.line(to: NSPoint(x: w / 2 - 8, y: 4))
+            a.line(to: NSPoint(x: w / 2 - 8, y: h - 24))
+            a.line(to: NSPoint(x: 4, y: h - 24))
+            a.close()
+            NSColor(calibratedRed: 0.95, green: 0.62, blue: 0.1, alpha: 1).setFill()
+            a.fill()
+            NSColor.white.setStroke()
+            a.lineWidth = 1.5
+            a.stroke()
+            return
+        }
         let p = NSBezierPath(roundedRect: bounds.insetBy(dx: 3, dy: 3), xRadius: 8, yRadius: 8)
         p.lineWidth = 4
         NSColor(calibratedRed: 0.95, green: 0.62, blue: 0.1, alpha: 1).setStroke()
@@ -921,6 +1275,42 @@ final class TutorialPausePill: NSObject {
 
     @objc private func contTapped() { onContinue?() }
     @objc private func endTapped() { onEnd?() }
+}
+
+/// alpha.169 (user): the bubble folded away - a small tab at the right edge of the screen; click: the bubble again.
+final class TutorialTab: NSObject {
+    private var panel: NSPanel?
+    var onOpen: (() -> Void)?
+    var windowNumber: Int { return panel?.windowNumber ?? -1 }
+
+    func show() {
+        if panel == nil {
+            let p = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 150, height: 40), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+            p.isOpaque = false
+            p.backgroundColor = .clear
+            p.hasShadow = true
+            p.level = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue + 2)
+            p.hidesOnDeactivate = false
+            p.isReleasedWhenClosed = false
+            p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+            let v = TutorialBubbleView(frame: NSRect(x: 0, y: 0, width: 150, height: 40))
+            let b = NSButton(title: "\u{25C0} Tutorial step", target: self, action: #selector(openTapped))
+            b.bezelStyle = .rounded
+            b.controlSize = .small
+            b.frame = NSRect(x: 12, y: 7, width: 126, height: 26)
+            b.toolTip = "Show the tutorial's speech bubble again (it was folded away so it doesn't cover a window you are using)"
+            v.addSubview(b)
+            p.contentView = v
+            panel = p
+        }
+        guard let p = panel, let vis = NSScreen.main?.visibleFrame else { return }
+        p.setFrameOrigin(NSPoint(x: vis.maxX - 156, y: vis.midY))
+        if !p.isVisible { p.orderFrontRegardless() }
+    }
+
+    func hide() { panel?.orderOut(nil) }
+
+    @objc private func openTapped() { onOpen?() }
 }
 
 /// "Making the practice folder..." while it is made.

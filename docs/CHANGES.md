@@ -1,5 +1,40 @@
 # Changes
 
+## 1.0.0-alpha.169 — The tutorial, after the first run-through (user's notes)
+
+- **Menu bar steps:** an arrow under the menu's name, pointing up (no box), where the name really is (read from the
+  menu bar; estimated only if macOS doesn't say).
+- **The bubble stays put when a step is done** ("Nice!" where it was) instead of jumping out of the window.
+- **The bubble never covers a window you are using** (AI Search, Edit Metadata, Ingest, the Plugins popover, a plugin's
+  window...): it goes beside it; with no room, it folds into a small "Tutorial step" tab at the right edge (click to see
+  it). It can be dragged anywhere (it stays there until the next step), and Hide folds it away. In the Settings lesson
+  it sits on the left, pointing right.
+- **New lesson 2, Working with panes:** Split Right (side by side), Split Down (one above the other), a folder per
+  pane, copying between panes, resizing (and the dot where lines meet), closing panes.
+- **New lesson: InstaBinder** (pages, two on a page, order, Outs; Export kept for real jobs).
+- **Removed:** Faces (not ready yet) and "On your own". 14 lessons.
+- **RAW + JPEG lesson** works with "one row" off: it is on for the lesson and put back after.
+- Close windows: "Cmd-W (or its close button)" - not "the red button".
+- **Rename lesson:** first choose Rename by "Format (name + number)" (it opens on Replace Text).
+- **Ingest lesson:** starts with the job's IPTC template (Metadata Template, a practice preset for the standard
+  fields, then Supp Cats, Headline and Caption typed in), then Ingest with "Also copy to" ticked and Backup Drive
+  chosen, Metadata = the template; checks the copies and that the pictures carry the caption. Your own Metadata
+  Template is kept aside meanwhile and put back when the lesson ends (also after a quit).
+- **Backup Drive** is in the sidebar during the tutorial (with a drive icon).
+- **Practice folder 2:** "01 Raws" with every shot as NEF + JPG + XMP sidecar, "02 Selects" with three pictures,
+  "03 Paperwork" (the call sheet); every picture has all the standard IPTC fields filled (made-up, plainly spelled)
+  so Turnover's check passes - except one select whose Headline is empty on purpose: the Plugins lesson has Turnover
+  find it and you fix it with Edit Metadata. The copy exercise puts Notes.txt in 03 Paperwork, not in the selects.
+  A practice folder made by alpha.168 is put in the Trash and made again the first time.
+
+**Test (5 minutes):**
+1. Help > PhotoLab Tutorial > lesson 1, steps 5-6: an arrow under Go, then under File, at the right place.
+2. Do a step: "Nice!" appears where the bubble is, no jump.
+3. Lesson 9 (Finding things), AI Search step: open AI Search - the bubble moves beside it or folds into the tab.
+   Drag the bubble somewhere: it stays.
+4. Lesson 12: Turnover on the Gala job shows only the empty Headline; fix it as the bubble says.
+5. Intel Mac (10.13): steps 1-3.
+
 ## 1.0.0-alpha.168 — Several pictures in the preview at once; the PhotoLab Tutorial
 
 **Preview grid (user).** Several items selected in the list and Space: all of them together in the preview window -
