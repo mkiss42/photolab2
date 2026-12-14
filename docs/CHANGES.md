@@ -4,7 +4,7 @@
 
 **Preview grid (user).** Several items selected in the list and Space: all of them together in the preview window -
 2 side by side, 3-4 as 2 x 2, 5-6 as 3 x 2, each as big as the window allows, the name under each. More than 6: the
-tiles keep the 6-up size and the grid scrolls. Arrow keys move the orange frame; Return (or a double-click) shows one
+tiles keep the 6-up size and the grid scrolls. Arrow keys move the frame; Return (or a double-click) shows one
 on its own, the arrows then go through the selected ones, Escape goes back to the grid. Folders are left out; File Info
 makes room while the grid shows. The Contact Sheet keeps its one-at-a-time range (alpha.93).
 

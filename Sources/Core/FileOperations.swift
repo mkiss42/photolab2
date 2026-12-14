@@ -595,6 +595,7 @@ final class FileOperations {
         Activity.shared.begin(.fileOperation)
         defer { Activity.shared.end(.fileOperation) }
         if let why = FileOperations.nameProblem(name) { throw FileOpError.invalidName(name, why) }
+        try FileFence.shared.check([Paths.join(dir, name)])     // alpha.168: the tutorial's fence, said plainly
         var attemptName = name
         for _ in 0..<1000 {
             let p = Paths.join(dir, attemptName)
@@ -623,6 +624,7 @@ final class FileOperations {
             missing.append(p)
             p = Paths.parent(p)
         }
+        try FileFence.shared.check(missing)
         for d in missing.reversed() {
             var err: Int32 = 0
             if FileOperations.makeDirectory(d, &err) {

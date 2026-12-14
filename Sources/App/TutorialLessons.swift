@@ -51,7 +51,7 @@ enum TutorialLessons {
             TutorialStep("Now several at once: click \u{201C}Gala_0005\u{201D}, hold Shift and click \u{201C}Gala_0008\u{201D}. Then press Space.",
                          anchor: .files, hint: "Shift-click selects everything from the first click to the second.",
                          prepare: { T.go(P.raw, sheet: false) }, check: { T.previewGrid }),
-            TutorialStep("All of them together! The arrow keys move the orange frame. Return shows one big, Escape goes back to all. Press Space when you're done.",
+            TutorialStep("All of them together! The arrow keys move the frame around a picture. Return shows one big, Escape goes back to all. Press Space when you're done.",
                          anchor: .preview, check: { !T.previewOpen }),
             TutorialStep("Done! Space is your best friend: it shows whatever is selected."),
         ]))
@@ -182,7 +182,7 @@ enum TutorialLessons {
             TutorialStep("Archives: every old drive indexed by Find Anything. Browse and search them even when the drive isn't plugged in. Read-only - nothing can change there. Click Archives.",
                          anchor: .sidebarPath(ArchiveCatalog.root), optional: true, check: { T.here.hasPrefix(ArchiveCatalog.root) }),
             TutorialStep("Elvis, the department's picture library, is in PhotoLab too: click Elvis in the sidebar (or Go > Elvis). It may ask for your Elvis login - or click Next to skip.\n\nWhile the tutorial runs, PhotoLab changes nothing in Elvis.",
-                         anchor: .menu("Go"), optional: true, check: { T.here.hasPrefix(ElvisCatalog.root) }),
+                         anchor: .sidebarPath(ElvisCatalog.root), optional: true, check: { T.here.hasPrefix(ElvisCatalog.root) }),
             TutorialStep("Done! Elvis pictures open like any folder: thumbnails, previews and metadata, without downloading anything."),
         ]))
 

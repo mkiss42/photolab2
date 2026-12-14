@@ -641,6 +641,7 @@ final class TutorialBubble: NSObject {
         skipButton.isHidden = showNext
         hintButton.isHidden = !offerHint
         pauseButton.isHidden = false
+        listButton.title = "Lessons"
         listButton.isHidden = false
         box.success = false
         lastTarget = nil
