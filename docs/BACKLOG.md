@@ -10,9 +10,9 @@ early even if its feature comes late, so nothing has to be rebuilt.
 
 ## Open
 
-- **TODO (for the Find author's side, next release): time left on Elvis transfers** (user 2026-12-12). Left here
-  for the other Claude, which is working on Elvis now, to put in its next release; the PhotoLab owner's side is not
-  doing it. PhotoLab's own Elvis transfers (`Sources/App/ElvisTransfer.swift`: the transfer rows' status line,
+- **TODO (for the PhotoLab owner's side, next release): time left on Elvis transfers** (user 2026-12-12). Left here
+  for the PhotoLab owner's Claude, which is working on Elvis now, to put in its next release; the Find author's side
+  is not doing it. PhotoLab's own Elvis transfers (`Sources/App/ElvisTransfer.swift`: the transfer rows' status line,
   `refresh()`) show "N of M", bytes and the pace, but no estimate. Add "about X left" to uploads and downloads:
   - Measured from this transfer: bytes still to send / average speed so far, plus the files still to go x
     `pauseMs` when a pause between files is set. When `bytesPerSecond` is set, the speed counted is at most that
