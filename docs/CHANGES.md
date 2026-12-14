@@ -1,5 +1,39 @@
 # Changes
 
+## 1.0.0-alpha.167 — Plugins use PhotoLab's Elvis; changes in Elvis checked and confirmed; the list pages per folder
+
+- **File Router and Approved now do everything in Elvis through PhotoLab**: PhotoLab's login (asked for when
+  needed, kept in memory only), one session, PhotoLab's safeties. Neither keeps an Elvis login any more (nothing in
+  the Keychain; their login fields are gone; their server setting is no longer used - PhotoLab's Settings > Elvis
+  is). A guard fails the build if any plugin gets Elvis code, a network session or a Keychain login of its own
+  (Turnover QC's tracking-board login is not Elvis and stays).
+- **Changes in Elvis** (user: no havoc) - PhotoLab may now write metadata fields, add or remove a suffix in place
+  (Approved) and, for File Router's Replace, put a new file into an asset (Elvis keeps the old one as a version):
+  - **Preflight**: each asset is read from Elvis just before; fields must be in the imported field definitions and
+    editable; Elvis's own fields and the archived flag are never written; a field Elvis writes into the file is
+    refused on a tape asset (it would make Elvis read the tape - restore first); a rename only adds or takes off a
+    suffix, same folder, never over another asset (the folder's count is compared before and after).
+  - **One confirmation per batch, with examples**: "Approved asks to change 12 assets" - Status "Draft" -> "Final",
+    A_123.jpg -> A_123_JD Appd.jpg, what is left alone and why. Commit or Cancel.
+  - **Writes must match what you confirmed** (or put back the value found then - Approved's roll-back and its
+    Test); anything else asks again. Every write is read back.
+  - Approved asks once per approval run, once per roll-back, once for Settings > Test Elvis. File Router asks once
+    before replacing files (declined ones are skipped).
+- **List view in Elvis: each open folder loads its next 200 when its own last row comes into view** (or is a
+  screen below it), not when the scroll bar nears the bottom. Folders opened in the tree used to stop at 200.
+  The top level of the list goes the same way; the contact sheet is unchanged.
+- Self-tests: T-ELVIS-90, 91, 92 (safety); T-AP-8.
+
+**Test (5 minutes):**
+1. Quit and reopen PhotoLab, log in to Elvis. File Router: drop a few files whose names are already in Elvis,
+   choose Replace - PhotoLab asks once, listing them (sizes now -> new); Commit; they upload. Try again, Cancel:
+   they are skipped.
+2. Approved: Settings > Test Elvis on the scratch asset - one PhotoLab question (test values, ZZ suffix, back);
+   then approve one Elvis asset - one question with Status / Approval / name examples; check it in Elvis.
+3. Approve an asset that is on tape (archived): it is left alone, "restore it first".
+4. List view, an Elvis folder with a subfolder of more than 200 items: open the subfolder in the tree and scroll
+   to its end - more come in under it, while folders below wait their turn.
+
 ## 1.0.0-alpha.166 — InstaBinder Live Binder: the full binder without InDesign
 
 - **Page exports are never held up by the full binder any more.** A Live Binder keeps its combined files up to date

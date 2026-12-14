@@ -38,14 +38,11 @@ final class APBackend {
     func elvisClient(reenter: Bool = false) -> APElvis? {
         elvisLock.lock(); defer { elvisLock.unlock() }
         let s = settings
-        let server = AP.strip(AP.str(s["elvis_server"]))
-        if server.isEmpty { elvisError = "Enter the Elvis server address in Settings."; return nil }
-        if let e = elvis, !reenter, e.server == (server.hasSuffix("/") ? String(server.dropLast()) : server) { return e }
+        // alpha.167 (user): PhotoLab's Elvis - its address, its login (asked by PhotoLab when needed), its session
+        if let e = elvis, !reenter { return e }
         do {
-            let (u, p) = try services.credential(name: AP.str(s["elvis_login_name"]).isEmpty ? "Elvis" : AP.str(s["elvis_login_name"]),
-                                                 purpose: "Approved searches Elvis and updates approved assets.", reenter: reenter, message: nil)
-            let c = try APElvis(server)
-            try c.login(u, p)
+            let c = try APElvis()
+            try c.login()
             c.allowedFields = Set(((s["elvis_fields"] as? J) ?? [:]).values.map { AP.str($0) }.filter { !$0.isEmpty })
             elvis = c; elvisError = nil
             return c
@@ -705,9 +702,9 @@ final class APBackend {
             var dest = want
             if !(AP.isFile(want) && AP.lstat(want)?.size == AP.i64(n["size"]) && AP.sha256(want) == AP.str(self.store.kv("opened:" + want))) {
                 job.msg("Downloading \(AP.str(n["name"]))")
-                let url = try c.absolute(AP.str(hit["originalUrl"]))
-                dest = try self.services.download(url, headers: c.downloadHeaders(url), folder: folder, name: AP.str(n["name"]), size: AP.i64(n["size"]),
-                                                  progress: { d, t in job.msg("Downloading \(AP.str(n["name"]))", t > 0 ? Double(d) / Double(t) : 0) }, cancelled: { job.cancelled })
+                try self.services.makeFolders([folder])
+                dest = try c.download(hit, folder: folder, name: AP.str(n["name"]),
+                                      progress: { d, t in job.msg("Downloading \(AP.str(n["name"]))", t > 0 ? Double(d) / Double(t) : 0) }, cancelled: { job.cancelled })
                 self.store.setKV("opened:" + dest, AP.orNull(AP.sha256(dest)))
             }
             try self.services.openFile(dest, photoshop: typ == "psd" || typ == "psb", preview: typ == "jpg")
@@ -815,16 +812,11 @@ final class APBackend {
                 "all_field_count": md.count, "all_fields": md.keys.sorted(), "unconfirmed": unconfirmed, "empty_here": emptyHere]
     }
 
+    /// alpha.167 (user): no Elvis login is kept by Approved - PhotoLab logs in (and keeps the login in memory only).
     private func loginSave(_ p: J) throws -> J {
-        let user = AP.strip(AP.str(p["username"])), pw = AP.str(p["password"])
-        if user.isEmpty { throw APError("Enter the Elvis user name.") }
-        let name = AP.str(settings["elvis_login_name"]).isEmpty ? "Elvis" : AP.str(settings["elvis_login_name"])
-        try services.loginSave(name, user: user, password: pw.isEmpty ? nil : pw)
         elvisLock.lock(); elvis = nil; elvisLock.unlock()
-        if AP.str(settings["elvis_server"]).isEmpty { return ["saved": true, "tested": false, "message": "Saved. Enter the server address to test it."] }
-        guard let c = elvisClient() else { return ["saved": true, "tested": true, "ok": false, "message": elvisError ?? "Elvis didn't accept the login."] }
-        store.event("Elvis login saved")
-        return ["saved": true, "tested": true, "ok": true, "message": "Saved. Signed in to Elvis \(c.serverVersion ?? "")."]
+        guard let c = elvisClient() else { return ["saved": false, "tested": true, "ok": false, "message": elvisError ?? "PhotoLab is not logged in to Elvis."] }
+        return ["saved": false, "tested": true, "ok": true, "message": "Approved uses PhotoLab's Elvis login\(c.username.map { " (" + $0 + ")" } ?? ""). Nothing is kept here."]
     }
 
     private func elvisTest(_ p: J) throws -> J {
@@ -862,6 +854,19 @@ final class APBackend {
             }
             let orig = try read()
             steps.append(["Scratch asset", "\(name) (original values \(AP.json(orig)))"])
+            // alpha.167 (user): PhotoLab's one question for the whole test (the test values, the test suffix, and back)
+            let wantTest = APElvis.wanted(s["elvis_values"] as? J ?? [:], "Approved by Test Terminal for Test on 01/01/2000.\nSecond line.")
+            var testSet = J(), testBools = J()
+            for k in active {
+                testSet[AP.str(f[k])] = APElvis.coerce(k, wantTest[k] ?? "", [])
+                if k == "archive_reserved" { testBools[AP.str(f[k])] = APElvis.coerce(k, wantTest[k] ?? "", [k]) }
+            }
+            let zz = try APNames.approvedName(name, "ZZ")
+            var pfItems: [(id: String, set: J, name: String?)] = [(id: aid, set: testSet, name: zz)]
+            if !testBools.isEmpty { pfItems.append((id: aid, set: testBools, name: nil)) }
+            let pf = try c.preflight("Test Elvis on the scratch asset \(name) (and put everything back)", pfItems)
+            if !pf.allowed.contains(aid) { throw APError("Not tested: " + (pf.refused.first ?? "you chose not to, in PhotoLab's confirmation.")) }
+            steps.append(["Confirmed in PhotoLab", "test values and the test suffix on \(name), then back"])
             if !active.contains("archive_reserved") { steps.append(["Archive Reserved", "not used (no field name in Settings)"]) }
             let wantAll = APElvis.wanted(s["elvis_values"] as? J ?? [:], "Approved by Test Terminal for Test on 01/01/2000.\nSecond line.")
             var problems: [String] = [], boolFields: [String] = [], changed = Set<String>()
@@ -1008,7 +1013,7 @@ final class APBackend {
         case "reveal_asset": return try revealAsset(AP.str(p["asset_id"]))
         case "elvis_discover": return try elvisDiscover(p)
         case "login_status":
-            return services.loginStatus(AP.str(settings["elvis_login_name"]).isEmpty ? "Elvis" : AP.str(settings["elvis_login_name"]))
+            return services.loginStatus("Elvis")
         case "login_save": return try loginSave(p)
         case "elvis_test": return try elvisTest(p)
         case "job_poll": return try jobPoll(p)

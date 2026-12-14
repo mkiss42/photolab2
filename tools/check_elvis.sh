@@ -1,8 +1,15 @@
 #!/bin/bash
 # Elvis gate (1.0.0-alpha.134, PLAN.md Decision Log 2026-12-08 "Elvis"):
 #   - only Sources/Core/ElvisClient.swift may name an Elvis service or API address. (ElvisSelfTest.swift reads
-#     them back from its stand-in Elvis, which sends nothing. The Approved and File Router plugins keep their
-#     own clients until they are moved onto PhotoLab's - they are separate programs, not checked here.)
+#     them back from its stand-in Elvis, which sends nothing.)
+#   - alpha.167 (user, Decision Log 2026-12-13 "Plugins through PhotoLab's Elvis"): no plugin has Elvis access of its
+#     own - no Elvis service, no CSRF token, no network session, no login kept in the Keychain (E-GUARD-9). Plugins
+#     ask PhotoLab (host.elvis.*, Sources/App/ElvisPluginHost.swift). Turnover QC's tracking-board login (not Elvis)
+#     is the one Keychain use allowed in a plugin.
+#   - alpha.167 (user): plus exactly two services that change an asset - update (metadata fields checked against the
+#     field definitions; a file only for File Router's Replace) and move (only an in-place suffix rename, refusing to
+#     replace) - each sent only by its own function, after the asset is read fresh; and create's autoRename only for a
+#     plugin's Keep Both. Still never a removal, never into another folder, never over another asset.
 #   - the client's list of services is exactly the read-only one. Widening it is the user's decision: change
 #     this script in the same commit, with a Decision Log entry.
 #   - alpha.141 (user, Decision Log 2026-12-08 "Elvis transfers"): plus exactly three services that add to Elvis -
@@ -47,10 +54,26 @@ if ! grep -qF 'static let refusedWriteParams: Set<String> = ["filereplacepolicy"
   echo "E-GUARD-6 ElvisClient no longer refuses replace policies, overwrite, async, id and autoRename in writes"
   BAD=1
 fi
-# Requests are built only in call, picture, write, createAsset and downloadOriginal (each checks first).
+if ! grep -qF 'static let changeServices: Set<String> = ["update", "move"]' "$C"; then
+  echo "E-GUARD-6 ElvisClient's change services are not exactly update and move"
+  BAD=1
+fi
+if ! grep -qF 'static let changeParams: [String: Set<String>] = ["update": ["id", "metadata"], "move": ["source", "target", "filereplacepolicy", "folderreplacepolicy"]]' "$C"; then
+  echo "E-GUARD-6 ElvisClient's change parameters are not exactly update(id, metadata) and move(source, target, the two policies)"
+  BAD=1
+fi
+if ! grep -qF 'if lk.hasSuffix("replacepolicy") && v != "THROW_EXCEPTION"' "$C"; then
+  echo "E-GUARD-6 ElvisClient no longer refuses replace policies other than THROW_EXCEPTION"
+  BAD=1
+fi
+if [ "$(grep -c 'allowAutoRename: autoRename' "$C")" != 2 ] || [ "$(grep -c 'allowAutoRename: true' "$C")" != 0 ]; then
+  echo "E-GUARD-6 autoRename may be allowed only by createAsset's own Keep Both flag"
+  BAD=1
+fi
+# Requests are built only in call, picture, write, sendFile and downloadOriginal (each checks first).
 N=$(grep -cE 'URLRequest\(url:' "$C")
 if [ "$N" != 5 ]; then
-  echo "E-GUARD-7 ElvisClient builds requests in $N places (expected 5: call, picture, write, createAsset, downloadOriginal)"
+  echo "E-GUARD-7 ElvisClient builds requests in $N places (expected 5: call, picture, write, sendFile, downloadOriginal)"
   BAD=1
 fi
 # No other Elvis address than /services/... and the originals' /file/ (renditions come from search hits).
@@ -71,5 +94,17 @@ if [ -f "$A" ]; then
     BAD=1
   fi
 fi
-if [ $BAD = 0 ]; then echo "GUARD OK only ElvisClient talks to Elvis; read services, and only create / createFolder / createRelation to add"; fi
+# E-GUARD-9 (alpha.167, user): plugins have no Elvis access of their own - they go through PhotoLab (host.elvis.*)
+for f in $(find Sources/Plugins Sources/PluginKit -type f \( -name '*.swift' -o -name '*.js' -o -name '*.html' -o -name '*.py' \) | sort); do
+  hits=$(grep -nE '/services/|apilogin|csrf|CSRF|URLSession|NSURLConnection|SecItem|kSecClass|import Security|/usr/bin/curl|/usr/bin/wget' "$f" | grep -vE '^[0-9]+:\s*//' || true)
+  if [ "$f" = "Sources/Plugins/TurnoverQC/TurnoverDashboard.swift" ]; then
+    hits=$(echo "$hits" | grep -vE 'SecItem|kSec|import Security' | grep -v '^$' || true)
+  fi
+  if [ -n "$hits" ]; then
+    echo "E-GUARD-9 a plugin reaches a server or keeps a login itself (plugins ask PhotoLab: host.elvis.*): $f"
+    echo "$hits" | sed 's/^/E-GUARD-9 line /'
+    BAD=1
+  fi
+done
+if [ $BAD = 0 ]; then echo "GUARD OK only ElvisClient talks to Elvis (plugins through PhotoLab); read services, create / createFolder / createRelation to add, update / move only as their own checked functions"; fi
 exit $BAD

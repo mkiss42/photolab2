@@ -837,11 +837,9 @@
     if (S.tab !== "settings" || seq !== S.viewSeq) return;       // another tab, or a newer redraw, took over while loading
     var s = S.settings, f = s.elvis_fields || {}, vals = s.elvis_values || {}, ver = s.elvis_verified;
     v.innerHTML = '<div class="card"><h2>Elvis — 1. Server and sign-in <span class="spacer"></span><span class="note" id="lg-state"></span></h2><div class="body"><div class="grid2">' +
-      '<div class="field wide"><label>Server address</label><input type="text" id="st-server" value="' + esc(s.elvis_server || "") + '" placeholder="http://elvis.example.org"></div></div>' +
-      '<div class="grid2"><div class="field"><label>Elvis user name</label><input type="text" id="lg-user" autocomplete="off" spellcheck="false"></div>' +
-      '<div class="field"><label>Elvis password</label><input type="password" id="lg-pass" autocomplete="new-password"></div>' +
-      '<div class="field" style="flex:0 0 auto;align-self:flex-end"><button class="primary" id="lg-save">Save &amp; test sign-in</button></div></div>' +
-      '<div class="hint">The password is kept in this Mac’s Keychain and is never shown again — saved passwords appear as ********. To change the login, type the new details and press Save. Leave the password as it is to keep it and only change the user name.</div>' +
+      '<input type="hidden" id="st-server" value="' + esc(s.elvis_server || "") + '"></div>' +
+      '<div class="grid2"><div class="field" style="flex:0 0 auto"><button class="primary" id="lg-save">Test sign-in</button></div></div>' +
+      '<div class="hint">Approved uses PhotoLab’s Elvis: the server in PhotoLab’s Settings &gt; Elvis and PhotoLab’s login (it asks for it when needed and keeps it in memory only). Approved keeps no Elvis password, and every change it makes in Elvis is checked by PhotoLab and confirmed by you first.</div>' +
       '<input type="hidden" id="st-login" value="' + esc(s.elvis_login_name || "Elvis") + '"></div></div>' +
       '<div class="card"><h2>Elvis — 2. Where Approved writes the approval</h2><div class="body">' +
       '<p class="note">Elvis stores each piece of information in a named <b>field</b>. Approved needs to know the name of the field your Elvis uses for each of the five things below, so it writes to the right place. You normally only do this once. The quickest way: type part of any asset’s file name below and press <b>Find the fields</b>. Approved looks at that asset, guesses the five names and fills in the empty boxes for you. Check them, then press Save settings.</p>' +
@@ -914,23 +912,18 @@
     };
   }
 
-  // ---- Elvis login (saved in the Keychain; the password never comes back to this page)
-  var MASK = "********";
+  // ---- Elvis login: PhotoLab's (alpha.167) - nothing is kept by Approved
   async function loadLoginState() {
     try {
-      var r = await rpc("login_status"), u = $("#lg-user"), p = $("#lg-pass");
-      if (!u) return;
-      u.value = r.username || ""; p.value = r.saved ? MASK : ""; p.dataset.dirty = "";
-      p.oninput = function () { p.dataset.dirty = "1"; };
-      p.onfocus = function () { if (!p.dataset.dirty && p.value === MASK) p.select(); };
-      $("#lg-state").textContent = r.saved ? "Saved: " + r.username + " (" + r.where + ")" : "No login saved yet";
+      var r = await rpc("login_status"), st = $("#lg-state");
+      if (!st) return;
+      st.textContent = r.saved ? "PhotoLab is logged in as " + r.username : "PhotoLab is not logged in to Elvis yet (it asks when needed)";
     } catch (e) { fail(e); }
   }
   async function saveLogin() {
-    var p = $("#lg-pass"), pw = p.dataset.dirty ? p.value : "";
     if (!(await saveSettings(true))) return;
     try {
-      var r = await rpc("login_save", { username: $("#lg-user").value.trim(), password: pw });
+      var r = await rpc("login_save", {});
       toast(r.message || "Saved."); await loadLoginState();
       if (r.tested && !r.ok) $("#lg-state").textContent += " — sign-in failed: " + r.message;
     } catch (e) { fail(e); }

@@ -279,6 +279,15 @@ final class ElvisClient {
     static let writeServices: Set<String> = ["create", "createFolder", "createRelation"]
     /// Never sent with a write: replace policies, overwrite, asynchronous runs, another asset's id.
     static let refusedWriteParams: Set<String> = ["filereplacepolicy", "folderreplacepolicy", "overwrite", "async", "id", "autorename"]
+    /// alpha.167 (user, Decision Log 2026-12-13 "Plugins through PhotoLab's Elvis"): the services that change an
+    /// asset, each sent only by its own function - `update` (metadata fields: updateFields; the file itself, only for
+    /// File Router's Replace: replaceFile) and `move` (only an in-place rename adding or removing a suffix:
+    /// renameInPlace). Never a removal, never into another folder, never over another asset. All POST.
+    static let changeServices: Set<String> = ["update", "move"]
+    /// The only parameters a change may carry; move's two policies only ever THROW_EXCEPTION.
+    static let changeParams: [String: Set<String>] = ["update": ["id", "metadata"], "move": ["source", "target", "filereplacepolicy", "folderreplacepolicy"]]
+    static let changeForbiddenWords = ["remove", "delete", "trash", "purge", "copy", "checkin", "checkout", "undo", "revert", "promote",
+                                       "version", "restore", "archive", "zip", "relation", "original"]
     /// Belt and braces: a service whose name holds one of these is refused even if it were listed above.
     static let forbiddenWords = ["remove", "delete", "trash", "purge", "move", "copy", "rename", "update", "create", "upload",
                                  "checkin", "checkout", "undo", "revert", "promote", "version", "restore", "archive", "zip",
@@ -601,27 +610,58 @@ final class ElvisClient {
         return !id.isEmpty && id.count <= 64 && id.unicodeScalars.allSatisfy { ok.contains($0) }
     }
 
-    private static func checkWrite(_ service: String, _ params: [(String, String)]) throws {
+    private static func checkWrite(_ service: String, _ params: [(String, String)], allowAutoRename: Bool = false) throws {
+        if changeServices.contains(service) { try checkChange(service, params); return }
         let low = service.lowercased()
         guard writeServices.contains(service), !writeForbiddenWords.contains(where: { low.contains($0) }) else {
             throw ElvisError(.blocked, "PhotoLab never calls the Elvis service \u{201C}\(service)\u{201D}.")
         }
-        for (k, _) in params where refusedWriteParams.contains(k.lowercased()) {
+        for (k, v) in params where refusedWriteParams.contains(k.lowercased()) {
+            // alpha.167 (user): a plugin's Keep Both - Elvis gives the new asset a free name (never over another)
+            if allowAutoRename && service == "create" && k == "autoRename" && v == "true" { continue }
             throw ElvisError(.blocked, "PhotoLab never sends \u{201C}\(k)\u{201D} to Elvis.")
+        }
+    }
+
+    /// alpha.167: an update or move - only its own parameters, move only ever refusing to replace.
+    static func checkChange(_ service: String, _ params: [(String, String)]) throws {
+        let low = service.lowercased()
+        guard changeServices.contains(service), !changeForbiddenWords.contains(where: { low.contains($0) }),
+              let ok = changeParams[service] else {
+            throw ElvisError(.blocked, "PhotoLab never calls the Elvis service \u{201C}\(service)\u{201D}.")
+        }
+        for (k, v) in params {
+            let lk = k.lowercased()
+            guard ok.contains(lk) else { throw ElvisError(.blocked, "PhotoLab never sends \u{201C}\(k)\u{201D} with \(service).") }
+            if lk.hasSuffix("replacepolicy") && v != "THROW_EXCEPTION" { throw ElvisError(.blocked, "PhotoLab never lets Elvis replace anything.") }
+        }
+        if service == "move" {
+            let keys = Set(params.map { $0.0.lowercased() })
+            guard keys.contains("filereplacepolicy"), keys.contains("folderreplacepolicy") else {
+                throw ElvisError(.blocked, "A rename must refuse to replace anything.")
+            }
+        }
+        if service == "update" {
+            guard let id = params.first(where: { $0.0 == "id" })?.1, isAssetID(id) else { throw ElvisError(.blocked, "Refused: not an Elvis asset id.") }
         }
     }
 
     /// One write: checked, POSTed with its fields in the address (as the Elvis Browser does), "not logged in"
     /// answered by one login and one retry (Elvis did nothing with a request it refused as not logged in).
-    private func write(_ service: String, _ params: [(String, String)]) throws -> Any {
+    /// alpha.167: `form` - the fields in the body (an update's metadata can be long), not the address.
+    private func write(_ service: String, _ params: [(String, String)], form: Bool = false) throws -> Any {
         try ElvisClient.checkWrite(service, params)
         var attempt = 0
         while true {
             attempt += 1
             guard let used = currentToken else { throw ElvisError(.notLoggedIn, "Not logged in to Elvis.") }
-            guard let url = URL(string: "\(server)/services/\(service)?" + ElvisClient.encode(params)) else { throw ElvisError(.setup, "Bad Elvis address.") }
+            guard let url = URL(string: "\(server)/services/\(service)" + (form ? "" : "?" + ElvisClient.encode(params))) else { throw ElvisError(.setup, "Bad Elvis address.") }
             var req = URLRequest(url: url)
             req.httpMethod = "POST"
+            if form {
+                req.setValue("application/x-www-form-urlencoded; charset=utf-8", forHTTPHeaderField: "Content-Type")
+                req.httpBody = ElvisClient.encode(params).data(using: .utf8)
+            }
             req.setValue("application/json", forHTTPHeaderField: "Accept")
             req.setValue("Bearer \(used)", forHTTPHeaderField: "Authorization")
             let r = transport.send(req)
@@ -660,8 +700,11 @@ final class ElvisClient {
     /// A new asset at `assetPath` from a local file, streamed. Never over another asset: the path is asked for
     /// first, and Elvis itself refuses a taken path when it is given explicitly. Returns the new asset's id and
     /// the size Elvis holds.
+    /// alpha.167 (user): `autoRename` - a plugin's Keep Both: Elvis takes a free name ("name-1") when the path is
+    /// taken; the path it chose is returned.
     func createAsset(file: String, size: Int64, at assetPath: String, progress: ((Int64) -> Void)? = nil,
-                     isCancelled: @escaping () -> Bool = { false }, bytesPerSecond: (() -> Int)? = nil) throws -> (id: String, size: Int64?) {
+                     isCancelled: @escaping () -> Bool = { false }, bytesPerSecond: (() -> Int)? = nil,
+                     autoRename: Bool = false) throws -> (id: String, size: Int64?, path: String) {
         if let why = ElvisClient.pathProblem(assetPath) {
             throw ElvisError(.blocked, "\u{201C}\(ElvisClient.visible(assetPath))\u{201D} is not a place PhotoLab can upload to: \(why).")
         }
@@ -671,22 +714,49 @@ final class ElvisClient {
         if assetPath.unicodeScalars.contains(where: { $0.value < 0x20 || $0.value == 0x7F }) {
             log("Elvis: uploading a name with invisible characters: \(ElvisClient.visible(Paths.lastComponent(assetPath)))")
         }
-        let params: [(String, String)] = [("assetPath", assetPath), ("metadataToReturn", "assetPath,fileSize,filename")]
-        try ElvisClient.checkWrite("create", params)
+        var params: [(String, String)] = [("assetPath", assetPath), ("metadataToReturn", "assetPath,fileSize,filename")]
+        if autoRename { params.append(("autoRename", "true")) }
+        try ElvisClient.checkWrite("create", params, allowAutoRename: autoRename)
         // The path is asked for first - also a quick request that logs in again if Elvis has ended the session, so a
         // big upload is not sent into an ended one.
-        if try assetExists(assetPath) { throw ElvisError(.blocked, "Already in Elvis: \(assetPath). Nothing was replaced.", code: 409) }
+        let taken = try assetExists(assetPath)
+        if taken && !autoRename { throw ElvisError(.blocked, "Already in Elvis: \(assetPath). Nothing was replaced.", code: 409) }
+        let any: Any
+        do {
+            any = try sendFile("create", params, file: file, name: Paths.lastComponent(assetPath), size: size, progress: progress,
+                               isCancelled: isCancelled, bytesPerSecond: bytesPerSecond, allowAutoRename: autoRename)
+        } catch let e as ElvisError {
+            if e.message.lowercased().contains("exist") { throw ElvisError(.blocked, "Already in Elvis: \(assetPath). Nothing was replaced.", code: 409) }
+            throw e
+        }
+        guard let d = any as? [String: Any] else { throw ElvisError(.server, "Elvis didn't say what it made of \(assetPath).") }
+        let id = ElvisClient.str(d["id"])
+        guard !id.isEmpty else { throw ElvisError(.server, "Elvis didn't give the new asset's id for \(assetPath).") }
+        let md = d["metadata"] as? [String: Any] ?? [:]
+        let held = ElvisClient.int(md["fileSize"]).map { Int64($0) }
+        var placed = ElvisClient.str(md["assetPath"])
+        if placed.isEmpty { placed = assetPath }
+        log("Elvis: uploaded \(placed) as \(id)\(placed != assetPath ? " (Elvis's free name)" : "")")
+        return (id, held, placed)
+    }
+
+    /// A file streamed to `service` (create, or update for a Replace): checked, "not logged in" answered by one login
+    /// and one retry. The one place a file is sent.
+    private func sendFile(_ service: String, _ params: [(String, String)], file: String, name: String, size: Int64,
+                          progress: ((Int64) -> Void)?, isCancelled: @escaping () -> Bool, bytesPerSecond: (() -> Int)?,
+                          allowAutoRename: Bool = false) throws -> Any {
+        try ElvisClient.checkWrite(service, params, allowAutoRename: allowAutoRename)
         var attempt = 0
         while true {
             attempt += 1
             if isCancelled() { throw ElvisError(.network, "Stopped.") }
             guard let used = currentToken else { throw ElvisError(.notLoggedIn, "Not logged in to Elvis.") }
-            guard let url = URL(string: "\(server)/services/create?" + ElvisClient.encode(params)) else { throw ElvisError(.setup, "Bad Elvis address.") }
+            guard let url = URL(string: "\(server)/services/\(service)?" + ElvisClient.encode(params)) else { throw ElvisError(.setup, "Bad Elvis address.") }
             var req = URLRequest(url: url)
             req.httpMethod = "POST"
             req.setValue("application/json", forHTTPHeaderField: "Accept")
             req.setValue("Bearer \(used)", forHTTPHeaderField: "Authorization")
-            var body = ElvisUploadBody(file: file, name: Paths.lastComponent(assetPath), size: size)
+            var body = ElvisUploadBody(file: file, name: name, size: size)
             body.limit = bytesPerSecond
             let r = transport.upload(req, body: body, progress: progress, isCancelled: isCancelled)
             if let e = r.error {
@@ -697,18 +767,104 @@ final class ElvisClient {
                 if attempt == 1 { try relogin(after: used); continue }
                 throw ElvisError(.notLoggedIn, "Elvis still says \u{201C}not logged in\u{201D} after logging in again.")
             }
-            let any: Any
-            do { any = try ElvisClient.parse(status: r.status, body: r.data) } catch let e as ElvisError {
-                if e.message.lowercased().contains("exist") { throw ElvisError(.blocked, "Already in Elvis: \(assetPath). Nothing was replaced.", code: 409) }
-                throw e
-            }
-            guard let d = any as? [String: Any] else { throw ElvisError(.server, "Elvis didn't say what it made of \(assetPath).") }
-            let id = ElvisClient.str(d["id"])
-            guard !id.isEmpty else { throw ElvisError(.server, "Elvis didn't give the new asset's id for \(assetPath).") }
-            let held = (d["metadata"] as? [String: Any]).flatMap { ElvisClient.int($0["fileSize"]) }.map { Int64($0) }
-            log("Elvis: uploaded \(assetPath) as \(id)")
-            return (id, held)
+            return try ElvisClient.parse(status: r.status, body: r.data)
         }
+    }
+
+    // MARK: Changing an asset (alpha.167, user) - fields, an in-place suffix rename, File Router's Replace
+
+    /// One asset, asked fresh (nil: Elvis doesn't have it, or this login can't see it).
+    func asset(_ id: String, fields: [String]) throws -> [String: Any]? {
+        guard ElvisClient.isAssetID(id) else { throw ElvisError(.blocked, "Refused: not an Elvis asset id.") }
+        let d = try search("id:" + id, start: 0, num: 1, fields: fields)
+        return (d["hits"] as? [[String: Any]] ?? []).first { ElvisClient.str($0["id"]) == id }
+    }
+
+    /// Metadata fields of one asset. Every field is checked against the imported field definitions first
+    /// (ElvisChanges.fieldProblem: known, editable, not a system field, not the archived flag); the asset is read
+    /// fresh and a field Elvis writes into the file is refused while the asset is archived (it would make Elvis read
+    /// the tape). Returns the values read back afterwards.
+    func updateFields(id: String, set: [String: Any], archivedField: String) throws -> [String: Any] {
+        guard !archivedField.isEmpty else { throw ElvisError(.setup, "Changes need the archived flag field (Settings > Elvis).") }
+        guard !set.isEmpty else { throw ElvisError(.blocked, "Nothing to change.") }
+        let keys = set.keys.sorted()
+        guard let hit = try asset(id, fields: keys + ["assetPath", "assetDomain", archivedField]) else {
+            throw ElvisError(.server, "Elvis doesn't have this asset any more (or this login can't see it). Nothing was changed.")
+        }
+        let md = hit["metadata"] as? [String: Any] ?? [:]
+        let archived = ElvisCatalog.isArchivedValue(md[archivedField])
+        for k in keys {
+            if let why = ElvisChanges.fieldProblem(k, ElvisCatalog.shared.field(k), value: set[k] as Any, archived: archived, archivedField: archivedField) {
+                throw ElvisError(.blocked, "\(k): \(why). Nothing was changed.")
+            }
+        }
+        guard JSONSerialization.isValidJSONObject(set), let data = try? JSONSerialization.data(withJSONObject: set),
+              data.count <= 65_536, let json = String(data: data, encoding: .utf8) else {
+            throw ElvisError(.blocked, "Those values can't be sent to Elvis. Nothing was changed.")
+        }
+        _ = try write("update", [("id", id), ("metadata", json)], form: true)
+        let after = try asset(id, fields: keys)
+        log("Elvis: \(keys.count) field(s) of \(id) changed")
+        return after?["metadata"] as? [String: Any] ?? [:]
+    }
+
+    /// Rename an asset where it is, only adding or removing a suffix (ElvisChanges.suffixRenameProblem): never into
+    /// another folder, never over another asset (asked first, and Elvis is told to refuse), never an archived one.
+    /// The folder's asset count is compared before and after. Returns the new path.
+    func renameInPlace(id: String, newName: String, archivedField: String) throws -> String {
+        guard !archivedField.isEmpty else { throw ElvisError(.setup, "Changes need the archived flag field (Settings > Elvis).") }
+        guard let hit = try asset(id, fields: ["assetPath", "folderPath", "filename", "assetDomain", archivedField]) else {
+            throw ElvisError(.server, "Elvis doesn't have this asset any more. Nothing was renamed.")
+        }
+        let md = hit["metadata"] as? [String: Any] ?? [:]
+        if ElvisCatalog.isArchivedValue(md[archivedField]) { throw ElvisError(.blocked, "This asset is archived. You need to restore it first.") }
+        if ElvisClient.str(md["assetDomain"]).lowercased() == "container" { throw ElvisError(.blocked, "Collections are not renamed this way.") }
+        let src = ElvisClient.str(md["assetPath"])
+        let old = Paths.lastComponent(src)
+        if let why = ElvisChanges.suffixRenameProblem(old: old, new: newName) { throw ElvisError(.blocked, "\(old) \u{2192} \(newName): \(why).") }
+        let folder = Paths.parent(src)
+        let target = (folder == "/" ? "" : folder) + "/" + newName
+        if let why = ElvisClient.pathProblem(target) { throw ElvisError(.blocked, "\(newName): \(why).") }
+        if try assetExists(target) { throw ElvisError(.blocked, "Elvis already has \(newName) in that folder. Nothing was renamed.", code: 409) }
+        let count = { () throws -> Int? in
+            let d = try self.search("folderPath:" + ElvisClient.quoted(folder), start: 0, num: 0, fields: ["assetPath"])
+            return ElvisClient.int(d["totalHits"])
+        }
+        let before = try count()
+        _ = try write("move", [("source", src), ("target", target), ("fileReplacePolicy", "THROW_EXCEPTION"), ("folderReplacePolicy", "THROW_EXCEPTION")], form: true)
+        let now = try asset(id, fields: ["assetPath"])
+        let placed = ElvisClient.str((now?["metadata"] as? [String: Any])?["assetPath"])
+        guard placed == target else { throw ElvisError(.server, "Elvis did not rename \(old) as asked (it is at \(placed.isEmpty ? "?" : placed)). Look in Elvis.") }
+        let after = try count()
+        if let b = before, let a = after, a != b {
+            throw ElvisError(.server, "The number of assets in \(folder) changed during the rename (\(b) \u{2192} \(a)). Stop and look in Elvis.")
+        }
+        log("Elvis: \(id) renamed in place (suffix)")
+        return target
+    }
+
+    /// File Router's Replace (user): a new file for an asset of the same name in the same folder - Elvis keeps the
+    /// earlier one as a version. Refused for an archived asset or a collection, or when the name or folder differ.
+    /// Returns the size Elvis holds afterwards.
+    func replaceFile(id: String, file: String, size: Int64, name: String, folder: String, archivedField: String,
+                     progress: ((Int64) -> Void)? = nil, isCancelled: @escaping () -> Bool = { false }) throws -> Int64? {
+        guard !archivedField.isEmpty else { throw ElvisError(.setup, "Changes need the archived flag field (Settings > Elvis).") }
+        guard let hit = try asset(id, fields: ["assetPath", "folderPath", "filename", "assetDomain", "fileSize", archivedField]) else {
+            throw ElvisError(.server, "Elvis doesn't have this asset any more. Nothing was replaced.")
+        }
+        let md = hit["metadata"] as? [String: Any] ?? [:]
+        if ElvisCatalog.isArchivedValue(md[archivedField]) { throw ElvisError(.blocked, "This asset is archived. You need to restore it first.") }
+        if ElvisClient.str(md["assetDomain"]).lowercased() == "container" { throw ElvisError(.blocked, "A collection has no file to replace.") }
+        let path = ElvisClient.str(md["assetPath"])
+        guard Paths.lastComponent(path) == name, Paths.parent(path) == folder else {
+            throw ElvisError(.blocked, "The asset is \(path), not \(folder)/\(name). Nothing was replaced.")
+        }
+        let any = try sendFile("update", [("id", id)], file: file, name: name, size: size, progress: progress,
+                               isCancelled: isCancelled, bytesPerSecond: nil)
+        _ = any
+        let now = try asset(id, fields: ["fileSize"])
+        log("Elvis: the file of \(id) replaced (a new version)")
+        return ElvisClient.int((now?["metadata"] as? [String: Any])?["fileSize"]).map { Int64($0) }
     }
 
     /// A new, empty collection at `assetPath` (which must end in .collection). Never over another one.

@@ -1,8 +1,8 @@
-// APElvis.swift - Approved plugin: the Approved app's restricted Elvis 6 client (elvis.py), on File Router's
-// session handling (login, cookies, csrfToken as X-CSRF-TOKEN, silent re-login). It only knows: login, logout,
-// search, browse, update (metadata fields it was given, never file data) and move (adding or removing the
-// approval suffix, same folder, refusing to replace). Any service that looks like a removal is refused before a
-// request is made. Downloads of originals are saved by PhotoLab (host.files.download) with this session's cookie.
+// APElvis.swift - Approved plugin: what Approved does in Elvis, asked of PhotoLab (alpha.167, user: plugins have no
+// Elvis access of their own - PhotoLab's login, session and safeties; docs/PROTOCOL.md host.elvis.*). Searching and
+// reading go through host.elvis.search; writes are metadata fields (host.elvis.update) and adding or removing the
+// approval suffix where the asset is (host.elvis.rename) - PhotoLab checks each against the asset read fresh and
+// asks the user once per batch (host.elvis.preflight). Originals are downloaded by PhotoLab (host.elvis.download).
 
 import Foundation
 
@@ -15,49 +15,20 @@ struct APElvisError: Error, CustomStringConvertible {
 }
 
 final class APElvis {
-    static let userAgent = "PhotoLab-Approved/1.0"
-    static let allowedServices: Set<String> = ["login", "logout", "search", "browse", "update", "move"]
-    static let forbiddenWords = ["remove", "delete", "trash", "purge", "undelete", "revert", "empty", "clear"]
     static let hitFields = "assetPath,folderPath,filename,name,fileSize,assetModified,assetCreated,fileCreated,fileModified,assetCreator,assetModifier,extension,mediaType"
     static let fieldKeys = ["status", "approval_state", "approval_comment", "rating", "archive_reserved"]
     static let requiredKeys = ["status", "approval_state", "approval_comment", "rating"]
     static let fieldLabels = ["status": "Status", "approval_state": "Approval state", "approval_comment": "Approval Comment",
                               "rating": "Star rating", "archive_reserved": "Archive Reserved"]
 
+    /// PhotoLab's Elvis (the address in PhotoLab's Settings); kept for messages only.
     let server: String
-    let host: String
-    private var session: URLSession!
-    private var cookies: HTTPCookieStorage!
-    private var csrf: String?
-    private var username: String?
-    private var password: String?
     private(set) var serverVersion: String?
+    private(set) var username: String?
     /// Elvis field names this client may write (Settings).
     var allowedFields = Set<String>()
 
-    init(_ server: String) throws {
-        var s = AP.strip(server)
-        while s.hasSuffix("/") { s.removeLast() }
-        self.server = s
-        guard let u = URL(string: s), let sc = u.scheme?.lowercased(), ["http", "https"].contains(sc), let h = u.host else {
-            throw APElvisError("The server address “\(server)” isn't valid.", nil, "network")
-        }
-        host = h.lowercased()
-        newSession()
-    }
-
-    private func newSession() {
-        session?.invalidateAndCancel()
-        let c = URLSessionConfiguration.ephemeral
-        c.timeoutIntervalForRequest = 60
-        c.httpShouldSetCookies = true
-        c.httpCookieAcceptPolicy = .always
-        c.httpAdditionalHeaders = ["User-Agent": APElvis.userAgent, "Accept": "application/json"]
-        cookies = c.httpCookieStorage
-        session = URLSession(configuration: c)
-    }
-
-    // MARK: plumbing
+    init(_ server: String = "PhotoLab's Elvis") throws { self.server = server }
 
     static func q(_ s: String) -> String {
         return "\"" + s.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\""
@@ -73,120 +44,45 @@ final class APElvis {
     }
     static func sval(_ x: Any?) -> String { return AP.str(val(x)) }
 
-    private static let allowedChars = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~/")
-    static func encode(_ params: [(String, String)]) -> String {
-        return params.map { k, v in
-            (k.addingPercentEncoding(withAllowedCharacters: allowedChars) ?? k) + "=" + (v.addingPercentEncoding(withAllowedCharacters: allowedChars) ?? v)
-        }.joined(separator: "&")
+
+    // MARK: asking PhotoLab
+
+    static func error(_ m: String, _ code: String) -> APElvisError {
+        let low = m.lowercased()
+        if code == PluginProtocol.Code.timeout { return APElvisError("PhotoLab did not answer in time (\(m)).", nil, "network") }
+        if low.contains("not logged in") { return APElvisError(m, 401, "auth") }
+        if low.contains("already in elvis") || low.contains("already has") || low.contains("already exists") { return APElvisError(m, 409, "exists") }
+        if low.contains("doesn't have") || low.contains("no asset") { return APElvisError(m, 404, "notfound") }
+        if low.contains("can't reach") || low.contains("broke off") { return APElvisError(m, nil, "network") }
+        if low.contains("not done") || low.contains("refused") || low.contains("never") || low.contains("restore it first") || low.contains("archived") {
+            return APElvisError(m, nil, "blocked")
+        }
+        return APElvisError(m, nil, "server")
     }
 
-    private func check(_ service: String) throws {
-        let low = service.lowercased()
-        if !APElvis.allowedServices.contains(low) || APElvis.forbiddenWords.contains(where: { low.contains($0) }) {
-            throw APElvisError("Approved never calls the Elvis service “\(service)”.", nil, "blocked")
+    func host(_ method: String, _ params: J, timeout: Double = 120, progress: ((J) -> Void)? = nil) throws -> J {
+        switch PluginKit.shared.callAndWait(method, params, timeout: timeout, progress: progress) {
+        case .ok(let j): return j
+        case .failure(let code, let m): throw APElvis.error(m, code)
         }
     }
 
-    private func send(_ req: URLRequest) throws -> (Data, Int) {
-        let sem = DispatchSemaphore(value: 0)
-        var out: (Data?, URLResponse?, Error?) = (nil, nil, nil)
-        session.dataTask(with: req) { d, r, e in out = (d, r, e); sem.signal() }.resume()
-        sem.wait()
-        if let e = out.2 { throw APElvisError("Can't reach \(server) (\(e.localizedDescription)).", nil, "network") }
-        return (out.0 ?? Data(), (out.1 as? HTTPURLResponse)?.statusCode ?? 0)
+    // MARK: session (PhotoLab's)
+
+    /// PhotoLab logs in (it asks the user if needed); `user` / `pw` are not used - plugins hold no Elvis login.
+    func login(_ user: String = "", _ pw: String = "") throws {
+        let r = try host("host.elvis.login", [:], timeout: 1800)
+        username = AP.str(r["username"])
+        serverVersion = "PhotoLab"
     }
 
-    static func parse(_ body: Data, _ status: Int) throws -> Any {
-        let text = String(data: body, encoding: .utf8) ?? ""
-        if AP.strip(text).isEmpty { return J() }
-        guard let data = try? JSONSerialization.jsonObject(with: body, options: [.allowFragments]) else {
-            if status >= 400 { throw APElvisError("Elvis answered with an error page (HTTP \(status)).", status, "server") }
-            return text
-        }
-        if let d = data as? J, AP.truthy(d["errorcode"]) {
-            let code = AP.int(d["errorcode"]) ?? 0
-            let msg = AP.truthy(d["message"]) ? AP.str(d["message"]) : AP.truthy(d["errorname"]) ? AP.str(d["errorname"]) : "Elvis error \(code)"
-            let kind = (code == 401 || code == 403) ? "auth" : msg.contains("AlreadyExists") ? "exists" : code == 404 ? "notfound" : "server"
-            throw APElvisError(msg, code, kind)
-        }
-        return data
-    }
-
-    func request(_ method: String, _ service: String, _ params: [(String, String)] = [], form: [(String, String)]? = nil,
-                 retryAuth: Bool = true) throws -> Any {
-        try check(service)
-        var u = "\(server)/services/\(service)"
-        if !params.isEmpty { u += "?" + APElvis.encode(params) }
-        guard let url = URL(string: u) else { throw APElvisError("Bad Elvis address.", nil, "network") }
-        var req = URLRequest(url: url)
-        req.httpMethod = method
-        if let f = form {
-            req.httpBody = APElvis.encode(f).data(using: .utf8)
-            req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
-        } else if method == "POST" {
-            req.httpBody = Data()
-        }
-        if method == "POST", let c = csrf { req.setValue(c, forHTTPHeaderField: "X-CSRF-TOKEN") }
-        let (body, status) = try send(req)
-        do {
-            let data = try APElvis.parse(body, status)
-            if status >= 400 && !(data is J) {
-                throw APElvisError("Elvis answered HTTP \(status).", status, (status == 401 || status == 403) ? "auth" : "server")
-            }
-            return data
-        } catch let e as APElvisError {
-            if e.kind == "auth", retryAuth, password != nil, service != "login" {
-                try relogin()
-                return try request(method, service, params, form: form, retryAuth: false)
-            }
-            throw e
-        }
-    }
-
-    // MARK: session
-
-    func login(_ user: String, _ pw: String) throws {
-        let data = try request("POST", "login", form: [("username", user), ("password", pw)], retryAuth: false)
-        guard let d = data as? J, AP.truthy(d["loginSuccess"]) else {
-            let msg = (data as? J).flatMap { AP.truthy($0["loginFaultMessage"]) ? AP.str($0["loginFaultMessage"]) : nil }
-            throw APElvisError(msg ?? "Elvis refused the login.", 401, "auth")
-        }
-        csrf = d["csrfToken"].map { AP.str($0) }
-        serverVersion = d["serverVersion"].map { AP.str($0) }
-        username = user
-        password = pw
-    }
-
-    func relogin() throws {
-        guard let u = username, let p = password else { return }
-        newSession()
-        csrf = nil
-        try login(u, p)
-    }
-
-    func logout() { _ = try? request("POST", "logout", retryAuth: false) }
-
-    /// The session's cookie for a download from this server (PhotoLab saves the file).
-    func downloadHeaders(_ url: URL) -> [String: String] {
-        var h = HTTPCookie.requestHeaderFields(with: cookies.cookies(for: url) ?? [])
-        h["User-Agent"] = APElvis.userAgent
-        return h
-    }
-
-    func absolute(_ url: String) throws -> URL {
-        guard !url.isEmpty else { throw APElvisError("Elvis gave no download address for this asset.", nil, "notfound") }
-        guard let base = URL(string: server + "/"), let u = URL(string: url, relativeTo: base)?.absoluteURL else {
-            throw APElvisError("Elvis gave a download address that isn't valid.", nil, "notfound")
-        }
-        if u.host?.lowercased() != host { throw APElvisError("Refusing to download from a different host.", nil, "blocked") }
-        return u
-    }
+    func relogin() throws { try login() }
+    func logout() {}
 
     // MARK: reading
 
     func search(_ q: String, num: Int = 200, fields: String = APElvis.hitFields, start: Int = 0) throws -> J {
-        let d = try request("GET", "search", [("q", q), ("num", String(num)), ("start", String(start)), ("metadataToReturn", fields)])
-        return d as? J ?? ["hits": [Any]()]
+        return try host("host.elvis.search", ["q": q, "num": num, "start": start, "fields": fields], timeout: 180)
     }
 
     func searchHits(_ q: String, fields: String = APElvis.hitFields, page: Int = 100, limit: Int = 5000) throws -> [J] {
@@ -339,61 +235,71 @@ final class APElvis {
         return nil
     }
 
-    /// The thumbnail (or preview) of a hit.
+    /// The thumbnail (or preview) of a hit, from PhotoLab.
     func thumbnail(_ hit: J) throws -> (Data, String) {
-        let u = try absolute(AP.str(hit["thumbnailUrl"]).isEmpty ? AP.str(hit["previewUrl"]) : AP.str(hit["thumbnailUrl"]))
-        var req = URLRequest(url: u)
-        req.httpMethod = "GET"
-        let (d, st) = try send(req)
-        guard st == 200 else { throw APElvisError("Elvis answered HTTP \(st) for the thumbnail.", st, st == 401 || st == 403 ? "auth" : "server") }
-        return (d.prefix(8 << 20), "image/jpeg")
+        let r = try host("host.elvis.thumbnail", ["id": AP.str(hit["id"])], timeout: 90)
+        guard let d = Data(base64Encoded: AP.str(r["data"])), !d.isEmpty else { throw APElvisError("PhotoLab got no thumbnail.", nil, "server") }
+        return (d, AP.str(r["type"]).isEmpty ? "image/jpeg" : AP.str(r["type"]))
     }
 
-    /// The first bytes of the original (the Test: can this login download it?).
+    /// Whether this login can download the original (Settings > Test): PhotoLab looks at the asset (not on tape,
+    /// offered to this login) without fetching anything. Returns its size in bytes.
     func originalStart(_ hit: J) throws -> Int {
-        let u = try absolute(AP.str(hit["originalUrl"]))
-        var req = URLRequest(url: u)
-        req.setValue("bytes=0-65535", forHTTPHeaderField: "Range")
-        let (d, st) = try send(req)
-        guard st == 200 || st == 206 else { throw APElvisError("Elvis answered HTTP \(st) for the download.", st, "server") }
-        return d.count
+        let r = try host("host.elvis.canDownload", ["id": AP.str(hit["id"])], timeout: 60)
+        guard AP.truthy(r["ok"]) else { throw APElvisError("Not downloadable: \(AP.str(r["why"])).", nil, "blocked") }
+        return AP.int(r["size"]) ?? 0
     }
 
-    // MARK: writing (metadata fields and the approval suffix only)
+    /// The original, downloaded by PhotoLab into `folder` (never over another file, size-checked; never from tape).
+    func download(_ hit: J, folder: String, name: String, progress: ((Int64, Int64) -> Void)?, cancelled: @escaping () -> Bool) throws -> String {
+        let total = AP.i64(APElvis.meta(hit)["fileSize"]) ?? 0
+        let r = try host("host.elvis.download", ["id": AP.str(hit["id"]), "folder": folder, "name": name], timeout: 24 * 3600,
+                         progress: { j in progress?(AP.i64(j["bytes"]) ?? 0, total) })
+        _ = cancelled
+        return AP.str(r["path"])
+    }
+
+    // MARK: writing (metadata fields and the approval suffix only) - PhotoLab checks and asks
+
+    /// PhotoLab's one question for a batch: these fields (and approval names) on these assets. Afterwards writes of
+    /// exactly these values - or back to the values read now - go through without asking again.
+    /// Returns the ids PhotoLab will change (empty: the user said no; refused ones are in `refused`).
+    func preflight(_ title: String, _ items: [(id: String, set: J, name: String?)]) throws -> (allowed: Set<String>, refused: [String]) {
+        if items.isEmpty { return ([], []) }
+        for it in items {
+            let bad = it.set.keys.filter { !allowedFields.contains($0) }
+            if !bad.isEmpty { throw APElvisError("Approved isn't allowed to write the Elvis field(s): \(bad.sorted().joined(separator: ", "))", nil, "blocked") }
+        }
+        let list: [J] = items.map { it in
+            var o: J = ["id": it.id]
+            if !it.set.isEmpty { o["set"] = it.set }
+            if let n = it.name { o["name"] = n }
+            return o
+        }
+        let r = try host("host.elvis.preflight", ["title": title, "items": list], timeout: 24 * 3600)
+        let allowed = Set((r["allowed"] as? [Any] ?? []).map { AP.str($0) })
+        let refused = (r["refused"] as? [J] ?? []).map { AP.str($0["why"]) }
+        return (allowed, refused)
+    }
 
     func updateMetadata(_ id: String, _ fields: J) throws {
         let bad = fields.keys.filter { !allowedFields.contains($0) }
         if !bad.isEmpty { throw APElvisError("Approved isn't allowed to write the Elvis field(s): \(bad.sorted().joined(separator: ", "))", nil, "blocked") }
-        _ = try request("POST", "update", form: [("id", id), ("metadata", AP.json(fields))])
+        _ = try host("host.elvis.update", ["id": id, "set": fields], timeout: 24 * 3600)
     }
 
-    /// Adds or removes the approval suffix in place: same folder, same id, never replacing another asset; afterwards
-    /// the asset must carry the new name and the folder must hold as many assets as before.
+    /// Adds or removes the approval suffix in place (PhotoLab: same folder, never over another asset, the folder's
+    /// asset count checked before and after, read back).
     @discardableResult
     func renameAsset(_ id: String, _ newName: String) throws -> String {
         if newName.contains("/") || AP.strip(newName).isEmpty { throw APElvisError("Not a valid asset name: \(newName)", nil, "blocked") }
         let hit = try getAsset(id)
-        let src = APElvis.sval(APElvis.meta(hit)["assetPath"])
-        let folder = AP.dir(src).isEmpty ? "/" : AP.dir(src)
-        let old = AP.base(src)
+        let old = APElvis.hitName(hit)
         let appending = APNames.originalName(newName) == old && APNames.hasApprovalSuffix(newName)
         let restoring = APNames.hasApprovalSuffix(old) && APNames.originalName(old) == newName
         if !(appending || restoring) { throw APElvisError("Approved only appends or removes the approval suffix when renaming in Elvis.", nil, "blocked") }
-        let clash = try existingNames(folder, [newName])
-        if !clash.isEmpty { throw APElvisError("Elvis already has an asset named \(newName) in \(folder).", 409, "exists") }
-        let beforeD = try search("folderPath:" + APElvis.q(folder), num: 1)
-        let before = AP.int(beforeD["totalHits"])
-        let target = (folder == "/" ? "" : folder) + "/" + newName
-        _ = try request("POST", "move", form: [("source", src), ("target", target), ("fileReplacePolicy", "THROW_EXCEPTION"),
-                                                ("folderReplacePolicy", "THROW_EXCEPTION")])
-        let after = try getAsset(id)
-        if APElvis.hitName(after) != newName { throw APElvisError("Elvis did not rename the asset.", nil, "server") }
-        let afterD = try search("folderPath:" + APElvis.q(folder), num: 1)
-        let count = AP.int(afterD["totalHits"])
-        if let b = before, let a = count, a != b {
-            throw APElvisError("The number of assets in the folder changed during the rename (\(b) -> \(a)); stop and check Elvis.", nil, "server")
-        }
-        return target
+        let r = try host("host.elvis.rename", ["id": id, "name": newName], timeout: 24 * 3600)
+        return AP.str(r["assetPath"])
     }
 
     // MARK: values

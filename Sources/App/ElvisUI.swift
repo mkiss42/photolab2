@@ -67,6 +67,26 @@ enum Elvis {
         ElvisCatalog.shared.archivedField = archivedField
         ElvisCatalog.shared.fields = ElvisFields.decode(UserDefaults.standard.data(forKey: fieldsKey))
         VirtualPlaces.shared.add(source)
+        // alpha.167 (user): an expanded Elvis folder in the list loads its next 200 when its last row comes into view
+        FileListController.virtualPageLoader = { obj, done in
+            guard let pg = obj as? ElvisPager, let next = pg.next, !pg.busy else { done(nil, false); return }
+            pg.busy = true
+            queue.async {
+                let r = ElvisCatalog.shared.nextPage(next)
+                DispatchQueue.main.async {
+                    pg.busy = false
+                    if let e = r.error {
+                        if e.kind == .notLoggedIn { sessionLost() }
+                        App.log.warn("Elvis: more of an open folder could not be read (\(e.kind))")
+                        done(nil, false)
+                        return
+                    }
+                    pg.next = r.next
+                    pg.total = r.total
+                    done(r.entries, r.next != nil)
+                }
+            }
+        }
         let n = ElvisCatalog.shared.fields.count
         App.log.info("Elvis: server \(server.isEmpty ? "not set" : "set"), \(n) field definitions, archived flag \(archivedField.isEmpty ? "not set" : "set")")
     }
@@ -304,7 +324,7 @@ extension Elvis {
             clip.postsFrameChangedNotifications = true
             for name in [NSView.boundsDidChangeNotification, NSView.frameDidChangeNotification] {
                 NotificationCenter.default.addObserver(forName: name, object: clip, queue: .main) { [weak pane] _ in
-                    if let p = pane { checkMore(p) }
+                    if let p = pane { checkMore(p); p.list.checkNodePaging() }
                 }
             }
         }
@@ -324,7 +344,13 @@ extension Elvis {
     /// Near the end of a shown, paged Elvis list: ask for the next page.
     static func checkMore(_ pane: BrowserPane) {
         guard let pg = pane.list.virtualPaging as? ElvisPager, !pg.busy, pg.next != nil else { return }
-        for sv in [pane.list.scroll, pane.gridScroll] as [NSScrollView] where !sv.isHidden && sv.window != nil {
+        // alpha.167 (user): the list (a tree) pages its top level when its last top-level row is near the view, not by
+        // the scroll bar - expanded folders above it must not hold it back. The contact sheet stays as it is.
+        if !pane.list.scroll.isHidden && pane.list.scroll.window != nil {
+            if pane.list.lastTopRowNear { loadMore(pane, pg) }
+            return
+        }
+        for sv in [pane.gridScroll] as [NSScrollView] where !sv.isHidden && sv.window != nil {
             guard let doc = sv.documentView else { continue }
             let clip = sv.contentView.bounds
             let remaining = doc.isFlipped ? doc.frame.height - clip.maxY : clip.minY

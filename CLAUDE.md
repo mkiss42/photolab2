@@ -43,6 +43,13 @@ verdicts, the phases and the Decision Log. `docs/PROTOCOL.md` holds the peer (Ph
    originals only after Elvis says the asset is not archived; never update, move, rename, copy, remove, checkout, versions.
    Since alpha.150 (user): restores from tape only through the lab's archive service, only from
    `Sources/Core/ArchiveService.swift` (GET restore / restoreList, E-GUARD-8), only on the user's click.
+   Since alpha.167 (user): **plugins have no Elvis access of their own** - no Elvis code, address, session, CSRF token or
+   login (nor the Keychain) in any plugin (E-GUARD-9); they ask PhotoLab (`host.elvis.*`, `Sources/App/ElvisPluginHost.swift`),
+   which uses its own login and safeties. PhotoLab may now also `update` (metadata fields: known, editable, not Elvis's own
+   or the archived flag, a field written into the file never on a tape asset; a file only for File Router's Replace) and
+   `move` (only an in-place suffix rename, refusing to replace), each from its own checked function, after reading the
+   asset fresh; changes asked by a plugin are shown to the user with examples and confirmed once per batch (preflight).
+   create's autoRename only for a plugin's Keep Both. Still never remove, never into another folder, never over another asset.
    No Elvis server name, field name or login in the repo (nor the archive service's address).
 4. **Main thread:** never touches a network volume. Long work → background queue, with
    cancellation.

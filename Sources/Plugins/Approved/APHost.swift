@@ -2,7 +2,7 @@
 // PhotoLab request (host.*): the plugin itself only reads. The self-test puts a stand-in in its place.
 
 import AppKit
-import Security
+
 
 protocol APServices: AnyObject {
     var hostProtocol: Int { get }
@@ -162,33 +162,8 @@ final class APMacServices: APServices {
         return nil
     }
 
-    // MARK: Elvis login (the Keychain; shared with the Approved app and HomeTools, as the app does)
-
-    static let ownService = "Approved"
-    static let htService = "HomeTools"
-    static let htDB = AP.join(NSHomeDirectory(), "Library/Application Support/HomeTools/db/hometools.sqlite")
-    private let loginLock = NSLock()
-
-    static func secretGet(_ service: String, _ account: String) -> String? {
-        let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
-                                kSecAttrAccount as String: account, kSecReturnData as String: true, kSecMatchLimit as String: kSecMatchLimitOne]
-        var res: AnyObject?
-        guard SecItemCopyMatching(q as CFDictionary, &res) == errSecSuccess, let d = res as? Data else { return nil }
-        return String(data: d, encoding: .utf8)
-    }
-
-    static func secretSet(_ service: String, _ account: String, _ secret: String, _ label: String) -> Bool {
-        let data = secret.data(using: .utf8) ?? Data()
-        let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: account]
-        var st = SecItemUpdate(q as CFDictionary, [kSecValueData as String: data] as CFDictionary)
-        if st == errSecItemNotFound {
-            var a = q
-            a[kSecValueData as String] = data
-            a[kSecAttrLabel as String] = label
-            st = SecItemAdd(a as CFDictionary, nil)
-        }
-        return st == errSecSuccess
-    }
+    // MARK: Elvis login - none here (alpha.167, user): PhotoLab logs in to Elvis and keeps the login in memory only.
+    // Approved keeps no Elvis password (no Keychain), and asks PhotoLab for everything it does in Elvis.
 
     /// A read-only query with macOS's own sqlite3 (HomeTools' logins, the Approved app's settings).
     static func sqlite(_ db: String, _ sql: String) -> String? {
@@ -206,61 +181,21 @@ final class APMacServices: APServices {
         return String(data: d, encoding: .utf8)
     }
 
-    static func htLogin(_ name: String) -> (id: String, user: String)? {
-        let sql = "SELECT id || char(31) || ifnull(username,'') FROM credentials WHERE name = '\(name.replacingOccurrences(of: "'", with: "''"))' COLLATE NOCASE LIMIT 1;"
-        guard let line = sqlite(htDB, sql)?.split(separator: "\n").first else { return nil }
-        let parts = line.split(separator: "\u{1F}", omittingEmptySubsequences: false).map(String.init)
-        return parts.count == 2 && !parts[0].isEmpty ? (parts[0], parts[1]) : nil
-    }
-
-    static func ownLogin(_ name: String) -> (String, String)? {
-        guard let raw = secretGet(ownService, name), let d = AP.parse(raw) as? J else { return nil }
-        return (AP.str(d["u"]), AP.str(d["p"]))
-    }
-
     func credential(name: String, purpose: String, reenter: Bool, message: String?) throws -> (String, String) {
-        loginLock.lock(); defer { loginLock.unlock() }
-        let rec = APMacServices.htLogin(name)
-        let own = APMacServices.ownLogin(name)
-        if !reenter {
-            if let r = rec, let pw = APMacServices.secretGet(APMacServices.htService, r.id) { return (r.user, pw) }
-            if let o = own, !o.1.isEmpty { return o }
-        }
-        guard let w = window, let ans = w.askLogin(name: name, purpose: purpose, user: rec?.user ?? own?.0 ?? "",
-                                                   message: message ?? "Enter your \(name) login. It's kept in this Mac's Keychain, shared with the Approved app.") else {
-            throw APError("No login entered.")
-        }
-        try loginKeep(name, user: ans.0, password: ans.1, rec: rec)
-        return ans
-    }
-
-    private func loginKeep(_ name: String, user: String, password: String, rec: (id: String, user: String)?) throws {
-        if let r = rec, r.user == user {
-            if !APMacServices.secretSet(APMacServices.htService, r.id, password, "HomeTools login") { throw APError("The login could not be kept in the Keychain.") }
-        } else if !APMacServices.secretSet(APMacServices.ownService, name, AP.json(["u": user, "p": password] as J), "Approved login") {
-            throw APError("The login could not be kept in the Keychain.")
-        }
-        log("APPROVED-7 the Elvis login was entered and kept in the Keychain", warn: false)
+        throw APError("Approved keeps no Elvis login: PhotoLab logs in to Elvis.")
     }
 
     func loginStatus(_ name: String) -> J {
-        if let r = APMacServices.htLogin(name), APMacServices.secretGet(APMacServices.htService, r.id) != nil {
-            return ["available": true, "saved": true, "username": r.user, "shared": true, "where": "Keychain (shared with HomeTools)"]
+        switch PluginKit.shared.callAndWait("host.elvis.session", [:], timeout: 30) {
+        case .ok(let j):
+            let user = AP.str(j["username"])
+            return ["available": true, "saved": AP.truthy(j["loggedIn"]), "username": user, "shared": true, "where": "PhotoLab (in memory only)"]
+        case .failure:
+            return ["available": false, "saved": false, "username": "", "shared": true, "where": "PhotoLab"]
         }
-        if let o = APMacServices.ownLogin(name) {
-            return ["available": true, "saved": true, "username": o.0, "shared": false, "where": "Keychain"]
-        }
-        return ["available": true, "saved": false, "username": "", "shared": false, "where": ""]
     }
 
     func loginSave(_ name: String, user: String, password: String?) throws {
-        let rec = APMacServices.htLogin(name)
-        var pw = password ?? ""
-        if pw.isEmpty {
-            if let r = rec, let p = APMacServices.secretGet(APMacServices.htService, r.id) { pw = p }
-            else if let o = APMacServices.ownLogin(name) { pw = o.1 }
-        }
-        if pw.isEmpty { throw APError("Enter the Elvis password.") }
-        try loginKeep(name, user: user, password: pw, rec: rec)
+        throw APError("Approved keeps no Elvis login: PhotoLab logs in to Elvis.")
     }
 }

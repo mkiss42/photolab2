@@ -205,12 +205,11 @@ final class APCollect {
                     return finish("failed", "The Elvis asset isn't named \(AP.str(it["approved_name"])) any more; not collecting the wrong asset.")
                 }
                 if AP.exists(dest) { return finish("conflict", "A file named \(destName) is already in the folder. Nothing was overwritten.") }
-                let size = AP.i64(APElvis.normalize(hit)["size"])
-                let url = try c.absolute(AP.str(hit["originalUrl"]))
                 res["action"] = "download"
                 job.msg("Downloading \(AP.str(it["approved_name"])) from Elvis")
-                let got = try services.download(url, headers: c.downloadHeaders(url), folder: folder, name: destName, size: size,
-                                                progress: { d, t in job.progress(d, t, "Downloading") }, cancelled: { job.cancelled })
+                // alpha.167: PhotoLab downloads it (its session; never from tape; size-checked)
+                let got = try c.download(hit, folder: folder, name: destName,
+                                         progress: { d, t in job.progress(d, t, "Downloading") }, cancelled: { job.cancelled })
                 res["dest"] = got
                 let h = AP.sha256(got, progress: { d, t in job.progress(d, t, "Checksum") }, cancelled: { job.cancelled })
                 return finish("done", nil, h, h)

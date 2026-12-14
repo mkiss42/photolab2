@@ -103,12 +103,16 @@ enum APSelfTest {
                 && APElvis.fieldOK("approval_comment", "Approved by JS for X", "other", looseComment: true)
                 && (APElvis.coerce("archive_reserved", "True", ["archive_reserved"]) as? Bool) == true && (APElvis.coerce("status", "True", []) as? String) == "True"
                 && APElvis.esc("_ABC 12") == "_ABC\\ 12" && APElvis.q("a\"b") == "\"a\\\"b\"")
+        // alpha.167: no Elvis client of its own any more - an unlisted field is refused before PhotoLab is asked;
+        // PhotoLab's refusals arrive as "blocked"
         var refused = false
-        if let c = try? APElvis("http://elvis.example.invalid") {
-            do { _ = try c.request("POST", "removeAsset") } catch let e as APElvisError { refused = e.kind == "blocked" } catch {}
-            do { try c.updateMetadata("1", ["cf_other": "x"]) } catch let e as APElvisError { refused = refused && e.kind == "blocked" } catch { refused = false }
+        if let c = try? APElvis() {
+            do { try c.updateMetadata("1", ["cf_other": "x"]) } catch let e as APElvisError { refused = e.kind == "blocked" } catch {}
         }
-        check("T-AP-8", "Elvis: a removal service and an unlisted field are refused before any request", refused)
+        refused = refused && APElvis.error("Not done: you chose not to (PhotoLab's confirmation).", PluginProtocol.Code.failed).kind == "blocked"
+            && APElvis.error("PhotoLab is not logged in to Elvis", PluginProtocol.Code.failed).kind == "auth"
+            && APElvis.error("This asset is archived. You need to restore it first.", PluginProtocol.Code.failed).kind == "blocked"
+        check("T-AP-8", "Elvis through PhotoLab: an unlisted field is refused before PhotoLab is asked; PhotoLab's refusals and logins understood", refused)
 
         // settings
         let merged = APStore.merge(["elvis_fields": ["status": " cf_Status\u{200b} "], "final_dir": "/Volumes/Share/Job"])

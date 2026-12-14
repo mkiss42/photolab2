@@ -798,6 +798,56 @@ final class ElvisSelfTest {
                 && byName.rows.filter { $0.relPath.hasPrefix("New/") }.isEmpty
                 && mp.items.count == 2 && mp.folders == ["/E/New"] && mp.hiddenLeftOut == 2 && mp.totalBytes == 8,
               "\(byName.rows.map { "\($0.relPath)=\($0.status.rawValue)" })")
+        // alpha.167 (user): changes in Elvis - only update and move, only their own parameters, never replacing; the
+        // field rules (definitions, editable, system fields, the archived flag, file fields on tape) and the suffix rename
+        func changeRefused(_ svc: String, _ p: [(String, String)]) -> Bool {
+            do { try ElvisClient.checkChange(svc, p); return false } catch { return true }
+        }
+        let changeOK = !changeRefused("update", [("id", "A1b-2"), ("metadata", "{}")])
+            && !changeRefused("move", [("source", "/F/a.jpg"), ("target", "/F/a_X Appd.jpg"), ("fileReplacePolicy", "THROW_EXCEPTION"), ("folderReplacePolicy", "THROW_EXCEPTION")])
+            && changeRefused("update", [("id", "A1"), ("assetPath", "/x")]) && changeRefused("update", [("id", "bad id!"), ("metadata", "{}")])
+            && changeRefused("update", [("metadata", "{}")])
+            && changeRefused("move", [("source", "/a"), ("target", "/b"), ("fileReplacePolicy", "OVERWRITE"), ("folderReplacePolicy", "THROW_EXCEPTION")])
+            && changeRefused("move", [("source", "/a"), ("target", "/b")]) && changeRefused("remove", [("id", "A1")])
+            && changeRefused("copy", [("source", "/a"), ("target", "/b")]) && changeRefused("updatebulk", [("q", "*:*")])
+        check("T-ELVIS-90", "changes: only update(id, metadata) and move(source, target, refusing to replace); anything else refused before sending",
+              changeOK && ElvisClient.changeServices == ["update", "move"], safety: true)
+
+        let fText = ElvisField(name: "cf_Status", category: "C", description: "", editable: true, multivalue: false, datatype: "text",
+                               fileFields: false, predefined: [], tags: [])
+        let fFile = ElvisField(name: "headline", category: "C", description: "", editable: true, multivalue: false, datatype: "text",
+                               fileFields: true, predefined: [], tags: ["XMP-photoshop:Headline"])
+        let fRO = ElvisField(name: "cf_Locked", category: "C", description: "", editable: false, multivalue: false, datatype: "text",
+                             fileFields: false, predefined: [], tags: [])
+        let defs = ["cf_Status": fText, "headline": fFile, "cf_Locked": fRO, "assetPath": fText, "cf_TruncState": fText]
+        let fp = { (n: String, archived: Bool) -> String? in ElvisChanges.fieldProblem(n, defs[n], value: "x", archived: archived, archivedField: "cf_TruncState") }
+        let fieldsOK = fp("cf_Status", false) == nil && fp("cf_Status", true) == nil && fp("headline", false) == nil
+            && fp("headline", true) != nil && fp("cf_Locked", false) != nil && fp("cf_Unknown", false) != nil
+            && fp("assetPath", false) != nil && fp("cf_TruncState", false) != nil && fp("folderPath", false) != nil && fp("filename", false) != nil
+            && ElvisChanges.fieldProblem("cf_Status", fText, value: ["a", "b"], archived: false, archivedField: "cf_TruncState") != nil
+        let sr = { (o: String, n: String) -> Bool in ElvisChanges.suffixRenameProblem(old: o, new: n) == nil }
+        let renameOK = sr("A_123.jpg", "A_123_JD Appd.jpg") && sr("A_123_JD Appd.jpg", "A_123.jpg") && !sr("A_123.jpg", "B_123.jpg")
+            && !sr("A_123.jpg", "A_123_x.tif") && !sr("A.jpg", "A/../x.jpg") && !sr("A.jpg", "A.jpg") && !sr("A.jpg", "A" + String(repeating: "x", count: 41) + ".jpg")
+            && !sr("A.jpg", "A   .jpg") && !sr("A.jpg", "A\r.jpg")
+        check("T-ELVIS-91", "changes: fields only as defined and editable, never Elvis's own or the archived flag, a file field never on a tape asset; renames only a suffix where the asset is",
+              fieldsOK && renameOK, safety: true)
+
+        let mdNow: [String: Any] = ["assetPath": "/F/A_1.jpg", "folderPath": "/F", "assetDomain": "image", "fileSize": 100, "cf_Status": "Draft", "cf_TruncState": "true"]
+        var iSet = ElvisChanges.Item(id: "A1"); iSet.set = ["cf_Status": "Final"]
+        var iFile = ElvisChanges.Item(id: "A1"); iFile.set = ["headline": "x"]
+        var iName = ElvisChanges.Item(id: "A1"); iName.name = "A_1_JD Appd.jpg"
+        var iRep = ElvisChanges.Item(id: "A1"); iRep.file = "/Volumes/Share/A_1.jpg"; iRep.fileFolder = "/F"
+        var iRep2 = ElvisChanges.Item(id: "A1"); iRep2.file = "/Volumes/Share/B.jpg"
+        let vd = { (it: ElvisChanges.Item, md: [String: Any]?) in ElvisChanges.verdict(it, md: md, archivedField: "cf_TruncState", fieldDef: { defs[$0] }) }
+        var onDisk = mdNow; onDisk["cf_TruncState"] = "false"
+        let v1 = vd(iSet, mdNow)
+        let verdictOK = v1.why == nil && v1.fields["cf_Status"] == ["Final", "Draft"] && v1.lines.first?.contains("Draft") == true
+            && vd(iFile, mdNow).why != nil && vd(iName, mdNow).why != nil && vd(iRep, mdNow).why != nil
+            && vd(iFile, onDisk).why == nil && vd(iName, onDisk).why == nil && vd(iName, onDisk).names == ["A_1_JD Appd.jpg", "A_1.jpg"]
+            && vd(iRep, onDisk).why == nil && vd(iRep2, onDisk).why != nil && vd(iSet, nil).why != nil
+            && ElvisChanges.key(NSNumber(value: 5)) == "5" && ElvisChanges.key(["a", "b"]) == "a\u{1F}b" && ElvisChanges.key(nil) == ""
+        check("T-ELVIS-92", "the preflight: each asset as read now; tape assets keep their files and file fields; a Replace only of the same name and folder; what may be written afterwards is the new value or the one there now",
+              verdictOK, safety: true)
         typealias A = RestoreDownload.Asset
         let w = A(id: "A1", name: "a.jpg", path: "p", size: 1, state: .waiting, note: "", seenBack: false)
         let r1 = RestoreRules.next(w, status: .some(1), archived: true, destReachable: true)          // done, the flag lags: still waiting

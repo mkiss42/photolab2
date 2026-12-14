@@ -420,6 +420,7 @@ final class APTxn {
         let todo = items(tid).filter { (only == nil || only!.contains(AP.str($0["id"]))) && ["prepared", "failed", "processing", "attention"].contains(AP.str($0["status"])) && AP.str($0["role"]) != "psb_offline" }
         let n = Double(max(1, todo.count))
         job.diag("Approving \(todo.count) item(s)")
+        preflightElvis(todo, back: false, job: job)
         for (k, it0) in todo.enumerated() {
             if job.cancelled { break }
             guard var it = item(AP.str(it0["id"])) else { continue }
@@ -631,6 +632,41 @@ final class APTxn {
                 "renamed": name == AP.str(it["approved_name"]), "still_original": name == AP.str(it["original_name"])]
     }
 
+    /// alpha.167 (user): PhotoLab's one question for the Elvis assets of a run - the approval values and names (or,
+    /// `back`, the original ones) - before any is changed. Writes it confirmed then go through without asking again;
+    /// what PhotoLab refuses (an archived asset, a field it may not write) fails on its own with PhotoLab's reason.
+    private func preflightElvis(_ todo: [J], back: Bool, job: APJob) {
+        let els = todo.filter { AP.str($0["role"]) == "elvis" }
+        guard !els.isEmpty, let c = elvisFn() else { return }
+        let boolf = AP.strs(settings["elvis_bool_fields"])
+        var list: [(id: String, set: J, name: String?)] = []
+        for it in els {
+            let om = it["orig_meta"] as? J ?? [:]
+            let fn = om["field_names"] as? J ?? [:]
+            c.allowedFields.formUnion(fn.values.map { AP.str($0) }.filter { !$0.isEmpty })
+            let want = APElvis.wanted(settings["elvis_values"] as? J ?? [:], AP.str(om["text"]))
+            let orig = om["fields"] as? J ?? [:]
+            var set = J()
+            for k in APElvis.fieldKeys where !AP.str(fn[k]).isEmpty {
+                if back {
+                    guard let o = orig[k] else { continue }
+                    set[AP.str(fn[k])] = APElvis.coerce(k, AP.isNull(o) ? "" : o, boolf)
+                } else {
+                    set[AP.str(fn[k])] = APElvis.coerce(k, want[k] ?? "", boolf)
+                }
+            }
+            let from = AP.str(it["original_name"]), to = AP.str(it["approved_name"])
+            list.append((id: AP.str(it["elvis_id"]), set: set, name: from == to ? nil : (back ? from : to)))
+        }
+        do {
+            let r = try c.preflight(back ? "Put \(list.count) Elvis asset(s) back as they were" : "Approve \(list.count) asset(s) in Elvis", list)
+            if r.allowed.isEmpty { job.diag("PhotoLab: not confirmed - nothing is changed in Elvis") }
+            for w in r.refused { job.diag("PhotoLab leaves alone: \(w)") }
+        } catch {
+            job.diag("PhotoLab's check before changing Elvis: \(error)")
+        }
+    }
+
     private func advanceElvis(_ it: inout J) {
         guard let c = elvisFn() else { return setStatus(&it, "failed", "Elvis isn't reachable/signed in.") }
         let om = it["orig_meta"] as? J ?? [:]
@@ -740,6 +776,8 @@ final class APTxn {
         self.job = job; defer { self.job = nil }
         var results: [J] = []
         let plans = rollbackPlan(tid)
+        let chosen = plans.filter { AP.str($0["kind"]) == "elvis" && (choices == nil || choices![AP.str($0["item"])] != nil) }
+        preflightElvis(chosen.compactMap { item(AP.str($0["item"])) }, back: true, job: job)
         let loc = plans.filter { AP.str($0["kind"]) == "local" && (choices == nil || choices![AP.str($0["item"])] != nil) }
         job.plan(files: loc.count, bytes: loc.reduce(Int64(0)) { $0 + (AP.lstat(AP.str(item(AP.str($1["item"]))?["backup_path"]))?.size ?? 0) })
         for p in plans {

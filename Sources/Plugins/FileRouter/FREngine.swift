@@ -1294,10 +1294,12 @@ final class FREngine {
                 continue
             }
             do {
+                // alpha.167 (user): PhotoLab's Elvis - its login (asked by PhotoLab if needed), its session
                 let e = try services.makeElvis(FR.str(settings["server"]))
-                _ = try e.login(user, pw)
+                let info = try e.login(user, pw)
                 elvis = e
-                say(job, "Signed in as \(user)")
+                let who = FR.str(info["username"]).isEmpty ? user : FR.str(info["username"])
+                say(job, who.isEmpty ? "Signed in to Elvis (PhotoLab's login)" : "Signed in as \(who) (PhotoLab's login)")
                 return
             } catch let e as FRElvisError {
                 if e.kind == "auth" {
@@ -1476,6 +1478,21 @@ final class FREngine {
         try waitWhileStillWritten(job)
         writeRunRecord(job, done: 0, total: totalFiles, force: true)
         var lastFolderCheck = Date()
+        // alpha.167 (user): Replace only after PhotoLab's one confirmation of every file it would replace
+        var replaceOK: Set<String>? = nil
+        if job.dupPolicy == "replace" && !job.noReplace {
+            var items: [(path: String, id: String, folder: String)] = []
+            for g in job.groups {
+                for f in g.files where !job.resumeSkip.contains(f.path) {
+                    if let ex = g.dups[f.name.lowercased()] { items.append((path: f.path, id: ex, folder: g.folder)) }
+                }
+            }
+            if !items.isEmpty {
+                say(job, "PhotoLab asks before replacing \(items.count) file(s) in Elvis")
+                replaceOK = try elvis.confirmReplace(items)
+                if let ok = replaceOK, ok.count < items.count { say(job, "\(items.count - ok.count) file(s) will not be replaced (PhotoLab said no or the user declined): skipped") }
+            }
+        }
         for g in job.groups {
             g.uploaded = 0; g.skipped = 0; g.copies = 0; g.replaced = 0; g.failed = 0
             g.ids = []
@@ -1492,6 +1509,7 @@ final class FREngine {
                     continue
                 }
                 if existing != nil && job.dupPolicy == "skip" { g.skipped! += 1; continue }
+                if let ex = existing, job.dupPolicy == "replace", !job.noReplace, let ok = replaceOK, !ok.contains(ex) { g.skipped! += 1; continue }
                 // alpha.164: the destination folder still where it was (once a minute: one small request)
                 if Date().timeIntervalSince(lastFolderCheck) >= FREngine.folderCheckEvery {
                     lastFolderCheck = Date()

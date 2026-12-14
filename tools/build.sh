@@ -61,7 +61,7 @@ note "guard: Swift file-changing APIs only in the allowed files"
 bash tools/check_compat.sh >> "$RAW" 2>&1 || fail "E-BUILD-1" "10.13 compatibility guard: see build-raw.txt"
 note "guard: no Swift features that need macOS 10.15+"
 bash tools/check_elvis.sh >> "$RAW" 2>&1 || fail "E-BUILD-1" "Elvis guard: see build-raw.txt"
-note "guard: only Core/ElvisClient.swift talks to Elvis (read-only services)"
+note "guard: only Core/ElvisClient.swift talks to Elvis (plugins through PhotoLab; changes only as checked functions)"
 
 # ---- Compile -------------------------------------------------------------------------------
 SOURCES=()

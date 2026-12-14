@@ -585,8 +585,11 @@ final class PluginProcess {
         "host.files.moveTo": .move, "host.files.copy": .copy, "host.files.download": .copy,
     ]
 
+    /// alpha.167 (user): what the user confirmed for this plugin's Elvis changes (ElvisPluginHost).
+    let elvisGrants = ElvisPluginGrants()
+
     private func serve(_ method: String, id: Int?, params: [String: Any]) {
-        if let i = id, PluginProcess.changeMethods.contains(method) { openChange(i) }
+        if let i = id, PluginProcess.changeMethods.contains(method) || ElvisPluginHost.changeMethods.contains(method) { openChange(i) }
         if let op = PluginProcess.lockdownOps[method], Lockdown.refuses(op, quiet: true) {
             fail(id, PluginProtocol.Code.refused, LockdownRules.refusal(op).text); return
         }
@@ -605,6 +608,20 @@ final class PluginProcess {
                     if let p = path { self?.reply(id, ["path": p]) } else { self?.reply(id, ["cancelled": true]) }
                 }
             }
+
+        case let m where m.hasPrefix("host.elvis."):
+            // alpha.167 (user): every other Elvis request - PhotoLab's login, session and safeties (ElvisPluginHost)
+            let flag = AtomicInt()
+            if let i = id { lock.lock(); cancelFlags[i] = flag; lock.unlock() }
+            ElvisPluginHost.serve(m, params, plugin: tag, grants: elvisGrants, cancelled: { flag.value != 0 },
+                                  progress: { [weak self] p in
+                                      var q = p
+                                      q["call"] = id ?? 0
+                                      self?.send(["event": "progress", "params": q])
+                                  }, done: { [weak self] r, err in
+                                      if let i = id { self?.lock.lock(); self?.cancelFlags.removeValue(forKey: i); self?.lock.unlock() }
+                                      if let e = err { self?.fail(id, PluginProtocol.Code.failed, e) } else { self?.reply(id, r ?? [:]) }
+                                  })
 
         case "host.busy":
             // alpha.157: {what: "routing a drop to Elvis"} while busy, {} when done (cleared when the plugin ends)
@@ -1064,6 +1081,10 @@ final class PluginProcess {
                 let folder = params["folder"] as? String, let name = params["name"] as? String, usable(folder),
                 !name.isEmpty, !name.contains("/"), FileOperations.nameProblem(name) == nil else {
                 fail(id, PluginProtocol.Code.refused, "not a download a plugin may ask for"); return
+            }
+            // alpha.167 (user): nothing from Elvis this way - a plugin asks host.elvis.download (PhotoLab's session, tape check)
+            if let h = url.host?.lowercased(), let es = URL(string: Elvis.server)?.host?.lowercased(), h == es {
+                fail(id, PluginProtocol.Code.refused, "Elvis originals are downloaded with host.elvis.download"); return
             }
             let want = (params["size"] as? NSNumber)?.int64Value ?? -1
             var req = URLRequest(url: url)

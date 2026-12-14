@@ -466,8 +466,7 @@
   function renderSettings() {
     var s = D;
     var h = '<h2 class="sec" style="margin-top:0">Elvis</h2><div class="card">' +
-      row("Server address", "", input("server", s.server)) +
-      row("Login", "Kept in the Keychain; the same login as the File Router app", input("login_name", s.login_name, ' style="width:200px"') + ' <button class="small" id="s-test" style="margin-left:8px">Test connection</button><div class="note" id="s-test-out"></div>') +
+      row("Login", "PhotoLab’s Elvis: the server in PhotoLab’s Settings &gt; Elvis and PhotoLab’s login (asked for when needed, kept in memory only). The router keeps no password; PhotoLab checks every change and asks before replacing files.", '<button class="small" id="s-test">Test connection</button><div class="note" id="s-test-out"></div>') +
       row("Repository root", "Where the category folders of “" + autoName() + "” are", input("root", s.root)) +
       '</div><h2 class="sec">Behaviour</h2><div class="card">' +
       row("Dry run", "Check everything and show the plan, but upload nothing", '<button class="toggle' + (s.dry_run ? " on" : "") + '" data-flag="dry_run"></button>') +

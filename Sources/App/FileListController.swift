@@ -17,6 +17,10 @@ final class FileNode {
     var error: ReadProblem? = nil
     /// alpha.122: its children were carried over from before a reload (shown at once, read again quietly).
     var needsRefresh = false
+    /// alpha.167 (user): an expanded virtual folder (Elvis) with more children than loaded - its own pager, used
+    /// when its last row comes into view (FileListController.checkNodePaging).
+    var pager: AnyObject? = nil
+    var pagerBusy = false
 
     init(_ entry: FileEntry, parent: FileNode?) {
         self.entry = entry
@@ -143,6 +147,11 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
     /// every new listing or search. The source hands it over in `virtualHandOver` just before its completion.
     var virtualPaging: AnyObject?
     static var virtualHandOver: AnyObject?
+    /// alpha.167 (user): loads a folder pager's next page (Elvis: 200) - entries, or nil (and a reason) when it failed;
+    /// `more`: there is still more after it.
+    static var virtualPageLoader: ((AnyObject, @escaping (_ entries: [FileEntry]?, _ more: Bool) -> Void) -> Void)?
+    /// How far below the view a last row may be and still start its next page (screens).
+    static let pagePrefetch: CGFloat = 1.0
     /// alpha.136: the list's sort (column rawValue, ascending) while a virtual source is asked for a listing,
     /// so a paged source can ask its server for the same order.
     /// alpha.138: the server order (Elvis's sort= value) asked for by the listing being made; set from
@@ -869,9 +878,13 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
         // 1.0.0-alpha.26: an Archives folder: its contents from the index (or the Mac sharing it).
         if let v = FileListController.virtualSource, v.handles(p) {
             v.list(p) { [weak self] entries, _ in
+                let handed = FileListController.virtualHandOver        // alpha.167: this folder's own pager (Elvis)
                 guard let me = self, me.token == myToken else { node.loading = false; return }
                 let kids = me.sortedNodes(entries, parent: node, sort: sort)
+                node.pager = handed
+                node.pagerBusy = false
                 me.applyChildren(node, p, kids: kids, r: FolderReadResult())
+                DispatchQueue.main.async { me.checkNodePaging() }
             }
             return
         }
@@ -1218,6 +1231,46 @@ final class FileListController: NSObject, NSOutlineViewDataSource, NSOutlineView
 
     func outlineViewItemDidExpand(_ notification: Notification) {
         onRowsChanged?()
+        DispatchQueue.main.async { [weak self] in self?.checkNodePaging() }      // alpha.167: its last row may be in view
+    }
+
+    /// alpha.167 (user: in the tree, paging by the scroll bar left a folder at the top cut at 200): each expanded
+    /// virtual folder loads its next page when its own last row is in view (or within a screen below it) - never
+    /// because of where the scroll bar is. The top level of the list goes the same way (Elvis.checkMore).
+    func checkNodePaging() {
+        guard let load = FileListController.virtualPageLoader, !scroll.isHidden, scroll.window != nil else { return }
+        var vis = table.visibleRect
+        vis.size.height += vis.height * FileListController.pagePrefetch
+        let rows = table.rows(in: vis)
+        guard rows.length > 0 else { return }
+        for r in rows.location..<(rows.location + rows.length) {
+            guard let n = table.item(atRow: r) as? FileNode, let parent = n.parent, let pg = parent.pager, !parent.pagerBusy,
+                  let kids = parent.children, kids.last === n, table.isItemExpanded(parent) else { continue }
+            parent.pagerBusy = true
+            let myToken = token
+            load(pg) { [weak self] entries, more in
+                parent.pagerBusy = false
+                guard let me = self, me.token == myToken else { return }
+                guard let got = entries else { parent.pager = nil; return }       // failed: not tried again until read again
+                if !more { parent.pager = nil }
+                let add = got.map { FileNode($0, parent: parent) }
+                me.applyCachedSizes(add)
+                parent.children = (parent.children ?? []) + add
+                me.filterCache.removeAll()
+                me.table.reloadItem(parent, reloadChildren: true)
+                me.onRowsChanged?()
+                DispatchQueue.main.async { me.checkNodePaging() }
+            }
+        }
+    }
+
+    /// alpha.167: whether the list's last top-level row is in view (or within a screen below it).
+    var lastTopRowNear: Bool {
+        guard !scroll.isHidden, let last = roots.last else { return false }
+        let r = table.row(forItem: last)
+        guard r >= 0 else { return false }
+        let vis = table.visibleRect
+        return table.rect(ofRow: r).minY <= vis.maxY + vis.height * FileListController.pagePrefetch
     }
 
     func outlineViewItemDidCollapse(_ notification: Notification) {

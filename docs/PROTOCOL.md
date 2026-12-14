@@ -146,6 +146,19 @@ The plugin may ask PhotoLab (host requests; PhotoLab answers on the plugin's std
 | `host.log` | level, text | - (notification) | ASCII, no file or folder names |
 | `host.foldersChanged` | folders | - (notification) | panes read them again |
 | `host.elvis.chooseFolder` | start (Elvis path), title, message | {path} or {cancelled} | alpha.160: PhotoLab's Elvis folder chooser (logs in first if needed) |
+| `host.elvis.session` | - | loggedIn, username | alpha.167: plugins have no Elvis access of their own (no address, session or login) - every host.elvis.* request uses PhotoLab's login (asked for when needed, in memory only) |
+| `host.elvis.login` | - | username | PhotoLab logs in if it isn't (the user is asked); error if they cancel |
+| `host.elvis.search` | q (<= 1,500 characters), num (<= 1,000), start, fields (list or comma text; "all" only for <= 5), sort | hits [{id, metadata}], totalHits | read only; no addresses in the answer |
+| `host.elvis.browse` | path | entries [{name, assetPath, directory, collection, ...}] | |
+| `host.elvis.createFolder` / `createCollection` | path (an Elvis path; a collection's ends in .collection) | {} / id | never over another |
+| `host.elvis.relate` | collection, assets (<= 1,000 ids) | added | "contains" relations; ones already there left alone |
+| `host.elvis.upload` | path (a file on a drive), folder (Elvis), conflict (skip / keepBoth / replace), replaceID | id, assetPath, size | PhotoLab streams it; progress {call, bytes, total}; host.cancel stops it. keepBoth: Elvis's free name. replace: the asset of that name in that folder gets the file as a new version - only if confirmed (preflight) |
+| `host.elvis.preflight` | title, items [{id, set {field: value}, name, file, folder}] | allowed [ids], refused [{id, why}], cancelled | each asset read fresh and checked (fields as defined and editable; a file field never on a tape asset; a rename only adds or removes a suffix; a Replace only of the same name and folder), then ONE confirmation with examples (now -> after). Afterwards update / rename / upload replace of exactly what was confirmed (or back to the value found) go through without asking; anything else is asked on its own |
+| `host.elvis.update` | id, set {field: value} | now (the fields read back) | checked again by ElvisClient |
+| `host.elvis.rename` | id, name | assetPath | in place, only a suffix; never over another asset; the folder's count compared before and after |
+| `host.elvis.thumbnail` | id | data (base64 JPEG), type | |
+| `host.elvis.canDownload` | id | ok, why, size | looks only (nothing fetched): not on tape, offered to this login |
+| `host.elvis.download` | id, folder (a drive), name | path | PhotoLab's checked download: never from tape, size-checked, never over another file; progress {call, bytes}. host.files.download refuses the Elvis server |
 | `host.busy` | what (omit when done) | - (notification) | alpha.157: PhotoLab won't update while a plugin is busy (and while any change request is unanswered) |
 | `host.cancel` | call | - (notification) | stops a running request between files |
 | `host.reveal` | path, open | ok | a PhotoLab window on its folder, the item selected; (alpha.60) open: true shows the folder's own contents |

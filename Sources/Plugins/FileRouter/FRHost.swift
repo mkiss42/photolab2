@@ -1,9 +1,8 @@
 // FRHost.swift - File Router plugin: the engine's services on a Mac. Reading metadata, copying, making
-// folders and saving the shared settings/History go through PhotoLab (plugins never change files); the
-// Elvis login is in the Keychain, shared with the File Router app; "then open" opens Mac apps.
+// folders and saving the shared settings/History go through PhotoLab (plugins never change files); so does
+// everything in Elvis (alpha.167: PhotoLab's login and session - nothing kept here); "then open" opens Mac apps.
 
 import AppKit
-import Security
 
 final class FRMacServices: FRServices {
     weak var window: FRWindow?
@@ -56,75 +55,11 @@ final class FRMacServices: FRServices {
     func foldersChanged(_ folders: [String]) { kit.foldersChanged(folders) }
     func makeElvis(_ server: String) throws -> FRElvisAPI { return try FRElvis(server) }
 
-    // MARK: Elvis login (Keychain, shared with the File Router app)
-
-    static let ownService = "File Router"
-    static let htService = "HomeTools"
-    static let htDB = FR.join(NSHomeDirectory(), "Library/Application Support/HomeTools/db/hometools.sqlite")
-    private let loginLock = NSLock()
-
-    static func secretGet(_ service: String, _ account: String) -> String? {
-        let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
-                                kSecAttrAccount as String: account, kSecReturnData as String: true, kSecMatchLimit as String: kSecMatchLimitOne]
-        var res: AnyObject?
-        guard SecItemCopyMatching(q as CFDictionary, &res) == errSecSuccess, let d = res as? Data else { return nil }
-        return String(data: d, encoding: .utf8)
-    }
-
-    static func secretSet(_ service: String, _ account: String, _ secret: String, _ label: String) {
-        let data = secret.data(using: .utf8) ?? Data()
-        let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: account]
-        var st = SecItemUpdate(q as CFDictionary, [kSecValueData as String: data] as CFDictionary)
-        if st == errSecItemNotFound {
-            var a = q
-            a[kSecValueData as String] = data
-            a[kSecAttrLabel as String] = label
-            st = SecItemAdd(a as CFDictionary, nil)
-        }
-        if st != errSecSuccess { PluginKit.shared.log("W-FROUTER-6 the login could not be kept in the Keychain (\(st))", warn: true) }
-    }
-
-    /// The HomeTools login of that name (its id and user name), read-only with macOS's own sqlite3.
-    static func htLogin(_ name: String) -> (id: String, user: String)? {
-        guard FileManager.default.fileExists(atPath: htDB) else { return nil }
-        let p = Process()
-        p.launchPath = "/usr/bin/sqlite3"
-        let sql = "SELECT id || char(31) || ifnull(username,'') FROM credentials WHERE name = '\(name.replacingOccurrences(of: "'", with: "''"))' COLLATE NOCASE LIMIT 1;"
-        p.arguments = ["-readonly", htDB, sql]
-        let out = Pipe()
-        p.standardOutput = out
-        p.standardError = FileHandle.nullDevice
-        p.launch()
-        let d = out.fileHandleForReading.readDataToEndOfFile()
-        p.waitUntilExit()
-        guard p.terminationStatus == 0, let line = String(data: d, encoding: .utf8)?.split(separator: "\n").first else { return nil }
-        let parts = line.split(separator: "\u{1F}", omittingEmptySubsequences: false).map(String.init)
-        return parts.count == 2 && !parts[0].isEmpty ? (parts[0], parts[1]) : nil
-    }
-
-    static func ownLogin(_ name: String) -> (String, String)? {
-        guard let raw = secretGet(ownService, name), let d = FR.parse(raw) as? J else { return nil }
-        return (FR.str(d["u"]), FR.str(d["p"]))
-    }
+    // MARK: Elvis login - none here (alpha.167, user): PhotoLab logs in to Elvis and keeps the login in memory only.
+    // The router keeps no Elvis password (no Keychain) and asks PhotoLab for everything it does in Elvis.
 
     func credential(name: String, purpose: String, reenter: Bool, message: String?) throws -> (String, String) {
-        loginLock.lock(); defer { loginLock.unlock() }
-        let rec = FRMacServices.htLogin(name)
-        let own = FRMacServices.ownLogin(name)
-        if !reenter {
-            if let r = rec, !(own != nil && own!.0 != r.user), let pw = FRMacServices.secretGet(FRMacServices.htService, r.id) {
-                return (r.user, pw)
-            }
-            if let o = own, !o.1.isEmpty { return o }
-        }
-        guard let w = window, let ans = w.askLogin(name: name, purpose: purpose, user: own?.0 ?? rec?.user ?? "",
-                                                   message: message ?? "Enter your \(name) login. It's kept in this Mac's Keychain, shared with the File Router app.") else {
-            throw FRJobError("No login entered.")
-        }
-        FRMacServices.secretSet(FRMacServices.ownService, name, FR.json(["u": ans.0, "p": ans.1] as J), "File Router login")
-        if let r = rec, r.user == ans.0 { FRMacServices.secretSet(FRMacServices.htService, r.id, ans.1, "HomeTools login") }
-        kit.log("FROUTER-7 the Elvis login was entered and kept in the Keychain")
-        return ans
+        return ("", "")         // FRElvis.login asks PhotoLab, which asks the user if it isn't logged in
     }
 
     // MARK: "Then open": Mac apps

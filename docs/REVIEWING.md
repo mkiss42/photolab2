@@ -65,6 +65,11 @@ second worst.
    Since alpha.150 (`Sources/Core/ArchiveService.swift`, `Sources/App/ElvisLTO.swift`): restores from tape through the
    lab's archive service. Look for: a restore asked for without the user's click, a big preview or download that
    could reach an archived asset, a hang or crash when the archive service is not there.
+   Since alpha.167 (`Sources/Core/ElvisChanges.swift`, `Sources/App/ElvisPluginHost.swift`): changes (update: metadata
+   fields, a file for File Router's Replace; move: an in-place suffix rename) and every plugin's Elvis work done by PhotoLab.
+   Look for: a write that skips the fresh read or the field rules (a file field on a tape asset, Elvis's own fields, the
+   archived flag), a rename into another folder or over another asset, a plugin change that runs without the user's
+   confirmation (or with values other than those confirmed or found), a plugin that can still reach Elvis itself.
 7. **Plugins**: `Sources/App/PluginHost.swift`, `Sources/Core/PluginProtocol.swift`. Plugins are separate
    programs; every change they want is a request PhotoLab checks. Can a plugin's request get past those checks?
 8. **Freezes**: anything that touches a network volume on the main thread, or waits on another queue from it.
