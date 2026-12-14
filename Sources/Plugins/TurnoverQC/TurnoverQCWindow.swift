@@ -1819,8 +1819,9 @@ extension TurnoverQCWindow {
                     lines.append("Yes lets it decide then; No lets you choose the folder now.")
                 }
                 // alpha.164 (user): whose Elvis login uploads it (a shared station may still have someone else's)
-                let loginName = FR.str(settings["login_name"])
-                if let who = FRMacServices.ownLogin(loginName)?.0 ?? FRMacServices.htLogin(loginName)?.user, !who.isEmpty {
+                // alpha.167 (user): uploads go through PhotoLab's Elvis login - whoever is logged in to PhotoLab
+                let session = PluginKit.shared.callAndWait("host.elvis.session", [:], timeout: 20).result ?? [:]
+                if let who = session["username"] as? String, !who.isEmpty {
                     lines.append("")
                     lines.append("Uploading as \(who)")
                 }
