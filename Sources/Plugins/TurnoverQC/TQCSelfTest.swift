@@ -93,6 +93,10 @@ enum TQCSelfTest {
               TQC.str(fobj?["name"]) == "Gala \"#1\" \u{2028}" && TQC.str(fobj?["points"]) == "7" && (fobj?["pkg"] as? Bool) == false
                 && !fjs.contains("\u{2028}") && ["filled", "norole", "nofields", "jsoff", "nochrome", "error"].allSatisfy { !TQCFlow.basicsMessage($0, package: true).isEmpty },
               fjs.count > 0 ? "" : "empty")
+        check("T-TQC-29", "alpha.170: no 3-star select is flagged (blocking); one is enough; no JPG/DNG selects: nothing to say; Contact Web URLs and World Region not checked",
+              TQCScanner.threeStarIssue(rateable: 4, threeStars: 0)?.blocking == true && TQCScanner.threeStarIssue(rateable: 4, threeStars: 1) == nil
+                && TQCScanner.threeStarIssue(rateable: 0, threeStars: 0) == nil
+                && !TQCConfig.fields.contains { $0.label == "Contact Web URLs" } && !TQCConfig.locationMembers.contains { $0.member == "WorldRegion" }, "")
         check("T-TQC-25", "Basics address as copied: scheme added when missing, \"#...\" dropped, other schemes and spaces refused",
               TQCFlow.normalizedAddress(" 127.0.0.1:8770/ ") == "http://127.0.0.1:8770/" && TQCFlow.normalizedAddress("http://h.local:8770/#x") == "http://h.local:8770/"
                 && TQCFlow.normalizedAddress("ftp://h") == nil && TQCFlow.normalizedAddress("a b") == nil && TQCFlow.normalizedAddress("") == nil

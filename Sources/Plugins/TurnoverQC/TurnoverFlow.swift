@@ -199,6 +199,22 @@ enum TQCFlow {
             "var t=el('etype-shots');if(t&&!/\\bon\\b/.test(t.className))t.click();" +
             "put(d,v.name);put(p,v.points);" +
             "if(v.pkg){var k=el('pkg-desc');if(k)put(k,v.name);}" +
+            // alpha.170 (user): Save entry empties the Description, and Shots in the Can / Photo Package share it -
+            // switching to the type not saved yet fills it in again (a listener on the page's DOM; the values on
+            // the page's root element, so Fill Again updates them and the listener is added once)
+            "var r=document.documentElement,first=!r.getAttribute('data-pl-fill');" +
+            "r.setAttribute('data-pl-fill','1');r.setAttribute('data-pl-name',v.name);r.setAttribute('data-pl-pts',v.points);" +
+            "r.setAttribute('data-pl-pkg',v.pkg?'1':'0');r.setAttribute('data-pl-saved','');" +
+            "if(first){document.addEventListener('click',function(ev){var t=ev.target;if(!t||!t.id)return;" +
+            "var R=document.documentElement;" +
+            "if(t.id==='e-add'){var pk=el('etype-package');R.setAttribute('data-pl-saved',(R.getAttribute('data-pl-saved')||'')+' '+(pk&&/\\bon\\b/.test(pk.className)?'package':'shots'));return;}" +
+            "if(t.id!=='etype-package'&&t.id!=='etype-shots')return;" +
+            "var want=t.id==='etype-package'?'package':'shots';" +
+            "if(want==='package'&&R.getAttribute('data-pl-pkg')!=='1')return;" +
+            "if((R.getAttribute('data-pl-saved')||'').indexOf(want)>=0)return;" +
+            "setTimeout(function(){var D=el('e-desc');if(D&&D.value.trim()==='')put(D,R.getAttribute('data-pl-name'));" +
+            "if(want==='shots'){var P=el('e-pts');if(P&&P.value.trim()==='')put(P,R.getAttribute('data-pl-pts'));}" +
+            "var M=el('e-msg');if(M)M.textContent='Filled in from PhotoLab. Check it, then click Save entry.';},80);},true);}" +
             "var m=el('e-msg');if(m)m.textContent='Filled in from PhotoLab. Check it, then click Save entry.';" +
             "d.focus();return 'filled';}catch(e){return 'error';}})(" + lit + ")"
     }

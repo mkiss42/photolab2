@@ -76,11 +76,12 @@ final class TQCScanResult {
 
 enum TQCScanner {
     static let sep = " \u{203A} "
-    static let kinds = ["structure", "fill", "name", "pathlen", "suppcat", "empty", "typo", "sidecar", "orphan", "sync", "read"]
+    static let kinds = ["structure", "stars", "fill", "name", "pathlen", "suppcat", "empty", "typo", "sidecar", "orphan", "sync", "read"]
 
     static func kindTitle(_ k: String) -> String {
         switch k {
         case "structure": return "Job folder structure"
+        case "stars": return "No 3-star selects"
         case "fill": return "#####FILL##### placeholders"
         case "name": return "Illegal characters in names"
         case "pathlen": return "Paths over \(TQCConfig.maxPathLength) characters"
@@ -97,6 +98,7 @@ enum TQCScanner {
     static func kindNav(_ k: String) -> String {
         switch k {
         case "structure": return "Folder structure"
+        case "stars": return "3-star selects"
         case "fill": return "FILL placeholders"
         case "name": return "Illegal names"
         case "pathlen": return "Long paths"
@@ -111,7 +113,16 @@ enum TQCScanner {
         }
     }
     /// Must be fixed before archiving (the others need a confirmation).
-    static func isBlocking(_ k: String) -> Bool { return ["fill", "name", "pathlen", "suppcat"].contains(k) }
+    static func isBlocking(_ k: String) -> Bool { return ["fill", "name", "pathlen", "suppcat", "stars"].contains(k) }
+
+    /// alpha.170 (user): the selects need 3-star ratings - the Basics points and the paperwork count them.
+    /// `rateable`: DNG/JPG pictures in 02 Selects; `threeStars`: how many carry 3 stars. nil = nothing to say.
+    static func threeStarIssue(rateable: Int, threeStars: Int) -> TQCIssue? {
+        guard rateable > 0, threeStars == 0 else { return nil }
+        let sel = TQCConfig.selectsFolder
+        return TQCIssue("stars:none", "stars", "No 3-star pictures in \u{201C}\(sel)\u{201D}",
+                        "None of the \(rateable) picture(s) in \u{201C}\(sel)\u{201D} has a 3-star rating. The next steps count on them (the Basics Dashboard's points, the paperwork). Give your selected shots 3 stars - in PhotoLab: open \u{201C}\(sel)\u{201D}, select them and press 3 - then Rescan.")
+    }
 
     static let suppCatTags = ["XMP-photoshop:SupplementalCategories", "IPTC:SupplementalCategories"]
 
@@ -420,6 +431,16 @@ enum TQCScanner {
         }
         if TQC.isDir(res.rawsDir) && res.raws.isEmpty {
             res.add(TQCIssue("structure:noraws", "structure", "No camera raw files found", "\u{201C}\(rawsF)\u{201D} contains no camera raw files."))
+        }
+
+        // ---- alpha.170 (user): 3-star selects
+        if TQC.isDir(res.selectsDir) {
+            let rateable = res.selects.filter { ["jpg", "jpeg", "dng"].contains(TQC.extLower($0)) }
+            if !rateable.isEmpty {
+                progress("Reading the selects\u{2019} star ratings\u{2026}", 0.03)
+                let stars = TQCPaperwork.countThreeStar(rateable, progress: { _ in })
+                if let i = threeStarIssue(rateable: rateable.count, threeStars: stars.count) { res.add(i) }
+            }
         }
 
         // ---- names

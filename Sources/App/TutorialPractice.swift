@@ -24,7 +24,7 @@ enum TutorialPractice {
     static var exists: Bool { return Sys.exists(Paths.join(root, marker)) }
     static let marker = "About this folder.txt"
     /// alpha.169: the practice folder's make-up changed (01 Raws with sidecars, full metadata ...).
-    static let version = "practice folder 2"
+    static let version = "practice folder 3"
     /// Made by this version of the tutorial (an older one is made again, the old one going to the Trash).
     static var isCurrent: Bool {
         guard let d = FileManager.default.contents(atPath: Paths.join(root, marker)), let t = String(data: d, encoding: .utf8) else { return false }
@@ -92,7 +92,7 @@ enum TutorialPractice {
                 let name = String(format: "Gala_%04d", n) + ".JPG"
                 let s = galaScenes[n - 1]
                 let date = "2026-01-15T19:\(String(format: "%02d", 5 + n * 3)):00"
-                let packet = xmp(caption: s.caption + ".", date: date, headline: name == emptyHeadlinePicture ? "" : "Practice Gala")
+                let packet = xmp(caption: s.caption + ".", date: date, headline: name == emptyHeadlinePicture ? "" : "Practice Gala", rating: 3)
                 try put(picture(s.scene, label: String(name.dropLast(4)), date: date, xmp: packet, seed: n), selects, name)
             }
             let d42 = "2026-01-15T21:40:00"
@@ -132,7 +132,7 @@ enum TutorialPractice {
 
     /// An XMP packet with every field the department's turnover check asks for, as Photo Mechanic writes them.
     /// Made-up, plainly spelled values. An empty `headline` leaves the Headline out (for Turnover to find).
-    static func xmp(caption: String, date: String, headline: String = "Practice Gala", event: String = "Practice Gala") -> String {
+    static func xmp(caption: String, date: String, headline: String = "Practice Gala", event: String = "Practice Gala", rating: Int = 0) -> String {
         func alt(_ tag: String, _ v: String) -> String {
             return "   <\(tag)><rdf:Alt><rdf:li xml:lang=\"x-default\">\(esc(v))</rdf:li></rdf:Alt></\(tag)>\n"
         }
@@ -161,6 +161,7 @@ enum TutorialPractice {
         b += el("photoshop:Country", "United States")
         b += el("photoshop:DateCreated", date)
         b += el("xmp:CreateDate", date)
+        if rating > 0 { b += el("xmp:Rating", String(rating)) }      // alpha.170: the selects carry 3 stars, as Turnover asks
         b += alt("xmpRights:UsageTerms", "For practice use only")
         b += el("Iptc4xmpCore:Location", "Main Hall")
         b += el("Iptc4xmpCore:CountryCode", "US")

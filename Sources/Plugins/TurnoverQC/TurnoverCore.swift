@@ -74,7 +74,7 @@ enum TQCConfig {
         TQCFieldSpec(label: "Contact Country", required: true, spell: false, sources: ["XMP-iptcCore:CreatorContactInfo/CiAdrCtry", "XMP-iptcCore:CreatorCountry"]),
         TQCFieldSpec(label: "Contact Emails", required: true, spell: false, sources: ["XMP-iptcCore:CreatorContactInfo/CiEmailWork", "XMP-iptcCore:CreatorWorkEmail"]),
         TQCFieldSpec(label: "Contact Phones", required: true, spell: false, sources: ["XMP-iptcCore:CreatorContactInfo/CiTelWork", "XMP-iptcCore:CreatorWorkTelephone"]),
-        TQCFieldSpec(label: "Contact Web URLs", required: true, spell: false, sources: ["XMP-iptcCore:CreatorContactInfo/CiUrlWork", "XMP-iptcCore:CreatorWorkURL"]),
+        // alpha.170 (user): Contact Web URLs and World Region are not checked for any job (not required, not read)
         TQCFieldSpec(label: "Event", required: true, spell: true, sources: ["XMP-iptcExt:Event"]),
         TQCFieldSpec(label: "City", required: true, spell: false, sources: ["XMP-photoshop:City", "IPTC:City"]),
         TQCFieldSpec(label: "Location", required: true, spell: false, sources: ["XMP-iptcCore:Location", "IPTC:Sub-location"]),
@@ -85,7 +85,7 @@ enum TQCConfig {
     static let locationMembers: [TQCMemberSpec] = [
         TQCMemberSpec(member: "Sublocation", label: "Sublocation", required: true), TQCMemberSpec(member: "City", label: "City", required: true),
         TQCMemberSpec(member: "ProvinceState", label: "State/Province", required: true), TQCMemberSpec(member: "CountryName", label: "Country", required: true),
-        TQCMemberSpec(member: "CountryCode", label: "Country Code", required: true), TQCMemberSpec(member: "WorldRegion", label: "World Region", required: true),
+        TQCMemberSpec(member: "CountryCode", label: "Country Code", required: true),
     ]
     /// Photo Mechanic's Location Shown table has no World Region column.
     static let locationShownMembers: [TQCMemberSpec] = Array(locationMembers.prefix(5))

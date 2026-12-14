@@ -716,6 +716,9 @@ final class TurnoverQCWindow: NSWindowController, NSWindowDelegate, NSOutlineVie
                 buttons.append(button("Confirm: leave them as they are", #selector(confirmExpected(_:))))
             case "read", "structure":
                 buttons.append(button("Confirm: this is expected", primary: true, #selector(confirmExpected(_:))))
+            case "stars":
+                buttons.append(button("Rescan", primary: true, #selector(rescan(_:))))
+                add(label("Give the selected shots 3 stars in PhotoLab (02 Selects, select them, press 3), then Rescan. This can\u{2019}t be confirmed away: the next steps count the 3-star pictures.", color: tm.secondaryText), gap: 12)
             case "fill":
                 buttons.append(button("Rescan", #selector(rescan(_:))))
                 add(label("Placeholders can\u{2019}t be confirmed away \u{2014} replace the text in Photo Mechanic, then Rescan.", color: tm.secondaryText), gap: 12)

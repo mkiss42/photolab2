@@ -1,5 +1,27 @@
 # Changes
 
+## 1.0.0-alpha.170 — Turnover: 3-star selects, two fields no longer required, the Basics Photo Package keeps the name
+
+- **No 3-star pictures in 02 Selects** (user): Turnover's check now says so, and it must be fixed (it can't be
+  confirmed away): the Basics points and the paperwork count the 3-star selects. It tells you to give the selected
+  shots 3 stars in PhotoLab (02 Selects, select, press 3) and Rescan. One 3-star picture is enough.
+- **Contact Web URLs and World Region are not checked any more** (user), in Turnover and File Router, for every job -
+  not required, and a #####FILL##### left in them doesn't count either (also in routes saved with them).
+- **Basics Dashboard** (user): Save entry empties the Description, and Shots in the Can and Photo Package share it - so
+  the Photo Package lost the job name. Now switching to the type not saved yet fills the name in again (and the points
+  for Shots in the Can), once per type. Fill Again starts over.
+- Tutorial: the practice selects carry 3 stars (practice folder 3; an older one is made again).
+- Self-tests T-TQC-29, T-FR-29.
+
+**Test (5 minutes):**
+1. Turnover on a test job whose 02 Selects has no 3-star picture: "No 3-star pictures" in the list; give one 3 stars
+   in PhotoLab, Rescan: gone.
+2. A test job with Contact Web URLs and World Region empty: neither is listed as empty (Turnover), and File Router
+   routes it.
+3. Turnover's Add to Basics Dashboard: Save entry (Shots in the Can), click Photo Package: the job name is there;
+   Save entry.
+4. Intel Mac (10.13): step 3.
+
 ## 1.0.0-alpha.169 — The tutorial, after the first run-through (user's notes)
 
 - **Menu bar steps:** an arrow under the menu's name, pointing up (no box), where the name really is (read from the

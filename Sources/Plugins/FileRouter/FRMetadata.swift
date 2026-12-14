@@ -29,7 +29,7 @@ enum FRMeta {
         ("Contact Country", true, ["XMP-iptcCore:CreatorContactInfo/CiAdrCtry"]),
         ("Contact Emails", true, ["XMP-iptcCore:CreatorContactInfo/CiEmailWork"]),
         ("Contact Phones", true, ["XMP-iptcCore:CreatorContactInfo/CiTelWork"]),
-        ("Contact Web URLs", true, ["XMP-iptcCore:CreatorContactInfo/CiUrlWork"]),
+        // PhotoLab alpha.170 (user): Contact Web URLs is not checked for any job (like World Region)
         ("Event", true, ["XMP-iptcExt:Event"]),
         ("City", true, ["XMP-photoshop:City", "IPTC:City"]),
         ("Location", true, ["XMP-iptcCore:Location", "IPTC:Sub-location"]),
@@ -42,7 +42,8 @@ enum FRMeta {
     /// PhotoLab alpha.96 (user): World Region is never checked, for any file (some DNGs' World Region could
     /// not be told filled or empty and blocked Elvis uploads although the zone did not require it). It is not
     /// offered in Settings and a #####FILL##### in it does not count either.
-    static let ignoredKeys: Set<String> = ["WorldRegion", "LocationCreatedWorldRegion", "LocationShownWorldRegion"]
+    static let ignoredKeys: Set<String> = ["WorldRegion", "LocationCreatedWorldRegion", "LocationShownWorldRegion",
+                                           "CiUrlWork", "CreatorWorkURL", "CreatorContactInfoCiUrlWork"]
     static let sections: [(String, String)] = [("Location Created", "XMP-iptcExt:LocationCreated"), ("Location Shown", "XMP-iptcExt:LocationShown")]
     static let dateSources = ["EXIF:DateTimeOriginal", "ExifIFD:DateTimeOriginal", "XMP-exif:DateTimeOriginal",
                               "XMP-photoshop:DateCreated", "IPTC:DateCreated", "XMP-xmp:CreateDate"]

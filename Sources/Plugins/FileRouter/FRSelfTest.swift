@@ -289,6 +289,11 @@ enum FRSelfTest {
         let (wrMissing2, _) = FRMeta.check(["XMP-iptcExt:LocationShown": [["City": "Town"]] as [Any]], ["Location Shown: World Region"])
         check("T-FR-17", wrMissing.isEmpty && wrFill.isEmpty && wrMissing2.isEmpty && !FRMeta.allFieldLabels().contains { $0.contains("World Region") },
               "World Region never checked (missing or FILL), not offered in Settings")
+        // T-FR-29 (PhotoLab alpha.170, user): Contact Web URLs is not checked either - even in a route that still lists it
+        let (cwMissing, cwFill) = FRMeta.check(["XMP-iptcCore:CreatorContactInfo": ["CiUrlWork": FRMeta.fill, "CiEmailWork": "a@b.c"]] as J,
+                                               ["Contact Web URLs", "Contact Emails"])
+        check("T-FR-29", cwMissing.isEmpty && cwFill.isEmpty && !FRMeta.allFieldLabels().contains("Contact Web URLs"),
+              "Contact Web URLs never checked (missing or FILL), not offered in Settings")
         // T-FR-18 (PhotoLab alpha.96): a drop while one is routed waits its turn and starts by itself after it
         sv.copies.removeAll(); sv.halts.removeAll()
         sv.answers["duplicates"] = "hold"          // not a choice: the first drop stays waiting for the user
