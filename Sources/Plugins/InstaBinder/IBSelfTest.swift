@@ -662,6 +662,59 @@ enum IBSelfTest {
         // T-IB-32..34 (alpha.135): the progress bar, the top bar's buttons and the tabs' X, drawn off screen
         for r in IBUICheck.run() { check(r.code, r.what, r.ok, r.detail) }
 
+        // T-IB-39 (alpha.166) the Live Binder's combined IDML without InDesign: a zip read back as written (mimetype
+        // first, stored); two one-page IDMLs with the same ids joined - the second page's ids renamed, its layer /
+        // master page / section pointed at the first's, its colour, style and font added, the section, preferences,
+        // story list and the binder label updated
+        do {
+            let big = Data(String(repeating: "InstaBinder ", count: 400).utf8)
+            let z = IBZip.write([("mimetype", Data("application/vnd.adobe.indesign-idml-package".utf8)), ("a/b.txt", big), ("empty", Data())])
+            let zr = IBZip.read(z)
+            let mimeFirst = z.count > 38 && String(decoding: z.subdata(in: 30..<38), as: UTF8.self) == "mimetype"
+            func pkg(_ layer: String, _ master: String, _ sec: String, _ spread: String, _ page: String, _ frame: String, _ text: String,
+                     graphic: String, style: String, font: String) -> [String: Data] {
+                let dm = "<Document Self=\"d\" StoryList=\"ua1 ub1\"><Properties><Label><KeyValuePair Key=\"instabinder\" Value=\"old\" /></Label></Properties>\n"
+                    + "<Layer Self=\"\(layer)\" Name=\"Layer 1\" />\n<idPkg:MasterSpread src=\"MasterSpreads/MasterSpread_\(master).xml\" />\n"
+                    + "<idPkg:Spread src=\"Spreads/Spread_\(spread).xml\" />\n<idPkg:Story src=\"Stories/Story_ub1.xml\" />\n"
+                    + "<idPkg:BackingStory src=\"XML/BackingStory.xml\" />\n<Section Self=\"\(sec)\" Length=\"1\" PageStart=\"\(page)\" AlternateLayoutLength=\"1\" />\n</Document>"
+                return ["mimetype": Data("application/vnd.adobe.indesign-idml-package".utf8), "designmap.xml": Data(dm.utf8),
+                        "MasterSpreads/MasterSpread_\(master).xml": Data("<idPkg:MasterSpread><MasterSpread Self=\"\(master)\" Name=\"A-Master\"></MasterSpread></idPkg:MasterSpread>".utf8),
+                        "Spreads/Spread_\(spread).xml": Data(("<idPkg:Spread><Spread Self=\"\(spread)\"><Page Self=\"\(page)\" AppliedMaster=\"\(master)\" AppliedAlternateLayout=\"\(sec)\" />"
+                            + "<TextFrame Self=\"\(frame)\" ParentStory=\"ub1\" ItemLayer=\"\(layer)\" /></Spread></idPkg:Spread>").utf8),
+                        "Stories/Story_ub1.xml": Data("<idPkg:Story><Story Self=\"ub1\"><Content>\(text)</Content></Story></idPkg:Story>".utf8),
+                        "Resources/Graphic.xml": Data(("<idPkg:Graphic><Color Self=\"Color/Black\" Name=\"Black\" />" + graphic + "</idPkg:Graphic>").utf8),
+                        "Resources/Styles.xml": Data(("<idPkg:Styles><RootParagraphStyleGroup Self=\"u7\"><ParagraphStyle Self=\"ParagraphStyle/$ID/NormalParagraphStyle\" Name=\"N\" />"
+                            + style + "</RootParagraphStyleGroup><RootCharacterStyleGroup Self=\"u8\"></RootCharacterStyleGroup><RootObjectStyleGroup Self=\"u9\"></RootObjectStyleGroup></idPkg:Styles>").utf8),
+                        "Resources/Fonts.xml": Data(("<idPkg:Fonts><FontFamily Self=\"di1\" Name=\"Helvetica\"><Font Self=\"di1f\" Name=\"Helvetica\" /></FontFamily>" + font + "</idPkg:Fonts>").utf8),
+                        "Resources/Preferences.xml": Data("<idPkg:Preferences><DocumentPreference PagesPerDocument=\"1\" /></idPkg:Preferences>".utf8)]
+            }
+            let pa = pkg("ul1", "um1", "usec", "us1", "up1", "ut1", "A", graphic: "", style: "", font: "")
+            let pb = pkg("ulB", "umB", "usecB", "us1", "up1", "ut1", "B", graphic: "<Color Self=\"Color/InstaBinder red\" Name=\"InstaBinder red\" />",
+                         style: "<ParagraphStyle Self=\"ParagraphStyle/Center Labels\" Name=\"Center Labels\" />",
+                         font: "<FontFamily Self=\"di1\" Name=\"Futura\"><Font Self=\"di1f\" Name=\"Futura\" /></FontFamily>")
+            let merged = IBIDML.merge([pa, pb], label: "{\"a\":1}\nx")
+            let out = merged.data.flatMap { IBZip.read($0) } ?? [:]
+            func t(_ k: String) -> String { return out[k].map { String(decoding: $0, as: UTF8.self) } ?? "" }
+            let spreads = out.keys.filter { $0.hasPrefix("Spreads/") }.sorted(), stories = out.keys.filter { $0.hasPrefix("Stories/") }.sorted()
+            let second = spreads.first(where: { $0 != "Spreads/Spread_us1.xml" }).map(t) ?? ""
+            let newStory = stories.first(where: { $0 != "Stories/Story_ub1.xml" }) ?? ""
+            let newStoryID = newStory.replacingOccurrences(of: "Stories/Story_", with: "").replacingOccurrences(of: ".xml", with: "")
+            let dm = t("designmap.xml")
+            check("T-IB-39", "combined IDML: zip read back; second page renamed and pointed at the first page's layer, master, section; resources, section, label",
+                  zr?["a/b.txt"] == big && zr?["empty"] == Data() && mimeFirst && merged.problem == nil
+                    && spreads.count == 2 && stories.count == 2 && t(newStory).contains("<Content>B</Content>") && !newStoryID.isEmpty && newStoryID != "ub1"
+                    && second.contains("AppliedMaster=\"um1\"") && second.contains("AppliedAlternateLayout=\"usec\"") && second.contains("ItemLayer=\"ul1\"")
+                    && second.contains("ParentStory=\"" + newStoryID + "\"") && !second.contains("Self=\"us1\"") && !second.contains("Self=\"up1\"")
+                    && dm.contains(spreads[1].isEmpty ? "-" : "src=\"" + spreads.first(where: { $0 != "Spreads/Spread_us1.xml" })! + "\"")
+                    && dm.contains("StoryList=\"ua1 ub1 " + newStoryID + "\"") && dm.contains("Length=\"2\"") && dm.contains("AlternateLayoutLength=\"2\"")
+                    && dm.contains("Value=\"{&quot;a&quot;:1}&#xA;x\"") && !dm.contains("Value=\"old\"")
+                    && t("Resources/Graphic.xml").contains("Color/InstaBinder red") && t("Resources/Styles.xml").contains("ParagraphStyle/Center Labels</") == false
+                    && t("Resources/Styles.xml").range(of: "Center Labels\" />\n</RootParagraphStyleGroup>") != nil
+                    && t("Resources/Fonts.xml").contains("Name=\"Futura\"") && t("Resources/Fonts.xml").components(separatedBy: "Self=\"di1\"").count == 2
+                    && t("Resources/Preferences.xml").contains("PagesPerDocument=\"2\""),
+                  "spreads \(spreads) stories \(stories) problem \(merged.problem ?? "-")")
+        }
+
         print("PASSED \(passed) FAILED \(failed)")
         return failed == 0 ? 0 : 1
     }

@@ -590,6 +590,18 @@ try {
         readBinder(job);
     } else if (job.action === "export") {
         exportBinder(job);
+    } else if (job.action === "save_idml") {
+        // alpha.166 (Live Binder, Make Combined Binder): the combined IDML InstaBinder joined from the pages'
+        // own IDMLs, opened and saved as InDesign - no page is laid out again
+        checkFree([job.indd]);
+        var cdoc = app.open(File(job.idml), false);
+        try {
+            cdoc.save(File(job.indd));
+            R.made = [job.indd];
+            R.pages = cdoc.pages.length;
+        } finally {
+            try { cdoc.close(SaveOptions.NO); } catch (eS) {}
+        }
     } else {
         throw new Error("Unknown action " + job.action);
     }

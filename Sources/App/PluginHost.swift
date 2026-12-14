@@ -458,6 +458,26 @@ final class PluginProcess {
                 "fontFamily": tm.theme.fontFamily, "fontSize": tm.theme.fontSize]
     }
 
+    /// A new file made under a free name takes `name` (replace): the earlier file of that name goes to the Trash
+    /// first. Lockdown's No Delete, a volume without a Trash or a Trash that fails: the new one keeps its free name
+    /// and the note says so (nothing is written over).
+    private func takeTheName(_ made: String, folder: String, name: String) throws -> (String, String) {
+        let target = Paths.join(folder, name)
+        if made == target || !Sys.exists(target) { return (made, "") }
+        if Lockdown.refuses(.delete, quiet: true) {
+            // Review #16 (alpha.123): Lockdown's No Delete: the earlier file stays, the new one keeps its free name.
+            return (made, "An earlier \(name) is there and Lockdown (No Delete) is on, so the new one is \(Paths.lastComponent(made)).")
+        }
+        guard App.ops.hasTrash(folder) else {
+            return (made, "An earlier \(name) is there and this volume has no Trash, so the new one is \(Paths.lastComponent(made)).")
+        }
+        let t = App.ops.trash([target])
+        guard t.failed.isEmpty, !Sys.exists(target) else {
+            return (made, "The earlier \(name) could not be put in the Trash, so the new one is \(Paths.lastComponent(made)).")
+        }
+        return (try App.ops.rename(made, to: name).0, "")
+    }
+
     /// alpha.120: a notice to the plugin (no answer expected) - room.members, room.msg (PluginRooms).
     func notice(_ method: String, _ params: [String: Any]) {
         send(["method": method, "params": params])
@@ -748,13 +768,16 @@ final class PluginProcess {
             }
             guard expected > 0, let data = out.dataRepresentation() else { fail(id, PluginProtocol.Code.failed, "the combined PDF could not be made; nothing was written"); return }
             do {
-                let (path, _) = try App.ops.writeNewFile(data, in: folder, name: name)
-                guard let back = PDFDocument(url: URL(fileURLWithPath: path)), back.pageCount == expected else {
+                let (made, _) = try App.ops.writeNewFile(data, in: folder, name: name)
+                guard let back = PDFDocument(url: URL(fileURLWithPath: made)), back.pageCount == expected else {
                     fail(id, PluginProtocol.Code.failed, "the combined PDF did not read back with \(expected) pages")
                     return
                 }
+                // alpha.166 (InstaBinder's live combined PDF): replace - the earlier file of that name to the Trash,
+                // once the new one is checked and in place
+                let (path, note) = (params["replace"] as? NSNumber)?.boolValue == true ? try takeTheName(made, folder: folder, name: name) : (made, "")
                 App.log.info("PLUGIN-PDF combined \(sources.count) PDF(s), \(expected) page(s)")
-                reply(id, ["path": path, "pages": expected])
+                reply(id, ["path": path, "pages": expected, "note": note])
             } catch {
                 fail(id, PluginProtocol.Code.failed, (error as? FileOpError)?.description ?? "\(error)")
             }
@@ -865,24 +888,8 @@ final class PluginProcess {
             }
             do {
                 try App.ops.ensureFolders(folder)
-                var (path, _) = try App.ops.writeNewFile(data, in: folder, name: name)
-                var note = ""
-                let target = Paths.join(folder, name)
-                if (params["replace"] as? NSNumber)?.boolValue == true, path != target, Sys.exists(target) {
-                    if Lockdown.refuses(.delete, quiet: true) {
-                        // Review #16 (alpha.123): Lockdown's No Delete: the earlier file stays, the new one keeps its free name.
-                        note = "An earlier \(name) is there and Lockdown (No Delete) is on, so the new one is \(Paths.lastComponent(path))."
-                    } else if App.ops.hasTrash(folder) {
-                        let t = App.ops.trash([target])
-                        if t.failed.isEmpty, !Sys.exists(target) {
-                            path = try App.ops.rename(path, to: name).0
-                        } else {
-                            note = "The earlier \(name) could not be put in the Trash, so the new one is \(Paths.lastComponent(path))."
-                        }
-                    } else {
-                        note = "An earlier \(name) is there and this volume has no Trash, so the new one is \(Paths.lastComponent(path))."
-                    }
-                }
+                let (made, _) = try App.ops.writeNewFile(data, in: folder, name: name)
+                let (path, note) = (params["replace"] as? NSNumber)?.boolValue == true ? try takeTheName(made, folder: folder, name: name) : (made, "")
                 reply(id, ["path": path, "note": note])
             } catch {
                 fail(id, PluginProtocol.Code.failed, (error as? FileOpError)?.description ?? "\(error)")

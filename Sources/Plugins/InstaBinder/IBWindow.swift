@@ -91,8 +91,12 @@ final class IBDoc {
     var liveExported = 0
     // alpha.142 (user): the combined InDesign + PDF of the whole binder, rebuilt as it goes
     var liveCombinedTimer: Timer?
-    var liveCombinedJob: IBExportJob?
     var liveCombinedAt: Date?
+    // alpha.166 (user): the combined PDF + IDML are made without InDesign (they never hold up a page's export)
+    var liveCombining = false
+    var liveCombineAgain = false
+    var liveCombineWaiters: [(String?, String?, String) -> Void] = []
+    var liveIDMLFolder: Bool?            // the hidden folder for the pages' IDMLs: made (true), could not be made (false)
     // alpha.142 (user): Resume - the source's pictures Live Binder has seen (so the ones that arrive while the binder
     // is closed can be told apart), and whether it was watching when saved
     var liveKnown = Set<String>()
@@ -243,6 +247,7 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
     private let livePauseB = IBOutlineButton.make("Pause", nil, nil)
     private let liveStopB = IBOutlineButton.make("Stop", nil, nil)
     private let liveSettingsB = IBOutlineButton.make("Settings\u{2026}", nil, nil)
+    private let liveMakeB = IBOutlineButton.make("Make Combined Binder", nil, nil)
     private let liveLabel = NSTextField(labelWithString: "")
     private var leftPane: NSView?
     private var mainScrollView: NSScrollView?
@@ -405,8 +410,9 @@ final class IBWindowController: NSObject, NSWindowDelegate, IBGridHost, NSTextVi
         liveBar.frame = NSRect(x: 0, y: left.bounds.height - 34 - 34, width: left.bounds.width, height: 34)
         liveBar.autoresizingMask = [.width, .minYMargin]
         var lx: CGFloat = 10
+        liveMakeB.toolTip = "The combined PDF and IDML (kept up to date without InDesign) brought up to date now, and the InDesign file made from the IDML"
         for (b, a) in [(liveStartB, #selector(liveStart(_:))), (livePauseB, #selector(livePause(_:))), (liveStopB, #selector(liveStop(_:))),
-                       (liveSettingsB, #selector(liveSettings(_:)))] as [(IBOutlineButton, Selector)] {
+                       (liveSettingsB, #selector(liveSettings(_:))), (liveMakeB, #selector(liveMake(_:)))] as [(IBOutlineButton, Selector)] {
             b.target = self
             b.action = a
             let w = max(78, b.fittingWidth)
@@ -2607,7 +2613,10 @@ extension IBWindowController {
 
     fileprivate func runNextJob() {
         if exportJobs.contains(where: { $0.state == .working }) { return }
-        guard let next = exportJobs.first(where: { $0.state == .waiting }) else { refreshQueue(); return }
+        // alpha.166 (user): a Live Binder's page exports go first - nothing else makes them wait
+        guard let next = exportJobs.first(where: { $0.state == .waiting && $0.live }) ?? exportJobs.first(where: { $0.state == .waiting }) else {
+            refreshQueue(); return
+        }
         next.state = .working
         next.docIndex = 0
         next.docStarted = Date()
@@ -3752,6 +3761,7 @@ extension IBWindowController {
         liveStartB.isEnabled = st != .watching
         livePauseB.isEnabled = st == .watching
         liveStopB.isEnabled = st != .stopped
+        liveMakeB.isEnabled = !d.liveRecords.isEmpty
         liveButton.title = st == .watching ? "Live: On" : st == .paused ? "Live: Paused" : "Live Binder"
         if let c = d.live {
             var t = (st == .watching ? "Watching " : st == .paused ? "Paused: " : "Stopped: ") + "\u{201C}\(IBNames.base(c.source))\u{201D} \u{2192} \u{201C}\(IBNames.base(c.dest))\u{201D}"
@@ -3759,7 +3769,7 @@ extension IBWindowController {
             if !d.liveInFlight.isEmpty { t += " \u{00B7} \(d.liveInFlight.count) exporting" }
             let w = d.liveWatcher?.waiting ?? 0
             if w > 0 && st != .stopped { t += " \u{00B7} \(w) waiting to finish copying" }
-            if d.liveCombinedJob.map({ $0.state == .waiting || $0.state == .working }) ?? false { t += " \u{00B7} combined updating" }
+            if d.liveCombining { t += " \u{00B7} combined updating" }
             else if d.liveCombinedTimer != nil { t += " \u{00B7} combined updates soon" }
             else if let at = d.liveCombinedAt {
                 let f = DateFormatter()
@@ -3777,7 +3787,7 @@ extension IBWindowController {
             applyButton.title = applyTitle
             IBTheme.style(applyButton)
         }
-        for b in [liveButton, liveStartB, livePauseB, liveStopB] { IBTheme.style(b) }   // the title's colour follows isEnabled
+        for b in [liveButton, liveStartB, livePauseB, liveStopB, liveMakeB] { IBTheme.style(b) }   // the title's colour follows isEnabled
         layoutTopBar()
         let running = docs.contains { ($0.liveWatcher?.state ?? .stopped) != .stopped }
         if running && liveTimer == nil {
@@ -3979,8 +3989,7 @@ extension IBWindowController {
         }
         if d === doc { mainGrid.select([page.id], scrollTo: page.id) }
         d.liveNote = ""
-        liveExport(d, [page.id], source: path)
-        scheduleLiveCombined(d)
+        liveExport(d, [page.id], source: path)          // its export brings the combined files up to date
     }
 
     /// Apply: the edited pages' new PDFs.
@@ -4000,21 +4009,37 @@ extension IBWindowController {
                 d.liveRecords.removeValue(forKey: id)
                 if !r.pdf.isEmpty { s.retireLivePDF(r.pdf) }
             }
-            if !retire.isEmpty { d.dirty = true; s.scheduleSave(d) }
+            if !retire.isEmpty { d.dirty = true; s.scheduleSave(d); s.scheduleLiveCombined(d) }
             s.refreshLive()
         }
-        liveCombined(d)                     // alpha.142 (user): the combined files follow every Apply at once
     }
 
     /// A PDF for each page (PDF only, into the destination folder): the first under "<File Name>_<shots>", each
     /// later one with the next revision ending; once it is made, the PDF it replaces goes into z_Previous Versions.
     fileprivate func liveExport(_ d: IBDoc, _ ids: [String], fresh: Set<String> = [], source: String? = nil, then: ((Bool) -> Void)? = nil) {
         guard let c = d.live else { then?(false); return }
+        let idmlFolder = (c.dest as NSString).appendingPathComponent(IBLive.idmlFolder)
+        if d.liveIDMLFolder == nil {
+            // alpha.166: the hidden folder for the pages' IDMLs, made through PhotoLab before the first export
+            DispatchQueue.global(qos: .userInitiated).async { [weak self, weak d] in
+                let ok = PluginKit.shared.callAndWait("host.files.makeFolders", ["paths": [idmlFolder]], timeout: 120).result != nil
+                if !ok { PluginKit.shared.log("W-IB-9 InstaBinder: the Live Binder's IDML folder could not be made; pages are exported without their IDML", warn: true) }
+                DispatchQueue.main.async {
+                    guard let s = self, let d = d else { then?(false); return }
+                    d.liveIDMLFolder = ok
+                    s.liveExport(d, ids, fresh: fresh, source: source, then: then)
+                }
+            }
+            return
+        }
         var pending = 0, allOK = true
         let total = d.state.pageCount
         let name = d.exportName.isEmpty ? d.defaultName : d.exportName
         var o = IBOutputs()
-        o.indd = false; o.idml = false; o.view = false; o.pdf = true
+        o.indd = false; o.view = false; o.pdf = true
+        // alpha.166 (user): each page's IDML too, hidden - the combined IDML is joined from them without InDesign
+        o.idml = d.liveIDMLFolder == true
+        o.idmlFolder = idmlFolder
         for id in ids {
             guard let page = d.state.pages.first(where: { $0.id == id }), !page.isMarker else { continue }
             let fp = IBLive.fingerprint(page, settings: d.settings, turns: d.state.turns, highlights: d.state.highlights,
@@ -4034,11 +4059,15 @@ extension IBWindowController {
                 guard let s = self, let d = d else { return }
                 d.liveInFlight.remove(id)
                 if let pdf = rep.made.first(where: { $0.lowercased().hasSuffix(".pdf") }) {
-                    d.liveRecords[id] = IBLiveRecord(base: base, rev: rev, pdf: pdf, fingerprint: fp, source: src, images: shown)
+                    var rec = IBLiveRecord(base: base, rev: rev, pdf: pdf, fingerprint: fp, source: src, images: shown)
+                    rec.idml = rep.made.first(where: { $0.lowercased().hasSuffix(".idml") }) ?? ""
+                    d.liveRecords[id] = rec
                     d.liveExported += 1
                     if let prev = old?.pdf, !prev.isEmpty, prev != pdf { s.retireLivePDF(prev) }
+                    if let prevIDML = old?.idml, !prevIDML.isEmpty, prevIDML != rec.idml { s.trashLiveIDML(prevIDML) }
                     d.dirty = true
                     s.scheduleSave(d)
+                    s.scheduleLiveCombined(d)          // alpha.166: the combined PDF + IDML follow, without InDesign
                 } else {
                     if old != nil { d.liveForced.insert(id) }          // Apply stays offered
                     d.liveNote = "the PDF of \(what) was not made" + (rep.failed.first.map { ": " + $0.why } ?? "")
@@ -4055,7 +4084,7 @@ extension IBWindowController {
 
     // MARK: Live Binder - the combined files (alpha.142, user)
 
-    /// The combined InDesign + PDF of the whole binder follow new pictures: 20 seconds after the last one arrived.
+    /// The combined PDF + IDML follow the pages' exports: 20 seconds after the last one.
     fileprivate func scheduleLiveCombined(_ d: IBDoc) {
         d.liveCombinedTimer?.invalidate()
         let t = Timer(timeInterval: IBLive.combinedQuiet, repeats: false) { [weak self, weak d] _ in
@@ -4068,33 +4097,170 @@ extension IBWindowController {
         refreshLive()
     }
 
-    /// Queues the combined files of the whole binder: "<File Name>.indd" and ".pdf" in the destination folder. A
-    /// rebuild still waiting in the queue gives its place to this one (it has the newer pages).
-    fileprivate func liveCombined(_ d: IBDoc) {
+    /// alpha.166 (user: "the automatic upkeep of the full binder will at times block the individual exports, and
+    /// those shouldn't be delayed ever"): the combined "<File Name>.pdf" is every page's latest PDF put together by
+    /// PhotoLab, and "<File Name>.idml" is joined here from the pages' own IDMLs - InDesign is not asked, so page
+    /// exports never wait for them. Each replaces the one before (that one goes to the Trash once the new one is in
+    /// place). Made off the main thread, one at a time; a request meanwhile makes it again once it is done.
+    /// `then`: (combined PDF, combined IDML, notes) once made.
+    fileprivate func liveCombined(_ d: IBDoc, then: ((String?, String?, String) -> Void)? = nil) {
         d.liveCombinedTimer?.invalidate()
         d.liveCombinedTimer = nil
-        guard let c = d.live, docs.contains(where: { $0 === d }) else { return }
-        let pages = d.state.pages
-        guard pages.contains(where: { !$0.isMarker }) else { refreshLive(); return }
-        if let old = d.liveCombinedJob, old.state == .waiting, let i = exportJobs.firstIndex(where: { $0 === old }) {
-            exportJobs.remove(at: i)
+        guard let c = d.live else { then?(nil, nil, "not a Live Binder"); return }
+        if d.liveCombining {
+            d.liveCombineAgain = true
+            if let t = then { d.liveCombineWaiters.append(t) }
+            refreshLive()
+            return
         }
-        var o = IBOutputs()
-        o.indd = true; o.pdf = true; o.idml = false; o.view = false
+        guard let src = IBLive.combinedSources(pages: d.state.pages, records: d.liveRecords) else {
+            // a page is still being exported (its export brings this back) or none has a PDF yet
+            then?(nil, nil, d.liveInFlight.isEmpty ? "no page has a PDF yet" : "pages are still being exported - try again in a moment")
+            refreshLive()
+            return
+        }
+        d.liveCombining = true
         let name = d.exportName.isEmpty ? d.defaultName : d.exportName
-        let total = d.state.pageCount
-        let folder = c.dest
-        d.liveCombinedJob = enqueueExport(d, pages: pages, sets: [IBExportSet(base: name, pages: pages)], folder: folder, name: name,
-                                          outputs: o, title: "Live combined, \(total) page\(total == 1 ? "" : "s") \u{2192} " + name,
-                                          live: true) { [weak self, weak d] rep in
-            guard let s = self else { return }
-            s.swapLiveCombined(rep.made, name: name, folder: folder) { ok in
-                guard let d = d else { return }
-                if ok { d.liveCombinedAt = Date() } else { d.liveNote = "the combined files were made under another name (see the destination folder)" }
-                s.refreshLive()
+        let folder = c.dest, label = liveLabel(d)
+        IBLiveCombine.queue.async { [weak self] in
+            var notes: [String] = []
+            let pr = PluginKit.shared.callAndWait("host.pdf.combine", ["sources": src.pdfs, "folder": folder, "name": name + ".pdf", "replace": true], timeout: 3600)
+            let pdf = pr.result?["path"] as? String
+            if pdf == nil { notes.append("the combined PDF was not made: " + (pr.message ?? "no answer from PhotoLab")) }
+            else if let n = pr.result?["note"] as? String, !n.isEmpty { notes.append(n) }
+            var idml: String?
+            if let list = src.idmls {
+                let pages = list.compactMap { IBLiveCombine.pages.entries($0) }
+                IBLiveCombine.pages.keepOnly(Set(list))
+                if pages.count == list.count {
+                    let m = IBIDML.merge(pages, label: label)
+                    if let data = m.data {
+                        let wr = PluginKit.shared.callAndWait("host.files.writeNew", ["folder": folder, "name": name + ".idml", "data": data.base64EncodedString(),
+                                                                                    "replace": true], timeout: 600)
+                        idml = wr.result?["path"] as? String
+                        if idml == nil { notes.append("the combined IDML was not saved: " + (wr.message ?? "no answer from PhotoLab")) }
+                        else if let n = wr.result?["note"] as? String, !n.isEmpty { notes.append(n) }
+                    } else {
+                        notes.append("the combined IDML was not made: " + (m.problem ?? "unknown"))
+                        PluginKit.shared.log("W-IB-10 InstaBinder: the combined IDML could not be joined", warn: true)
+                    }
+                } else {
+                    notes.append("the combined IDML was not made: a page's IDML could not be read")
+                }
+            } else {
+                notes.append("no combined IDML: pages exported before alpha.166 have no IDML of their own (Apply them, or export the binder by hand)")
+            }
+            PluginKit.shared.foldersChanged([folder])
+            DispatchQueue.main.async {
+                d.liveCombining = false
+                if pdf != nil { d.liveCombinedAt = Date() }
+                if !notes.isEmpty { d.liveNote = notes[0] }
+                let note = notes.joined(separator: "; ")
+                then?(pdf, idml, note)
+                let waiters = d.liveCombineWaiters
+                d.liveCombineWaiters = []
+                if d.liveCombineAgain {
+                    d.liveCombineAgain = false
+                    self?.liveCombined(d) { p, i, n in for w in waiters { w(p, i, n) } }
+                } else {
+                    for w in waiters { w(pdf, idml, note) }
+                }
+                self?.refreshLive()
             }
         }
         refreshLive()
+    }
+
+    /// The binder as InstaBinder keeps it, for the combined IDML's label (reopening the .indd made from it).
+    private func liveLabel(_ d: IBDoc) -> String {
+        var f = IBBinderFile()
+        f.name = d.name.isEmpty ? (d.exportName.isEmpty ? d.defaultName : d.exportName) : d.name
+        f.settings = d.settings
+        f.state.pages = d.state.pages
+        f.state.turns = d.state.turns
+        f.state.highlights = d.state.highlights
+        f.exportName = d.exportName
+        f.exportFolder = d.exportFolder
+        for p in d.state.pages { for img in p.images { if let a = IBPictures.shared.aspect(img) { f.aspects[img] = a } } }
+        return f.data().flatMap { String(data: $0, encoding: .utf8) } ?? ""
+    }
+
+    /// A page IDML a newer revision replaces: to the Trash (it is InstaBinder's own, hidden).
+    fileprivate func trashLiveIDML(_ path: String) {
+        DispatchQueue.global(qos: .utility).async {
+            guard FileManager.default.fileExists(atPath: path) else { return }
+            if PluginKit.shared.callAndWait("host.files.trash", ["paths": [path]], timeout: 120).result == nil {
+                PluginKit.shared.log("W-IB-11 InstaBinder: an earlier page IDML could not go to the Trash (it stays)", warn: true)
+            }
+        }
+    }
+
+    /// Make Combined Binder (alpha.166, user): the combined PDF + IDML brought up to date now, then InDesign opens
+    /// the IDML and saves it as "<File Name>.indd" (no page is laid out again); the .indd it replaces goes into
+    /// z_Previous Versions. The only InDesign work of a Live Binder that is not a page - and only on this click.
+    @objc fileprivate func liveMake(_ sender: Any?) {
+        window.makeFirstResponder(nil)
+        let d = doc
+        guard d.live != nil else { return }
+        let plan = livePlan(d)
+        if plan.count > 0 {
+            let a = PluginAlert()
+            a.messageText = "\(plan.count) page\(plan.count == 1 ? " has" : "s have") changed since \(plan.count == 1 ? "its" : "their") PDF"
+            a.informativeText = "Apply exports them first. Make the combined binder from the PDFs as they are now?"
+            a.addButton(withTitle: "Make Anyway")
+            a.addButton(withTitle: "Cancel")
+            if a.runModal().rawValue != 1000 { return }
+        }
+        guard needInDesign() else { return }
+        makeCombined(d)
+    }
+
+    fileprivate func makeCombined(_ d: IBDoc) {
+        guard let c = d.live else { return }
+        let name = d.exportName.isEmpty ? d.defaultName : d.exportName
+        let folder = c.dest, pages = d.state.pageCount
+        d.liveNote = "making the combined binder"
+        refreshLive()
+        liveCombined(d) { [weak self] _, idml, note in
+            guard let s = self else { return }
+            guard let idml = idml else {
+                d.liveNote = "the combined binder was not made: " + (note.isEmpty ? "no combined IDML" : note)
+                s.refreshLive()
+                return
+            }
+            let env = s.engine()
+            let job = IBExportJob(title: "Combined binder \u{2192} " + name + ".indd")
+            job.docPages = [max(1, pages)]
+            job.work = { [weak s] job in
+                DispatchQueue.main.async { job.detail = "InDesign is saving it"; s?.refreshQueue() }
+                let base = IBExport.freeBase(name, folder: folder, exists: { FileManager.default.fileExists(atPath: $0) && !$0.lowercased().hasSuffix(".pdf") && !$0.lowercased().hasSuffix(".idml") })
+                let indd = (folder as NSString).appendingPathComponent(base + ".indd")
+                let r = env.run(["action": "save_idml", "idml": idml, "indd": indd], timeout: 600 + 3 * Double(pages))
+                let ok = (r.result?["ok"] as? Bool) == true
+                let why = (r.result?["error"] as? String) ?? r.error ?? "InDesign gave no answer"
+                DispatchQueue.main.async {
+                    guard let s = s else { return }
+                    job.state = ok ? .done : .failed
+                    job.detail = ok ? "saved" : why
+                    s.lastFinished = ((ok ? "Saved 100 % \u{2014} " : "Not saved \u{2014} ") + job.title, Date())
+                    s.refreshQueue()
+                    s.runNextJob()
+                    PluginKit.shared.foldersChanged([folder])
+                    if ok {
+                        s.swapLiveCombined([indd], name: name, folder: folder) { _ in
+                            d.liveNote = "combined binder made"
+                            s.refreshLive()
+                        }
+                    } else {
+                        d.liveNote = "InDesign could not save the combined binder: " + why
+                        s.refreshLive()
+                    }
+                }
+            }
+            s.exportJobs.append(job)
+            s.refreshQueue()
+            s.runNextJob()
+        }
     }
 
     /// The new combined files take the binder's name: the ones they replace go into z_Previous Versions first
@@ -4192,39 +4358,19 @@ extension IBWindowController {
     /// Combined View PDF, Combined InDesign, Combined IDML - into its destination folder. Returns false for Cancel.
     /// The export goes through the queue and carries on after the binder is closed (it took its pages with it).
     fileprivate func askLiveCombined(_ d: IBDoc) -> Bool {
-        guard let c = d.live else { return true }
+        guard d.live != nil else { return true }
+        // alpha.166: the combined PDF and IDML are kept up to date as it goes; the InDesign file is made on request
         let a = PluginAlert()
         a.messageText = "Close the Live Binder \u{201C}\(d.title)\u{201D}"
-        a.informativeText = "Make the whole binder as combined files in its destination folder before closing? Tick what you want; the files are made in the export queue and the bar at the bottom shows them."
-        let titles = ["Combined PDF", "Combined View PDF", "Combined InDesign", "Combined IDML"]
-        let v = NSView(frame: NSRect(x: 0, y: 0, width: 300, height: 96))
-        var boxes: [NSButton] = []
-        for (i, t) in titles.enumerated() {
-            let b = NSButton(checkboxWithTitle: t, target: nil, action: nil)
-            b.frame = NSRect(x: 0, y: CGFloat(72 - i * 24), width: 300, height: 20)
-            b.state = IBStore.shared.liveCloseOutputs[i] ? .on : .off
-            v.addSubview(b)
-            boxes.append(b)
-        }
-        a.accessoryView = v
-        a.addButton(withTitle: "Export and Close")
+        a.informativeText = "Its combined PDF and IDML in the destination folder are kept up to date. Make the combined binder (the InDesign file) before closing? It is made in the export queue; the bar at the bottom shows it."
+        a.addButton(withTitle: "Make and Close")
         a.addButton(withTitle: "Cancel")
-        a.addButton(withTitle: "Close Without Exporting")
+        a.addButton(withTitle: "Close")
         let r = a.runModal().rawValue
         if r == 1001 { return false }
-        let ticks = boxes.map { $0.state == .on }
-        IBStore.shared.liveCloseOutputs = ticks
-        IBStore.shared.saveSettings()
-        if r == 1002 || !ticks.contains(true) { return true }
+        if r == 1002 { return true }
         if !needInDesign() { return false }
-        let pages = d.state.pages
-        guard pages.contains(where: { !$0.isMarker }) else { return true }
-        var o = IBOutputs()
-        o.pdf = ticks[0]; o.view = ticks[1]; o.indd = ticks[2]; o.idml = ticks[3]
-        let name = d.exportName.isEmpty ? d.defaultName : d.exportName
-        let total = d.state.pageCount
-        enqueueExport(d, pages: pages, sets: [IBExportSet(base: name, pages: pages)], folder: c.dest, name: name, outputs: o,
-                      title: "Live Binder combined, \(total) page\(total == 1 ? "" : "s") \u{2192} " + name)
+        makeCombined(d)
         return true
     }
 

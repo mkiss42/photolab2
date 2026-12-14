@@ -15,6 +15,8 @@ protocol IBInDesignEnv: AnyObject {
 
 struct IBOutputs: Equatable {
     var indd = true, idml = true, pdf = true, view = true
+    /// alpha.166: the IDML into this folder instead (Live Binder: its pages' IDMLs, hidden beside their PDFs).
+    var idmlFolder: String?
     var any: Bool { return indd || idml || pdf || view }
     init(_ s: IBSettings) { indd = s.makeIndd; idml = s.makeIdml; pdf = s.makePdf; view = s.makeView }
     init() {}
@@ -76,7 +78,8 @@ enum IBExport {
     /// The files of a set: indd, idml, pdf, view (nil where not made).
     static func paths(_ base: String, folder: String, _ o: IBOutputs) -> (indd: String?, idml: String?, pdf: String?, view: String?) {
         func p(_ ending: String) -> String { return (folder as NSString).appendingPathComponent(base + ending) }
-        return (o.indd ? p(".indd") : nil, o.idml ? p(".idml") : nil, o.pdf ? p(".pdf") : nil, o.view ? p("_View.pdf") : nil)
+        let idml = o.idmlFolder.map { ($0 as NSString).appendingPathComponent(base + ".idml") } ?? p(".idml")
+        return (o.indd ? p(".indd") : nil, o.idml ? idml : nil, o.pdf ? p(".pdf") : nil, o.view ? p("_View.pdf") : nil)
     }
 
     /// `base` or its first revision (_R, _RA ...) for which no file of the set exists (BinderDrop's rule).
@@ -239,7 +242,11 @@ final class IBExporter {
         for (k, one) in sets.enumerated() {
             if stop() { rep.stopped = true; break }
             progress(k, sets.count)
-            let base = IBExport.freeBase(one.base, folder: folder, exists: { [unowned self] in self.env.exists($0) })
+            // alpha.166: a name also free in the IDML's own folder (Live Binder)
+            let idf = o.idmlFolder
+            let base = IBExport.freeBase(one.base, folder: folder, exists: { [unowned self] p in
+                self.env.exists(p) || (idf.map { self.env.exists(($0 as NSString).appendingPathComponent(IBNames.base(p))) } ?? false)
+            })
             let p = IBExport.paths(base, folder: folder, o)
             let pages = one.pages.filter { !$0.isMarker }.map { pg -> [String: Any] in      // markers are never exported
                 let c = captions[pg.id] ?? (global: "", custom: "")

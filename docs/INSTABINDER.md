@@ -550,3 +550,26 @@ database, no server.
   Adobe PDF/Settings); Import offers each one: bring it in, keep this Mac's, or keep both.
 - Self-test T-IB-38.
 
+## 25. The full binder without InDesign (alpha.166, user)
+
+The user: "the automatic upkeep of the full binder will at times block the individual exports, and those shouldn't be
+delayed ever". Decided with the user (2026-12-13): IDML made by InDesign per page and joined by InstaBinder; the live
+combined files replace their previous version (to the Trash); no View PDF in Live Binder.
+
+- **Page exports** (liveExport) also save the page's IDML into "<destination>/z_InstaBinder IDML" (IBOutputs.idmlFolder;
+  the name is the PDF's, free in both folders; the folder is made through PhotoLab before the first export - if it
+  can't be, pages are exported without IDMLs, W-IB-9). The record keeps it (IBLiveRecord.idml); a revision's old IDML
+  goes to the Trash.
+- **The combined files** (liveCombined, 20 s after the last page export or a retiring Apply; one at a time on their own
+  queue, a request meanwhile makes them again afterwards): `host.pdf.combine` (new: `replace`) puts the pages' current
+  PDFs together as "<File Name>.pdf"; IBIDML.merge joins their IDMLs (the first page's package is the base; every
+  later page's spread and stories get new ids, its layer / master page / section references point at the base's by
+  name, its new colours, paragraph / character / object styles and fonts are added; the designmap lists every spread
+  and story, the section and the preferences count the pages, the document's "instabinder" label holds the binder) and
+  PhotoLab writes it as "<File Name>.idml" (`host.files.writeNew`, replace). The pages' IDMLs are kept in memory while
+  unchanged (IBIDMLPages; identical parts once). Nothing waits for InDesign.
+- **Make Combined Binder**: the combined files now, then an InDesign job ("save_idml": open the IDML, save as .indd under
+  a free name); the .indd it replaces goes into z_Previous Versions and the new one takes "<File Name>.indd".
+- **The export queue** runs a waiting Live page export before anything else.
+- IBZip: zip read (stored / deflated) and write (mimetype first, stored) in memory with Apple's Compression framework.
+- Self-test T-IB-39 (zip round trip; two one-page IDMLs with the same ids joined).

@@ -34,8 +34,9 @@ struct IBLiveRecord: Equatable {
     var fingerprint = ""
     var source = ""                // the watched picture it came from ("" for a page added by hand)
     var images: [String] = []      // alpha.136: the pictures its PDF shows ([] in records made by alpha.133-135)
+    var idml = ""                  // alpha.166: its one-page IDML (hidden folder), for the combined IDML
 
-    var json: [String: Any] { return ["base": base, "rev": rev, "pdf": pdf, "fp": fingerprint, "source": source, "images": images] }
+    var json: [String: Any] { return ["base": base, "rev": rev, "pdf": pdf, "fp": fingerprint, "source": source, "images": images, "idml": idml] }
     init(base: String, rev: Int, pdf: String, fingerprint: String, source: String, images: [String] = []) {
         self.base = base; self.rev = rev; self.pdf = pdf; self.fingerprint = fingerprint; self.source = source; self.images = images
     }
@@ -47,6 +48,7 @@ struct IBLiveRecord: Equatable {
         fingerprint = j["fp"] as? String ?? ""
         source = j["source"] as? String ?? ""
         images = j["images"] as? [String] ?? []
+        idml = j["idml"] as? String ?? ""
     }
 }
 
@@ -72,6 +74,23 @@ struct IBLivePlan: Equatable {
 
 enum IBLive {
     static let previous = "z_Previous Versions"
+    /// alpha.166 (user): the pages' one-page IDMLs (for the combined IDML), hidden in the destination folder.
+    static let idmlFolder = "z_InstaBinder IDML"
+
+    /// alpha.166: what the live combined files are made of - each exported page's PDF and IDML, in the binder's
+    /// order; nil while a page has no PDF yet (it is being exported). Pages without an IDML (made before alpha.166)
+    /// leave the IDML out (`idml` nil) but not the PDF.
+    static func combinedSources(pages: [IBPage], records: [String: IBLiveRecord]) -> (pdfs: [String], idmls: [String]?)? {
+        var pdfs: [String] = [], idmls: [String] = []
+        var allIDML = true
+        for p in pages where !p.isMarker {
+            guard let r = records[p.id], !r.pdf.isEmpty else { return nil }
+            pdfs.append(r.pdf)
+            if r.idml.isEmpty { allIDML = false } else { idmls.append(r.idml) }
+        }
+        if pdfs.isEmpty { return nil }
+        return (pdfs, allIDML ? idmls : nil)
+    }
     /// alpha.142 (user): the combined files are rebuilt this long after the last new picture (and at once on Apply).
     static let combinedQuiet: TimeInterval = 20
 

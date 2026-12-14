@@ -1,5 +1,32 @@
 # Changes
 
+## 1.0.0-alpha.166 — InstaBinder Live Binder: the full binder without InDesign
+
+- **Page exports are never held up by the full binder any more.** A Live Binder keeps its combined files up to date
+  without InDesign: "<File Name>.pdf" is every page's latest PDF put together by PhotoLab, and "<File Name>.idml" is
+  joined by InstaBinder from the pages' own one-page IDMLs (InDesign saves one beside each page PDF, about a second
+  more per page, in the hidden folder "z_InstaBinder IDML" in the destination). Both follow 20 seconds after the last
+  page export; each replaces the one before (that one goes to the Trash once the new one is in place). Before, an
+  InDesign rebuild of the whole binder ran in the export queue and new pages waited behind it.
+- **Make Combined Binder** (the Live bar, next to Start / Pause / Stop / Settings): brings the combined PDF and IDML up
+  to date now, then InDesign opens the IDML and saves it as "<File Name>.indd" - no page is laid out again. The .indd
+  it replaces goes into z_Previous Versions. Closing a Live Binder offers Make and Close / Close.
+- **Live page exports go first** in the export queue: a job you start by hand waits for them.
+- No View PDF in Live Binder (it can't be made by putting print PDFs together); export one by hand when needed.
+- Pages exported before this version have no IDML of their own: the combined IDML says so until they are exported
+  again (Apply); the combined PDF includes them.
+
+Test checklist (about 5 minutes, one Mac with InDesign):
+[ ] 1  Start a Live Binder and drop five pictures into its source: five page PDFs appear in the destination as fast as
+       before, and "z_InstaBinder IDML" holds five IDMLs.
+[ ] 2  20 seconds after the last one: "<File Name>.pdf" (five pages) and "<File Name>.idml" are in the destination; the
+       Live bar says "combined HH:MM". Drop two more: both update, the old ones are in the Trash.
+[ ] 3  Open "<File Name>.idml" in InDesign: every page, picture, crop and caption as in the page PDFs.
+[ ] 4  Make Combined Binder: "<File Name>.indd" appears (the queue shows it); click it again later: the earlier .indd is in
+       z_Previous Versions.
+[ ] 5  While Make Combined Binder runs, drop a picture: its page PDF is made right after (it is not queued behind
+       anything else).
+
 ## 1.0.0-alpha.165 — Caption presets, variables in Rename and Find and Replace, dates, columns, Dirs Only
 
 - **Dates read year-month-day everywhere** (list columns, Info panel, contact sheet tiles, FTP, Copy Queue, Ingest
