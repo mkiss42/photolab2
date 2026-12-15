@@ -794,6 +794,10 @@ final class ElvisJobRow: NSView {
     private let stopButton = NSButton(title: "Stop", target: nil, action: nil)
     private let paceButton = NSButton(title: "\u{2699}\u{FE0E}", target: nil, action: nil)
     private let problemsButton = NSButton(title: "Details\u{2026}", target: nil, action: nil)
+    /// alpha.171 (user): a pulsing yellow outline around the progress bar while a pause or speed limit is on, so a
+    /// limit isn't left on by accident.
+    private let limitOutline = NSView()
+    private var outlinePulsing = false
 
     init(_ j: ElvisJob) {
         job = j
@@ -822,7 +826,15 @@ final class ElvisJobRow: NSView {
             paceButton.imagePosition = .imageOnly
         }
         problemsButton.action = #selector(problemsClicked(_:))
+        limitOutline.wantsLayer = true
+        limitOutline.layer?.borderColor = NSColor.systemYellow.cgColor
+        limitOutline.layer?.borderWidth = 2
+        limitOutline.layer?.cornerRadius = 4
+        limitOutline.isHidden = true
+        limitOutline.toolTip = "A pause between files or a speed limit is on for this upload (the gear button changes it)"
         for v in [title, status, bar, stopButton, problemsButton, paceButton] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
+        limitOutline.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(limitOutline, positioned: .below, relativeTo: bar)
         title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         NSLayoutConstraint.activate([
             title.topAnchor.constraint(equalTo: topAnchor),
@@ -841,6 +853,10 @@ final class ElvisJobRow: NSView {
             status.leadingAnchor.constraint(equalTo: leadingAnchor),
             status.trailingAnchor.constraint(equalTo: trailingAnchor),
             status.bottomAnchor.constraint(equalTo: bottomAnchor),
+            limitOutline.topAnchor.constraint(equalTo: bar.topAnchor, constant: -3),
+            limitOutline.bottomAnchor.constraint(equalTo: bar.bottomAnchor, constant: 3),
+            limitOutline.leadingAnchor.constraint(equalTo: bar.leadingAnchor, constant: -3),
+            limitOutline.trailingAnchor.constraint(equalTo: bar.trailingAnchor, constant: 3),
         ])
         refresh()
     }
@@ -866,6 +882,22 @@ final class ElvisJobRow: NSView {
         paceButton.isHidden = s.finished || !job.isUpload
         stopButton.isEnabled = !job.stopped
         problemsButton.isHidden = !s.finished || (s.problems.isEmpty && s.notes.isEmpty)
+        let limited = !s.finished && job.isUpload && (job.bytesPerSecond.value > 0 || job.pauseMs.value > 0)
+        if limited != outlinePulsing {
+            outlinePulsing = limited
+            limitOutline.isHidden = !limited
+            if limited {
+                let pulse = CABasicAnimation(keyPath: "opacity")
+                pulse.fromValue = 1
+                pulse.toValue = 0.25
+                pulse.duration = 0.9
+                pulse.autoreverses = true
+                pulse.repeatCount = .infinity
+                limitOutline.layer?.add(pulse, forKey: "pulse")
+            } else {
+                limitOutline.layer?.removeAnimation(forKey: "pulse")
+            }
+        }
     }
 
     /// alpha.146 (user): the upload's pace - changed while it runs; no limit unless set here.
