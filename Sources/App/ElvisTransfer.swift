@@ -71,6 +71,17 @@ final class ElvisJob {
 
     init(_ title: String) { self.title = title }
 
+    /// alpha.171 (user): an upload starts with the last upload's pace when Settings > Elvis says so.
+    func startWithKeptPace() {
+        guard Elvis.keepUploadPace else { return }
+        pauseMs.value = max(0, min(600_000, Elvis.lastUploadPauseMs))
+        bytesPerSecond.value = max(0, Elvis.lastUploadBytesPerSecond)
+        if pauseMs.value > 0 || bytesPerSecond.value > 0 {
+            Log.shared?.info("Elvis upload pace kept from the last upload: \(pauseMs.value) ms between files, " +
+                (bytesPerSecond.value > 0 ? String(format: "%.1f Mbps", Double(bytesPerSecond.value) * 8 / 1_000_000) : "no speed limit"))
+        }
+    }
+
     var state: State { lock.lock(); defer { lock.unlock() }; return s }
     var stopped: Bool { return stop.value != 0 }
 
@@ -312,6 +323,7 @@ enum ElvisTransfer {
             let job = ElvisJob(collection == nil ? "Upload to \(ElvisCatalog.shared.displayPath(dest))"
                                : "Upload to \(ElvisCatalog.shared.displayPath(dest)) + \(ElvisCatalog.shared.title(dropped))")
             job.isUpload = true
+            job.startWithKeptPace()
             job.change { $0.status = "Getting ready: looking at \(n(sources.count, "item")) on the drive" }
             start(job, from: pane)
             Elvis.queue.async {
@@ -339,6 +351,7 @@ enum ElvisTransfer {
             let count = ok.reduce(0) { $0 + $1.sources.count }
             let job = ElvisJob("Upload missing to \(ElvisCatalog.shared.displayPath(root))")
             job.isUpload = true
+            job.startWithKeptPace()
             job.change { $0.status = "Getting ready: looking at \(n(count, "item")) on the drive" }
             start(job, from: pane)
             Elvis.queue.async {
@@ -859,7 +872,8 @@ final class ElvisJobRow: NSView {
     @objc private func paceClicked(_ sender: Any?) {
         let a = NSAlert()
         a.messageText = "Upload speed"
-        a.informativeText = "So a large upload doesn't queue up Elvis while others work. 0 = no limit. Counts at once, for this upload only."
+        a.informativeText = "So a large upload doesn't queue up Elvis while others work. 0 = no limit. Counts at once, for this upload"
+            + (Elvis.keepUploadPace ? " and the next ones (Settings > Elvis)." : " only (Settings > Elvis can keep it for the next uploads).")
         let pause = NSTextField(frame: NSRect(x: 230, y: 30, width: 90, height: 22))
         let mbps = NSTextField(frame: NSRect(x: 230, y: 0, width: 90, height: 22))
         pause.stringValue = "\(job.pauseMs.value)"
@@ -881,6 +895,8 @@ final class ElvisJobRow: NSView {
         let m = max(0, Double(mbps.stringValue.replacingOccurrences(of: ",", with: ".").trimmingCharacters(in: .whitespaces)) ?? 0)
         job.pauseMs.value = ms
         job.bytesPerSecond.value = m > 0 ? max(16_000, Int(m * 1_000_000 / 8)) : 0
+        Elvis.lastUploadPauseMs = job.pauseMs.value                  // alpha.171: for the next upload, if kept
+        Elvis.lastUploadBytesPerSecond = job.bytesPerSecond.value
         Log.shared?.info("Elvis upload pace: \(ms) ms between files, \(m > 0 ? String(format: "%g Mbps", m) : "no speed limit")")
         refresh()
     }

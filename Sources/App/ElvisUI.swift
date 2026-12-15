@@ -735,13 +735,15 @@ enum ElvisSortMenu {
 // MARK: - Settings > Elvis
 
 final class ElvisSettingsController: NSObject, NSTextFieldDelegate {
-    let view = NSView(frame: NSRect(x: 0, y: 0, width: 600, height: 660))
+    let view = NSView(frame: NSRect(x: 0, y: 0, width: 600, height: 740))
     private let serverField = NSTextField(string: "")
     private let archivedField = NSTextField(string: "")
     private let vaultField = NSTextField(string: "")       // alpha.154: what No Vault leaves out
     /// alpha.150: restores from tape (the lab's archive service)
     private let ltoCheck = NSButton(checkboxWithTitle: "LTO interaction: restores from tape, through the archive service at:", target: nil, action: nil)
     private let serviceField = NSTextField(string: "")
+    /// alpha.171 (user): uploads keep the last upload's pace
+    private let paceCheck = NSButton(checkboxWithTitle: "Keep the upload speed: each new upload starts with the last upload\u{2019}s pause and speed limit", target: nil, action: nil)
     private let tapesField = NSTextField(string: "")       // alpha.151: the tape library (its queue)
     private let fieldsStatus = NSTextField(wrappingLabelWithString: "")
     private let sessionStatus = NSTextField(wrappingLabelWithString: "")
@@ -791,6 +793,9 @@ final class ElvisSettingsController: NSObject, NSTextFieldDelegate {
 
         ltoCheck.target = self
         ltoCheck.action = #selector(ltoChanged(_:))
+        paceCheck.target = self
+        paceCheck.action = #selector(paceChanged(_:))
+        let paceNote = note("The pause between files and the speed limit are set with an upload\u{2019}s gear button. Off: every upload starts with no limit.")
         serviceField.placeholderString = "http://server:port"
         serviceField.target = self
         serviceField.action = #selector(ltoChanged(_:))
@@ -811,11 +816,12 @@ final class ElvisSettingsController: NSObject, NSTextFieldDelegate {
         let sessionNote = note("The login is kept in memory only. When Elvis ends the session, PhotoLab logs in again by itself and repeats what it was doing.")
 
         let stack = NSStackView(views: [intro, serverLabel, serverField, fieldsLabel, fieldsStatus, importButton, fieldsNote,
-                                        archLabel, archivedField, archNote, vaultLabel, vaultField, ltoCheck, serviceField, tapesField, ltoNote, sessionLabel, sessionStatus, logoutButton, sessionNote])
+                                        archLabel, archivedField, archNote, vaultLabel, vaultField, paceCheck, paceNote, ltoCheck, serviceField, tapesField, ltoNote, sessionLabel, sessionStatus, logoutButton, sessionNote])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 8
-        for v in [intro, serverField, fieldsNote, archNote, vaultField, ltoNote] { stack.setCustomSpacing(18, after: v) }
+        for v in [intro, serverField, fieldsNote, archNote, vaultField, paceNote, ltoNote] { stack.setCustomSpacing(18, after: v) }
+        stack.setCustomSpacing(4, after: paceCheck)
         for v in [serverLabel, fieldsLabel, archLabel, sessionLabel] { stack.setCustomSpacing(4, after: v) }
         stack.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(stack)
@@ -836,6 +842,7 @@ final class ElvisSettingsController: NSObject, NSTextFieldDelegate {
         archivedField.stringValue = Elvis.archivedField
         vaultField.stringValue = Elvis.vaultFolder
         ltoCheck.state = Elvis.ltoEnabled ? .on : .off
+        paceCheck.state = Elvis.keepUploadPace ? .on : .off
         serviceField.stringValue = Elvis.archiveServiceAddress
         serviceField.isEnabled = Elvis.ltoEnabled
         tapesField.stringValue = Elvis.tapeLibraryAddress
@@ -887,6 +894,11 @@ final class ElvisSettingsController: NSObject, NSTextFieldDelegate {
         if (obj.object as? NSTextField) === serverField { serverChanged(nil) }
         if (obj.object as? NSTextField) === archivedField { archivedChanged(nil) }
         if (obj.object as? NSTextField) === serviceField || (obj.object as? NSTextField) === tapesField { ltoChanged(nil) }
+    }
+
+    @objc private func paceChanged(_ sender: Any?) {
+        Elvis.keepUploadPace = paceCheck.state == .on
+        Log.shared?.info("Settings: Elvis uploads keep the last pace: \(Elvis.keepUploadPace ? "on" : "off")")
     }
 
     /// alpha.150: LTO interaction and the archive service's address.

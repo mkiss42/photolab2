@@ -13,6 +13,21 @@
 import AppKit
 
 extension Elvis {
+    /// alpha.171 (user): new uploads start with the last upload's pause and speed limit (Settings > Elvis; off at first).
+    static var keepUploadPace: Bool {
+        get { return UserDefaults.standard.bool(forKey: "elvis.upload.keepPace") }
+        set { UserDefaults.standard.set(newValue, forKey: "elvis.upload.keepPace") }
+    }
+    /// The last upload's pause between files (milliseconds) and speed limit (bytes a second; 0: none).
+    static var lastUploadPauseMs: Int {
+        get { return UserDefaults.standard.integer(forKey: "elvis.upload.lastPauseMs") }
+        set { UserDefaults.standard.set(newValue, forKey: "elvis.upload.lastPauseMs") }
+    }
+    static var lastUploadBytesPerSecond: Int {
+        get { return UserDefaults.standard.integer(forKey: "elvis.upload.lastBytesPerSecond") }
+        set { UserDefaults.standard.set(newValue, forKey: "elvis.upload.lastBytesPerSecond") }
+    }
+
     static var ltoEnabled: Bool {
         get { return UserDefaults.standard.bool(forKey: "elvis.lto.enabled") }
         set { UserDefaults.standard.set(newValue, forKey: "elvis.lto.enabled") }
