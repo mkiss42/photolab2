@@ -1,5 +1,21 @@
 # Changes
 
+## 1.0.0-alpha.171 — Elvis uploads: keep the upload speed; a yellow outline while a limit is on
+
+- **Settings > Elvis: "Keep the upload speed"** (user, off at first): each new upload starts with the pause between
+  files and the speed limit last set with an upload's gear button (e.g. 6000 ms and 500 Mbps, again and again).
+  Off: every upload starts with no limit, as before. The gear dialog says which applies.
+- **A pulsing yellow outline around an upload's progress bar** (user) while a pause or a speed limit is on - so a
+  limit isn't left on by accident. Its tooltip says why; it goes when both are 0 or the upload ends.
+- File Router (its own per-route pace) is unchanged.
+
+**Test (3 minutes):**
+1. Start an upload to a test folder in Elvis, set a pause with the gear button: the yellow outline pulses. Set both
+   to 0: it stops.
+2. Settings > Elvis: tick "Keep the upload speed". Upload, set 6000 ms and 500 Mbps; start another upload: it starts
+   with them (and the outline). Untick: the next upload starts with no limit.
+3. Intel Mac (10.13): step 1.
+
 ## 1.0.0-alpha.170 — Turnover: 3-star selects, two fields no longer required, the Basics Photo Package keeps the name
 
 - **No 3-star pictures in 02 Selects** (user): Turnover's check now says so, and it must be fixed (it can't be
