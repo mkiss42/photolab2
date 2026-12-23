@@ -5,6 +5,8 @@
 // A job is a folder with everything that was shot and a folder with the selects, on a drive or in Elvis
 // (there Elvis's 1600 px previews are read, never an original). Selects are found again by the camera's number
 // in their name, and by the capture time where a number comes twice (Core/GoodbyeTest.swift).
+// alpha.173 (user): a starred raw is known good like a select, any star (xmp:Rating with its sidecar on a drive,
+// Elvis's Rating in Elvis); so a job tested without a selects folder still says something.
 // Known bad and good shots: the Teach marks, and three colour classes in the raws (drives) chosen here.
 // "Training" jobs also give their known faces to the examples; "Exam" jobs never do.
 // The reading is kept while PhotoLab runs: a second run with other settings takes seconds.
@@ -135,7 +137,7 @@ final class GoodbyeTestWindow: NSWindowController, NSWindowDelegate, NSTableView
             return l
         }
         rawsField.placeholderString = "Everything that was shot (01 Raws)"
-        selectsField.placeholderString = "The selects (02 Selects)"
+        selectsField.placeholderString = "The selects (02 Selects) - may be empty: starred raws count as good too"
         for f in [rawsField, selectsField] { f.setContentHuggingPriority(.defaultLow, for: .horizontal) }
         let frontTip = "Takes the folder shown in the front window - also an Elvis folder or collection."
         let front = [button("Front Window", #selector(fromFront(_:)), tag: 0), button("Front Window", #selector(fromFront(_:)), tag: 1)]
@@ -151,7 +153,7 @@ final class GoodbyeTestWindow: NSWindowController, NSWindowDelegate, NSTableView
             p.toolTip = "Raws on a drive with this colour class. Marks made with Teach Goodbye Drill count too, here and in Elvis."
         }
         keep.state = UserDefaults.standard.object(forKey: "goodbye.keepFaces") as? Bool ?? true ? .on : .off
-        keep.toolTip = "The speaker's face of each select and each marked picture is saved in PhotoLab's own folder, for the training to come. Exam jobs are left out."
+        keep.toolTip = "The speaker's face of each select, starred raw and marked picture is saved in PhotoLab's own folder, for the training to come. Exam jobs are left out."
         for (b, s) in [(runButton, #selector(run(_:))), (stopButton, #selector(stop(_:))), (copyButton, #selector(copyReport(_:)))] {
             b.target = self; b.action = s; b.bezelStyle = .rounded
         }
@@ -413,6 +415,7 @@ final class GoodbyeTestWindow: NSWindowController, NSWindowDelegate, NSTableView
         var groups: [FaceGroup] = []
         var entries: [String: FileEntry] = [:]
         var captured: [String: Double] = [:]
+        var stars: [String: Int] = [:]
         var problem: String?
     }
 
@@ -424,6 +427,7 @@ final class GoodbyeTestWindow: NSWindowController, NSWindowDelegate, NSTableView
         if ElvisCatalog.isElvis(folder) {
             let b = ElvisCatalog.shared.allBelow(folder, isCancelled: stop)
             out.captured = b.captured
+            out.stars = b.stars
             out.problem = b.problem
             for e in b.entries { listing[Paths.parent(e.path), default: []].append(e) }
         } else {
@@ -478,18 +482,27 @@ final class GoodbyeTestWindow: NSWindowController, NSWindowDelegate, NSTableView
                 m = ShotNumber.match(selects: ss, raws: rs)
             }
 
-            // What was marked: by hand in PhotoLab, else a colour class in the raws.
+            // Stars, and colour classes where three were chosen, from the raws (Elvis gave its ratings with the list).
             var classOf: [String: Int] = [:]
-            if o.classes.contains(where: { $0 > 0 }) && !ElvisCatalog.isElvis(job.raws) {
+            var unread = 0
+            if !ElvisCatalog.isElvis(job.raws) {
                 let files = raws.groups.flatMap { $0.members }.compactMap { raws.entries[$0] }.filter { !PhotoFormats.isSidecar($0.name) }
                 var i = 0
                 while i < files.count && !stop() {
-                    say(head + "colour classes, \(i) of \(files.count)")
+                    say(head + "stars and colour classes, \(i) of \(files.count) files")
                     let part = Array(files[i..<min(i + 100, files.count)])
-                    for (p, f) in PhotoFactsStore.shared.readHere(part, timeout: 300) { if let c = f.shownColorClass, c > 0 { classOf[p] = c } }
+                    let got = PhotoFactsStore.shared.readHere(part, timeout: 300)
+                    unread += part.count - got.count
+                    for (p, f) in got {
+                        if let c = f.shownColorClass, c > 0 { classOf[p] = c }
+                        if let r = f.rating, r != 0 { raws.stars[p] = r }
+                    }
                     i += 100
                 }
             }
+
+            if unread > 0 { notes.append("JOB \(n + 1): stars of \(unread) files could not be read") }
+            var badButPicked = 0
 
             var t = GoodbyeTestJob()
             t.selects = sel.groups.count
@@ -503,18 +516,21 @@ final class GoodbyeTestWindow: NSWindowController, NSWindowDelegate, NSTableView
                     let done = Double(n) + Double(i) / Double(max(1, raws.groups.count))
                     DispatchQueue.main.async { self.progress.maxValue = Double(list.count); self.progress.doubleValue = done }
                 }
-                var truth: GoodbyeTestJob.Truth?
+                var marked: GoodbyeVerdict?
                 var source = "select"
                 let hand = GoodbyeExampleStore.example(g.primary).flatMap { GoodbyeExample.rank($0.source) == 3 ? $0.verdict : nil }
                 if let h = hand {
-                    truth = h == .good ? .good : (h == .badEyes ? .badEyes : .badFace)
+                    marked = h
                     source = "teach"
                 } else if let c = g.members.compactMap({ classOf[$0] }).first, let k = o.classes.firstIndex(of: c) {
-                    truth = [.badEyes, .badFace, .good][k]
+                    marked = [.badEyes, .badFace, .good][k]
                     source = "class"
                 }
-                // A select stays a select for the count, also when it was marked good.
-                if m.selected.contains(i) && (truth == nil || truth == .good) { truth = .select }
+                let selected = m.selected.contains(i)
+                let stars = g.members.compactMap { raws.stars[$0] }.max() ?? 0
+                let truth = GoodbyeTestJob.truth(marked: marked, selected: selected, stars: stars)
+                if marked == nil && !selected && stars > 0 { source = "star" }
+                if let t = truth, !t.isGood, selected || stars > 0 { badButPicked += 1 }
 
                 let size = raws.entries[g.primary]
                 let key = "\(g.primary)|\(size?.size ?? 0)|\(size?.modified ?? 0)|\(o.clip)"
@@ -556,6 +572,7 @@ final class GoodbyeTestWindow: NSWindowController, NSWindowDelegate, NSTableView
                 }
             }
             if !GoodbyeExampleStore.add(new) { notes.append("Some faces could not be saved.") }
+            if badButPicked > 0 { notes.append("JOB \(n + 1): \(badButPicked) marked bad although selected or starred (counted as bad)") }
             if raws.groups.isEmpty { notes.append("JOB \(n + 1): no pictures found in the raws") }
             tested.append(t)
         }

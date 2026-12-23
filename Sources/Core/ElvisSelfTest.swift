@@ -375,7 +375,8 @@ final class ElvisSelfTest {
             if q == "ancestorPaths:\"/Zone/Speech\"" {              // alpha.172: everything below, for Test on Finished Jobs
                 let start = Int(s.query["start"] ?? "0") ?? 0, num = Int(s.query["num"] ?? "0") ?? 0
                 let hits = (start..<min(start + num, 450)).map { (i: Int) -> [String: Any] in
-                    self.hit("S\(i)", "/Zone/Speech/Cam\(i % 2)/_DSC\(1000 + i).NEF", ["created": ["value": 1_700_000_000_000 + i * 1000] as [String: Any]])
+                    self.hit("S\(i)", "/Zone/Speech/Cam\(i % 2)/_DSC\(1000 + i).NEF", ["created": ["value": 1_700_000_000_000 + i * 1000] as [String: Any],
+                                                                                      "rating": ["value": i % 4] as [String: Any]])
                 }
                 return ElvisSelfTest.json(["totalHits": 450, "hits": hits])
             }
@@ -408,8 +409,9 @@ final class ElvisSelfTest {
         srv.fake.reset()
         let below = cat.allBelow(ElvisCatalog.virtualPath("/Zone/Speech")), members = cat.allBelow(col), whole = cat.allBelow(ElvisCatalog.root)
         let belowAsked = Set(srv.fake.sent.map { $0.service })
-        check("T-ELVIS-93", "Test on Finished Jobs: everything below a folder, page by page, with Elvis's capture time; a collection's members; never all of Elvis; only searches",
+        check("T-ELVIS-93", "Test on Finished Jobs: everything below a folder, page by page, with Elvis's capture time and rating; a collection's members; never all of Elvis; only searches",
               below.entries.count == 450 && below.problem == nil && below.captured[ElvisCatalog.virtualPath("/Zone/Speech/Cam1/_DSC1003.NEF")] == 1_700_000_003
+                && below.stars[ElvisCatalog.virtualPath("/Zone/Speech/Cam1/_DSC1003.NEF")] == 3 && below.stars[ElvisCatalog.virtualPath("/Zone/Speech/Cam0/_DSC1004.NEF")] == nil
                 && members.entries.count == 2 && whole.entries.isEmpty && whole.problem != nil && belowAsked == ["search"],
               "\(below.entries.count) \(below.problem ?? "") \(members.entries.count) \(belowAsked)")
         srv.fake.reset()

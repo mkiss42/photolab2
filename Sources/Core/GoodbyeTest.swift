@@ -6,7 +6,9 @@
 //     distorted) or good. A training needs both sides; the trainings before alpha.172 held bad ones only.
 //   - GoodbyeTest: how many known selects the drill would have thrown out, and how many known bad shots it
 //     finds, rule by rule, as a short report without names or paths (the lab Macs are air-gapped: retyped).
-// "Not selected" is never counted as bad: most of those pictures are fine, only not the pick.
+// alpha.173 (user): a starred raw (any star) is known good like a select - somebody picked it on a first pass.
+// It is counted in a column of its own, so both can be read.
+// "Not selected" and "no star" are never counted as bad: most of those pictures are fine, only not the pick.
 
 import Foundation
 
@@ -26,7 +28,7 @@ struct GoodbyeExample: Codable, Equatable {
     var key: String                     // GoodbyeExample.key(path): a RAW and its JPEG are one picture
     var name: String
     var verdict: GoodbyeVerdict
-    var source: String                  // "teach", "unmark", "class" (a colour class) or "select"
+    var source: String                  // "teach", "unmark", "class" (a colour class), "star" or "select"
     var job: String                     // the folder it is in: a training and its exam never share a job
     var added: Double
     var faceWidth: Int = 0              // the face's width in the pixels the example was cut from
@@ -39,7 +41,7 @@ struct GoodbyeExample: Codable, Equatable {
         return Paths.join(Paths.parent(path), FaceWalk.baseName(n, known: known)).lowercased()
     }
 
-    /// What was said by hand counts more than a colour class, a colour class more than "it was selected".
+    /// What was said by hand counts more than a colour class, a colour class more than a star or "it was selected".
     static func rank(_ source: String) -> Int {
         switch source {
         case "teach", "unmark": return 3
@@ -163,7 +165,20 @@ enum ShotNumber {
 /// One finished job as the test saw it.
 struct GoodbyeTestJob {
     /// What is known about a picture. nil: nothing (not selected, not marked) - never counted as bad.
-    enum Truth { case select, good, badEyes, badFace }
+    enum Truth {
+        case select, starred, good, badEyes, badFace
+        var isGood: Bool { return self == .select || self == .starred || self == .good }
+    }
+
+    /// marked: said by hand or with a colour class. A picture marked bad stays bad, selected or starred or not.
+    static func truth(marked: GoodbyeVerdict?, selected: Bool, stars: Int) -> Truth? {
+        if marked == .badEyes { return .badEyes }
+        if marked == .badFace { return .badFace }
+        if selected { return .select }
+        if stars > 0 { return .starred }
+        return marked == .good ? .good : nil
+    }
+
     var pictures: [DrillPicture] = []
     var truth: [Truth?] = []
     var unreadable = 0
@@ -181,6 +196,7 @@ enum GoodbyeTest {
 
     struct Tally: Equatable {
         var selects = 0, selectsOf = 0
+        var starred = 0, starredOf = 0
         var good = 0, goodOf = 0
         var eyes = 0, eyesOf = 0
         var face = 0, faceOf = 0
@@ -221,6 +237,7 @@ enum GoodbyeTest {
                 let hit = marks[j][i] == nil ? 0 : 1
                 switch job.truth[i] {
                 case .select?: t.selectsOf += 1; t.selects += hit
+                case .starred?: t.starredOf += 1; t.starred += hit
                 case .good?: t.goodOf += 1; t.good += hit
                 case .badEyes?: t.eyesOf += 1; t.eyes += hit
                 case .badFace?: t.faceOf += 1; t.face += hit
@@ -244,7 +261,7 @@ enum GoodbyeTest {
                 guard let t = job.truth[i], let f = speaker(p), f.eye >= 0, let yaw = f.yaw, (abs(yaw) > straight) == turned else { continue }
                 let hit = f.eye <= limit ? 1 : 0
                 switch t {
-                case .select, .good: r.goodOf += 1; r.good += hit
+                case .select, .starred, .good: r.goodOf += 1; r.good += hit
                 case .badEyes: r.badOf += 1; r.bad += hit
                 case .badFace: break
                 }
@@ -255,13 +272,14 @@ enum GoodbyeTest {
 
     static func percent(_ n: Int, _ of: Int) -> String { return of == 0 ? "-" : String(format: "%.1f%%", 100 * Double(n) / Double(of)) }
 
-    /// What the selects say. With none lost, how much could still hide behind luck (the rule of three, 95 %).
+    /// What the selects and the starred shots say. With none lost, how much could still hide behind luck (the rule of three, 95 %).
     static func verdict(_ t: Tally) -> String {
-        if t.selectsOf == 0 { return "No selects found: nothing says how many good shots it would lose." }
-        if t.selects == 0 {
-            return String(format: "No select lost of %d. The real loss could still be up to %.1f%%.", t.selectsOf, min(100, 300 / Double(t.selectsOf)))
+        let n = t.selects + t.starred, of = t.selectsOf + t.starredOf
+        if of == 0 { return "No selects or starred shots found: nothing says how many good shots it would lose." }
+        if n == 0 {
+            return String(format: "None lost of %d selects and starred shots. The real loss could still be up to %.1f%%.", of, min(100, 300 / Double(of)))
         }
-        return "\(t.selects) of \(t.selectsOf) selects lost (\(percent(t.selects, t.selectsOf)))."
+        return "\(n) of \(of) selects and starred shots lost (\(percent(n, of)))."
     }
 
     private static func pad(_ s: String, _ n: Int, left: Bool = false) -> String {
@@ -284,9 +302,9 @@ enum GoodbyeTest {
         if training != nil { limits += "  training on" }
         l.append(limits)
         l.append("")
-        l.append("MARKED BY   SELECTS      GOOD         BAD EYES     BAD FACE     UNKNOWN")
+        l.append("MARKED BY   SELECTS      STARRED      GOOD         BAD EYES     BAD FACE     UNKNOWN")
         for (r, t) in zip(rs, ts) {
-            let cells = [(t.selects, t.selectsOf), (t.good, t.goodOf), (t.eyes, t.eyesOf), (t.face, t.faceOf), (t.other, t.otherOf)]
+            let cells = [(t.selects, t.selectsOf), (t.starred, t.starredOf), (t.good, t.goodOf), (t.eyes, t.eyesOf), (t.face, t.faceOf), (t.other, t.otherOf)]
             l.append(pad(r.name, 12) + cells.map { pad("\($0.0)/\($0.1)", 13) }.joined().trimmingCharacters(in: .whitespaces))
         }
         l.append("")
@@ -297,10 +315,10 @@ enum GoodbyeTest {
         }
         if jobs.count > 1 {
             l.append("")
-            l.append("JOB  PICTURES  SELECTS LOST  BAD FOUND")
+            l.append("JOB  PICTURES  SELECTS LOST  STARRED LOST  BAD FOUND")
             for (i, j) in jobs.enumerated() {
                 let t = tally([j], marked([j], rs[0]))
-                l.append(pad("\(i + 1)", 5) + pad("\(j.pictures.count)", 10) + pad("\(t.selects)/\(t.selectsOf)", 14) + "\(t.eyes + t.face)/\(t.eyesOf + t.faceOf)")
+                l.append(pad("\(i + 1)", 5) + pad("\(j.pictures.count)", 10) + pad("\(t.selects)/\(t.selectsOf)", 14) + pad("\(t.starred)/\(t.starredOf)", 14) + "\(t.eyes + t.face)/\(t.eyesOf + t.faceOf)")
             }
         }
         l.append("")
@@ -314,7 +332,7 @@ enum GoodbyeTest {
         var out: [(job: Int, picture: Int, why: [String])] = []
         for (j, job) in jobs.enumerated() {
             for i in job.pictures.indices {
-                guard let why = m[j][i], job.truth[i] == .select || job.truth[i] == .good else { continue }
+                guard let why = m[j][i], let t = job.truth[i], t.isGood else { continue }
                 out.append((job: j, picture: i, why: why))
             }
         }

@@ -1,5 +1,23 @@
 # Changes
 
+## 1.0.0-alpha.173 — Goodbye Drill: starred raws count as good, like selects
+
+- **Test on Finished Jobs: every starred raw is a known good shot** (user), whatever the number of stars: it was picked
+  on a first pass. On a drive the stars are read from the raws and their sidecars, in Elvis from Elvis's Rating. The
+  report has a STARRED column beside SELECTS, and its last line counts both. No setting: always on.
+- Training jobs keep the faces of the starred raws as good examples too.
+- The selects folder may be left empty: the stars alone say what is good.
+- A shot marked bad (colour class or Teach) stays bad when it is starred or selected; the report says how many there
+  were, so they can be looked at again. "No star" is never counted as bad.
+- Self-tests T-FACE-54, T-FACE-55, T-ELVIS-93.
+
+**Test (3 minutes):**
+1. Test Goodbye Drill on Finished Jobs with a small job on a drive that has stars in 01 Raws: the numbers after the
+   slash in SELECTS and STARRED add up to its starred and selected shots with a readable picture (a shot that is both
+   counts as a select).
+2. The same with a job in Elvis.
+3. Intel Mac (10.13): step 1.
+
 ## 1.0.0-alpha.172 — Goodbye Drill: test it on finished jobs, teach it good and bad
 
 The first step of a new Goodbye Drill (PLAN.md, Decision Log 2026-12-22). It does not find more bad shots yet: it

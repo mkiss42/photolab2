@@ -5,7 +5,7 @@
 // so a training never has to read the pictures again. Nothing is written to a picture, a sidecar or Elvis.
 // Where examples come from: the Teach panel and right-click (drives and Elvis, there from Elvis's 1600 px
 // preview, never an original), Unmark in the Goodbye Drill (a false alarm = good), and Test on Finished Jobs
-// (colour classes and the selects of jobs kept for training).
+// (colour classes, starred raws and the selects of jobs kept for training).
 // The trainings before alpha.172 (GoodbyeTrainings.swift) stay as they are.
 
 import AppKit

@@ -399,6 +399,7 @@ final class ElvisCatalog {
     struct Below {
         var entries: [FileEntry] = []
         var captured: [String: Double] = [:]        // PhotoLab's path -> Elvis's Capture Time (seconds)
+        var stars: [String: Int] = [:]              // PhotoLab's path -> Elvis's Rating, where it has one
         var problem: String?                        // stopped early or more than Elvis gives: said, never silent
     }
 
@@ -426,6 +427,7 @@ final class ElvisCatalog {
                     out.entries.append(e)
                     let t = ElvisCatalog.seconds(ElvisClient.value((h["metadata"] as? [String: Any])?["created"]))
                     if t > 0 { out.captured[e.path] = t }
+                    if let r = ElvisClient.int((h["metadata"] as? [String: Any])?["rating"]), r != 0 { out.stars[e.path] = r }
                 }
                 start += hits.count
                 let total = ElvisClient.int(d["totalHits"]) ?? 0
