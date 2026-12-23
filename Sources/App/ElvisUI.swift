@@ -476,6 +476,8 @@ extension BrowserPane {
             add("Download from Elvis\u{2026}", #selector(downloadFromElvis(_:)))
             add("Metadata", #selector(showElvisMetadata(_:)), "i", [])
             add("Print\u{2026}", #selector(printPictures(_:)))
+            // alpha.172: marks kept in PhotoLab only, from Elvis's preview - nothing is written to Elvis
+            m.addItem(withTitle: "Teach Goodbye Drill", action: nil, keyEquivalent: "").submenu = teachDrillMenu()
             m.addItem(NSMenuItem.separator())
         }
         add("Copy Name", #selector(copyElvisNames(_:)))

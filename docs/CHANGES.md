@@ -1,5 +1,44 @@
 # Changes
 
+## 1.0.0-alpha.172 — Goodbye Drill: test it on finished jobs, teach it good and bad
+
+The first step of a new Goodbye Drill (PLAN.md, Decision Log 2026-12-22). It does not find more bad shots yet: it
+measures the drill, and collects the good and bad faces the next step learns from.
+
+- **Faces > Test Goodbye Drill on Finished Jobs** (user): runs the drill, as set in its window, over jobs whose selects
+  are known. Every select it would mark is a proven mistake. The report counts them rule by rule, the marked bad
+  shots found, and what other eye limits would do for heads straight on and turned. Short, no names or paths (to
+  retype), Copy Report; the good shots it would mark are listed beside it (double-click shows one). Nothing is marked
+  or changed.
+  - A job = its raws and its selects, on a drive (Add Folder of Jobs finds every "01 Raws" + "02 Selects") or in Elvis
+    (its 1600 px previews; never an original, nothing restored from tape, nothing written).
+  - Selects are found again by the camera's number in the name (_DSC1234, DJI_1234 ...), whatever is before or after
+    it; where a number comes twice, by the capture time. "Not selected" is never counted as bad.
+  - A job is for Training or for the Exam. Training jobs also give their known faces to the examples; exam jobs don't.
+  - The pictures read are remembered until PhotoLab quits: a second run with other settings takes seconds.
+- **Faces > Teach Goodbye Drill**, and right-click (also in Elvis): the selected pictures are Bad Eyes (shut or looking
+  down), Bad Face (mid-word, distorted) or Good. The speaker's face (the biggest) is kept in PhotoLab's own folder; a
+  "Drill: ..." badge shows on the thumbnail. Nothing is written to the pictures or to Elvis. In the test, three colour
+  classes in the raws can say the same.
+- **Unmark is now "Unmark: It's Good"**: the face of a false alarm is also saved as a good example (also when the drill
+  only lists).
+- **"Unusual for that person" is off** (once, also where it was saved as on; it can be ticked again). It asks whether a
+  face is rare, not whether it is bad: smiles, talking and turned heads at a lectern were marked.
+- The old trainings are unchanged (right-click: Add Bad Shots to a Training). Export PhotoLab Data takes the taught
+  faces along; Import adds those the Mac doesn't have.
+- Fixed: a double-click in the Goodbye Drill's list now also selects the picture.
+- Self-tests T-FACE-50..54, T-ELVIS-93.
+
+**Test (5 minutes, plus the time to read a job):**
+1. Goodbye Drill window: "Unusual for that person" is not ticked.
+2. Faces > Teach Goodbye Drill. Select two pictures of a speaker, Bad Face: the badge shows, the count goes up. Remove
+   Mark: both go. The same with one picture in an Elvis folder.
+3. Faces > Test Goodbye Drill on Finished Jobs: Add Folder of Jobs on a folder with one small finished job (or raws and
+   selects by hand), choose the colour classes if you marked raws, Run Test: the report's SELECTS line fits the job.
+   Change the eye limit in the Goodbye Drill window, Run Test again: done in seconds.
+4. One job from Elvis: raws and selects with "In Elvis...", Run Test.
+5. Intel Mac (10.13): steps 2 and 3.
+
 ## 1.0.0-alpha.171 — Elvis uploads: keep the upload speed; a yellow outline while a limit is on
 
 - **Settings > Elvis: "Keep the upload speed"** (user, off at first): each new upload starts with the pause between

@@ -416,6 +416,7 @@ final class ThumbnailGrid: NSView {
         if let f = facts[e.path] { key += "|\(f.rating ?? 99),\(f.label ?? ""),\(f.colorClass ?? 0)" }
         if sidecarPaths.contains(e.path) { key += "|x" }
         if let t = twinBadges[e.path] { key += "|" + t }
+        if let t = GoodbyeExampleStore.badge(e.path) { key += "|" + t }
         let colors = TagCache.shared.colors(e.path)
         if !colors.isEmpty { key += "|t" + colors.map(String.init).joined(separator: ",") }
         if folderRoot != nil { key += "|r" }
@@ -942,6 +943,7 @@ final class ThumbnailGrid: NSView {
         }
         var badges: [String] = []
         if let t = twinBadges[e.path] { badges.append(t) }
+        if let t = GoodbyeExampleStore.badge(e.path) { badges.append(t) }          // alpha.172
         if let f = facts[e.path] {
             if let rt = f.rating, rt != 0 { badges.append(rt < 0 ? "Rejected" : String(repeating: "\u{2605}", count: min(rt, 5))) }
             // alpha.90: the Label only when it is not just the class's name (Photo Mechanic writes that).
@@ -986,6 +988,7 @@ final class ThumbnailGrid: NSView {
         }
         var badges: [String] = []
         if let t = twinBadges[e.path] { badges.append(t) }
+        if let t = GoodbyeExampleStore.badge(e.path) { badges.append(t) }          // alpha.172
         if let l = f?.label, !l.isEmpty, f?.shownColorClass == nil { badges.append(l) }
         if sidecarPaths.contains(e.path) { badges.append("XMP") }
         if ElvisCatalog.isElvis(e.path) { badges += ElvisCatalog.shared.badges(e.path) }   // alpha.134

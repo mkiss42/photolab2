@@ -1484,7 +1484,8 @@ extension BrowserPane {
             faces.addItem(menuItem("Review Unknown Faces", #selector(reviewUnknownFaces(_:))))
             faces.addItem(NSMenuItem.separator())
             faces.addItem(menuItem("Goodbye Drill", #selector(goodbyeDrillSelection(_:))))
-            faces.addItem(menuItem("Teach Goodbye Drill (Bad Shots)", #selector(teachGoodbyeDrill(_:))))
+            addSub(faces, "Teach Goodbye Drill", teachDrillMenu())                 // alpha.172: bad and good
+            faces.addItem(menuItem("Add Bad Shots to a Training", #selector(teachGoodbyeDrill(_:))))
             addSub(m, "Faces", faces)
             if pics == 1 { m.addItem(menuItem("Find Similar Pictures", #selector(findSimilarPictures(_:)))) }      // P25
         }

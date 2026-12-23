@@ -394,6 +394,52 @@ final class ElvisCatalog {
         return out
     }
 
+    // MARK: Test on Finished Jobs (alpha.172, Goodbye Drill) - every picture below a folder, with its capture time
+
+    struct Below {
+        var entries: [FileEntry] = []
+        var captured: [String: Double] = [:]        // PhotoLab's path -> Elvis's Capture Time (seconds)
+        var problem: String?                        // stopped early or more than Elvis gives: said, never silent
+    }
+
+    /// Everything below a folder (sub-folders too) or in a collection, by the read-only search, page by page.
+    func allBelow(_ path: String, isCancelled: () -> Bool = { false }) -> Below {
+        var out = Below()
+        guard let c = client else { out.problem = "Not logged in to Elvis."; return out }
+        do {
+            var id = ref(path).flatMap { $0.kind == .collection ? $0.id : nil }
+            let ep = ElvisCatalog.elvisPath(path)
+            if id == nil, ep.lowercased().hasSuffix(".collection") {        // not seen in a list since launch
+                let d = try c.search("assetPath:" + ElvisClient.quoted(ep), num: 1, fields: listFields)
+                if let h = (d["hits"] as? [[String: Any]])?.first, entry(hit: h) != nil, let r = ref(path), r.kind == .collection { id = r.id }
+                if id == nil { out.problem = "Elvis has no collection at \(ep)"; return out }
+            }
+            let q = ElvisCatalog.query(text: "", extensions: [], scope: path, collectionID: id)
+            guard q != "*:*" else { out.problem = "Choose a folder in Elvis, not all of it."; return out }
+            var start = 0
+            while start < ElvisCatalog.window {
+                if isCancelled() { out.problem = "Stopped."; break }
+                let d = try c.search(q, start: start, num: min(ElvisCatalog.pageSize, ElvisCatalog.window - start), fields: listFields + ["created"], sort: "filename")
+                let hits = d["hits"] as? [[String: Any]] ?? []
+                for h in hits {
+                    guard let e = entry(hit: h), e.kind == .file else { continue }
+                    out.entries.append(e)
+                    let t = ElvisCatalog.seconds(ElvisClient.value((h["metadata"] as? [String: Any])?["created"]))
+                    if t > 0 { out.captured[e.path] = t }
+                }
+                start += hits.count
+                let total = ElvisClient.int(d["totalHits"]) ?? 0
+                if hits.isEmpty || start >= total { break }
+                if start >= ElvisCatalog.window { out.problem = "More than \(ElvisCatalog.number(ElvisCatalog.window)) items: Elvis gives only the first ones." }
+            }
+        } catch let e as ElvisError {
+            out.problem = e.message
+        } catch {
+            out.problem = "\(error)"
+        }
+        return out
+    }
+
     // MARK: Search and Include subfolders (the first page; more as the view scrolls)
 
     /// `text` is Elvis's own query language; inside a folder it is limited to everything below it, inside a

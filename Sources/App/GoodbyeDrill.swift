@@ -13,7 +13,7 @@
 // Marking: a colour class (Gray by default - the face tool's label was a grey "Trash"), written
 // through PhotoLab's checked metadata writer to the picture and its RAW / JPEG; or only listed.
 // The list: a click shows the picture with its faces, a double-click shows it in PhotoLab, Unmark
-// takes the colour class off the selected ones.
+// takes the colour class off the selected ones and keeps their faces as good examples (alpha.172).
 
 import AppKit
 
@@ -76,6 +76,9 @@ final class GoodbyeDrillWindow: NSWindowController, NSWindowDelegate, NSTableVie
     private let unusualLevel = NSPopUpButton()
     private let trainingPopup = NSPopUpButton()
 
+    /// The drill as it is set now (Test on Finished Jobs): the open window's settings, else the saved ones.
+    static var currentSettings: GoodbyeSettings { return current?.settings() ?? GoodbyeSettings.saved }
+
     /// The Trainings window changed the list.
     static func trainingsChanged() { current?.fillTrainings() }
 
@@ -103,7 +106,7 @@ final class GoodbyeDrillWindow: NSWindowController, NSWindowDelegate, NSTableVie
     }
     private let goButton = NSButton(title: "Go!", target: nil, action: nil)
     private let stopButton = NSButton(title: "Stop", target: nil, action: nil)
-    private let unmarkButton = NSButton(title: "Unmark Selected", target: nil, action: nil)
+    private let unmarkButton = NSButton(title: "Unmark: It's Good", target: nil, action: nil)
     private let table = NSTableView()
     private let imageView = MarkedImageView()
     private let info = NSTextField(labelWithString: "")
@@ -163,13 +166,14 @@ final class GoodbyeDrillWindow: NSWindowController, NSWindowDelegate, NSTableVie
         expo.toolTip = "Brightness 0-255 over the whole picture; burnt out = share of pixels at 250 or more."
         minFaceField.toolTip = "Faces narrower than this % of the picture's width are left out (people far in the background). 0 = every face."
         unusualLevel.addItems(withTitles: ["Loose (only the wildest)", "Normal", "Strict (marks more)"])
-        unusualBox.toolTip = "Each person is compared with their own other frames in the job (8 or more of them): the mouth's shape from the face's 68 points, and with the CLIP model how the face looks."
+        unusualBox.toolTip = "Off since alpha.172: at a lectern a normal smile, a word or a turned head is \"unusual\", so it marks many good shots. Each person is compared with their own other frames in the job (8 or more of them): the mouth's shape from the face's 68 points, and with the CLIP model how the face looks."
         trainingPopup.target = self
         trainingPopup.action = #selector(trainingChosen(_:))
         trainingPopup.toolTip = "A saved training: a few bad shots it learns from (Faces > Goodbye Drill, Manage Trainings, or right-click pictures > Teach Goodbye Drill)."
         fillTrainings()
         markPopup.addItem(withTitle: "Only list them")
         for (i, n) in Prefs.colorClassNames.enumerated() { markPopup.addItem(withTitle: "Colour class \(i + 1): \(n)") }
+        unmarkButton.toolTip = "A false alarm: the colour class comes off, and the face is kept as an example of a good one (Faces > Teach Goodbye Drill)."
         for (b, s) in [(goButton, #selector(go(_:))), (stopButton, #selector(stop(_:))), (unmarkButton, #selector(unmark(_:)))] {
             b.target = self; b.action = s; b.bezelStyle = .rounded
         }
@@ -340,14 +344,23 @@ final class GoodbyeDrillWindow: NSWindowController, NSWindowDelegate, NSTableVie
         let r = table.clickedRow
         guard r >= 0, r < hits.count else { return }
         let p = hits[r].path
-        if let pane = Faces.frontPane { pane.navigate(to: Paths.parent(p), select: [p]); pane.view.window?.makeKeyAndOrderFront(nil) }
+        if let pane = Faces.frontPane { pane.navigate(to: Paths.parent(p), select: [Paths.lastComponent(p)]); pane.view.window?.makeKeyAndOrderFront(nil) }
         else { PhotoLabReveal.show(p) }
     }
 
     /// The colour class off the selected pictures (a false alarm).
     @objc private func unmark(_ sender: Any?) {
         let rows = table.selectedRowIndexes.filter { $0 < hits.count && !hits[$0].unmarked }
-        guard !rows.isEmpty, markPopup.indexOfSelectedItem > 0 else { NSSound.beep(); return }
+        guard !rows.isEmpty else { NSSound.beep(); return }
+        // alpha.172: a false alarm is worth keeping - the face is saved as a good one (Teach Goodbye Drill).
+        let good = rows.map { hits[$0].path }
+        guard markPopup.indexOfSelectedItem > 0 else {
+            for i in rows { hits[i].unmarked = true }
+            table.reloadData()
+            info.stringValue = "Saving \(rows.count) as good\u{2026}"
+            GoodbyeExampleStore.teach(good, .good, source: "unmark") { m in self.info.stringValue = m }
+            return
+        }
         let files = rows.flatMap { hits[$0].members }
         var c = MetaChange()
         c.colorClass = 0
@@ -356,7 +369,11 @@ final class GoodbyeDrillWindow: NSWindowController, NSWindowDelegate, NSTableVie
             DispatchQueue.main.async {
                 for i in rows { self.hits[i].unmarked = true }
                 self.table.reloadData()
-                self.info.stringValue = r.failed.isEmpty ? "Unmarked \(rows.count)." : "\(r.failed.count) could not be unmarked."
+                let said = r.failed.isEmpty ? "Unmarked \(rows.count)." : "\(r.failed.count) could not be unmarked."
+                self.info.stringValue = said
+                GoodbyeExampleStore.teach(good, .good, source: "unmark") { m in
+                    if !self.running { self.info.stringValue = said + " " + m }
+                }
             }
         }
     }

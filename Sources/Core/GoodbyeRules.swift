@@ -20,7 +20,7 @@ struct GoodbyeSettings: Codable, Equatable {
     var brightLimit: Float = 0.05       // share of pixels burnt out (>= 250)
     var minFace: Float = 0              // faces narrower than this share of the picture are left out
     var names: [String] = []            // empty: everyone
-    var unusual = true                  // unusual for that person (GoodbyeJudge)
+    var unusual = false                 // unusual for that person (GoodbyeJudge); off since alpha.172: it marks good speaking shots
     var unusualLevel = 1                // 0 loose, 1 normal, 2 strict
     var training: String? = nil         // a saved training's name
 
@@ -29,10 +29,16 @@ struct GoodbyeSettings: Codable, Equatable {
 
     static var saved: GoodbyeSettings {
         get {
-            guard let d = UserDefaults.standard.data(forKey: "goodbye.settings"), let s = try? JSONDecoder().decode(GoodbyeSettings.self, from: d) else { return GoodbyeSettings() }
+            guard let d = UserDefaults.standard.data(forKey: "goodbye.settings"), var s = try? JSONDecoder().decode(GoodbyeSettings.self, from: d) else { return GoodbyeSettings() }
+            // alpha.172 (user): "unusual for that person" goes off once, also where it was saved as on; ticked again it stays on.
+            if !UserDefaults.standard.bool(forKey: "goodbye.unusualOff") { s.unusual = false }
             return s
         }
-        set { if let d = try? JSONEncoder().encode(newValue) { UserDefaults.standard.set(d, forKey: "goodbye.settings") } }
+        set {
+            guard let d = try? JSONEncoder().encode(newValue) else { return }
+            UserDefaults.standard.set(d, forKey: "goodbye.settings")
+            UserDefaults.standard.set(true, forKey: "goodbye.unusualOff")
+        }
     }
 }
 

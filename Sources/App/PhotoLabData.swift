@@ -430,6 +430,16 @@ final class PhotoLabData: NSObject {
                 return "training"
             })
         }
+        // alpha.172: the faces taught to the Goodbye Drill; only those this Mac has not judged itself.
+        let edir = Paths.join(gdir, "Examples")
+        let newFaces = GoodbyeExampleStore.missing(from: edir)
+        if !newFaces.isEmpty {
+            items.append(Item(kind: "Goodbye Drill faces", name: "taught faces", status: .new, here: "\(GoodbyeExampleStore.all().count)",
+                              imported: "\(newFaces.count) new") { ch in
+                guard ch == .take else { return nil }
+                return "\(GoodbyeExampleStore.take(from: edir)) taught faces"
+            })
+        }
         // Workspaces, file by file.
         let wdir = Paths.join(root, "Workspaces")
         for f in files.list(wdir) where !f.hasPrefix(".") {

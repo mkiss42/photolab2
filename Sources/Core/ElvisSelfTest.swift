@@ -372,6 +372,13 @@ final class ElvisSelfTest {
                 let ids = q.dropFirst(4).dropLast().components(separatedBy: " OR ")
                 return ElvisSelfTest.json(["totalHits": ids.count, "hits": ids.map { ["id": $0, "metadata": ["assetPath": "/Zone/Big/x", "description": "d"]] as [String: Any] }])
             }
+            if q == "ancestorPaths:\"/Zone/Speech\"" {              // alpha.172: everything below, for Test on Finished Jobs
+                let start = Int(s.query["start"] ?? "0") ?? 0, num = Int(s.query["num"] ?? "0") ?? 0
+                let hits = (start..<min(start + num, 450)).map { (i: Int) -> [String: Any] in
+                    self.hit("S\(i)", "/Zone/Speech/Cam\(i % 2)/_DSC\(1000 + i).NEF", ["created": ["value": 1_700_000_000_000 + i * 1000] as [String: Any]])
+                }
+                return ElvisSelfTest.json(["totalHits": 450, "hits": hits])
+            }
             if q == "folderPath:\"/Zone/Big\"" {
                 let start = Int(s.query["start"] ?? "0") ?? 0, num = Int(s.query["num"] ?? "0") ?? 0
                 let hits = (start..<min(start + num, 10_050)).map { self.hit("H\($0)", "/Zone/Big/F_\($0).JPG") }
@@ -398,6 +405,13 @@ final class ElvisSelfTest {
               m.entries.map { $0.path }.sorted() == [ElvisCatalog.virtualPath("/Zone/Job/DSC_0001.NEF"), ElvisCatalog.virtualPath("/Zone/Other/IMG_9.JPG")],
               "\(m.entries.map { $0.path })")
         check("T-ELVIS-35", "a collection's picture is made of its members' thumbnails", cat.ref(col)?.memberThumbs.count == 2)
+        srv.fake.reset()
+        let below = cat.allBelow(ElvisCatalog.virtualPath("/Zone/Speech")), members = cat.allBelow(col), whole = cat.allBelow(ElvisCatalog.root)
+        let belowAsked = Set(srv.fake.sent.map { $0.service })
+        check("T-ELVIS-93", "Test on Finished Jobs: everything below a folder, page by page, with Elvis's capture time; a collection's members; never all of Elvis; only searches",
+              below.entries.count == 450 && below.problem == nil && below.captured[ElvisCatalog.virtualPath("/Zone/Speech/Cam1/_DSC1003.NEF")] == 1_700_000_003
+                && members.entries.count == 2 && whole.entries.isEmpty && whole.problem != nil && belowAsked == ["search"],
+              "\(below.entries.count) \(below.problem ?? "") \(members.entries.count) \(belowAsked)")
         srv.fake.reset()
         let first = cat.listing(ElvisCatalog.virtualPath("/Zone/Big"), sort: "assetModified-desc")
         let firstAsk = srv.fake.sent.filter { $0.service == "search" }

@@ -1,6 +1,8 @@
 // GoodbyeModel.swift  (PhotoLab P24, PLAN.md section 4)
 // The Goodbye Drill's judgement over a whole job (checked by --facetest). It only says which shots
 // are obviously bad - the stills director chooses the selects herself.
+// alpha.172: "unusual for that person" is off by default. It asks whether a face is rare, not whether it is
+// bad: a good smile among closed mouths is rare, and when most frames of a speech are bad, bad is the usual.
 // Untrained: GoodbyeRules' fixed rules (closed eyes, looking away, blur, exposure) and "unusual for
 // that person": each person in the job (a named person, or the same face found by its vector) is
 // compared with their own other frames; a frame whose mouth (open mid-word, lopsided, stretched,

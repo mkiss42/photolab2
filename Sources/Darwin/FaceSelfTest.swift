@@ -243,6 +243,7 @@ final class FaceSelfTest {
         jobPics[7].faces[0].geometry[0] = 0.6              // mouth wide open mid-word
         jobPics[9].faces[0].geometry[3] = -0.25            // corners pulled down (grimace)
         var ds = GoodbyeSettings()
+        ds.unusual = true                                  // off by default since alpha.172
         let u = GoodbyeJudge.decide(jobPics, ds, unusualLimit: ds.unusualLimit, training: nil)
         var few = Array(jobPics.prefix(5)); few[2].faces[0].geometry[0] = 0.6
         let uFew = GoodbyeJudge.decide(few, ds, unusualLimit: ds.unusualLimit, training: nil)  // too few frames to say
@@ -259,6 +260,9 @@ final class FaceSelfTest {
         check("T-FACE-24", "Goodbye Drill: a mouth unusual for that person goes (not with too few frames); a training finds a face like its bad shots, only for its person",
               Set(u.keys) == [7, 9] && uFew.isEmpty && Set(t1.keys) == [10] && t2.isEmpty,
               "\(u) \(uFew) \(t1) \(t2)")
+
+        // ---- alpha.172: Test on Finished Jobs and the taught faces.
+        GoodbyeTestCheck.run { c, w, ok, d in check(c, w, ok, d) }
 
         // ---- Review Unknown Faces: faces grouped by person.
         var cseed: UInt64 = 99

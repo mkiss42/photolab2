@@ -139,7 +139,8 @@ final class Faces: NSObject {
         cam.target = self
         m.addItem(cam)
         m.addItem(NSMenuItem.separator())
-        for (t, sel) in [("Database Manager", #selector(showDatabaseManager(_:))), ("Goodbye Drill", #selector(showGoodbyeDrill(_:))), ("Goodbye Drill Trainings", #selector(showTrainings(_:))),
+        for (t, sel) in [("Database Manager", #selector(showDatabaseManager(_:))), ("Goodbye Drill", #selector(showGoodbyeDrill(_:))), ("Teach Goodbye Drill", #selector(showTeach(_:))), ("Test Goodbye Drill on Finished Jobs", #selector(showDrillTest(_:))),
+                         ("Goodbye Drill Trainings", #selector(showTrainings(_:))),
                          ("Auto Tag", #selector(showAutoTag(_:))), ("Sort by Person (FTP Sorter)", #selector(showSorter(_:))),
                          ("FaceGrabber", #selector(showGrabber(_:))), ("Find a Person", #selector(showFindPerson(_:)))] {
             let it = NSMenuItem(title: t, action: sel, keyEquivalent: "")
@@ -183,6 +184,8 @@ final class Faces: NSObject {
     @objc func showDatabaseManager(_ sender: Any?) { FaceDatabaseManager.show() }
     @objc func showGoodbyeDrill(_ sender: Any?) { GoodbyeDrillWindow.show(folder: Faces.frontFolder) }
     @objc func showTrainings(_ sender: Any?) { TrainingsWindow.show() }
+    @objc func showTeach(_ sender: Any?) { GoodbyeTeachPanel.show() }
+    @objc func showDrillTest(_ sender: Any?) { GoodbyeTestWindow.show() }
     @objc func togglePreviewFaces(_ sender: Any?) { FastPreview.shared.toggleFaces() }
 
     @objc func validateMenuItem(_ item: NSMenuItem) -> Bool {
@@ -243,7 +246,8 @@ final class Faces: NSObject {
     func analyze(_ it: FaceWorkItem, db otherDB: FaceDB? = nil, only: Set<String>? = nil, keepFull: Bool = false, clip: Bool = false) -> FaceResult {
         var r = FaceResult()
         let t0 = Date()
-        var pic = FacePixels.picture(file: it.path)
+        // alpha.172: an Elvis item is judged from Elvis's own 1600 px preview, never its original (it may be on tape).
+        var pic = ElvisCatalog.isElvis(it.path) ? ImageMeta.elvisPicture(it.path, maxPixels: 1600) : FacePixels.picture(file: it.path)
         if it.screen || keepFull {
             r.full = FacePixels.picture(file: it.path, maxSide: 0)
             if it.screen { App.files.removeOwned(it.path) }
