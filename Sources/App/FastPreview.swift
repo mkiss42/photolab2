@@ -234,6 +234,12 @@ final class FastPreview: NSObject, NSWindowDelegate {
         return ext[to]
     }
 
+    /// alpha.174: a volume is about to be ejected: close what is shown from it.
+    func leaveVolume(_ root: String) {
+        if let p = currentPath, !Paths.isInside(p, root: root) { return }
+        close()
+    }
+
     func close() {
         guard isVisible else { return }
         ext = []
@@ -244,6 +250,7 @@ final class FastPreview: NSObject, NSWindowDelegate {
         if normalFrame == nil && !shapedForPDF { saveFrame() }
         if shapedForPDF, let f = savedFrame() { shapedForPDF = false; panel.setFrame(f, display: false) }
         panel.orderOut(nil)
+        hideViewers()            // alpha.174: a PDF stayed open after the preview was closed (its drive could not be ejected)
         generation += 1
         latest.value = generation
         queue.cancelAllOperations()
@@ -468,6 +475,7 @@ final class FastPreview: NSObject, NSWindowDelegate {
     func windowWillClose(_ notification: Notification) {
         info.clearInfo()
         stopMedia()
+        hideViewers()
         generation += 1
         latest.value = generation
         queue.cancelAllOperations()

@@ -1156,6 +1156,23 @@ extension BrowserPane {
         Prefs.favorites = favs
     }
 
+    /// alpha.174: the mounted volumes Eject works on - those selected or, with nothing selected, the one
+    /// whose top folder this pane shows. Never the startup disk.
+    var ejectTargets: [String] {
+        if isFTP { return [] }
+        let sel = selection.map { $0.path }
+        return (sel.isEmpty ? [currentPath] : sel).filter { p in
+            Volumes.isEjectable(p) && VolumeRegistry.shared.volumes.contains { $0.path == p && !$0.isRoot }
+        }
+    }
+
+    /// Cmd-E.
+    @objc func ejectSelected(_ sender: Any?) {
+        let v = ejectTargets
+        if v.isEmpty { NSSound.beep(); return }
+        for p in v { (NSApp.delegate as? AppDelegate)?.ejectVolume(p) }
+    }
+
     @objc func getInfo(_ sender: Any?) {
         // alpha.73 (user): the Cmd-I key in the Contact Sheet opens the Metadata Template (the menu item still
         // opens Get Info there).
@@ -1458,6 +1475,7 @@ extension BrowserPane {
         m.addItem(di)
         m.addItem(NSMenuItem.separator())
         m.addItem(menuItem("Get Info", #selector(getInfo(_:))))
+        if !ejectTargets.isEmpty { m.addItem(menuItem("Eject", #selector(ejectSelected(_:)))) }
         if one != nil || list.selectedRowEntries().count == 1 {
             m.addItem(menuItem("Rename", #selector(renameSelected(_:))))
             // alpha.165 (user): the rename box (with its variables) for one item too

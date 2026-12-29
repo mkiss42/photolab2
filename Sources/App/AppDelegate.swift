@@ -73,6 +73,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         wsnc.addObserver(self, selector: #selector(volumesChanged(_:)), name: NSWorkspace.didMountNotification, object: nil)
         wsnc.addObserver(self, selector: #selector(volumesChanged(_:)), name: NSWorkspace.didUnmountNotification, object: nil)
         wsnc.addObserver(self, selector: #selector(volumesChanged(_:)), name: NSWorkspace.didRenameVolumeNotification, object: nil)
+        EjectWatch.shared.start { [weak self] root in self?.leaveVolume(root) }
         NotificationCenter.default.addObserver(self, selector: #selector(screensChanged(_:)),
                                                name: NSApplication.didChangeScreenParametersNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(prefsChanged(_:)), name: .findPrefsChanged, object: nil)
@@ -923,11 +924,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// alpha.174: a volume is about to go (ejected here, in Finder or by another app): nothing of it is shown
+    /// or read any more. Main thread.
+    func leaveVolume(_ root: String) {
+        FastPreview.shared.leaveVolume(root)   // a video, PDF or picture from that volume may be open
+        for c in controllers { c.leaveVolume(root) }
+    }
+
     /// Sidebar eject: windows showing the volume go home first, then macOS ejects it.
     func ejectVolume(_ path: String) {
         let name = Paths.lastComponent(path)
-        FastPreview.shared.close()   // a video or picture from that volume may be open
-        for c in controllers { c.leaveVolume(path) }
+        leaveVolume(path)
         App.log.info("Eject requested: \(path)")
         Volumes.eject(path) { error in
             if let e = error {
@@ -1060,6 +1067,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // alpha.73 (user): Cmd-I is Get Info again - in the Contact Sheet it stays the Metadata Template
         // (BrowserPane.getInfo hands the key to it there). The Metadata Template keeps Shift-Cmd-I everywhere.
         file.addItem(item("Get Info", #selector(BrowserPane.getInfo(_:)), "i"))
+        file.addItem(item("Eject", #selector(BrowserPane.ejectSelected(_:)), "e"))   // alpha.174 (user), as Finder's
         file.addItem(item("Fast Preview (Space)", #selector(BrowserPane.fastPreview(_:)), ""))
         file.addItem(item("Quick Look (macOS)", #selector(BrowserPane.quickLook(_:)), "y"))
         file.addItem(item("Compare Selected Pictures", #selector(BrowserPane.compareSelected(_:)), ""))

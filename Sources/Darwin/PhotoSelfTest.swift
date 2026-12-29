@@ -1385,6 +1385,24 @@ final class PhotoSelfTest {
                 && PSDStandIn.header(bigPSD) == PSDStandIn.Header(version: 1, channels: 3, height: 1500, width: 2000, depth: 8, mode: 3),
               "readable \(nat.readable) \(nat.facts.width)x\(nat.facts.height) rating \(nat.facts.rating ?? -9) label \(nat.facts.label ?? "-") read \(bigRead / 1024) KB"
                 + " xmpData \(ImageMeta.photoshopXMPData(bigPath)?.count ?? -1) cgMeta \(ImageMeta.photoshopXMP(bigPath) != nil) fields \(String(describing: ImageMeta.photoshopFields(bigPath)))")
+        // alpha.174: the mount table asked by many threads at once (getmntinfo's shared buffer crashed the app).
+        var short = 0
+        let shortLock = NSLock()
+        DispatchQueue.concurrentPerform(iterations: 2000) { _ in
+            if !Volumes.quickScan().contains(where: { $0.isRoot }) { shortLock.lock(); short += 1; shortLock.unlock() }
+        }
+        check("T-PHOTO-174", "the mount table can be read by many threads at once", short == 0, "\(short) of 2000 without the startup disk")
+        // alpha.174: before an eject nothing is left open - also a reader something still holds.
+        FileReads.forget([nefPath])
+        let heldReader = FileReads.reader(nefPath)
+        let nefName = Paths.lastComponent(nefPath)
+        func nefOpen() -> Bool { return OpenFiles.on("/").held.contains { Paths.lastComponent($0) == nefName } }
+        let openBefore = nefOpen()
+        FileReads.letGo(under: Paths.parent(nefPath))
+        let openAfter = nefOpen()
+        withExtendedLifetime(heldReader) {}
+        check("T-PHOTO-175", "files are let go before an eject, held readers too", heldReader != nil && openBefore && !openAfter,
+              "open before \(openBefore), after \(openAfter)")
         // The file changes: a new reader (its old bytes are never shown).
         nef.append(Data(count: 10))
         FileReads.forget([nefPath])

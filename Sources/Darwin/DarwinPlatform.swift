@@ -1,9 +1,10 @@
 // DarwinPlatform.swift
 // macOS primitives for FileOperations: atomic no-overwrite rename, Trash, copy.
-// Foundation + Darwin only (no AppKit).
+// Foundation + Darwin; AppKit only to tell Finder about the Trash and to name an app that keeps a drive busy (alpha.174).
 
 import Darwin
 import Foundation
+import AppKit
 #if os(macOS)
 import NetFS
 import Security
@@ -69,6 +70,7 @@ final class DarwinPlatform: FilePlatform {
             throw FileOpError.trashUnavailable(path, ns.localizedDescription)
         }
         if let r = resulting, let p = r.path {
+            TrashNotice.tell(p)
             return p
         }
         // Trashed, but macOS didn't say where. It can still be found in the Trash by name.
@@ -341,12 +343,9 @@ extension DarwinPlatform {
     /// From the mount table only (MNT_NOWAIT: never waits for a server - safe on the main thread).
     func hasTrash(_ path: String) -> Bool {
         #if os(macOS)
-        var buf: UnsafeMutablePointer<statfs>? = nil
-        let n = Int(getmntinfo(&buf, MNT_NOWAIT))
-        guard n > 0, let mounts = buf else { return true }
         var best = "", bestType = ""
-        for i in 0..<n {
-            var m = mounts[i]
+        for mount in Volumes.mountTable() {
+            var m = mount
             let mp = withUnsafePointer(to: &m.f_mntonname) {
                 $0.withMemoryRebound(to: CChar.self, capacity: Int(MAXPATHLEN)) { String(cString: $0) }
             }
@@ -421,6 +420,30 @@ enum DateAdded {
     }
 }
 
+/// alpha.174 (user): files trashed on an external drive were in the drive's own Trash folder, but Finder's
+/// Trash stayed empty (and so could not be emptied). Finder is told those folders changed: once per folder
+/// and burst of files. Nothing on disk is changed.
+enum TrashNotice {
+    private static let lock = NSLock()
+    private static var waiting = Set<String>()
+
+    static func tell(_ trashed: String) {
+        guard trashed.hasPrefix("/Volumes/") else { return }
+        let folder = Paths.parent(trashed)
+        lock.lock()
+        let new = waiting.insert(folder).inserted
+        lock.unlock()
+        if !new { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+            lock.lock(); waiting.remove(folder); lock.unlock()
+            let root = VolumeRegistry.volumeRoot(folder)
+            for p in [folder, Paths.parent(folder), root, Paths.join(NSHomeDirectory(), ".Trash")] {
+                NSWorkspace.shared.noteFileSystemChanged(p)
+            }
+        }
+    }
+}
+
 /// Mounted volumes and free space (read-only).
 struct VolumeInfo {
     let name: String
@@ -434,7 +457,7 @@ enum Volumes {
     // Phase 6: the volume list never blocks the main thread. Asking macOS for a network volume's details
     // can wait for a server that stopped answering, so:
     // - VolumeRegistry holds the last known list (instant to read);
-    // - at start it is filled from the mount table without waiting (getmntinfo MNT_NOWAIT);
+    // - at start it is filled from the mount table without waiting (getfsstat MNT_NOWAIT);
     // - full details (names, local/network, how to reconnect a share) are read on a background thread
     //   whenever volumes change (mount/unmount notifications - no polling).
 
@@ -448,15 +471,32 @@ enum Volumes {
 
     private static let networkTypes: Set<String> = ["smbfs", "afpfs", "nfs", "webdav", "ftp", "cifs"]
 
+    #if os(macOS)
+    /// The mount table, copied into a buffer of this call's own. alpha.174 (crash report): never getmntinfo -
+    /// it keeps one buffer for the whole app and resizes it, so two threads asking at once (drives coming and
+    /// going while a refresh runs) corrupt memory and macOS stops the app. Any thread; waits for no server.
+    static func mountTable() -> [statfs] {
+        var expected = Int(getfsstat(nil, 0, MNT_NOWAIT))
+        for _ in 0..<5 {
+            guard expected > 0 else { return [] }
+            let room = expected + 8          // drives may be mounted between the two calls
+            var buf: [statfs] = Array(repeating: statfs(), count: room)
+            let bytes = Int32(room * MemoryLayout<statfs>.stride)
+            let got = buf.withUnsafeMutableBufferPointer { p -> Int in Int(getfsstat(p.baseAddress, bytes, MNT_NOWAIT)) }
+            if got < 0 { return [] }
+            if got < room { return Array(buf.prefix(got)) }
+            expected = got * 2               // full: there may be more
+        }
+        return []
+    }
+    #endif
+
     /// The mount table, without waiting for any server (no names from servers, no reconnect addresses).
     static func quickScan() -> [VolumeRecord] {
         var out: [VolumeRecord] = []
         #if os(macOS)
-        var buf: UnsafeMutablePointer<statfs>? = nil
-        let n = Int(getmntinfo(&buf, MNT_NOWAIT))
-        guard n > 0, let mounts = buf else { return out }
-        for i in 0..<n {
-            var m = mounts[i]
+        for mount in mountTable() {
+            var m = mount
             let path = withUnsafePointer(to: &m.f_mntonname) {
                 $0.withMemoryRebound(to: CChar.self, capacity: Int(MAXPATHLEN)) { String(cString: $0) }
             }
@@ -577,21 +617,55 @@ enum Volumes {
 
     /// Eject (unmount, and eject the disk if it is removable). macOS refuses if the volume is in use;
     /// nothing on it is changed either way. `done` runs on the main thread with nil or an error message.
+    /// alpha.174: PhotoLab's own open files there are closed first, and a busy volume is tried again a few
+    /// times (a picture being read when Eject was asked needs a moment). Never forced.
     static func eject(_ path: String, done: @escaping (String?) -> Void) {
         guard isEjectable(path) else {
             done("\(path) is not an ejectable volume.")
             return
         }
-        FileManager.default.unmountVolume(at: URL(fileURLWithPath: path), options: [.allPartitionsAndEjectDisk]) { error in
-            let msg: String?
-            if let e = error as NSError? {
-                msg = e.localizedDescription + (e.code == 16 || e.localizedDescription.lowercased().contains("busy") || e.localizedDescription.lowercased().contains("in use")
-                    ? " Another app may be using it (an open file, a copy in progress)." : "")
-            } else {
-                msg = nil
+        ejectTry(path, triesLeft: 4, done: done)
+    }
+
+    private static func ejectTry(_ path: String, triesLeft: Int, done: @escaping (String?) -> Void) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            FileReads.letGo(under: path)
+            FileManager.default.unmountVolume(at: URL(fileURLWithPath: path), options: [.allPartitionsAndEjectDisk, .withoutUI]) { error in
+                guard let e = error as NSError? else {
+                    DispatchQueue.main.async { done(nil) }
+                    return
+                }
+                // 769 = NSFileManagerUnmountBusyError, 16 = EBUSY
+                let text = e.localizedDescription.lowercased()
+                let busy = e.code == 769 || e.code == 16 || text.contains("busy") || text.contains("in use")
+                if busy && triesLeft > 1 {
+                    DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 0.8) {
+                        ejectTry(path, triesLeft: triesLeft - 1, done: done)
+                    }
+                    return
+                }
+                DispatchQueue.global(qos: .userInitiated).async {
+                    let msg = e.localizedDescription + (busy ? whoHolds(path, e) : "")
+                    DispatchQueue.main.async { done(msg) }
+                }
             }
-            DispatchQueue.main.async { done(msg) }
         }
+    }
+
+    /// Who keeps a volume busy, for the message; the log lists what PhotoLab itself has open there.
+    private static func whoHolds(_ path: String, _ e: NSError) -> String {
+        let pid = (e.userInfo[NSFileManagerUnmountDissentingProcessIdentifierErrorKey] as? NSNumber)?.int32Value
+        let open = OpenFiles.on(path)
+        let by = pid.map { String($0) } ?? "unknown"
+        Log.shared?.warn("W-EJECT-1 busy: held by process \(by) (PhotoLab is \(getpid())); PhotoLab has there: \(open.summary)")
+        for p in open.held.prefix(20) { Log.shared?.warn("W-EJECT-1 open: \(p)") }
+        if pid == getpid() || (pid == nil && !open.held.isEmpty) {
+            return " PhotoLab itself is still using it (\(open.summary)). Wait for copies and other work there to finish, then try again."
+        }
+        if let p = pid {
+            return " It is in use by \(NSRunningApplication(processIdentifier: p)?.localizedName ?? "process \(p)")."
+        }
+        return " Another app may be using it (an open file, a copy in progress)."
     }
 
     /// Free space in bytes, or nil.

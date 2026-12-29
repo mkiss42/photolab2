@@ -1,5 +1,33 @@
 # Changes
 
+## 1.0.0-alpha.174 — Ejecting drives; Cmd-E; Finder's Trash; a crash when drives come and go
+
+- **Fixed: PhotoLab could stop unexpectedly while a drive was connected or ejected** (crash report, signal 6 in
+  getmntinfo). The list of mounted volumes was read through a macOS call that is not safe from two threads at once;
+  each reading now has its own buffer.
+- **Ejecting a drive PhotoLab has shown** (user): before a volume goes, PhotoLab leaves it and closes its files there -
+  now also when Finder or another app ejects it (Disk Arbitration asks PhotoLab first). Found on the way: a PDF stayed
+  open after its preview was closed; picture details of a folder were read to the end after going to a folder without
+  pictures; a reader pushed out of the shared ones could stay open. A busy drive is tried again for a few seconds,
+  never forced. If it still can't be ejected, the message names the app using it, and the log lists what PhotoLab
+  has open there (W-EJECT-1).
+- **Cmd-E ejects** (user; File menu and right-click): the selected volumes or, with nothing selected, the one whose
+  top folder is shown.
+- **Files trashed on an external drive and Finder's Trash** (user): they were in the drive's own Trash folder, but
+  Finder's Trash looked empty and could not be emptied. Finder is now told that folder changed. To be confirmed on a
+  lab Mac.
+- Self-tests T-PHOTO-174, T-PHOTO-175.
+
+**Test (5 minutes):**
+1. A USB drive: browse it in List and Contact Sheet, preview a picture and a PDF, close the preview. Eject in Finder.
+2. The same, ejected with the sidebar's button, then with Cmd-E on the drive.
+3. Eject while a big folder's thumbnails are still loading.
+4. Start a copy from the drive and eject: refused, the copy goes on.
+5. With two or three drives, plug in and eject a few times in a row: no crash.
+6. With Finder's Trash empty, trash a test file on the USB drive in PhotoLab: it shows in Finder's Trash. Cmd-Z puts
+   it back.
+7. Steps 1, 2 and 6 on the Intel Mac (10.13) and an Apple Silicon Mac.
+
 ## 1.0.0-alpha.173 — Goodbye Drill: starred raws count as good, like selects
 
 - **Test on Finished Jobs: every starred raw is a known good shot** (user), whatever the number of stars: it was picked

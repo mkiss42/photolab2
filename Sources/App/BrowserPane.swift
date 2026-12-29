@@ -1571,13 +1571,22 @@ final class BrowserPane: NSViewController, FileTableActions, PathBarDelegate, Ta
 
 
     /// Before a volume is ejected: leave it (every tab), so Find doesn't keep it busy.
+    /// alpha.174: also asked when Finder ejects it, so a pane that has nothing to do with it is left alone.
     func leaveVolume(_ root: String) {
+        guard tabs.contains(where: { Paths.isInside($0.path, root: root) || Paths.isInside(root, root: $0.path) }) else { return }
         stopSearch()
+        list.quickLook.close()
+        if Paths.isInside(currentPath, root: root), factsProgress.done < factsProgress.total {
+            PhotoFactsStore.shared.cancel()
+            factsProgress = (0, 0)
+            photoFactsFolder = ""
+        }
         let home = NSHomeDirectory()
         for (i, t) in tabs.enumerated() where t.path == root || Paths.isInside(t.path, root: root) {
             if i == active {
                 navigate(to: home)
             } else {
+                t.forgetKept()
                 t.path = home
                 t.selection = []
             }

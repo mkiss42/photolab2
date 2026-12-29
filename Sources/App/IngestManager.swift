@@ -253,6 +253,7 @@ final class IngestManager {
             if s.eject {
                 if r.failures.isEmpty && !r.cancelled && r.notCopied == 0 {
                     let root = (try? URL(fileURLWithPath: s.source).resourceValues(forKeys: [.volumeURLKey]))?.volume ?? URL(fileURLWithPath: s.source)
+                    FileReads.letGo(under: root.path)       // alpha.174
                     do {
                         try NSWorkspace.shared.unmountAndEjectDevice(at: root)
                         r2.failures = []

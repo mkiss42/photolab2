@@ -174,7 +174,9 @@ enum FileReads {
         let t = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .utility))
         t.schedule(deadline: .now() + 2, repeating: 2)
         t.setEventHandler {
-            lock.lock(); let all = readers.values.map { $0.r }; lock.unlock()
+            // alpha.174: every shared reader still alive, not only the 64 kept here - one pushed out while
+            // something still held it stayed open for good, and its drive could not be ejected.
+            lock.lock(); let all = live.allObjects; lock.unlock()
             for r in all { r.closeIfIdle(3) }
         }
         t.resume()
@@ -192,6 +194,17 @@ enum FileReads {
         lock.unlock()
     }
 
+    /// Shared readers that still exist, kept above or not.
+    private static let live = NSHashTable<BlockReader>.weakObjects()
+
+    /// alpha.174: the volume `root` is about to be ejected: close every shared reader's file there. Waits for
+    /// a read in progress, so never on the main thread.
+    static func letGo(under root: String) {
+        forget([root])
+        lock.lock(); let all = live.allObjects; lock.unlock()
+        for r in all where Paths.isInside(r.path, root: root) { r.closeIfIdle(-1) }
+    }
+
     /// The shared reader for a file (size/modified from the listing tell a changed file apart).
     static func reader(_ path: String, size: Int64? = nil, modified: Double? = nil) -> BlockReader? {
         let m = modified.map { Int64($0 * 1000) } ?? -1
@@ -205,6 +218,7 @@ enum FileReads {
         _ = sweeper
         guard let r = BlockReader(path) else { return nil }
         lock.lock()
+        live.add(r)
         readers[path] = (r, size ?? r.size, m, Date())
         // Evict: oldest first, while too many files or too much held.
         var held = readers.values.reduce(Int64(0)) { $0 + $1.r.held }
@@ -250,5 +264,28 @@ enum FileReads {
         guard t.files > 0 else { return "READS none" }
         let n = Double(t.files)
         return String(format: "READS %ld files, %.1f reads/file, %.0f KB/file", t.files, Double(t.reads) / n, Double(t.bytes) / n / 1024)
+    }
+}
+
+/// alpha.174: what this app has open on a volume (for "could not be ejected"). Folders opened only to be
+/// watched (O_EVTONLY) are counted apart: macOS ejects a drive in spite of them. Not on the main thread.
+struct OpenFiles {
+    var held: [String] = []
+    var watches = 0
+
+    var summary: String { return "\(held.count) open, \(watches) watched" }
+
+    static func on(_ root: String) -> OpenFiles {
+        var out = OpenFiles()
+        for fd in 0..<getdtablesize() {
+            let flags = fcntl(fd, F_GETFL)
+            if flags < 0 { continue }
+            var buf = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+            if fcntl(fd, F_GETPATH, &buf) < 0 { continue }
+            let p = String(cString: buf)
+            if !Paths.isInside(p, root: root) { continue }
+            if flags & O_EVTONLY != 0 { out.watches += 1 } else { out.held.append(p) }
+        }
+        return out
     }
 }

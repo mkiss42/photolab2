@@ -464,11 +464,16 @@ extension BrowserPane {
         let sig = list.resultsMode ? "results:\(all.count)" : "\(currentPath):\(all.count)"
         if sig == photoFactsFolder { return }
         photoFactsFolder = sig
+        let unfinished = factsProgress.done < factsProgress.total
         if keepFactsOnReload { keepFactsOnReload = false } else { photoFacts = [:] }
         let photos = all.filter { $0.kind == .file && PhotoFormats.isImage($0.name) }
         factsProgress = (0, photos.count)
         factsBar.progress = photos.isEmpty ? nil : 0
-        if photos.isEmpty { return }
+        if photos.isEmpty {
+            // alpha.174: nothing to read here - the folder left behind was read to its end all the same.
+            if unfinished { PhotoFactsStore.shared.cancel() }
+            return
+        }
         PhotoFactsStore.shared.load(photos, onBatch: { [weak self] got, done, total in
             guard let s = self else { return }
             for (k, v) in got { s.photoFacts[k] = v }
