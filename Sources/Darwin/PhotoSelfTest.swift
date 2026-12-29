@@ -1391,7 +1391,7 @@ final class PhotoSelfTest {
         DispatchQueue.concurrentPerform(iterations: 2000) { _ in
             if !Volumes.quickScan().contains(where: { $0.isRoot }) { shortLock.lock(); short += 1; shortLock.unlock() }
         }
-        check("T-PHOTO-174", "the mount table can be read by many threads at once", short == 0, "\(short) of 2000 without the startup disk")
+        check("T-PHOTO-124", "the mount table can be read by many threads at once", short == 0, "\(short) of 2000 without the startup disk")
         // alpha.174: before an eject nothing is left open - also a reader something still holds.
         FileReads.forget([nefPath])
         let heldReader = FileReads.reader(nefPath)
@@ -1401,7 +1401,7 @@ final class PhotoSelfTest {
         FileReads.letGo(under: Paths.parent(nefPath))
         let openAfter = nefOpen()
         withExtendedLifetime(heldReader) {}
-        check("T-PHOTO-175", "files are let go before an eject, held readers too", heldReader != nil && openBefore && !openAfter,
+        check("T-PHOTO-125", "files are let go before an eject, held readers too", heldReader != nil && openBefore && !openAfter,
               "open before \(openBefore), after \(openAfter)")
         // The file changes: a new reader (its old bytes are never shown).
         nef.append(Data(count: 10))

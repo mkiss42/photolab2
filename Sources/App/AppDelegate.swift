@@ -73,6 +73,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         wsnc.addObserver(self, selector: #selector(volumesChanged(_:)), name: NSWorkspace.didMountNotification, object: nil)
         wsnc.addObserver(self, selector: #selector(volumesChanged(_:)), name: NSWorkspace.didUnmountNotification, object: nil)
         wsnc.addObserver(self, selector: #selector(volumesChanged(_:)), name: NSWorkspace.didRenameVolumeNotification, object: nil)
+        DarwinPlatform.onTrashed = { TrashNotice.tell($0) }
+        Volumes.appName = { NSRunningApplication(processIdentifier: $0)?.localizedName }
         EjectWatch.shared.start { [weak self] root in self?.leaveVolume(root) }
         NotificationCenter.default.addObserver(self, selector: #selector(screensChanged(_:)),
                                                name: NSApplication.didChangeScreenParametersNotification, object: nil)

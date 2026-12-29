@@ -16,7 +16,7 @@
 - **Files trashed on an external drive and Finder's Trash** (user): they were in the drive's own Trash folder, but
   Finder's Trash looked empty and could not be emptied. Finder is now told that folder changed. To be confirmed on a
   lab Mac.
-- Self-tests T-PHOTO-174, T-PHOTO-175.
+- Self-tests T-PHOTO-124, T-PHOTO-125.
 
 **Test (5 minutes):**
 1. A USB drive: browse it in List and Contact Sheet, preview a picture and a PDF, close the preview. Eject in Finder.

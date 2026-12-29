@@ -1,10 +1,9 @@
 // DarwinPlatform.swift
 // macOS primitives for FileOperations: atomic no-overwrite rename, Trash, copy.
-// Foundation + Darwin; AppKit only to tell Finder about the Trash and to name an app that keeps a drive busy (alpha.174).
+// Foundation + Darwin only (no AppKit).
 
 import Darwin
 import Foundation
-import AppKit
 #if os(macOS)
 import NetFS
 import Security
@@ -54,6 +53,9 @@ final class DarwinPlatform: FilePlatform {
     /// end up in the user's Trash. nil (always, in normal use) = the macOS Trash.
     var trashOverride: String?
 
+    /// alpha.174: told where each item went in the Trash (the App side tells Finder - TrashNotice). Any thread.
+    static var onTrashed: ((String) -> Void)?
+
     func moveToTrash(_ path: String) throws -> String {
         FileReads.forget([path])
         if let t = trashOverride {
@@ -70,7 +72,7 @@ final class DarwinPlatform: FilePlatform {
             throw FileOpError.trashUnavailable(path, ns.localizedDescription)
         }
         if let r = resulting, let p = r.path {
-            TrashNotice.tell(p)
+            DarwinPlatform.onTrashed?(p)
             return p
         }
         // Trashed, but macOS didn't say where. It can still be found in the Trash by name.
@@ -420,30 +422,6 @@ enum DateAdded {
     }
 }
 
-/// alpha.174 (user): files trashed on an external drive were in the drive's own Trash folder, but Finder's
-/// Trash stayed empty (and so could not be emptied). Finder is told those folders changed: once per folder
-/// and burst of files. Nothing on disk is changed.
-enum TrashNotice {
-    private static let lock = NSLock()
-    private static var waiting = Set<String>()
-
-    static func tell(_ trashed: String) {
-        guard trashed.hasPrefix("/Volumes/") else { return }
-        let folder = Paths.parent(trashed)
-        lock.lock()
-        let new = waiting.insert(folder).inserted
-        lock.unlock()
-        if !new { return }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-            lock.lock(); waiting.remove(folder); lock.unlock()
-            let root = VolumeRegistry.volumeRoot(folder)
-            for p in [folder, Paths.parent(folder), root, Paths.join(NSHomeDirectory(), ".Trash")] {
-                NSWorkspace.shared.noteFileSystemChanged(p)
-            }
-        }
-    }
-}
-
 /// Mounted volumes and free space (read-only).
 struct VolumeInfo {
     let name: String
@@ -652,6 +630,9 @@ enum Volumes {
         }
     }
 
+    /// alpha.174: a running app's name from its process id, set by the App side.
+    static var appName: ((Int32) -> String?)?
+
     /// Who keeps a volume busy, for the message; the log lists what PhotoLab itself has open there.
     private static func whoHolds(_ path: String, _ e: NSError) -> String {
         let pid = (e.userInfo[NSFileManagerUnmountDissentingProcessIdentifierErrorKey] as? NSNumber)?.int32Value
@@ -663,7 +644,7 @@ enum Volumes {
             return " PhotoLab itself is still using it (\(open.summary)). Wait for copies and other work there to finish, then try again."
         }
         if let p = pid {
-            return " It is in use by \(NSRunningApplication(processIdentifier: p)?.localizedName ?? "process \(p)")."
+            return " It is in use by \(appName?(p) ?? "process \(p)")."
         }
         return " Another app may be using it (an open file, a copy in progress)."
     }
